@@ -560,7 +560,10 @@ category, a bundle resource, part of the legacy JWT provider a bundle cannot
 express, or a host path the ADR has not placed yet), its reload class, and
 whether the Cloudflare wrapper forwards it and why not. It is rendered as
 [`docs/configuration-catalog.json`](../configuration-catalog.json), which
-`docs/schemas/configuration-catalog.v1.schema.json` describes.
+`docs/schemas/configuration-catalog.v1.schema.json` describes, and as
+[`docs/configuration-catalog.md`](../configuration-catalog.md), which states
+each field's reload class, bundle or ledger source, conflict rule and
+Cloudflare forwarding and no field's value.
 
 The catalog describes the compiler and is never a second validator: nothing
 reads it at startup. It is checked against the compiler rather than written
@@ -583,6 +586,7 @@ beside it:
 | Structured forms of the JSON documents | The compiler's own types (`RawAuthProviderConfig`, `UpstreamRouteConfig` and the route types, `McpUpstreamServerConfig`), and the environment form | `bundle::settings::structured_tests::every_form_lists_exactly_its_compiler_types_members`, `every_environment_fixture_converts_to_a_document_that_compiles_to_the_same_values` |
 | Cloudflare | `GREEN_GATEWAY_ENV_KEYS` and the Cloudflare guide | `env_example::cloudflare_forwarding_matches_supported_gateway_env_vars` |
 | The rendered catalog | `render_json` and its schema | `catalog::tests::the_committed_catalog_is_the_rendered_catalog`, `the_rendered_catalog_matches_its_published_schema` |
+| The rendered reference | `render_reference` | `catalog::tests::the_committed_reference_is_the_rendered_reference`, `the_reference_has_one_row_per_field_in_catalog_order`, `the_reference_states_no_field_value` |
 
 A bound or default the compiler gets from another setting is not a field's
 own: `ADMIN_SESSION_IDLE_TIMEOUT_SECS` may not exceed the session's lifetime,
