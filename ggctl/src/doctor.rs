@@ -1,14 +1,21 @@
-//! `ggctl doctor (BUNDLE | --env FILE | --state-dir DIR) [--format
+//! `ggctl doctor (BUNDLE | --env FILE | [BUNDLE] --state-dir DIR) [--format
 //! human|json]`: the offline doctor (ADR-0008, "Doctor").
 //!
 //! An environment file and a standalone state directory have checks of their
-//! own (`environment`, `state`); what follows describes a bundle's.
+//! own (`environment`, `state`); what follows describes a bundle's. A
+//! bundle given beside `--state-dir` is read first, before the directory's
+//! lock is taken, and the report lists its checks and then the directory's,
+//! whose ledger it is compared with.
 //!
 //! The doctor runs the same shared bundle reader as `validate`, once, with
 //! the production validators, and reports each of its stages as a check of
 //! its own, then the checks that need more than the reader: whether the
 //! bundled policy and tools documents passed the production validators, and
-//! whether the deployment profile is one for production.
+//! whether the deployment profile is one for production, and whether the
+//! deployment holds secret references. Offline those are never shown
+//! present: an alias is declared only by the secret providers in the
+//! bootstrap environment, which the doctor does not read, so the check is
+//! `skipped`, and only the number of references leaves the reader.
 //! It makes no network request, reads no environment variable and writes
 //! nothing; the network checks ADR-0008 describes run only inside a gateway.
 //!
@@ -194,7 +201,11 @@ impl Stage {
 }
 
 /// The checks that are not one stage of the reader.
-pub(crate) const OTHER_CHECKS: &[&str] = &["resources.production_validators", "deployment.profile"];
+pub(crate) const OTHER_CHECKS: &[&str] = &[
+    "resources.production_validators",
+    "deployment.profile",
+    "bundle.secret_references",
+];
 
 /// A doctor reason that is not a bundle reader code. The string form is a
 /// published contract, like a diagnostic code.
@@ -225,6 +236,8 @@ pub(crate) enum Reason {
     FreeSpaceUnchecked,
     LedgerDrift,
     BundleNotSupplied,
+    // A bundle's secret references, offline.
+    SecretPresenceUnchecked,
 }
 
 impl Reason {
@@ -253,6 +266,7 @@ impl Reason {
         Self::FreeSpaceUnchecked,
         Self::LedgerDrift,
         Self::BundleNotSupplied,
+        Self::SecretPresenceUnchecked,
     ];
 
     pub(crate) fn as_str(self) -> &'static str {
@@ -280,6 +294,7 @@ impl Reason {
             Self::FreeSpaceUnchecked => "doctor.free_space_unchecked",
             Self::LedgerDrift => "doctor.ledger_drift",
             Self::BundleNotSupplied => "doctor.bundle_not_supplied",
+            Self::SecretPresenceUnchecked => "doctor.secret_presence_unchecked",
         }
     }
 }
@@ -406,7 +421,34 @@ pub(crate) fn checks(read: &BundleRead, took: Duration) -> Vec<CheckRecord> {
         reason,
         started.elapsed(),
     ));
+    let started = Instant::now();
+    let reason = secret_references(
+        read.bundle
+            .as_ref()
+            .map(|bundle| bundle.deployment.secret_references),
+    );
+    checks.push(CheckRecord::new(
+        OTHER_CHECKS[2],
+        false,
+        Status::Skipped,
+        reason,
+        started.elapsed(),
+    ));
     checks
+}
+
+/// Offline, a secret reference is never shown present: aliases are declared
+/// only by the secret providers in the bootstrap environment, which the
+/// doctor does not read (ADR-0008 reports such references as not checked).
+/// So the check is always `skipped`, and only its reason says whether the
+/// deployment holds a reference. Each reference's form is
+/// `bundle.structure`'s.
+fn secret_references(count: Option<usize>) -> Reason {
+    match count {
+        None => Reason::Incomplete,
+        Some(0) => Reason::NotDeclared,
+        Some(_) => Reason::SecretPresenceUnchecked,
+    }
 }
 
 /// Whether the bundled policy and tools documents passed the production

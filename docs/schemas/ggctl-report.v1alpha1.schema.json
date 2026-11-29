@@ -640,6 +640,7 @@
             "bundle.unreferenced_entries",
             "resources.production_validators",
             "deployment.profile",
+            "bundle.secret_references",
             "environment.file",
             "environment.duplicate_keys",
             "environment.compiler",

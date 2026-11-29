@@ -130,6 +130,19 @@ fn bundle_checks() -> usize {
     Stage::ALL.len() + OTHER_CHECKS.len()
 }
 
+/// The bundle rows of `Fixture::valid()`: every check passes, and its
+/// deployment holds no secret reference.
+fn assert_valid_bundle(checks: &[(String, String, String)]) {
+    let (last, others) = checks[..bundle_checks()]
+        .split_last()
+        .expect("bundle checks");
+    assert!(others.iter().all(|(_, status, _)| status == "pass"));
+    assert_eq!(
+        (last.0.as_str(), last.1.as_str(), last.2.as_str()),
+        ("bundle.secret_references", "skipped", "doctor.not_declared")
+    );
+}
+
 /// What `state_dir.free_space` reports on a directory whose stores fit:
 /// measured on Linux and macOS, and unchecked elsewhere.
 fn free_space_row() -> (&'static str, &'static str) {
@@ -274,9 +287,7 @@ fn the_ledger_matches_the_bundle_it_was_seeded_from() {
     let checks = statuses(&found);
     assert_eq!(checks.len(), bundle_checks() + CHECKS.len());
     assert_eq!(checks[0].0, "bundle.files");
-    assert!(checks[..bundle_checks()]
-        .iter()
-        .all(|(_, status, _)| status == "pass"));
+    assert_valid_bundle(&checks);
     let mut wanted = expected(
         &state.0,
         &[
@@ -480,9 +491,7 @@ fn a_locked_or_unusable_state_directory_fails_the_lock_check_and_skips_the_rest(
     let (exit, found, _) = doctor_beside(&bundle, &state);
     assert_eq!(exit, Exit::Conflict);
     let checks = statuses(&found);
-    assert!(checks[..bundle_checks()]
-        .iter()
-        .all(|(_, status, _)| status == "pass"));
+    assert_valid_bundle(&checks);
     assert_eq!(checks[bundle_checks()].1, "fail");
     assert!(checks[bundle_checks() + 1..]
         .iter()

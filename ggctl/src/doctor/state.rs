@@ -1,5 +1,5 @@
-//! `ggctl doctor --state-dir DIR`: the offline checks on a standalone state
-//! directory (ADR-0008, "Doctor").
+//! `ggctl doctor [BUNDLE] --state-dir DIR`: the offline checks on a
+//! standalone state directory (ADR-0008, "Doctor").
 //!
 //! The doctor takes the directory's exclusive lock without waiting, as the
 //! `ledger` and `backup` commands do, so it never runs beside another
@@ -26,11 +26,24 @@
 //!   holds an interrupted transaction, which a read-only connection cannot
 //!   roll back, cannot be checked, so it fails; one whose write-ahead log
 //!   holds transactions not yet checkpointed passes with a `warning`.
+//! - `state_dir.free_space`: advice, `warning` with `doctor.free_space_low`
+//!   when the directory's filesystem has fewer bytes available than the
+//!   stores present and their `-wal` files take, the space a restore stages
+//!   beside the directory. The sizes come from the files' metadata, nothing
+//!   is opened, and the check is `skipped` where the platform cannot tell
+//!   the available space (Windows).
+//! - `state_dir.ledger_drift`: advice, `warning` with `doctor.ledger_drift`
+//!   when a `BUNDLE` given beside `--state-dir` is not the one the ledger's
+//!   desired revision recorded (their source digests differ). The ledger
+//!   state comes from the read `store.config_ledger` already made, so the
+//!   ledger is not read twice. Drift never fails the doctor, and the active
+//!   revision is not compared.
 //!
 //! Nothing in a store is written and nothing is copied; the lock file is
 //! created if it is missing, and SQLite may create a write-ahead store's
 //! `-wal` and `-shm` files to read it, as any reader does. No check makes a
-//! network request or reads an environment variable, and no path is echoed.
+//! network request or reads an environment variable, and no path, byte
+//! count, digest or revision is echoed.
 
 use std::{
     fs, io,
