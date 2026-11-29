@@ -477,6 +477,19 @@ CREATE TABLE IF NOT EXISTS policy_evidence_runs (
     replay_included INTEGER NOT NULL CHECK (replay_included IN (0, 1)),
     package_schema_version TEXT NOT NULL,
     package_digest TEXT NOT NULL,
+    -- The resource-snapshot pin (issue #243, items 8 and 9), the same shape
+    -- as migration 38's columns; nothing writes or reads it yet.
+    resource_snapshot_digest TEXT CHECK (
+        resource_snapshot_digest IS NULL
+        OR (
+            length(resource_snapshot_digest) = 71
+            AND substr(resource_snapshot_digest, 1, 7) = 'sha256:'
+            AND substr(resource_snapshot_digest, 8) NOT GLOB '*[^0-9a-f]*'
+        )
+    ),
+    resource_snapshot_complete INTEGER CHECK (
+        resource_snapshot_complete IS NULL OR resource_snapshot_complete IN (0, 1)
+    ),
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
     package BLOB NOT NULL CHECK (length(package) BETWEEN 1 AND 4194304),

@@ -641,6 +641,8 @@ fn direct_insert(dialect: &Dialect, run: u32, overrides: &[(&str, &str)]) -> Str
         ("replay_included", dialect.no),
         ("package_schema_version", schema.as_str()),
         ("package_digest", digest.as_str()),
+        ("resource_snapshot_digest", "NULL"),
+        ("resource_snapshot_complete", "NULL"),
         ("created_at", dialect.created_at),
         ("expires_at", dialect.expires_at),
         ("package", dialect.small_package),
@@ -709,7 +711,36 @@ fn forbidden_rows(dialect: &Dialect) -> Vec<(&'static str, String)> {
             "an expiry at creation",
             direct_insert(dialect, 8, &[("expires_at", dialect.created_at)]),
         ),
+        (
+            "a short snapshot digest",
+            direct_insert(dialect, 9, &[("resource_snapshot_digest", "'sha256:abc'")]),
+        ),
+        (
+            "an uppercase snapshot digest",
+            direct_insert(
+                dialect,
+                10,
+                &[(
+                    "resource_snapshot_digest",
+                    "'sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'",
+                )],
+            ),
+        ),
     ]
+}
+
+/// A row with a well-formed resource-snapshot digest, which the snapshot
+/// checks accept although the store never writes one yet.
+fn snapshot_pinned_row(dialect: &Dialect) -> String {
+    let digest = format!("'{REQUEST}'");
+    direct_insert(
+        dialect,
+        11,
+        &[
+            ("resource_snapshot_digest", digest.as_str()),
+            ("resource_snapshot_complete", dialect.yes),
+        ],
+    )
 }
 
 #[test]
@@ -726,12 +757,15 @@ fn sqlite_rejects_rows_the_checks_forbid() {
             "{case} must be refused"
         );
     }
+    connection
+        .execute(&snapshot_pinned_row(&SQLITE_DIALECT), [])
+        .expect("a well-formed snapshot digest is accepted");
     let rows: i64 = connection
         .query_row("SELECT count(*) FROM policy_evidence_runs", [], |row| {
             row.get(0)
         })
         .expect("count");
-    assert_eq!(rows, 1);
+    assert_eq!(rows, 2);
 }
 
 /// The selected columns of a summary constant, split on top-level commas.
@@ -964,13 +998,17 @@ mod postgres {
                 "{case} must be refused"
             );
         }
+        client
+            .batch_execute(&snapshot_pinned_row(&dialect))
+            .await
+            .expect("a well-formed snapshot digest is accepted");
         assert_eq!(
             count(
                 &pool,
                 "SELECT count(*) FROM greengateway.policy_evidence_runs"
             )
             .await,
-            1
+            2
         );
     }
 

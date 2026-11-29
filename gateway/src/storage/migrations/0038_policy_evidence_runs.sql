@@ -1,12 +1,13 @@
--- Migration 38: stored, owner-scoped policy evidence runs for cluster mode
--- (issue #243, checklist item 20).
+-- Migration 38: stored policy evidence runs, and resource-snapshot pins for
+-- drafts and replay jobs (issue #243, items 20, 8 and 9).
 --
 -- A run is one evidence package, frozen when it was generated and kept so
 -- its owner can fetch it again by id for one hour. A row is one run, shared
 -- by every replica: any replica serves it. It is a copy of what was already
 -- released, not authority: nothing here advances the security revision,
 -- writes the outbox or changes what any replica enforces. Nothing writes
--- this table yet; a later release stores runs, with no further schema step.
+-- this table or these columns yet; a later release stores runs, with no
+-- further schema step.
 --
 -- - run_id is "evr_" and 32 lowercase hex characters of operating-system
 --   randomness. Every statement also matches the owner, so another
@@ -50,6 +51,17 @@
 --   cannot both take the last slot. At a cap the store either refuses the
 --   new run or evicts the oldest unexpired run, and reports what it evicted.
 -- - Order is created_at, then run_id.
+--
+-- Migration 38 also adds resource-snapshot pin columns (issue #243, items 8
+-- and 9) to policy_drafts and policy_replay_jobs, and two to
+-- policy_evidence_runs. Each table gets columns for one resource-snapshot
+-- pin: the snapshot's digest, whether it was complete and, on drafts and
+-- replay jobs, the snapshot document; a draft also records the revision the
+-- pin belongs to. Nothing writes or reads them in this release. Which
+-- operation records a pin, and what a missing or stale pin means at use
+-- time, is defined by the release that first writes them. Every column is
+-- nullable with no default and no backfill, and the constraints are NOT
+-- VALID, so nothing is scanned.
 
 CREATE TABLE greengateway.policy_evidence_runs (
     run_id text PRIMARY KEY CHECK (run_id ~ '^evr_[0-9a-f]{32}$'),
@@ -78,6 +90,11 @@ CREATE TABLE greengateway.policy_evidence_runs (
         octet_length(package_schema_version) BETWEEN 1 AND 64
     ),
     package_digest text NOT NULL CHECK (package_digest ~ '^sha256:[0-9a-f]{64}$'),
+    resource_snapshot_digest text CHECK (
+        resource_snapshot_digest IS NULL
+        OR resource_snapshot_digest ~ '^sha256:[0-9a-f]{64}$'
+    ),
+    resource_snapshot_complete boolean,
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL,
     package bytea NOT NULL CHECK (octet_length(package) BETWEEN 1 AND 4194304),
@@ -94,3 +111,46 @@ CREATE INDEX idx_ggw_policy_evidence_runs_expires_at
 -- The deployment's oldest run and list order.
 CREATE INDEX idx_ggw_policy_evidence_runs_created_at
     ON greengateway.policy_evidence_runs(created_at, run_id);
+
+-- Resource-snapshot pins (issue #243, items 8 and 9). A pin is recorded
+-- whole or not at all: completeness, the document and, on a draft, the
+-- revision are non-NULL together, a digest needs a document, and a complete
+-- snapshot always has a digest.
+ALTER TABLE greengateway.policy_drafts
+    ADD COLUMN resource_snapshot_digest text,
+    ADD COLUMN resource_snapshot_complete boolean,
+    ADD COLUMN resource_snapshot_json text,
+    ADD COLUMN resource_snapshot_revision bigint;
+ALTER TABLE greengateway.policy_drafts
+    ADD CONSTRAINT policy_drafts_resource_snapshot_check CHECK (
+        (resource_snapshot_complete IS NULL) = (resource_snapshot_json IS NULL)
+        AND (resource_snapshot_revision IS NULL) = (resource_snapshot_json IS NULL)
+        AND (resource_snapshot_digest IS NULL OR resource_snapshot_json IS NOT NULL)
+        AND (resource_snapshot_complete IS NOT TRUE OR resource_snapshot_digest IS NOT NULL)
+    ) NOT VALID,
+    ADD CONSTRAINT policy_drafts_resource_snapshot_digest_check CHECK (
+        resource_snapshot_digest ~ '^sha256:[0-9a-f]{64}$'
+    ) NOT VALID,
+    ADD CONSTRAINT policy_drafts_resource_snapshot_json_check CHECK (
+        octet_length(resource_snapshot_json) BETWEEN 2 AND 16384
+    ) NOT VALID,
+    ADD CONSTRAINT policy_drafts_resource_snapshot_revision_check CHECK (
+        resource_snapshot_revision >= 1
+    ) NOT VALID;
+
+ALTER TABLE greengateway.policy_replay_jobs
+    ADD COLUMN resource_snapshot_digest text,
+    ADD COLUMN resource_snapshot_complete boolean,
+    ADD COLUMN resource_snapshot_json text;
+ALTER TABLE greengateway.policy_replay_jobs
+    ADD CONSTRAINT policy_replay_jobs_resource_snapshot_check CHECK (
+        (resource_snapshot_complete IS NULL) = (resource_snapshot_json IS NULL)
+        AND (resource_snapshot_digest IS NULL OR resource_snapshot_json IS NOT NULL)
+        AND (resource_snapshot_complete IS NOT TRUE OR resource_snapshot_digest IS NOT NULL)
+    ) NOT VALID,
+    ADD CONSTRAINT policy_replay_jobs_resource_snapshot_digest_check CHECK (
+        resource_snapshot_digest ~ '^sha256:[0-9a-f]{64}$'
+    ) NOT VALID,
+    ADD CONSTRAINT policy_replay_jobs_resource_snapshot_json_check CHECK (
+        octet_length(resource_snapshot_json) BETWEEN 2 AND 16384
+    ) NOT VALID;
