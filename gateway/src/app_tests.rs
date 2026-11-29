@@ -1727,11 +1727,28 @@ fn connection_admin_router(
     policy: &TempPolicyFile,
     audit_log: audit::AuditLog,
 ) -> Router {
+    connection_admin_router_with_overrides(
+        connection_db,
+        policy,
+        audit_log,
+        GatewayAppBuildOverrides::default(),
+    )
+}
+
+/// The connection admin router with build overrides, so a test that needs one
+/// differs from every other Connection test's router only by that override.
+fn connection_admin_router_with_overrides(
+    connection_db: &TempDb,
+    policy: &TempPolicyFile,
+    audit_log: audit::AuditLog,
+    overrides: GatewayAppBuildOverrides,
+) -> Router {
     connection_admin_router_with_prefix(
         connection_db,
         policy,
         audit_log,
         config::DEFAULT_ADMIN_PREFIX,
+        overrides,
     )
 }
 
@@ -1740,17 +1757,23 @@ fn connection_admin_router_with_prefix(
     policy: &TempPolicyFile,
     audit_log: audit::AuditLog,
     admin_prefix: &str,
+    overrides: GatewayAppBuildOverrides,
 ) -> Router {
     let config = connection_admin_config(connection_db, policy, admin_prefix);
     let recorder = PrometheusBuilder::new().build_recorder();
-
-    app(
+    let app = gateway_app_with_process_started_at_and_overrides(
         config,
         recorder.handle(),
         audit_log,
         test_audit_event_sender(),
+        Instant::now(),
+        overrides,
     )
-    .expect("connection admin app should build")
+    .expect("connection admin app should build");
+    match app.http {
+        GatewayApp::Unified(router) => router,
+        GatewayApp::Split { .. } => panic!("connection admin app should be unified"),
+    }
 }
 
 fn connection_admin_config(

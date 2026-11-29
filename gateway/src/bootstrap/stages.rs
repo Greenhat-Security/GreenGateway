@@ -362,6 +362,8 @@ impl StartupStages for ProcessStartup {
             #[cfg(test)]
             disable_proxy_health_checks: false,
             #[cfg(test)]
+            disable_enum_source_refresher: false,
+            #[cfg(test)]
             stream_proxy_request_bodies: false,
             #[cfg(test)]
             gate_converted_openapi_catalogs: false,
