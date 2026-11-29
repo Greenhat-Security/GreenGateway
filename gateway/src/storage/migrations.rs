@@ -427,6 +427,13 @@ static MANIFEST: LazyLock<Vec<Migration>> = LazyLock::new(|| {
         )
         .finalize()
         .with_pinned_checksum("be12cdb646c63275cdc768c0d3d44aed97c7859e58dde406b1ab3ed51d8d5c90"),
+        Migration::new(
+            38,
+            "policy_evidence_runs",
+            include_str!("migrations/0038_policy_evidence_runs.sql"),
+        )
+        .finalize()
+        .with_pinned_checksum("38eebaebde73eb41cff55a328644ef6904d60bd4f934aa80b4cf1aec0cf80d6e"),
     ]
 });
 
@@ -459,7 +466,14 @@ impl SchemaCompatibility {
     }
 }
 
-// This build serves exactly schema 37. The move from 36 to 37 (discovery
+// This build serves exactly schema 38. The move from 37 to 38 (stored,
+// owner-scoped policy evidence runs, #243 item 20) is coordinated: no release
+// approved migration 38's checksum before a build applied it, so no schema-37
+// build has an overlap window across it. Nothing writes the new table yet,
+// but a schema-37 binary left serving after migration 38 would keep serving
+// a schema its contract no longer names, and the release that stores runs
+// carries no schema step of its own.
+// The move from 36 to 37 (discovery
 // suggestions bound to the policy and resources they were generated from,
 // #243 item 19) is coordinated: no release approved migration 37's checksum
 // before a build applied it, so no schema-36 build has an overlap window
@@ -522,7 +536,7 @@ impl SchemaCompatibility {
 // the same explicit column list (`connections::pg_store::
 // record_catalog_change_evidence`). This build is not that successor: it
 // carries migration 25 byte for byte, so its migrator records the approved
-// checksum, but it serves only schema 37, so from a prepared fleet it is a
+// checksum, but it serves only schema 38, so from a prepared fleet it is a
 // coordinated drain/migrate/restart like every other step.
 // That shared column list left out the three columns; this build's catalog
 // writer records all three.
@@ -542,7 +556,7 @@ impl SchemaCompatibility {
 // in the authority-event journal, with capacity held for every session's
 // withdrawal, #425), from 26 to 27 (service-token issue evidence, #425),
 // from 27 to 28, from 28 to 29, from 29 to 30, from 30 to 31, from 31 to
-// 32 and from 36 to 37. A schema-26 binary left serving after migration 27 would issue tokens
+// 32, from 36 to 37 and from 37 to 38. A schema-26 binary left serving after migration 27 would issue tokens
 // without their evidence, and a schema-25 binary left serving after
 // migration 26 would grant and withdraw admin sessions without journaling
 // their evidence. A schema-23 binary must not keep writing evidence after
@@ -553,8 +567,8 @@ impl SchemaCompatibility {
 // covering every binary that can serve this database: none that predates it
 // accepts this ledger either.
 const BINARY_SCHEMA_COMPATIBILITY: SchemaCompatibility = SchemaCompatibility {
-    read: (37, 37),
-    write: (37, 37),
+    read: (38, 38),
+    write: (38, 38),
     approved_extensions: &[],
 };
 
@@ -589,7 +603,7 @@ const APPROVED_EXTENSION_SOURCES: &[ExtensionSource] = &[];
 /// The intersection of the explicit read/write contracts, advertised to the
 /// roster. This is a summary, not proof of ledger integrity, permission to
 /// write a gated operation (`storage/compatibility.rs`), or permission to
-/// contract the schema. The shipped contract accepts only schema 37.
+/// contract the schema. The shipped contract accepts only schema 38.
 pub(crate) fn schema_version_range() -> (i32, i32) {
     BINARY_SCHEMA_COMPATIBILITY.serving_range()
 }
@@ -1509,18 +1523,18 @@ mod tests {
     fn the_shipped_contract_has_no_unproved_overlap() {
         assert_eq!(
             MANIFEST.len(),
-            37,
+            38,
             "review the compatibility contract when adding SQL"
         );
-        assert_eq!(BINARY_SCHEMA_COMPATIBILITY.read, (37, 37));
-        assert_eq!(BINARY_SCHEMA_COMPATIBILITY.write, (37, 37));
-        assert_eq!(schema_version_range(), (37, 37));
+        assert_eq!(BINARY_SCHEMA_COMPATIBILITY.read, (38, 38));
+        assert_eq!(BINARY_SCHEMA_COMPATIBILITY.write, (38, 38));
+        assert_eq!(schema_version_range(), (38, 38));
         assert!(
             BINARY_SCHEMA_COMPATIBILITY.approved_extensions.is_empty(),
             "this build approves no migration above its manifest"
         );
         // Readiness samples the manifest and one row more.
-        assert_eq!(runtime_ledger_row_limit(), 38);
+        assert_eq!(runtime_ledger_row_limit(), 39);
         assert_eq!(
             validate_runtime_ledger(&ledger_for(&MANIFEST, MANIFEST.len(), "")),
             Ok(SchemaStatus::Current)
@@ -1528,7 +1542,7 @@ mod tests {
         // The next migration is refused whatever it is: nothing prepared this
         // build for one.
         let mut beyond = ledger_for(&MANIFEST, MANIFEST.len(), "");
-        beyond.push((38, hex_checksum("-- migration 38")));
+        beyond.push((39, hex_checksum("-- migration 39")));
         assert_eq!(
             validate_runtime_ledger(&beyond),
             Err(LedgerProblem::UnknownVersion)
@@ -2712,6 +2726,7 @@ mod tests {
                  DROP TABLE greengateway.mutation_approval_prepare_evidence; \
                  DROP TABLE greengateway.authority_caller_operation_ids; \
                  DROP TABLE greengateway.connection_mutation_approvals; \
+                 DROP TABLE greengateway.policy_evidence_runs; \
                  ALTER TABLE greengateway.discovery_rule_suggestions \
                      DROP COLUMN generator_version, DROP COLUMN evidence_schema_version, \
                      DROP COLUMN evidence_cutoff, DROP COLUMN evidence_digest, \
@@ -5114,6 +5129,113 @@ mod tests {
         clean_database(foundation.pool()).await;
     }
 
+    /// Migration 38 adds the stored policy evidence run table and its two
+    /// indexes to a schema-37 database, empty: nothing is backfilled, and the
+    /// package is the last column, so no summary statement reads past it.
+    #[tokio::test]
+    async fn migration_thirty_eight_adds_an_empty_evidence_run_table() {
+        let Some(dsn) = real_dsn() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let _guard = REAL_DATABASE.lock().await;
+        let dsn_file = write_dsn_file(&dsn);
+        let config = migration_config(&dsn_file);
+        let foundation = establish(&config).await;
+        clean_database(foundation.pool()).await;
+        let client = foundation.pool().get().await.expect("checkout");
+        bootstrap_ledger(&client).await.expect("ledger");
+        for migration in MANIFEST.iter().take_while(|m| m.version <= 37) {
+            apply_one(&client, migration, &test_settings())
+                .await
+                .expect("apply schema 37");
+        }
+        let before: Option<String> = client
+            .query_one(
+                "SELECT to_regclass('greengateway.policy_evidence_runs')::text",
+                &[],
+            )
+            .await
+            .expect("table lookup")
+            .get(0);
+        assert_eq!(before, None, "schema 37 has no evidence run table");
+
+        apply_one(&client, &MANIFEST[37], &test_settings())
+            .await
+            .expect("apply schema 38");
+
+        let columns: Vec<String> = client
+            .query(
+                "SELECT column_name::text FROM information_schema.columns \
+                 WHERE table_schema = 'greengateway' AND table_name = 'policy_evidence_runs' \
+                 ORDER BY ordinal_position",
+                &[],
+            )
+            .await
+            .expect("columns")
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert_eq!(
+            columns,
+            [
+                "run_id",
+                "owner_issuer",
+                "owner_subject",
+                "idempotency_key",
+                "candidate_kind",
+                "publication_version",
+                "draft_id",
+                "draft_revision",
+                "policy_etag",
+                "request_digest",
+                "report_digest",
+                "complete",
+                "tests_included",
+                "simulation_included",
+                "analysis_included",
+                "replay_included",
+                "package_schema_version",
+                "package_digest",
+                "created_at",
+                "expires_at",
+                "package",
+            ],
+            "the package is the last column"
+        );
+        let indexes: Vec<String> = client
+            .query(
+                "SELECT indexname::text FROM pg_indexes \
+                 WHERE schemaname = 'greengateway' AND tablename = 'policy_evidence_runs' \
+                   AND indexname LIKE 'idx_%' \
+                 ORDER BY indexname",
+                &[],
+            )
+            .await
+            .expect("indexes")
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert_eq!(
+            indexes,
+            [
+                "idx_ggw_policy_evidence_runs_created_at",
+                "idx_ggw_policy_evidence_runs_expires_at",
+            ]
+        );
+        let rows: i64 = client
+            .query_one(
+                "SELECT count(*)::bigint FROM greengateway.policy_evidence_runs",
+                &[],
+            )
+            .await
+            .expect("row count")
+            .get(0);
+        assert_eq!(rows, 0, "nothing is backfilled");
+        drop(client);
+        clean_database(foundation.pool()).await;
+    }
+
     /// Migration 36 upgrades a populated schema-35 reservation table: the
     /// keyed revoke and keyed prepare reservations stay exactly as they were,
     /// with no binding digest. The widened action CHECK, the digest's shape
@@ -5716,7 +5838,7 @@ mod tests {
     /// refuses naming the missing migrations and readiness reports the schema
     /// incompatible, so a replica of it started before the migration stalls
     /// the rollout rather than serving. Its `migrate check` reports exactly
-    /// migrations 25 through 37 unapplied, and its `migrate up` applies them
+    /// migrations 25 through 38 unapplied, and its `migrate up` applies them
     /// and nothing else, recording for migration 25 exactly the checksum the
     /// prepared release approved. From then on it serves, with and without
     /// development auto-migration, and its migrator has nothing left to do.
@@ -5773,7 +5895,7 @@ mod tests {
 
         // The prepared release's schema: not served here.
         let missing = MANIFEST.len() - through_v24;
-        assert_eq!(missing, 13, "migrations 25 through 37");
+        assert_eq!(missing, 14, "migrations 25 through 38");
         let authority = PostgresReadinessAuthority::new(pool.clone());
         assert_eq!(
             read_and_validate_runtime(pool).await,
@@ -5806,7 +5928,7 @@ mod tests {
             })
         );
 
-        // The migration role's `migrate up`: migrations 25 through 37 and
+        // The migration role's `migrate up`: migrations 25 through 38 and
         // nothing else, migration 25 under the approved checksum.
         assert_eq!(
             execute(&strict, false).await,
@@ -5836,7 +5958,7 @@ mod tests {
         }
         assert_eq!(
             authority.observe().await,
-            AuthorityObservation::Writable { schema_version: 37 }
+            AuthorityObservation::Writable { schema_version: 38 }
         );
         assert_eq!(
             execute(&strict, true).await,
@@ -5876,7 +5998,7 @@ mod tests {
         }
         assert_eq!(
             authority.observe().await,
-            AuthorityObservation::IncompatibleSchema { schema_version: 37 }
+            AuthorityObservation::IncompatibleSchema { schema_version: 38 }
         );
         drop(client);
         clean_database(pool).await;
