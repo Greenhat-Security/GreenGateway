@@ -1249,6 +1249,14 @@ pub(super) struct GatewayAppBuildOverrides {
     pub(super) request_selection_count: Option<Arc<std::sync::atomic::AtomicUsize>>,
     #[cfg(test)]
     pub(super) disable_proxy_health_checks: bool,
+    /// Test seam: build the app without spawning the enum-source refresher,
+    /// whose first adoption tick runs at once and holds the SQLite
+    /// Connection store's mutex. A test that rebuilds its router and then
+    /// sends a Connection test would otherwise race that read, and the
+    /// bounded status write's deliberate fail-fast `try_lock` answers 503
+    /// when it loses.
+    #[cfg(test)]
+    pub(super) disable_enum_source_refresher: bool,
     #[cfg(test)]
     pub(super) stream_proxy_request_bodies: bool,
     /// Test seam: gate converted managed OpenAPI catalogs as cluster mode

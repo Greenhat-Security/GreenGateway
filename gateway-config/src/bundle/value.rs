@@ -50,6 +50,24 @@ pub(super) fn excess_secret_reference(deployment: &Node) -> Option<&Node> {
     visit(deployment, &mut remaining)
 }
 
+/// How many references the deployment holds, counted exactly as
+/// [`excess_secret_reference`] counts them: every `{ secret: <string> }`
+/// occurrence, repeated uses of one alias included. Only the number leaves
+/// the reader; no alias ID does.
+pub(super) fn secret_reference_count(deployment: &Node) -> usize {
+    match &deployment.value {
+        Value::Object(members) => match members.as_slice() {
+            [member] if member.key == SECRET_MEMBER && member.value.as_str().is_some() => 1,
+            _ => members
+                .iter()
+                .map(|member| secret_reference_count(&member.value))
+                .sum(),
+        },
+        Value::Array(entries) => entries.iter().map(secret_reference_count).sum(),
+        _ => 0,
+    }
+}
+
 /// `{ secret: <alias-id> }`: an opaque #240 alias ID in a sensitive field.
 ///
 /// The form cannot express a value, an environment-variable name, a file

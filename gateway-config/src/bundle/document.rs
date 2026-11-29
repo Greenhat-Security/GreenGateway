@@ -126,6 +126,8 @@ pub(crate) struct Deployment {
     pub(crate) api_version: ApiVersion,
     pub(crate) profile: Profile,
     pub(crate) settings: Settings,
+    /// Every `{ secret: <alias-id> }` occurrence under `spec`.
+    pub(crate) secret_references: usize,
 }
 
 /// Collects one document's diagnostics.
@@ -544,6 +546,7 @@ pub(crate) fn deployment(
         checker.report(Code::TooManySecretReferences, spec_pointer, excess);
         return None;
     }
+    let secret_references = member(members, "spec").map_or(0, super::value::secret_reference_count);
     let mut allowed = vec!["profile"];
     allowed.extend(settings::member_names("/spec"));
     let spec = member(members, "spec")
@@ -585,6 +588,7 @@ pub(crate) fn deployment(
         api_version,
         profile: profile?,
         settings: read,
+        secret_references,
     })
 }
 

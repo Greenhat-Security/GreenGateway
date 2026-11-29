@@ -28,7 +28,8 @@
 //! - this module's tests hold the catalog to its own rules and to the
 //!   committed `docs/configuration-catalog.json`, which [`render_json`]
 //!   produces and `docs/schemas/configuration-catalog.v1.schema.json`
-//!   describes.
+//!   describes, and to the committed `docs/configuration-catalog.md`, the
+//!   per-field reference [`render_reference`] produces.
 //!
 //! A deployment field's document path places it in a `GatewayDeployment`
 //! document. The bundle reader (`crate::bundle::settings`) derives the
@@ -45,10 +46,12 @@
 //! membership of the static-configuration fingerprint, and doctor checks.
 
 mod fields;
+mod reference;
 #[cfg(test)]
 mod tests;
 
 pub use fields::FIELDS;
+pub use reference::{render_reference, REFERENCE_DOCUMENT};
 
 /// The `schema_version` of the rendered catalog document.
 pub const CATALOG_SCHEMA_VERSION: &str = "configuration-catalog.v1";

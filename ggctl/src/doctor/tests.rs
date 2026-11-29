@@ -43,12 +43,14 @@ fn a_valid_production_bundle_passes_every_check() {
             ("bundle.unreferenced_entries", "pass", "doctor.passed"),
             ("resources.production_validators", "pass", "doctor.passed"),
             ("deployment.profile", "pass", "doctor.passed"),
+            ("bundle.secret_references", "skipped", "doctor.not_declared"),
         ])
     );
     let checks = report["result"]["checks"].as_array().expect("checks");
     assert_eq!(checks[7]["severity"], "warning");
     assert_eq!(checks[8]["severity"], "error");
     assert_eq!(checks[9]["severity"], "warning");
+    assert_eq!(checks[10]["severity"], "warning");
     assert!(checks.iter().all(
         |check| check["remediation"] == "docs/ggctl.md#doctor-checks"
             && check["durationMs"].is_u64()
@@ -100,6 +102,7 @@ fn a_failed_stage_fails_the_doctor_and_unproven_stages_are_skipped_not_passed() 
                 "doctor.incomplete"
             ),
             ("deployment.profile", "skipped", "doctor.incomplete"),
+            ("bundle.secret_references", "skipped", "doctor.incomplete"),
         ])
     );
     assert_eq!(
@@ -143,6 +146,7 @@ fn advice_and_skips_never_fail_the_doctor() {
                 "warning",
                 "doctor.development_profile"
             ),
+            ("bundle.secret_references", "skipped", "doctor.not_declared"),
         ])[..]
     );
 
@@ -249,6 +253,68 @@ fn a_bundle_that_cannot_be_read_fails_with_exit_1() {
         found[8],
         (
             "resources.production_validators".to_owned(),
+            "skipped".to_owned(),
+            "doctor.incomplete".to_owned()
+        )
+    );
+}
+
+/// Offline, a secret reference is reported as present but unchecked, never
+/// as present and checked (ADR-0008), and its alias ID is never printed.
+#[test]
+fn secret_references_are_reported_unchecked_never_present() {
+    let row = |found: &[(String, String, String)]| found.last().cloned().expect("a check");
+    let fixture = Fixture::with(
+        "production
+  upstream:
+    url: { secret: orders-a }",
+        DENY_POLICY,
+    );
+    let (exit, captured) = run(&["doctor", fixture.path(), "--format", "json"]);
+    assert_eq!(exit, Exit::Success);
+    let found = report(&captured);
+    assert!(codes(&found).is_empty());
+    let checks = found["result"]["checks"].as_array().expect("checks");
+    let last = checks.last().expect("a check");
+    assert_eq!(last["severity"], "warning");
+    assert_eq!(last["remediation"], "docs/ggctl.md#doctor-checks");
+    assert_eq!(
+        row(&statuses(&found)),
+        (
+            "bundle.secret_references".to_owned(),
+            "skipped".to_owned(),
+            "doctor.secret_presence_unchecked".to_owned()
+        )
+    );
+    assert!(!captured.stdout().contains("orders-a"));
+    assert!(!captured.stderr().contains("orders-a"));
+    let (exit, captured) = run(&["doctor", fixture.path()]);
+    assert_eq!(exit, Exit::Success);
+    assert!(captured.stdout().contains(
+        "
+  skipped  bundle.secret_references         doctor.secret_presence_unchecked
+"
+    ));
+    assert!(!captured.stdout().contains("orders-a"));
+    assert!(!captured.stderr().contains("orders-a"));
+
+    let fixture = Fixture::valid();
+    let (_, captured) = run(&["doctor", fixture.path(), "--format", "json"]);
+    assert_eq!(row(&statuses(&report(&captured))).2, "doctor.not_declared");
+
+    let fixture = Fixture::empty();
+    let missing = fixture.root.join("missing");
+    let (exit, captured) = run(&[
+        "doctor",
+        missing.to_str().expect("UTF-8"),
+        "--format",
+        "json",
+    ]);
+    assert_eq!(exit, Exit::Failure);
+    assert_eq!(
+        row(&statuses(&report(&captured))),
+        (
+            "bundle.secret_references".to_owned(),
             "skipped".to_owned(),
             "doctor.incomplete".to_owned()
         )
