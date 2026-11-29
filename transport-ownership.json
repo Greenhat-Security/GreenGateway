@@ -9838,6 +9838,16 @@
       "purpose": "Reviewed for #242 (standalone state directory, macOS): calls rustix::fs::statfs on the state directory path and compares f_fstypename with network-filesystem type names for doctor's best-effort warning. The guard flags rustix as a raw crate; statfs reads filesystem metadata only and adds no network or process capability."
     },
     {
+      "file": "gateway-config/src/state_dir/filesystem.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway_config::state_dir::filesystem::platform_available#1",
+      "sha256": "f4f3c7aca039ca84bc735ad48a09344989e24b1f884618644699a1eedc789804",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed for #242 (ggctl doctor free space, Linux and macOS): calls rustix::fs::statvfs on the state directory path and multiplies f_bavail by f_frsize for doctor's state_dir.free_space warning. The guard flags rustix as a raw crate; statvfs reads filesystem metadata only and adds no network or process capability."
+    },
+    {
       "file": "gateway-config/src/ledger/store.rs",
       "reasons": [
         "capability-import-or-glob"
