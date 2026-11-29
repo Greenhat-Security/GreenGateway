@@ -46,7 +46,7 @@ pub(crate) use environment::CHECKS as ENVIRONMENT_CHECKS;
 pub(crate) use state::CHECKS as STATE_DIR_CHECKS;
 
 const HINT_ONE_SOURCE: &str =
-    "give a bundle directory, an environment file with --env or a state directory with --state-dir, only one of them";
+    "give a bundle directory, an environment file with --env or a state directory with --state-dir; a bundle directory may accompany --state-dir";
 
 /// Where `docs/ggctl.md` explains every check and reason.
 const DOCTOR_REMEDIATION: &str = "docs/ggctl.md#doctor-checks";
@@ -221,6 +221,10 @@ pub(crate) enum Reason {
     JournalPending,
     WalPending,
     StoreIdentityMismatch,
+    FreeSpaceLow,
+    FreeSpaceUnchecked,
+    LedgerDrift,
+    BundleNotSupplied,
 }
 
 impl Reason {
@@ -245,6 +249,10 @@ impl Reason {
         Self::JournalPending,
         Self::WalPending,
         Self::StoreIdentityMismatch,
+        Self::FreeSpaceLow,
+        Self::FreeSpaceUnchecked,
+        Self::LedgerDrift,
+        Self::BundleNotSupplied,
     ];
 
     pub(crate) fn as_str(self) -> &'static str {
@@ -268,6 +276,10 @@ impl Reason {
             Self::JournalPending => "doctor.journal_pending",
             Self::WalPending => "doctor.wal_pending",
             Self::StoreIdentityMismatch => "doctor.store_identity_mismatch",
+            Self::FreeSpaceLow => "doctor.free_space_low",
+            Self::FreeSpaceUnchecked => "doctor.free_space_unchecked",
+            Self::LedgerDrift => "doctor.ledger_drift",
+            Self::BundleNotSupplied => "doctor.bundle_not_supplied",
         }
     }
 }
@@ -508,23 +520,60 @@ pub(crate) fn run(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
     finish(invocation, io, &result, diagnostics, &title)
 }
 
-/// `doctor --state-dir DIR`, whose `--state-dir` is at `argument`: the one
-/// source, never beside `BUNDLE` or `--env`.
+/// `doctor [BUNDLE] --state-dir DIR`, whose `--state-dir` is at `argument`:
+/// never beside `--env`. A `BUNDLE` beside it is read and checked as a
+/// bundle run checks it, before the directory is locked, and the ledger is
+/// compared with it; its checks come first.
 fn run_state_dir(invocation: &Invocation, io: &mut Io<'_>, argument: usize, path: &Path) -> Exit {
-    if invocation.has_positional(0) || invocation.value("--env").is_some() {
-        return report::error(
+    let conflict = |io: &mut Io<'_>| {
+        report::error(
             io,
             Diagnostic::at(diagnostic::Code::ConflictingOptions, argument)
                 .with_hint(HINT_ONE_SOURCE),
-        );
+        )
+    };
+    if invocation.value("--env").is_some() {
+        return conflict(io);
     }
-    let (checks, diagnostics) = state::checks(path, argument);
+    let started = Instant::now();
+    let read = if invocation.has_positional(0) {
+        match validate::source(invocation) {
+            Ok(Source::Bundle(bundle)) => Some(validate::read_path(bundle, false)),
+            // `--env` was refused above.
+            Ok(Source::Env { .. }) => return conflict(io),
+            Err(diagnostic) => return report::error(io, diagnostic.with_hint(HINT_ONE_SOURCE)),
+        }
+    } else {
+        None
+    };
+    let compared = match &read {
+        None => state::Compared::NotSupplied,
+        Some(read) => read
+            .bundle
+            .as_ref()
+            .map_or(state::Compared::NotAccepted, |bundle| {
+                state::Compared::Accepted(&bundle.source_digest)
+            }),
+    };
+    let bundle = read.as_ref().and_then(BundleRecord::of);
+    let title = match (&read, &bundle) {
+        (None, _) => "state directory".to_owned(),
+        (Some(_), None) => "bundle and state directory".to_owned(),
+        (Some(_), Some(bundle)) => format!("{} and state directory", bundle.title()),
+    };
+    let (mut checks, mut diagnostics) = read.as_ref().map_or_else(
+        || (Vec::new(), Vec::new()),
+        |read| (checks(read, started.elapsed()), validate::diagnostics(read)),
+    );
+    let (state_checks, state_diagnostics) = state::checks(path, argument, compared);
+    checks.extend(state_checks);
+    diagnostics.extend(state_diagnostics);
     let result = DoctorResult {
-        bundle: None,
+        bundle,
         environment: None,
         checks,
     };
-    finish(invocation, io, &result, diagnostics, "state directory")
+    finish(invocation, io, &result, diagnostics, &title)
 }
 
 /// Reports `result`, adding `doctor.required_check_failed` when a required

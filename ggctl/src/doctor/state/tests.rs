@@ -15,8 +15,9 @@ use serde_json::Value;
 use super::*;
 use crate::{
     diagnostic::Exit,
+    doctor::{Stage, OTHER_CHECKS},
     report::tests::Captured,
-    validate::tests::{assert_no_canary, codes, report, run, Fixture, CANARY},
+    validate::tests::{assert_no_canary, codes, report, run, Fixture, CANARY, DENY_POLICY},
 };
 
 /// A state directory whose name carries the canary, so a path that reaches
@@ -110,6 +111,35 @@ impl State {
     }
 }
 
+/// Every entry of `directory` and its bytes.
+fn snapshot(directory: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut contents: Vec<_> = fs::read_dir(directory)
+        .expect("lists")
+        .map(|entry| {
+            let entry = entry.expect("entry");
+            let name = entry.file_name().into_string().expect("UTF-8");
+            (name, fs::read(entry.path()).expect("reads"))
+        })
+        .collect();
+    contents.sort();
+    contents
+}
+
+/// How many checks a bundle gives, all reported before the directory's.
+fn bundle_checks() -> usize {
+    Stage::ALL.len() + OTHER_CHECKS.len()
+}
+
+/// What `state_dir.free_space` reports on a directory whose stores fit:
+/// measured on Linux and macOS, and unchecked elsewhere.
+fn free_space_row() -> (&'static str, &'static str) {
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
+        ("pass", "doctor.passed")
+    } else {
+        ("skipped", "doctor.free_space_unchecked")
+    }
+}
+
 /// `(id, status, reason)` for every check of a doctor report.
 fn statuses(report: &Value) -> Vec<(String, String, String)> {
     report["result"]["checks"]
@@ -149,6 +179,17 @@ fn expected(state: &Path, stores: &[(StateFile, &str, &str)]) -> Vec<(String, St
             });
         rows.push((format!("store.{}", store.id()), status, reason));
     }
+    let free_space = free_space_row();
+    rows.push((
+        "state_dir.free_space".to_owned(),
+        free_space.0,
+        free_space.1,
+    ));
+    rows.push((
+        "state_dir.ledger_drift".to_owned(),
+        "skipped",
+        "doctor.bundle_not_supplied",
+    ));
     rows.into_iter()
         .map(|(id, status, reason)| (id, status.to_owned(), reason.to_owned()))
         .collect()
@@ -160,6 +201,196 @@ fn doctor(state: &State) -> (Exit, Value, Captured) {
     assert_no_canary(&captured);
     assert_eq!(found["command"], "doctor");
     (exit, found, captured)
+}
+
+/// `doctor BUNDLE --state-dir DIR --format json`.
+fn doctor_beside(bundle: &Fixture, state: &State) -> (Exit, Value, Captured) {
+    let (exit, captured) = run(&[
+        "doctor",
+        bundle.path(),
+        "--state-dir",
+        state.text(),
+        "--format",
+        "json",
+    ]);
+    let found = report(&captured);
+    assert_no_canary(&captured);
+    assert_eq!(found["command"], "doctor");
+    (exit, found, captured)
+}
+
+/// `(status, reason)` of the check `id`.
+fn row(found: &Value, id: &str) -> (String, String) {
+    statuses(found)
+        .into_iter()
+        .find(|(found, _, _)| found == id)
+        .map(|(_, status, reason)| (status, reason))
+        .unwrap_or_else(|| panic!("no check {id}"))
+}
+
+/// Whether `id` is advice, reported with `warning` severity.
+fn advice(id: &str) -> bool {
+    matches!(
+        id,
+        "state_dir.filesystem" | "state_dir.free_space" | "state_dir.ledger_drift"
+    )
+}
+
+fn pair(status: &str, reason: &str) -> (String, String) {
+    (status.to_owned(), reason.to_owned())
+}
+
+#[test]
+fn free_space_is_judged_against_the_stores_size() {
+    assert_eq!(free_space(Some(100), 100), (Status::Pass, Reason::Passed));
+    assert_eq!(
+        free_space(Some(u64::MAX), 0),
+        (Status::Pass, Reason::Passed)
+    );
+    assert_eq!(
+        free_space(Some(99), 100),
+        (Status::Warning, Reason::FreeSpaceLow)
+    );
+    assert_eq!(
+        free_space(Some(0), u64::MAX),
+        (Status::Warning, Reason::FreeSpaceLow)
+    );
+    for required in [0, 100] {
+        assert_eq!(
+            free_space(None, required),
+            (Status::Skipped, Reason::FreeSpaceUnchecked)
+        );
+    }
+}
+
+#[test]
+fn the_ledger_matches_the_bundle_it_was_seeded_from() {
+    let state = State::seeded("matches");
+    let bundle = Fixture::valid();
+    let before = (state.contents(), snapshot(&bundle.root));
+    let (exit, found, _) = doctor_beside(&bundle, &state);
+    assert_eq!(exit, Exit::Success, "{found}");
+    // The bundle's checks first, then the directory's.
+    let checks = statuses(&found);
+    assert_eq!(checks.len(), bundle_checks() + CHECKS.len());
+    assert_eq!(checks[0].0, "bundle.files");
+    assert!(checks[..bundle_checks()]
+        .iter()
+        .all(|(_, status, _)| status == "pass"));
+    let mut wanted = expected(
+        &state.0,
+        &[
+            (StateFile::Audit, "pass", "doctor.passed"),
+            (StateFile::ConfigLedger, "pass", "doctor.passed"),
+        ],
+    );
+    *wanted.last_mut().expect("the drift check") = (
+        "state_dir.ledger_drift".to_owned(),
+        "pass".to_owned(),
+        "doctor.passed".to_owned(),
+    );
+    assert_eq!(checks[bundle_checks()..], wanted);
+    assert_eq!(found["result"]["bundle"]["name"], "payments-production");
+    assert!(found["result"].get("environment").is_none());
+    assert!(codes(&found).is_empty(), "{found}");
+    assert_eq!((state.contents(), snapshot(&bundle.root)), before);
+
+    let (exit, captured) = run(&["doctor", bundle.path(), "--state-dir", state.text()]);
+    assert_eq!(exit, Exit::Success);
+    assert!(
+        captured.stdout().starts_with(
+            "bundle payments-production (greengateway.dev/v1alpha1) and state directory: offline checks\n"
+        ),
+        "{}",
+        captured.stdout()
+    );
+    assert!(
+        captured
+            .stdout()
+            .contains("  pass     state_dir.ledger_drift           doctor.passed\n"),
+        "{}",
+        captured.stdout()
+    );
+    assert!(captured.stdout().ends_with("no required check failed\n"));
+    assert_no_canary(&captured);
+    assert_eq!((state.contents(), snapshot(&bundle.root)), before);
+}
+
+#[test]
+fn a_different_bundle_is_ledger_drift_and_only_a_warning() {
+    let state = State::seeded("drift");
+    // Another profile, and the seeded bundle with one byte added to its
+    // policy file: either is another source bundle.
+    for bundle in [
+        Fixture::with("migration", DENY_POLICY),
+        Fixture::with("production", &format!("{DENY_POLICY}\n")),
+    ] {
+        let (exit, found, _) = doctor_beside(&bundle, &state);
+        assert_eq!(exit, Exit::Success, "{found}");
+        assert_eq!(
+            row(&found, "state_dir.ledger_drift"),
+            pair("warning", "doctor.ledger_drift")
+        );
+        assert_eq!(
+            row(&found, "store.config_ledger"),
+            pair("pass", "doctor.passed")
+        );
+        let checks = found["result"]["checks"].as_array().expect("checks");
+        let drift = checks.last().expect("the drift check");
+        assert_eq!(drift["id"], "state_dir.ledger_drift");
+        assert_eq!(drift["severity"], "warning");
+        assert_eq!(drift["remediation"], "docs/ggctl.md#doctor-checks");
+        assert!(codes(&found).is_empty(), "{found}");
+    }
+}
+
+#[test]
+fn drift_is_skipped_without_a_ledger_or_an_accepted_bundle() {
+    let bundle = Fixture::valid();
+
+    // A directory that holds a store but no ledger.
+    let state = State::seeded("no-ledger");
+    fs::remove_file(state.store(StateFile::ConfigLedger)).expect("the ledger removes");
+    let (exit, found, _) = doctor_beside(&bundle, &state);
+    assert_eq!(exit, Exit::Success, "{found}");
+    assert_eq!(
+        row(&found, "store.config_ledger"),
+        pair("skipped", "doctor.not_present")
+    );
+    assert_eq!(
+        row(&found, "state_dir.ledger_drift"),
+        pair("skipped", "doctor.not_present")
+    );
+
+    // A ledger that does not verify: nothing to compare with.
+    let state = State::seeded("bad-ledger");
+    let ledger = state.store(StateFile::ConfigLedger);
+    let mut database = fs::read(&ledger).expect("the ledger");
+    database[60..64].copy_from_slice(&99_u32.to_be_bytes());
+    fs::write(&ledger, database).expect("the ledger writes");
+    let (exit, found, _) = doctor_beside(&bundle, &state);
+    assert_eq!(exit, Exit::Invalid, "{found}");
+    assert_eq!(row(&found, "store.config_ledger").0, "fail");
+    assert_eq!(
+        row(&found, "state_dir.ledger_drift"),
+        pair("skipped", "doctor.incomplete")
+    );
+
+    // A bundle the reader does not accept: its checks fail the doctor, and
+    // the directory is still checked.
+    let state = State::seeded("bad-bundle");
+    bundle.write("bundle.yaml", &format!("{CANARY}: [\n"));
+    let (exit, found, _) = doctor_beside(&bundle, &state);
+    assert_ne!(exit, Exit::Success, "{found}");
+    assert!(codes(&found).contains(&"doctor.required_check_failed".to_owned()));
+    assert_eq!(
+        row(&found, "store.config_ledger"),
+        pair("pass", "doctor.passed")
+    );
+    assert_eq!(
+        row(&found, "state_dir.ledger_drift"),
+        pair("skipped", "doctor.incomplete")
+    );
 }
 
 #[test]
@@ -182,7 +413,7 @@ fn a_healthy_state_directory_passes_and_nothing_in_it_is_written() {
     assert!(found["result"].get("environment").is_none());
     let checks = found["result"]["checks"].as_array().expect("checks");
     assert!(checks.iter().all(|check| check["severity"]
-        == if check["id"] == "state_dir.filesystem" {
+        == if advice(check["id"].as_str().expect("id")) {
             "warning"
         } else {
             "error"
@@ -197,10 +428,10 @@ fn a_healthy_state_directory_passes_and_nothing_in_it_is_written() {
         .starts_with("state directory: offline checks\n"));
     assert!(captured
         .stdout()
-        .contains("  pass     store.config_ledger   doctor.passed\n"));
+        .contains("  pass     store.config_ledger     doctor.passed\n"));
     assert!(captured
         .stdout()
-        .contains("  skipped  store.discovery       doctor.not_present\n"));
+        .contains("  skipped  store.discovery         doctor.not_present\n"));
     assert!(captured.stdout().ends_with("no required check failed\n"));
     assert_no_canary(&captured);
     assert_eq!(state.contents(), before);
@@ -232,6 +463,28 @@ fn a_locked_or_unusable_state_directory_fails_the_lock_check_and_skips_the_rest(
     );
     assert_eq!(checks.len(), CHECKS.len());
     assert!(checks[1..]
+        .iter()
+        .all(|(_, status, reason)| status == "skipped" && reason == "doctor.incomplete"));
+    let records = found["result"]["checks"].as_array().expect("checks");
+    for check in &records[1..] {
+        let id = check["id"].as_str().expect("id");
+        assert_eq!(
+            check["severity"],
+            if advice(id) { "warning" } else { "error" },
+            "{id}"
+        );
+    }
+
+    // A bundle beside a locked directory is still read and checked.
+    let bundle = Fixture::valid();
+    let (exit, found, _) = doctor_beside(&bundle, &state);
+    assert_eq!(exit, Exit::Conflict);
+    let checks = statuses(&found);
+    assert!(checks[..bundle_checks()]
+        .iter()
+        .all(|(_, status, _)| status == "pass"));
+    assert_eq!(checks[bundle_checks()].1, "fail");
+    assert!(checks[bundle_checks() + 1..]
         .iter()
         .all(|(_, status, reason)| status == "skipped" && reason == "doctor.incomplete"));
     drop(held);
@@ -309,7 +562,7 @@ fn a_ledger_that_does_not_verify_fails_with_the_ledger_code() {
     let (exit, found, _) = doctor(&state);
     assert_eq!(exit, Exit::Invalid);
     let checks = statuses(&found);
-    let (id, status, reason) = checks.last().expect("the ledger's check");
+    let (id, status, reason) = &checks[9];
     assert_eq!(id, "store.config_ledger");
     assert_eq!(status, "fail");
     assert!(reason.starts_with("ledger."), "{reason}");
@@ -380,6 +633,12 @@ fn a_directory_that_holds_no_store_fails() {
         "fail".to_owned(),
         "doctor.no_store".to_owned(),
     );
+    // With no store, there is no size to judge the free space against.
+    wanted[10] = (
+        "state_dir.free_space".to_owned(),
+        "skipped".to_owned(),
+        "doctor.incomplete".to_owned(),
+    );
     assert_eq!(statuses(&found), wanted);
     assert_eq!(found["result"]["checks"][2]["severity"], "error");
     assert_eq!(codes(&found), ["doctor.required_check_failed"]);
@@ -388,7 +647,7 @@ fn a_directory_that_holds_no_store_fails() {
     assert_eq!(exit, Exit::Invalid);
     assert!(captured
         .stdout()
-        .contains("  fail     state_dir.stores      doctor.no_store\n"));
+        .contains("  fail     state_dir.stores        doctor.no_store\n"));
     assert_no_canary(&captured);
 }
 
@@ -396,10 +655,20 @@ fn a_directory_that_holds_no_store_fails() {
 fn a_state_directory_is_one_source_among_three() {
     let state = State::seeded("conflict");
     let bundle = Fixture::valid();
+    // A bundle beside the directory is compared with its ledger.
+    let (exit, captured) = run(&["doctor", bundle.path(), "--state-dir", state.text()]);
+    assert_eq!(exit, Exit::Success, "{}", captured.stdout());
     for words in [
-        vec!["doctor", bundle.path(), "--state-dir", state.text()],
         vec![
             "doctor",
+            "--env",
+            bundle.path(),
+            "--state-dir",
+            state.text(),
+        ],
+        vec![
+            "doctor",
+            bundle.path(),
             "--env",
             bundle.path(),
             "--state-dir",
@@ -434,8 +703,12 @@ fn every_store_has_a_check_named_after_it() {
         .iter()
         .map(|store| format!("store.{}", store.id()))
         .collect();
-    // The directory's three checks come first.
-    assert_eq!(CHECKS[3..], ids);
+    // The directory's three checks come first, and its advice last.
+    assert_eq!(CHECKS[3..10], ids);
+    assert_eq!(
+        CHECKS[10..],
+        ["state_dir.free_space", "state_dir.ledger_drift"]
+    );
     for store in StateFile::ALL {
         assert_eq!(store_check_id(store), format!("store.{}", store.id()));
     }

@@ -297,12 +297,13 @@ const BUNDLE_OR_ENV: ArgumentSpec = ArgumentSpec {
     help: "the bundle directory, which holds bundle.yaml; give it or --env FILE",
 };
 /// `BUNDLE` for `doctor`, which reads an environment file with `--env` or a
-/// state directory with `--state-dir` instead; it requires exactly one.
+/// state directory with `--state-dir` instead; it requires exactly one, or
+/// `BUNDLE` beside `--state-dir`, which compares the ledger with it.
 const DOCTOR_SOURCE: ArgumentSpec = ArgumentSpec {
     name: "BUNDLE",
     kind: ValueKind::Path,
     required: false,
-    help: "the bundle directory, which holds bundle.yaml; give it, --env FILE or --state-dir DIR",
+    help: "the bundle directory, which holds bundle.yaml; give it, --env FILE or --state-dir DIR, or give it beside --state-dir to compare the ledger with it",
 };
 const REVISION: ArgumentSpec = ArgumentSpec {
     name: "REVISION",
@@ -411,7 +412,7 @@ const DOCTOR_STATE_DIR: OptionSpec = OptionSpec {
     name: "--state-dir",
     value: Some(("DIR", ValueKind::Path)),
     repeatable: false,
-    help: "a standalone state directory to check instead of BUNDLE, held under its exclusive lock while the doctor runs",
+    help: "a standalone state directory to check, with its free space, held under its exclusive lock while the doctor runs; a BUNDLE beside it is compared with its ledger",
 };
 const ACKNOWLEDGE: OptionSpec = OptionSpec {
     name: "--acknowledge",
@@ -730,7 +731,11 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
              identity and, for the ledger, its full verification. A store the directory does not \
              hold is skipped, but a directory that holds no store fails, as does a store with an \
              interrupted transaction in its rollback journal, which cannot be checked. A \
-             write-ahead log not yet checkpointed is a warning. Nothing in a store is written.",
+             write-ahead log not yet checkpointed is a warning. Free space below the stores' \
+             combined size is a warning, and is skipped where the platform cannot tell. A \
+             BUNDLE given beside --state-dir is checked first and compared with the ledger's \
+             desired revision: a difference is a warning, ledger drift. Nothing in a store is \
+             written.",
             "Exits 0 when no required check failed, 3 when one did, 5 when the state directory \
              is locked, and 1 when the bundle, the file or a store could not be read.",
         ],

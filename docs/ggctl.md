@@ -274,6 +274,8 @@ The production checks are `skipped` with `doctor.incomplete` when the file is no
 | `store.service_tokens` | error | `service-tokens.sqlite3`, service tokens. |
 | `store.policy_history` | error | `policy-history.sqlite3`, policy publication history. |
 | `store.config_ledger` | error | `config-ledger.sqlite3`, the configuration revision ledger, which then gets its full verification; its reason is the [`ledger` code](#ledger-diagnostics) when that fails. |
+| `state_dir.free_space` | warning | The directory's filesystem has at least as many bytes available to an unprivileged process as the stores present and their `-wal` files take together, the space a [restore](#backup-restore) stages beside the directory: `warning` with `doctor.free_space_low` when it has fewer, `skipped` with `doctor.free_space_unchecked` where the platform cannot tell (Windows), and `skipped` with `doctor.incomplete` when no store is present or a size could not be read. No byte count is reported. |
+| `state_dir.ledger_drift` | warning | The ledger's desired revision recorded the source digest of the `BUNDLE` given beside `--state-dir`: `warning` with `doctor.ledger_drift` when it differs, `skipped` with `doctor.bundle_not_supplied` when no `BUNDLE` was given, with `doctor.not_present` when the directory holds no ledger, and with `doctor.incomplete` when the bundle was not accepted or `store.config_ledger` failed. Drift never fails the doctor, and no digest or revision is reported. |
 
 Each store's check is `pass` when the store passed every check, `warning` with `doctor.wal_pending` when it passed through a write-ahead log not yet checkpointed, `fail` with the [`backup` code](#backup-diagnostics) the store problem has (`backup.store_link`, `backup.store_not_regular_file`, `backup.store_unsafe_permissions`, `backup.store_corrupt`, `backup.store_unavailable`) or with `doctor.store_identity_mismatch` or `doctor.journal_pending`, and `skipped` with `doctor.not_present`. A failure's code is also reported as a diagnostic, located at `--state-dir`.
 
@@ -300,6 +302,10 @@ Each store's check is `pass` when the store passed every check, `warning` with `
 | `doctor.journal_pending` | The `-journal` beside the store holds an interrupted transaction, which a read-only connection cannot roll back, so the store was not opened and could not be checked: the check fails. Start the gateway once, which rolls it back, then run the doctor again. |
 | `doctor.wal_pending` | A non-empty `-wal` beside the store holds transactions not yet checkpointed into its main file, as after a gateway that did not stop cleanly. The checks read through it. Copy the store only with `ggctl backup create`, never file by file. |
 | `doctor.store_identity_mismatch` | The database's SQLite application ID is not the one its file name calls for: it is another store's database under this name. |
+| `doctor.free_space_low` | The state directory's filesystem has fewer bytes available than its stores and their write-ahead logs take, so a backup restore, which stages the stores beside the directory, or the stores' own growth may run out of space. |
+| `doctor.free_space_unchecked` | The platform cannot tell how much space is available on the state directory's filesystem; on Windows the doctor does not measure it. |
+| `doctor.ledger_drift` | The ledger's desired revision did not record the `BUNDLE` given beside `--state-dir`: the bundle differs from the one the gateway activates when it next starts. |
+| `doctor.bundle_not_supplied` | No `BUNDLE` was given beside `--state-dir`, so there is nothing to compare the ledger with. |
 
 `doctor.validator_unavailable` is deprecated: earlier releases, which could not run the production validators, reported `resources.production_validators` as `skipped` with it. No release reports it now, and the reason is reserved.
 

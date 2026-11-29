@@ -658,7 +658,9 @@
             "store.connections",
             "store.service_tokens",
             "store.policy_history",
-            "store.config_ledger"
+            "store.config_ledger",
+            "state_dir.free_space",
+            "state_dir.ledger_drift"
           ]
         },
         "severity": {"enum": ["error", "warning"]},
