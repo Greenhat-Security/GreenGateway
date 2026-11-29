@@ -794,3 +794,21 @@ fn the_check_examines_a_real_directory_and_never_fails() {
         FilesystemKind::Unchecked
     );
 }
+
+/// Free space is measured where the platform has a call for it, and is
+/// unknown elsewhere and for a path that cannot be examined; it never fails.
+#[test]
+fn available_space_is_known_on_unix_and_unchecked_elsewhere() {
+    let state = TempDir::new("free-space");
+    let held = acquire(state.path()).expect("acquire");
+    let available = held.available_space();
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
+        assert!(available.is_some(), "{available:?}");
+    } else {
+        assert_eq!(available, None);
+    }
+    assert_eq!(
+        super::filesystem::available_bytes(&state.path().join("absent")),
+        None
+    );
+}
