@@ -1102,8 +1102,14 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
         execution_leases,
     );
     openapi_catalog_service.set_source_authorizer(Arc::new(tool_runtime.clone()));
-    if let Some(enum_runtime) = enum_source_runtime.as_ref() {
-        enum_runtime.spawn_refresher(&lifecycle, Arc::new(tool_runtime.clone()));
+    #[cfg(test)]
+    let spawn_enum_source_refresher = !build_overrides.disable_enum_source_refresher;
+    #[cfg(not(test))]
+    let spawn_enum_source_refresher = true;
+    if spawn_enum_source_refresher {
+        if let Some(enum_runtime) = enum_source_runtime.as_ref() {
+            enum_runtime.spawn_refresher(&lifecycle, Arc::new(tool_runtime.clone()));
+        }
     }
     let tool_connection_runtimes = tools::executor::ToolConnectionRuntimes {
         http: Some(connection_http_runtime.clone()),
