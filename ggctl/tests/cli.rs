@@ -2347,3 +2347,37 @@ fn backup_create_refuses_a_locked_state_directory_and_verify_exits_7_on_damage()
         .collect();
     assert_eq!(names, ["state.ggbk"]);
 }
+
+#[test]
+fn doctor_with_a_bundle_beside_a_state_directory_matches_the_report_schema() {
+    let bundle = Bundle::new("{\"schema_version\": \"0.1.0\", \"default_action\": \"deny\"}\n");
+    let state = StateDir::new();
+    let output = ggctl(
+        &["ledger", "seed", bundle.path(), "--state-dir", state.path()],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+
+    let output = ggctl(
+        &[
+            "doctor",
+            bundle.path(),
+            "--state-dir",
+            state.path(),
+            "--format",
+            "json",
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stdout));
+    let found = report(&output);
+    assert_eq!(found["command"], "doctor");
+    assert!(found["result"]["bundle"].is_object());
+    let checks = found["result"]["checks"].as_array().expect("checks");
+    assert_eq!(checks[0]["id"], "bundle.files");
+    let drift = checks.last().expect("the drift check");
+    assert_eq!(drift["id"], "state_dir.ledger_drift");
+    assert_eq!(drift["status"], "pass");
+    assert!(output.stderr.is_empty(), "{}", text(&output.stderr));
+    assert_no_canary(&output);
+}

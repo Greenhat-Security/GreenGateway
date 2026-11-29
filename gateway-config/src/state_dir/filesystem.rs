@@ -94,6 +94,31 @@ fn platform_kind(_: &Path) -> FilesystemKind {
     FilesystemKind::Unchecked
 }
 
+/// The bytes an unprivileged process may still write on the filesystem of
+/// the directory at `path`, for `ggctl doctor`'s free-space warning. Reads
+/// metadata only and never fails: `None` where it cannot be examined.
+///
+/// - **Linux and macOS:** `statvfs`, `f_bavail` blocks of `f_frsize` bytes.
+///   `f_bavail`, not `f_bfree`: blocks reserved for the superuser are not
+///   available to a gateway that does not run as one.
+/// - **Anywhere else**, Windows included, `None`: measuring there would
+///   take this crate's first foreign function call.
+pub(crate) fn available_bytes(path: &Path) -> Option<u64> {
+    platform_available(path)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn platform_available(path: &Path) -> Option<u64> {
+    rustix::fs::statvfs(path)
+        .ok()
+        .map(|stat| stat.f_bavail.saturating_mul(stat.f_frsize))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn platform_available(_: &Path) -> Option<u64> {
+    None
+}
+
 /// Linux `statfs` magic numbers of network filesystems, from
 /// `include/uapi/linux/magic.h` and statfs(2).
 #[cfg(any(test, target_os = "linux"))]

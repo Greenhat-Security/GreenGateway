@@ -449,6 +449,10 @@ pub struct DeploymentDocument {
     pub canonical_json: Vec<u8>,
     /// The standalone stores enabled by the validated deployment.
     pub standalone_stores: Vec<StandaloneStore>,
+    /// How many `{ secret: <alias-id> }` references the document holds,
+    /// repeated uses of one alias counted again, as against the 512
+    /// budget. Only the count: no alias ID leaves the reader.
+    pub secret_references: usize,
     plan: Option<Box<crate::compiler::ConfigPlan>>,
 }
 
@@ -468,6 +472,7 @@ impl std::fmt::Debug for DeploymentDocument {
             .field("file", &self.file)
             .field("sha256", &self.sha256)
             .field("profile", &self.profile)
+            .field("secret_references", &self.secret_references)
             .field("plan_compiled", &self.plan.is_some())
             .finish_non_exhaustive()
     }
@@ -745,7 +750,10 @@ fn read_deployment(
     )?;
     let node = parse_document(&bytes, &reference.file, diagnostics)?;
     let Deployment {
-        profile, settings, ..
+        profile,
+        settings,
+        secret_references,
+        ..
     } = document::deployment(&node, &reference.file, diagnostics)?;
     let initial = diagnostics.len();
     let standalone_stores = settings
@@ -810,6 +818,7 @@ fn read_deployment(
             profile,
             canonical_json,
             standalone_stores,
+            secret_references,
             plan,
         },
         rules,

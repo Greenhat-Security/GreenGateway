@@ -640,6 +640,7 @@
             "bundle.unreferenced_entries",
             "resources.production_validators",
             "deployment.profile",
+            "bundle.secret_references",
             "environment.file",
             "environment.duplicate_keys",
             "environment.compiler",
@@ -658,7 +659,9 @@
             "store.connections",
             "store.service_tokens",
             "store.policy_history",
-            "store.config_ledger"
+            "store.config_ledger",
+            "state_dir.free_space",
+            "state_dir.ledger_drift"
           ]
         },
         "severity": {"enum": ["error", "warning"]},

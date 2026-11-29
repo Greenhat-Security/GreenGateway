@@ -51,9 +51,10 @@ tracing.workspace = true
 # URLs an operator configures (they never dial them).
 url.workspace = true
 
-# `statfs` for the state directory's best-effort network-filesystem check
-# (`src/state_dir/filesystem.rs`), the one call made through it. Already in
-# the graph through cap-std, at the same version and features.
+# `statfs` for the state directory's best-effort network-filesystem check and
+# `statvfs` for its available space (`src/state_dir/filesystem.rs`), the two
+# calls made through it. Already in the graph through cap-std, at the same
+# version and features.
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix.workspace = true
 
