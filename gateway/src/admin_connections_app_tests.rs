@@ -2493,24 +2493,15 @@ fn connection_admin_router_without_enum_refresher(
     policy: &TempPolicyFile,
     audit_log: audit::AuditLog,
 ) -> Router {
-    let config = connection_admin_config(connection_db, policy, config::DEFAULT_ADMIN_PREFIX);
-    let recorder = PrometheusBuilder::new().build_recorder();
-    let app = gateway_app_with_process_started_at_and_overrides(
-        config,
-        recorder.handle(),
+    connection_admin_router_with_overrides(
+        connection_db,
+        policy,
         audit_log,
-        test_audit_event_sender(),
-        Instant::now(),
         GatewayAppBuildOverrides {
             disable_enum_source_refresher: true,
             ..GatewayAppBuildOverrides::default()
         },
     )
-    .expect("connection admin app should build");
-    match app.http {
-        GatewayApp::Unified(router) => router,
-        GatewayApp::Split { .. } => panic!("connection admin app should be unified"),
-    }
 }
 
 #[tokio::test]
@@ -4703,8 +4694,13 @@ async fn connection_secret_mutations_allow_only_one_same_etag_winner() {
 async fn connection_secret_routes_follow_the_custom_admin_prefix() {
     let connection_db = TempDb::new("connection-secret-custom-prefix");
     let policy = TempPolicyFile::new(&connection_policy_document_string());
-    let router =
-        connection_admin_router_with_prefix(&connection_db, &policy, test_audit_log(), "/ops");
+    let router = connection_admin_router_with_prefix(
+        &connection_db,
+        &policy,
+        test_audit_log(),
+        "/ops",
+        GatewayAppBuildOverrides::default(),
+    );
     let principal = test_principal(&["connections-secret-manager"]);
     let custom_route = "/v1/ops/connection-secrets";
 
