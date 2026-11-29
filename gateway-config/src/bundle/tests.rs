@@ -1538,6 +1538,35 @@ fn a_complete_bundle_is_read_with_its_digests() {
 }
 
 #[test]
+fn the_deployment_counts_every_secret_reference_occurrence() {
+    let bundle = TempBundle::complete("no-secret-references");
+    let read = bundle.read().bundle.expect("bundle should be read");
+    assert_eq!(read.deployment.secret_references, 0);
+
+    // Two uses of one alias count twice, as against the 512 budget.
+    let bundle = TempBundle::complete("secret-references");
+    let deployment = concat!(
+        "apiVersion: greengateway.dev/v1alpha1\nkind: GatewayDeployment\nspec:\n",
+        "  profile: production\n",
+        "  upstream:\n",
+        "    routes:\n",
+        "      - id: orders\n",
+        "        path_prefix: /orders\n",
+        "        upstreams:\n",
+        "          - id: orders-a\n            url: { secret: orders-a }\n",
+        "          - id: orders-b\n            url: { secret: orders-a }\n",
+        "          - id: orders-c\n            url: { secret: orders-c }\n",
+    );
+    bundle.write("deployment.yaml", deployment.as_bytes());
+    bundle.write("bundle.yaml", bundle.manifest().as_bytes());
+    let report = bundle.read();
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    let read = report.bundle.expect("bundle should be read");
+    assert_eq!(read.deployment.secret_references, 3);
+    assert!(!format!("{:?}", read.deployment).contains("orders-a"));
+}
+
+#[test]
 fn an_accepted_bundle_keeps_its_exact_files_in_order() {
     let bundle = TempBundle::complete("source-files");
     let read = bundle.read().bundle.expect("bundle should be read");

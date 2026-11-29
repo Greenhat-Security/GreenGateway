@@ -1,14 +1,21 @@
-//! `ggctl doctor (BUNDLE | --env FILE | --state-dir DIR) [--format
+//! `ggctl doctor (BUNDLE | --env FILE | [BUNDLE] --state-dir DIR) [--format
 //! human|json]`: the offline doctor (ADR-0008, "Doctor").
 //!
 //! An environment file and a standalone state directory have checks of their
-//! own (`environment`, `state`); what follows describes a bundle's.
+//! own (`environment`, `state`); what follows describes a bundle's. A
+//! bundle given beside `--state-dir` is read first, before the directory's
+//! lock is taken, and the report lists its checks and then the directory's,
+//! whose ledger it is compared with.
 //!
 //! The doctor runs the same shared bundle reader as `validate`, once, with
 //! the production validators, and reports each of its stages as a check of
 //! its own, then the checks that need more than the reader: whether the
 //! bundled policy and tools documents passed the production validators, and
-//! whether the deployment profile is one for production.
+//! whether the deployment profile is one for production, and whether the
+//! deployment holds secret references. Offline those are never shown
+//! present: an alias is declared only by the secret providers in the
+//! bootstrap environment, which the doctor does not read, so the check is
+//! `skipped`, and only the number of references leaves the reader.
 //! It makes no network request, reads no environment variable and writes
 //! nothing; the network checks ADR-0008 describes run only inside a gateway.
 //!
@@ -46,7 +53,7 @@ pub(crate) use environment::CHECKS as ENVIRONMENT_CHECKS;
 pub(crate) use state::CHECKS as STATE_DIR_CHECKS;
 
 const HINT_ONE_SOURCE: &str =
-    "give a bundle directory, an environment file with --env or a state directory with --state-dir, only one of them";
+    "give a bundle directory, an environment file with --env or a state directory with --state-dir; a bundle directory may accompany --state-dir";
 
 /// Where `docs/ggctl.md` explains every check and reason.
 const DOCTOR_REMEDIATION: &str = "docs/ggctl.md#doctor-checks";
@@ -194,7 +201,11 @@ impl Stage {
 }
 
 /// The checks that are not one stage of the reader.
-pub(crate) const OTHER_CHECKS: &[&str] = &["resources.production_validators", "deployment.profile"];
+pub(crate) const OTHER_CHECKS: &[&str] = &[
+    "resources.production_validators",
+    "deployment.profile",
+    "bundle.secret_references",
+];
 
 /// A doctor reason that is not a bundle reader code. The string form is a
 /// published contract, like a diagnostic code.
@@ -221,6 +232,12 @@ pub(crate) enum Reason {
     JournalPending,
     WalPending,
     StoreIdentityMismatch,
+    FreeSpaceLow,
+    FreeSpaceUnchecked,
+    LedgerDrift,
+    BundleNotSupplied,
+    // A bundle's secret references, offline.
+    SecretPresenceUnchecked,
 }
 
 impl Reason {
@@ -245,6 +262,11 @@ impl Reason {
         Self::JournalPending,
         Self::WalPending,
         Self::StoreIdentityMismatch,
+        Self::FreeSpaceLow,
+        Self::FreeSpaceUnchecked,
+        Self::LedgerDrift,
+        Self::BundleNotSupplied,
+        Self::SecretPresenceUnchecked,
     ];
 
     pub(crate) fn as_str(self) -> &'static str {
@@ -268,6 +290,11 @@ impl Reason {
             Self::JournalPending => "doctor.journal_pending",
             Self::WalPending => "doctor.wal_pending",
             Self::StoreIdentityMismatch => "doctor.store_identity_mismatch",
+            Self::FreeSpaceLow => "doctor.free_space_low",
+            Self::FreeSpaceUnchecked => "doctor.free_space_unchecked",
+            Self::LedgerDrift => "doctor.ledger_drift",
+            Self::BundleNotSupplied => "doctor.bundle_not_supplied",
+            Self::SecretPresenceUnchecked => "doctor.secret_presence_unchecked",
         }
     }
 }
@@ -394,7 +421,34 @@ pub(crate) fn checks(read: &BundleRead, took: Duration) -> Vec<CheckRecord> {
         reason,
         started.elapsed(),
     ));
+    let started = Instant::now();
+    let reason = secret_references(
+        read.bundle
+            .as_ref()
+            .map(|bundle| bundle.deployment.secret_references),
+    );
+    checks.push(CheckRecord::new(
+        OTHER_CHECKS[2],
+        false,
+        Status::Skipped,
+        reason,
+        started.elapsed(),
+    ));
     checks
+}
+
+/// Offline, a secret reference is never shown present: aliases are declared
+/// only by the secret providers in the bootstrap environment, which the
+/// doctor does not read (ADR-0008 reports such references as not checked).
+/// So the check is always `skipped`, and only its reason says whether the
+/// deployment holds a reference. Each reference's form is
+/// `bundle.structure`'s.
+fn secret_references(count: Option<usize>) -> Reason {
+    match count {
+        None => Reason::Incomplete,
+        Some(0) => Reason::NotDeclared,
+        Some(_) => Reason::SecretPresenceUnchecked,
+    }
 }
 
 /// Whether the bundled policy and tools documents passed the production
@@ -508,23 +562,60 @@ pub(crate) fn run(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
     finish(invocation, io, &result, diagnostics, &title)
 }
 
-/// `doctor --state-dir DIR`, whose `--state-dir` is at `argument`: the one
-/// source, never beside `BUNDLE` or `--env`.
+/// `doctor [BUNDLE] --state-dir DIR`, whose `--state-dir` is at `argument`:
+/// never beside `--env`. A `BUNDLE` beside it is read and checked as a
+/// bundle run checks it, before the directory is locked, and the ledger is
+/// compared with it; its checks come first.
 fn run_state_dir(invocation: &Invocation, io: &mut Io<'_>, argument: usize, path: &Path) -> Exit {
-    if invocation.has_positional(0) || invocation.value("--env").is_some() {
-        return report::error(
+    let conflict = |io: &mut Io<'_>| {
+        report::error(
             io,
             Diagnostic::at(diagnostic::Code::ConflictingOptions, argument)
                 .with_hint(HINT_ONE_SOURCE),
-        );
+        )
+    };
+    if invocation.value("--env").is_some() {
+        return conflict(io);
     }
-    let (checks, diagnostics) = state::checks(path, argument);
+    let started = Instant::now();
+    let read = if invocation.has_positional(0) {
+        match validate::source(invocation) {
+            Ok(Source::Bundle(bundle)) => Some(validate::read_path(bundle, false)),
+            // `--env` was refused above.
+            Ok(Source::Env { .. }) => return conflict(io),
+            Err(diagnostic) => return report::error(io, diagnostic.with_hint(HINT_ONE_SOURCE)),
+        }
+    } else {
+        None
+    };
+    let compared = match &read {
+        None => state::Compared::NotSupplied,
+        Some(read) => read
+            .bundle
+            .as_ref()
+            .map_or(state::Compared::NotAccepted, |bundle| {
+                state::Compared::Accepted(&bundle.source_digest)
+            }),
+    };
+    let bundle = read.as_ref().and_then(BundleRecord::of);
+    let title = match (&read, &bundle) {
+        (None, _) => "state directory".to_owned(),
+        (Some(_), None) => "bundle and state directory".to_owned(),
+        (Some(_), Some(bundle)) => format!("{} and state directory", bundle.title()),
+    };
+    let (mut checks, mut diagnostics) = read.as_ref().map_or_else(
+        || (Vec::new(), Vec::new()),
+        |read| (checks(read, started.elapsed()), validate::diagnostics(read)),
+    );
+    let (state_checks, state_diagnostics) = state::checks(path, argument, compared);
+    checks.extend(state_checks);
+    diagnostics.extend(state_diagnostics);
     let result = DoctorResult {
-        bundle: None,
+        bundle,
         environment: None,
         checks,
     };
-    finish(invocation, io, &result, diagnostics, "state directory")
+    finish(invocation, io, &result, diagnostics, &title)
 }
 
 /// Reports `result`, adding `doctor.required_check_failed` when a required
