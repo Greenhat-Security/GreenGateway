@@ -12780,6 +12780,46 @@
       "purpose": "Decodes one standalone policy draft SQLite row; no network, process or HTTP authority."
     },
     {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::file_attributes#1",
+      "sha256": "3d53e39c4fb08e6c1d6ac331ec2e7ebcd981cbeb7ecf52fd904947a10df74fcf",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: module-level cfg_attr(not(test), allow(dead_code)) until step 6 wires the store into the routes. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-macro"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::impl  SqlitePolicyEvidenceRunStore::connection_guard#1",
+      "sha256": "7350fca55cf7a403e463e2879ded3d2b1326f9b607a9676c7dc85cc28dfed7aa",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Lock-poison recovery counter for the standalone policy evidence run SQLite connection; metrics instrumentation only, no network, process or HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::evict_oldest#1",
+      "sha256": "dc7721fa6982bab5f3be45a75683bbb2cfca63d87a8050b608a06a8ab3512459",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Selects and deletes the oldest standalone policy evidence run rows at a cap, inside the inserting SQLite transaction; no network, process or HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::summary_from_row#1",
+      "sha256": "300d271565193ac8d603e2206079eb2aa6b70bcfbeaa07d1149b093f14f78876",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Decodes one standalone policy evidence run SQLite row; no network, process or HTTP authority."
+    },
+    {
       "file": "gateway/src/storage/analysis_suppressions.rs",
       "reasons": [
         "unexpanded-macro"
@@ -14515,6 +14555,16 @@
     {
       "file": "gateway/src/storage/postgres_policy.rs",
       "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::postgres_policy::impl  PostgresPolicyStore::evidence_run_store#1",
+      "sha256": "0b4fffa6a2e2ed550b9d418b932778bf4591cc829b8a1d13dd3812a998aeea20",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 constructor for the PostgreSQL evidence run store over the existing policy pool; its cfg_attr(not(test), allow(dead_code)) is dead-code gating only until step 6 wires it. No transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy.rs",
+      "reasons": [
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_policy::commit_policy_in#1",
@@ -14608,6 +14658,96 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_policy_drafts::classify_query#1",
+      "sha256": "b9618bf4127da4a3c48146f04769b3bf1026ac7481910dafc4f502dbfdacaf3b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::file_attributes#1",
+      "sha256": "87dd19116b46c4892e2d4e101c5d837f7e852d9cf5d1599a046d96c4f3756caf",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 PostgreSQL evidence run store: module-level cfg_attr(not(test), allow(dead_code)) until step 6 wires the store into the routes. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::PostgresPolicyEvidenceRunStore#1",
+      "sha256": "a29a123c6508af16dac5b1f31d577408088c0b18b7f3dd464070ade06f2b0490",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::impl  PostgresPolicyEvidenceRunStore::new#1",
+      "sha256": "e9a3b06749a8b6221a55a7cb947a12cc560a155795e673b669c94721c24027b0",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::impl  PostgresPolicyEvidenceRunStore::insert_locked#1",
+      "sha256": "41ca8d9837a1f7a1d62dd8ff7604aa5c2f1cb77a4e4f46ccdd1d28461f6ae2f3",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::read_counts#1",
+      "sha256": "44d8a671a9e0aee49aa16314523762470a369f3cebade5939ccdb8e008a96168",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::read_by_key#1",
+      "sha256": "cc31433c5c1916b5e03a1c3bc8666c1374eede0a54cb6a68975ddce0de17d948",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::evict_oldest#1",
+      "sha256": "59a450eab77b9a71fdd6e50277d1346ffa2832a3706b6a969507006c5907600b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::summary_from_row#1",
+      "sha256": "4f33d06e0eeb6f9f89f5a2e7a6343230ffb24867970c599c351def810a6cbccb",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::classify_query#1",
       "sha256": "b9618bf4127da4a3c48146f04769b3bf1026ac7481910dafc4f502dbfdacaf3b",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
