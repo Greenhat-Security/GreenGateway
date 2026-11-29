@@ -586,7 +586,7 @@ beside it:
 | Structured forms of the JSON documents | The compiler's own types (`RawAuthProviderConfig`, `UpstreamRouteConfig` and the route types, `McpUpstreamServerConfig`), and the environment form | `bundle::settings::structured_tests::every_form_lists_exactly_its_compiler_types_members`, `every_environment_fixture_converts_to_a_document_that_compiles_to_the_same_values` |
 | Cloudflare | `GREEN_GATEWAY_ENV_KEYS` and the Cloudflare guide | `env_example::cloudflare_forwarding_matches_supported_gateway_env_vars` |
 | The rendered catalog | `render_json` and its schema | `catalog::tests::the_committed_catalog_is_the_rendered_catalog`, `the_rendered_catalog_matches_its_published_schema` |
-| The rendered reference | `render_reference` | `catalog::tests::the_committed_reference_is_the_rendered_reference`, `the_reference_has_one_row_per_field_in_catalog_order`, `the_reference_states_no_field_value` |
+| The rendered reference | `render_reference` | `catalog::tests::the_committed_reference_is_the_rendered_reference`, `the_reference_has_one_row_per_field_in_catalog_order`, `the_reference_states_no_field_value`, `the_reference_legends_repeat_the_catalog_documentation` |
 
 A bound or default the compiler gets from another setting is not a field's
 own: `ADMIN_SESSION_IDLE_TIMEOUT_SECS` may not exceed the session's lifetime,

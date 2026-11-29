@@ -317,11 +317,23 @@ fn reference_rows(reference: &str) -> Vec<&str> {
 #[test]
 fn the_reference_has_one_row_per_field_in_catalog_order() {
     let reference = render_reference();
-    assert!(
-        reference.lines().any(|line| line
-            == "| Variable | Reload | Bundle or ledger source | Environment beside a bundle | Cloudflare |"),
-        "the field table header"
-    );
+    let reload_legend = reference
+        .split_once("## Reload classes\n")
+        .and_then(|(_, rest)| rest.split_once("## Cloudflare\n"))
+        .map(|(legend, _)| legend)
+        .expect("the reload classes precede the Cloudflare section");
+    // The static sentence below the reload legend stays true only while no
+    // field has ADR-0008's `live` class.
+    if reload_legend.contains("No field has ADR-0008's `live` class today.") {
+        for field in FIELDS {
+            assert_ne!(
+                field.reload().code(),
+                "live",
+                "{}: the reference says no field is `live`",
+                field.environment
+            );
+        }
+    }
     let legend = reference
         .split_once("## Cloudflare\n")
         .and_then(|(_, rest)| rest.split_once("## Fields\n"))
@@ -330,6 +342,18 @@ fn the_reference_has_one_row_per_field_in_catalog_order() {
 
     let rows = reference_rows(&reference);
     assert_eq!(rows.len(), FIELDS.len(), "one row per field");
+    // The header, the separator and the field rows are consecutive and end
+    // the page, so no row sits outside the table.
+    let lines: Vec<&str> = reference.lines().collect();
+    let header = lines
+        .iter()
+        .position(|line| {
+            *line
+                == "| Variable | Reload | Bundle or ledger source | Environment beside a bundle | Cloudflare |"
+        })
+        .expect("the field table header");
+    assert_eq!(lines[header + 1], "| --- | --- | --- | --- | --- |");
+    assert_eq!(&lines[header + 2..], rows.as_slice(), "the field rows");
     for (row, field) in rows.iter().zip(FIELDS) {
         let name = field.environment;
         assert_eq!(row.matches('|').count(), 6, "{name}: five cells in {row:?}");
@@ -339,7 +363,32 @@ fn the_reference_has_one_row_per_field_in_catalog_order() {
             format!("[`{name}`](configuration.md#{})", field.id),
             "{name}: rows follow catalog order"
         );
-        assert_eq!(cells[1], field.reload().code(), "{name}");
+        let reload = field.reload().code();
+        assert_eq!(cells[1], reload, "{name}");
+        assert!(
+            reload_legend.contains(&format!("\n| `{reload}` | ")),
+            "{name}: the reload legend explains `{reload}`"
+        );
+        let source = match field.bundle {
+            BundleMapping::Deployment { path } => path.map_or_else(
+                || "no document path yet".to_owned(),
+                |path| {
+                    let rest = path
+                        .strip_prefix("/spec/")
+                        .unwrap_or_else(|| panic!("{name}: {path} is beneath /spec/"));
+                    format!("`spec.{}`", rest.replace('/', "."))
+                },
+            ),
+            BundleMapping::Bootstrap(category) => {
+                format!("bootstrap input (`{}`)", category.code())
+            }
+            BundleMapping::Resource => {
+                "bundle resource or fixed file beneath `GATEWAY_STATE_DIR`".to_owned()
+            }
+            BundleMapping::NotRepresentable => "not representable in `v1alpha1`".to_owned(),
+            BundleMapping::Unplaced => "refused until ADR-0008 places it".to_owned(),
+        };
+        assert_eq!(cells[2], source, "{name}");
         // The conflict rule compiler/source.rs applies: only a bootstrap
         // input may stay in the environment beside a bundle.
         let accepted = matches!(field.bundle, BundleMapping::Bootstrap(_));
@@ -374,11 +423,67 @@ fn the_reference_states_no_field_value() {
         let DefaultValue::Literal(value) = field.default else {
             continue;
         };
+        if value.is_empty() {
+            continue;
+        }
         for cell in &reference_cells(row)[1..] {
             assert!(
                 !cell.contains(value),
                 "{}: the reference prints its default {value:?} in {cell:?}",
                 field.environment
+            );
+        }
+    }
+    // The structural guarantee: the renderer never reads a field's default,
+    // type or sensitivity, so it cannot print a value for any field.
+    let renderer = repository_text("gateway-config/src/catalog/reference.rs");
+    for access in [
+        ".default",
+        "DefaultValue",
+        "Literal",
+        ".field_type",
+        ".sensitivity",
+    ] {
+        assert!(
+            !renderer.contains(access),
+            "catalog/reference.rs must not read `{access}`"
+        );
+    }
+}
+
+#[test]
+fn the_reference_legends_repeat_the_catalog_documentation() {
+    // Every legend sentence is the documentation of its ReloadClass or
+    // CloudflareExclusion variant in catalog.rs, so editing one without the
+    // other fails here rather than leaving the published legend stale.
+    let documentation = repository_text("gateway-config/src/catalog.rs")
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("///"))
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let reference = render_reference();
+    let legends = reference
+        .split_once("## Reload classes\n")
+        .and_then(|(_, rest)| rest.split_once("## Fields\n"))
+        .map(|(legends, _)| legends)
+        .expect("the legends precede the field table");
+    let (reload, cloudflare) = legends
+        .split_once("## Cloudflare\n")
+        .expect("the reload legend precedes the Cloudflare legend");
+    for (section, legend) in [("reload", reload), ("Cloudflare", cloudflare)] {
+        let entries: Vec<&str> = legend
+            .lines()
+            .filter(|line| line.starts_with("| `"))
+            .collect();
+        assert!(!entries.is_empty(), "the {section} legend has entries");
+        for entry in entries {
+            let cells = reference_cells(entry);
+            assert!(
+                documentation.contains(cells[1]),
+                "{}: {:?} is not the variant's documentation in catalog.rs",
+                cells[0],
+                cells[1]
             );
         }
     }
