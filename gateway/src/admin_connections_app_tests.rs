@@ -2466,13 +2466,64 @@ async fn connection_refresh_requires_permission_empty_body_and_exact_etag() {
     });
 }
 
+/// Asserts a response's status and hands the response back intact for the
+/// caller's further assertions. On a mismatch the panic message carries the
+/// body, so a failure says which of the handler's same-status answers (several
+/// different 503s, for one) the gateway gave.
+async fn response_with_status(
+    response: axum::response::Response,
+    expected: StatusCode,
+    context: &str,
+) -> axum::response::Response {
+    let status = response.status();
+    if status == expected {
+        return response;
+    }
+    let body = body_string(response).await;
+    panic!("{context}: expected {expected}, got {status}; body: {body}");
+}
+
+/// The connection admin router without the enum-source refresher. Its first
+/// adoption tick runs as soon as the app is built and holds the SQLite
+/// store's one connection mutex, so a Connection test sent right after a
+/// build can lose the bounded status write's fail-fast `try_lock` to it and
+/// be answered 503. A test that is not about the refresher uses this router.
+fn connection_admin_router_without_enum_refresher(
+    connection_db: &TempDb,
+    policy: &TempPolicyFile,
+    audit_log: audit::AuditLog,
+) -> Router {
+    let config = connection_admin_config(connection_db, policy, config::DEFAULT_ADMIN_PREFIX);
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let app = gateway_app_with_process_started_at_and_overrides(
+        config,
+        recorder.handle(),
+        audit_log,
+        test_audit_event_sender(),
+        Instant::now(),
+        GatewayAppBuildOverrides {
+            disable_enum_source_refresher: true,
+            ..GatewayAppBuildOverrides::default()
+        },
+    )
+    .expect("connection admin app should build");
+    match app.http {
+        GatewayApp::Unified(router) => router,
+        GatewayApp::Split { .. } => panic!("connection admin app should be unified"),
+    }
+}
+
 #[tokio::test]
 async fn connection_test_requires_permission_saved_profile_and_exact_etag() {
     let connection_db = TempDb::new("connection-test-guards");
     let policy = TempPolicyFile::new(&connection_policy_document_string());
     let capture = audit::sink::tests::CaptureSink::new();
     let audit_log = audit::AuditLog::new(Arc::new(capture.clone()) as Arc<dyn audit::AuditSink>);
-    let router = connection_admin_router(&connection_db, &policy, audit_log);
+    // Neither router spawns the enum-source refresher: this test checks
+    // permission, If-Match handling and saved-profile probing, and the
+    // refresher's first adoption read would race the saved-profile test's
+    // fail-fast status write on the rebuilt router below.
+    let router = connection_admin_router_without_enum_refresher(&connection_db, &policy, audit_log);
 
     let unauthorized = router
         .clone()
@@ -2486,7 +2537,12 @@ async fn connection_test_requires_permission_saved_profile_and_exact_etag() {
         ))
         .await
         .expect("unauthorized connection test should complete");
-    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+    response_with_status(
+        unauthorized,
+        StatusCode::UNAUTHORIZED,
+        "unauthorized connection test",
+    )
+    .await;
 
     let forbidden_unknown = router
         .clone()
@@ -2500,11 +2556,12 @@ async fn connection_test_requires_permission_saved_profile_and_exact_etag() {
         ))
         .await
         .expect("forbidden connection test should complete");
-    assert_eq!(
-        forbidden_unknown.status(),
+    response_with_status(
+        forbidden_unknown,
         StatusCode::FORBIDDEN,
-        "authorization must run before connection lookup"
-    );
+        "authorization must run before connection lookup",
+    )
+    .await;
 
     let list = router
         .clone()
@@ -2536,7 +2593,8 @@ async fn connection_test_requires_permission_saved_profile_and_exact_etag() {
         ))
         .await
         .expect("testable connection create should complete");
-    assert_eq!(created.status(), StatusCode::CREATED);
+    let created =
+        response_with_status(created, StatusCode::CREATED, "testable connection create").await;
     let connection_etag = created
         .headers()
         .get(header::ETAG)
@@ -2561,7 +2619,12 @@ async fn connection_test_requires_permission_saved_profile_and_exact_etag() {
         ))
         .await
         .expect("connection test permission denial should complete");
-    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+    response_with_status(
+        forbidden,
+        StatusCode::FORBIDDEN,
+        "connection test permission denial",
+    )
+    .await;
 
     let missing = router
         .clone()
@@ -2575,7 +2638,12 @@ async fn connection_test_requires_permission_saved_profile_and_exact_etag() {
         ))
         .await
         .expect("missing connection test precondition should complete");
-    assert_eq!(missing.status(), StatusCode::PRECONDITION_REQUIRED);
+    response_with_status(
+        missing,
+        StatusCode::PRECONDITION_REQUIRED,
+        "missing connection test precondition",
+    )
+    .await;
 
     let stale = router
         .clone()
@@ -2589,7 +2657,12 @@ async fn connection_test_requires_permission_saved_profile_and_exact_etag() {
         ))
         .await
         .expect("stale connection test precondition should complete");
-    assert_eq!(stale.status(), StatusCode::PRECONDITION_FAILED);
+    response_with_status(
+        stale,
+        StatusCode::PRECONDITION_FAILED,
+        "stale connection test precondition",
+    )
+    .await;
 
     let non_empty = router
         .clone()
@@ -2603,8 +2676,13 @@ async fn connection_test_requires_permission_saved_profile_and_exact_etag() {
         ))
         .await
         .expect("non-empty connection test should complete");
-    assert_eq!(non_empty.status(), StatusCode::BAD_REQUEST);
-    let router = connection_admin_router(
+    response_with_status(
+        non_empty,
+        StatusCode::BAD_REQUEST,
+        "non-empty connection test",
+    )
+    .await;
+    let router = connection_admin_router_without_enum_refresher(
         &connection_db,
         &policy,
         audit::AuditLog::new(Arc::new(capture.clone()) as Arc<dyn audit::AuditSink>),
@@ -2622,7 +2700,8 @@ async fn connection_test_requires_permission_saved_profile_and_exact_etag() {
         ))
         .await
         .expect("saved-profile connection test should complete");
-    assert_eq!(tested.status(), StatusCode::OK);
+    let tested =
+        response_with_status(tested, StatusCode::OK, "saved-profile connection test").await;
     let tested_etag = tested
         .headers()
         .get(header::ETAG)
@@ -2663,7 +2742,12 @@ async fn connection_test_requires_permission_saved_profile_and_exact_etag() {
         ))
         .await
         .expect("rate-limited connection test should complete");
-    assert_eq!(rate_limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    let rate_limited = response_with_status(
+        rate_limited,
+        StatusCode::TOO_MANY_REQUESTS,
+        "rate-limited connection test",
+    )
+    .await;
     assert_eq!(
         json_body(rate_limited).await["reason"],
         json!("test_rate_limited")
@@ -2680,7 +2764,7 @@ async fn connection_test_requires_permission_saved_profile_and_exact_etag() {
         ))
         .await
         .expect("tested connection detail should complete");
-    assert_eq!(detail.status(), StatusCode::OK);
+    let detail = response_with_status(detail, StatusCode::OK, "tested connection detail").await;
     assert_eq!(
         detail
             .headers()
