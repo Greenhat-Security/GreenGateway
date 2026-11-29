@@ -240,12 +240,7 @@ pub(crate) fn checks(
     checks.extend(stores);
 
     let started = Instant::now();
-    let (status, reason) = match found.required {
-        // With no store, or a size that could not be read, there is nothing
-        // to judge the free space against.
-        Some(required) if found.present => free_space(held.available_space(), required),
-        _ => (Status::Skipped, Reason::Incomplete),
-    };
+    let (status, reason) = free_space_check(found.present, found.required, held.available_space());
     checks.push(CheckRecord::new(
         CHECKS[10],
         false,
@@ -264,6 +259,21 @@ pub(crate) fn checks(
         started.elapsed(),
     ));
     (checks, diagnostics)
+}
+
+/// `state_dir.free_space` for a directory that holds a store (`present`)
+/// whose stores take `required` bytes, `None` when a size could not be read.
+/// With no store, or a size that could not be read, there is nothing to judge
+/// the free space against, so the check is incomplete and never passes.
+fn free_space_check(
+    present: bool,
+    required: Option<u64>,
+    available: Option<u64>,
+) -> (Status, Reason) {
+    match required {
+        Some(required) if present => free_space(available, required),
+        _ => (Status::Skipped, Reason::Incomplete),
+    }
 }
 
 /// `state_dir.free_space`: whether `available` bytes, if the platform could

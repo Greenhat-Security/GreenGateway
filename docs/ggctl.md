@@ -287,7 +287,7 @@ Each store's check is `pass` when the store passed every check, `warning` with `
 | Reason | Meaning |
 | --- | --- |
 | `doctor.passed` | The check ran and found nothing. |
-| `doctor.incomplete` | The reader stopped before it could show this check clean; see the other checks' reasons and the diagnostics. |
+| `doctor.incomplete` | The reader stopped before it could show this check clean, or a check this one depends on (the lock, a store, the bundle) did not complete; see the other checks' reasons and the diagnostics. |
 | `doctor.server_managed` | The policy is left to the server's store, which an offline check cannot read. |
 | `doctor.not_declared` | The bundle declares nothing this check applies to. |
 | `doctor.migration_profile` | The deployment uses the `migration` profile, meant for moving an existing deployment over, not as a final state. |
@@ -301,7 +301,7 @@ Each store's check is `pass` when the store passed every check, `warning` with `
 | `doctor.inline_client_secret` | An `AUTH_PROVIDERS` entry holds its client secret inline, where the production profile allows only a secret reference. |
 | `doctor.filesystem_unchecked` | The platform cannot tell what filesystem the state directory is on, so a network filesystem could not be ruled out. |
 | `doctor.no_store` | The state directory holds none of the stores, so nothing could be checked. Check that `--state-dir` names the gateway's state directory and that its volume is mounted. |
-| `doctor.not_present` | The state directory does not hold this store, so there is nothing to check. The gateway creates its stores when it first uses them. The configuration ledger is the exception: only `ggctl ledger seed` creates it, and a deployment in environment mode has none, so the doctor skips a missing ledger, where `ggctl ledger verify` reports it as `ledger.missing`. |
+| `doctor.not_present` | The state directory does not hold this store, so there is nothing to check. The gateway creates its stores when it first uses them. The configuration ledger is the exception: only `ggctl ledger seed` creates it, and a deployment in environment mode has none, so the doctor skips a missing ledger, where `ggctl ledger verify` reports it as `ledger.missing`. `state_dir.ledger_drift` reports it too when the directory holds no ledger to compare the bundle with. |
 | `doctor.journal_pending` | The `-journal` beside the store holds an interrupted transaction, which a read-only connection cannot roll back, so the store was not opened and could not be checked: the check fails. Start the gateway once, which rolls it back, then run the doctor again. |
 | `doctor.wal_pending` | A non-empty `-wal` beside the store holds transactions not yet checkpointed into its main file, as after a gateway that did not stop cleanly. The checks read through it. Copy the store only with `ggctl backup create`, never file by file. |
 | `doctor.store_identity_mismatch` | The database's SQLite application ID is not the one its file name calls for: it is another store's database under this name. |

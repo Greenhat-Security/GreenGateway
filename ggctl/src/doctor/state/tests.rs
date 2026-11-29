@@ -274,6 +274,31 @@ fn free_space_is_judged_against_the_stores_size() {
             (Status::Skipped, Reason::FreeSpaceUnchecked)
         );
     }
+
+    // The wiring: a size that could not be read, or a directory with no
+    // store, is incomplete whatever the platform reports, never a pass.
+    for available in [None, Some(0), Some(u64::MAX)] {
+        assert_eq!(
+            free_space_check(true, None, available),
+            (Status::Skipped, Reason::Incomplete)
+        );
+        assert_eq!(
+            free_space_check(false, Some(0), available),
+            (Status::Skipped, Reason::Incomplete)
+        );
+    }
+    assert_eq!(
+        free_space_check(true, Some(100), Some(100)),
+        (Status::Pass, Reason::Passed)
+    );
+    assert_eq!(
+        free_space_check(true, Some(100), Some(99)),
+        (Status::Warning, Reason::FreeSpaceLow)
+    );
+    assert_eq!(
+        free_space_check(true, Some(100), None),
+        (Status::Skipped, Reason::FreeSpaceUnchecked)
+    );
 }
 
 #[test]
