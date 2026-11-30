@@ -173,6 +173,53 @@ pub(crate) async fn policy_evidence_run_store_contract(
             .expect("find as alice"),
         Some(summary1.clone())
     );
+    // The owner is the issuer and the subject together: the same subject
+    // from another issuer is another owner.
+    let alice_elsewhere = PolicyEvidenceRunOwner {
+        issuer: "https://other.example.test".to_owned(),
+        subject: "alice".to_owned(),
+    };
+    assert_eq!(
+        store
+            .get(&alice_elsewhere, &s1.run_id)
+            .await
+            .expect("get as alice elsewhere"),
+        None
+    );
+    assert_eq!(
+        store
+            .find_by_idempotency_key(&alice_elsewhere, "retry-1")
+            .await
+            .expect("find as alice elsewhere"),
+        None
+    );
+    assert!(store
+        .list(&alice_elsewhere)
+        .await
+        .expect("list alice elsewhere")
+        .is_empty());
+    assert_eq!(
+        store
+            .counts(&alice_elsewhere)
+            .await
+            .expect("counts alice elsewhere"),
+        counts(0, 1)
+    );
+    assert_eq!(
+        store
+            .oldest(&alice_elsewhere)
+            .await
+            .expect("oldest alice elsewhere"),
+        None
+    );
+    assert!(!store
+        .delete(&alice_elsewhere, &s1.run_id)
+        .await
+        .expect("delete as alice elsewhere"));
+    assert_eq!(
+        store.counts(&alice).await.expect("counts alice"),
+        counts(1, 1)
+    );
     // A malformed id and a missing one are both absent.
     assert_eq!(
         store.get(&alice, "not-a-run").await.expect("malformed"),
@@ -383,6 +430,15 @@ pub(crate) async fn policy_evidence_run_store_contract(
     let s13 = spec(13);
     let oversized = vec![b'x'; MAX_POLICY_EVIDENCE_RUN_PACKAGE_BYTES + 1];
     let long_key = "k".repeat(MAX_POLICY_EVIDENCE_RUN_KEY_BYTES + 1);
+    // NUL is refused in every text value so both stores refuse the same
+    // input: SQLite would store it, PostgreSQL would fail on encoding.
+    let nul_issuer = PolicyEvidenceRunOwner {
+        issuer: "https://issuer.example.test\0".to_owned(),
+        subject: "alice".to_owned(),
+    };
+    let nul_subject = owner("ali\0ce");
+    let empty_subject = owner("");
+    let long_subject = owner(&"s".repeat(MAX_OWNER_BYTES + 1));
     let base = s13.run(&alice, None);
     let refused = [
         (
@@ -447,6 +503,76 @@ pub(crate) async fn policy_evidence_run_store_contract(
                 ..base
             },
         ),
+        (
+            "owner",
+            NewPolicyEvidenceRun {
+                owner: &nul_issuer,
+                ..base
+            },
+        ),
+        (
+            "owner",
+            NewPolicyEvidenceRun {
+                owner: &nul_subject,
+                ..base
+            },
+        ),
+        (
+            "owner",
+            NewPolicyEvidenceRun {
+                owner: &empty_subject,
+                ..base
+            },
+        ),
+        (
+            "owner",
+            NewPolicyEvidenceRun {
+                owner: &long_subject,
+                ..base
+            },
+        ),
+        (
+            "idempotency_key",
+            NewPolicyEvidenceRun {
+                idempotency_key: Some("retry\0"),
+                ..base
+            },
+        ),
+        (
+            "idempotency_key",
+            NewPolicyEvidenceRun {
+                idempotency_key: Some(""),
+                ..base
+            },
+        ),
+        (
+            "package_schema_version",
+            NewPolicyEvidenceRun {
+                package_schema_version: "policy-evidence.v1\0",
+                ..base
+            },
+        ),
+        (
+            "package_schema_version",
+            NewPolicyEvidenceRun {
+                package_schema_version: "",
+                ..base
+            },
+        ),
+        (
+            "policy_etag",
+            NewPolicyEvidenceRun {
+                policy_etag: REQUEST,
+                ..base
+            },
+        ),
+        (
+            "request_digest",
+            NewPolicyEvidenceRun {
+                request_digest: ETAG,
+                ..base
+            },
+        ),
     ];
     for (parameter, run) in refused {
         let error = store
@@ -461,6 +587,22 @@ pub(crate) async fn policy_evidence_run_store_contract(
         assert_eq!(error.invalid_parameter_name(), Some(parameter));
     }
     assert_eq!(store.get(&alice, &s13.run_id).await.expect("get 13"), None);
+    assert_eq!(store.counts(&alice).await.expect("counts"), counts(1, 1));
+    // Reads and deletes treat a malformed key or id as naming nothing.
+    for key in ["", long_key.as_str(), "retry\0"] {
+        assert_eq!(
+            store
+                .find_by_idempotency_key(&alice, key)
+                .await
+                .expect("find a malformed key"),
+            None,
+            "{key:?}"
+        );
+    }
+    assert!(!store
+        .delete(&alice, "not-a-run")
+        .await
+        .expect("delete a malformed id"));
     assert_eq!(store.counts(&alice).await.expect("counts"), counts(1, 1));
 }
 
@@ -744,6 +886,43 @@ fn snapshot_pinned_row(dialect: &Dialect) -> String {
 }
 
 #[test]
+fn sqlite_insert_reads_its_clock_once_it_holds_the_write_lock() {
+    let db = TempPath::new("clock");
+    let store = SqlitePolicyEvidenceRunStore::open(&db.path).expect("open");
+    // Another connection to the file holds the write lock across a second
+    // boundary; the insert waits for it (within the busy timeout).
+    let holder = Connection::open(&db.path).expect("holder");
+    holder
+        .execute_batch("BEGIN IMMEDIATE")
+        .expect("hold the lock");
+    let started = now_unix();
+    let waiting = std::thread::spawn(move || {
+        let run = spec(1);
+        let alice = owner("alice");
+        store.insert_blocking(&run.run(&alice, None), EvidenceRunAtCap::Refuse)
+    });
+    while now_unix() < started + 2 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        !waiting.is_finished(),
+        "the insert must wait for the write lock"
+    );
+    let released = now_unix();
+    holder.execute_batch("COMMIT").expect("release");
+    let (summary, _) = inserted(waiting.join().expect("join").expect("insert after release"));
+    assert!(
+        summary.created_at >= released,
+        "created_at {} was read before the lock was granted at {released}",
+        summary.created_at
+    );
+    assert_eq!(
+        summary.expires_at - summary.created_at,
+        PolicyEvidenceRunLimits::default().ttl_secs
+    );
+}
+
+#[test]
 fn sqlite_rejects_rows_the_checks_forbid() {
     let db = TempPath::new("checks");
     drop(SqlitePolicyEvidenceRunStore::open(&db.path).expect("open"));
@@ -752,10 +931,15 @@ fn sqlite_rejects_rows_the_checks_forbid() {
         .execute(&direct_insert(&SQLITE_DIALECT, 1, &[]), [])
         .expect("the base row is valid");
     for (case, sql) in forbidden_rows(&SQLITE_DIALECT) {
-        assert!(
-            connection.execute(&sql, []).is_err(),
-            "{case} must be refused"
-        );
+        // A CHECK refuses each row, not a type or syntax error.
+        match connection.execute(&sql, []) {
+            Err(rusqlite::Error::SqliteFailure(error, _)) => assert_eq!(
+                error.extended_code,
+                rusqlite::ffi::SQLITE_CONSTRAINT_CHECK,
+                "{case} must be refused by a CHECK: {error}"
+            ),
+            other => panic!("{case} must be refused by a CHECK, got {other:?}"),
+        }
     }
     connection
         .execute(&snapshot_pinned_row(&SQLITE_DIALECT), [])
@@ -859,6 +1043,24 @@ mod postgres {
             PostgresPolicyEvidenceRunStore, POLICY_EVIDENCE_RUN_INSERT_LOCK_KEY,
         },
         PostgresPolicyStore,
+    };
+
+    const POSTGRES_DIALECT: Dialect = Dialect {
+        table: "greengateway.policy_evidence_runs",
+        yes: "true",
+        no: "false",
+        small_package: "decode('7b7d', 'hex')",
+        empty_package: "''::bytea",
+        oversized_package: "convert_to(repeat('x', 4194305), 'UTF8')",
+        created_at: "'2026-01-01 00:00:00+00'",
+        expires_at: "'2026-01-01 01:00:00+00'",
+    };
+
+    /// Rows that are unexpired when they are written.
+    const LIVE_POSTGRES_DIALECT: Dialect = Dialect {
+        created_at: "clock_timestamp()",
+        expires_at: "clock_timestamp() + interval '1 hour'",
+        ..POSTGRES_DIALECT
     };
 
     async fn migrated_pool(
@@ -977,26 +1179,25 @@ mod postgres {
         let _guard = DATABASE.lock().await;
         let database = create_test_database(&admin_dsn).await;
         let pool = migrated_pool(&database, None).await;
-        let dialect = Dialect {
-            table: "greengateway.policy_evidence_runs",
-            yes: "true",
-            no: "false",
-            small_package: "decode('7b7d', 'hex')",
-            empty_package: "''::bytea",
-            oversized_package: "convert_to(repeat('x', 4194305), 'UTF8')",
-            created_at: "'2026-01-01 00:00:00+00'",
-            expires_at: "'2026-01-01 01:00:00+00'",
-        };
+        let dialect = POSTGRES_DIALECT;
         let client = pool.get().await.expect("checkout");
         client
             .batch_execute(&direct_insert(&dialect, 1, &[]))
             .await
             .expect("the base row is valid");
         for (case, sql) in forbidden_rows(&dialect) {
-            assert!(
-                client.batch_execute(&sql).await.is_err(),
-                "{case} must be refused"
-            );
+            let error = client
+                .batch_execute(&sql)
+                .await
+                .expect_err("a forbidden row must be refused");
+            // A boolean column cannot hold 2, so the type refuses that row
+            // before any CHECK; every other row is a CHECK violation.
+            let expected = if case == "a flag of 2" {
+                &tokio_postgres::error::SqlState::DATATYPE_MISMATCH
+            } else {
+                &tokio_postgres::error::SqlState::CHECK_VIOLATION
+            };
+            assert_eq!(error.code(), Some(expected), "{case}: {error}");
         }
         client
             .batch_execute(&snapshot_pinned_row(&dialect))
@@ -1039,7 +1240,10 @@ mod postgres {
                 .with_limits(CONTRACT_EVIDENCE_RUN_LIMITS),
         );
 
-        // Another session holds the insert lock: the insert waits for it.
+        // Another session holds the insert lock: the insert waits for it,
+        // and reads the counts only once it has the lock. While it waits,
+        // the holder fills the deployment and commits; an insert that had
+        // counted before the lock would still see room.
         let holder = pool.get().await.expect("holder checkout");
         holder.batch_execute("BEGIN").await.expect("begin");
         holder
@@ -1055,8 +1259,67 @@ mod postgres {
             !waiting.is_finished(),
             "an insert must wait while another session holds the lock"
         );
+        for run in 101..=103 {
+            holder
+                .batch_execute(&direct_insert(&LIVE_POSTGRES_DIALECT, run, &[]))
+                .await
+                .expect("fill the deployment while holding the lock");
+        }
         holder.batch_execute("COMMIT").await.expect("release");
-        inserted(waiting.await.expect("join").expect("insert after release"));
+        let outcome = waiting.await.expect("join").expect("insert after release");
+        assert!(
+            matches!(outcome, PolicyEvidenceRunInserted::DeploymentCapReached),
+            "the insert must count the rows committed before it got the lock, got {outcome:?}"
+        );
+
+        // The key check also waits for the lock: a run stored under the
+        // same owner and key while the insert waits is the one it finds.
+        holder.batch_execute("BEGIN").await.expect("begin");
+        holder
+            .execute(
+                "SELECT pg_advisory_xact_lock($1)",
+                &[&*POLICY_EVIDENCE_RUN_INSERT_LOCK_KEY],
+            )
+            .await
+            .expect("hold the lock for the key check");
+        let keyed_store = store.clone();
+        let keyed = tokio::spawn(async move {
+            let run = spec(4);
+            let operator = PolicyEvidenceRunOwner {
+                issuer: String::new(),
+                subject: "operator".to_owned(),
+            };
+            keyed_store
+                .insert(
+                    run.run(&operator, Some("retry-k")),
+                    EvidenceRunAtCap::Refuse,
+                )
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(750)).await;
+        assert!(
+            !keyed.is_finished(),
+            "a keyed insert must wait while another session holds the lock"
+        );
+        holder
+            .batch_execute(&direct_insert(
+                &LIVE_POSTGRES_DIALECT,
+                104,
+                &[("idempotency_key", "'retry-k'")],
+            ))
+            .await
+            .expect("store a keyed run while holding the lock");
+        holder.batch_execute("COMMIT").await.expect("release");
+        match keyed
+            .await
+            .expect("join")
+            .expect("keyed insert after release")
+        {
+            PolicyEvidenceRunInserted::KeyExists { existing } => {
+                assert_eq!(existing.run_id, format!("evr_{:032x}", 104));
+            }
+            other => panic!("expected the key to exist, got {other:?}"),
+        }
 
         // Under a short lock timeout the wait fails closed as a timeout.
         let short_pool = migrated_pool(&database, Some(200)).await;
@@ -1078,13 +1341,14 @@ mod postgres {
             .expect_err("an insert that cannot take the lock must fail");
         assert_eq!(error.kind(), RepositoryErrorKind::Timeout);
         holder.batch_execute("COMMIT").await.expect("release");
+        // Only the four rows the holder wrote are stored.
         assert_eq!(
             count(
                 &pool,
                 "SELECT count(*) FROM greengateway.policy_evidence_runs"
             )
             .await,
-            1
+            4
         );
     }
 
