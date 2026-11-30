@@ -471,9 +471,10 @@ impl SchemaCompatibility {
 // resource-snapshot pin columns on drafts and replay jobs, #243 items 8 and
 // 9) is coordinated: no release approved migration 38's checksum before a
 // build applied it, so no schema-37 build has an overlap window across it.
-// Nothing writes the new table or columns yet, but a schema-37 binary left serving after migration 38 would keep serving
-// a schema its contract no longer names, and the release that stores runs
-// carries no schema step of its own.
+// Nothing writes the new table or columns yet, but a schema-37 binary left
+// serving after migration 38 would keep serving a schema its contract no
+// longer names, and the release that stores runs carries no schema step of
+// its own.
 // The move from 36 to 37 (discovery
 // suggestions bound to the policy and resources they were generated from,
 // #243 item 19) is coordinated: no release approved migration 37's checksum
