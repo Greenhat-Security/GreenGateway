@@ -433,7 +433,7 @@ static MANIFEST: LazyLock<Vec<Migration>> = LazyLock::new(|| {
             include_str!("migrations/0038_policy_evidence_runs.sql"),
         )
         .finalize()
-        .with_pinned_checksum("11d0e15e4c5ed978d9619ad5826f2ed8ecb422326d13967d7290bb13b1b0935c"),
+        .with_pinned_checksum("87529c2816ce9f46dd1434388d537293de75f267a5be207e5fe03400fa0b7e85"),
     ]
 });
 
@@ -5228,6 +5228,26 @@ mod tests {
                 "idx_ggw_policy_evidence_runs_created_at",
                 "idx_ggw_policy_evidence_runs_expires_at",
             ]
+        );
+        let snapshot_check: Vec<(String, bool)> = client
+            .query(
+                "SELECT conname::text, convalidated FROM pg_constraint \
+                 WHERE conrelid = 'greengateway.policy_evidence_runs'::regclass \
+                   AND conname = 'policy_evidence_runs_resource_snapshot_check'",
+                &[],
+            )
+            .await
+            .expect("snapshot constraint")
+            .iter()
+            .map(|row| (row.get(0), row.get(1)))
+            .collect();
+        assert_eq!(
+            snapshot_check,
+            [(
+                "policy_evidence_runs_resource_snapshot_check".to_owned(),
+                true
+            )],
+            "the snapshot pair is coupled by a validated table CHECK"
         );
         let rows: i64 = client
             .query_one(

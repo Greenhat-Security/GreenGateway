@@ -496,7 +496,11 @@ CREATE TABLE IF NOT EXISTS policy_evidence_runs (
     package_digest TEXT NOT NULL,
     -- The resource-snapshot digest and completeness of the packaged
     -- candidate (issue #243 item 20's stale marker), the same shape as
-    -- migration 38's columns; nothing writes or reads them yet.
+    -- migration 38's columns; nothing writes or reads them yet. The table
+    -- CHECK policy_evidence_runs_resource_snapshot_check couples them as
+    -- migration 38 does: (NULL, NULL), (NULL, 0), (digest, 0) or
+    -- (digest, 1). It is written with IS and IS NOT, which never yield
+    -- NULL, because SQLite passes a CHECK whose expression is NULL.
     resource_snapshot_digest TEXT CHECK (
         resource_snapshot_digest IS NULL
         OR (
@@ -514,7 +518,11 @@ CREATE TABLE IF NOT EXISTS policy_evidence_runs (
     CHECK ((candidate_kind = 'publication') = (publication_version IS NOT NULL)),
     CHECK ((candidate_kind = 'draft') = (draft_id IS NOT NULL)),
     CHECK ((draft_id IS NULL) = (draft_revision IS NULL)),
-    CHECK (expires_at > created_at)
+    CHECK (expires_at > created_at),
+    CONSTRAINT policy_evidence_runs_resource_snapshot_check CHECK (
+        (resource_snapshot_complete IS NOT 1 OR resource_snapshot_digest IS NOT NULL)
+        AND (resource_snapshot_digest IS NULL OR resource_snapshot_complete IS NOT NULL)
+    )
 );
 
 CREATE INDEX IF NOT EXISTS idx_policy_evidence_runs_expires_at

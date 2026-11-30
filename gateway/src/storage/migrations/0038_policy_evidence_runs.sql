@@ -57,10 +57,14 @@
 -- policy_evidence_runs. Each table gets columns for one resource-snapshot
 -- pin: the snapshot's digest, whether it was complete and, on drafts and
 -- replay jobs, the snapshot document; a draft also records the revision the
--- pin belongs to. Nothing writes or reads them in this release. Which
--- operation records a pin, and what a missing or stale pin means at use
--- time, is defined by the release that first writes them. Every column is
--- nullable with no default and no backfill, and the constraints are NOT
+-- pin belongs to. On policy_evidence_runs a table CHECK couples the two
+-- as on drafts and replay jobs: a complete snapshot always has a digest,
+-- and completeness is recorded whenever a digest is, so the pair is
+-- (NULL, NULL), (NULL, false), (a digest, false) or (a digest, true).
+-- Nothing writes or reads them in this release. Which operation records a
+-- pin, and what a missing or stale pin means at use time, is defined by the
+-- release that first writes them. Every column is nullable with no default
+-- and no backfill, and the constraints added to existing tables are NOT
 -- VALID, so nothing is scanned.
 
 CREATE TABLE greengateway.policy_evidence_runs (
@@ -101,7 +105,11 @@ CREATE TABLE greengateway.policy_evidence_runs (
     CHECK ((candidate_kind = 'publication') = (publication_version IS NOT NULL)),
     CHECK ((candidate_kind = 'draft') = (draft_id IS NOT NULL)),
     CHECK ((draft_id IS NULL) = (draft_revision IS NULL)),
-    CHECK (expires_at > created_at)
+    CHECK (expires_at > created_at),
+    CONSTRAINT policy_evidence_runs_resource_snapshot_check CHECK (
+        (resource_snapshot_complete IS NOT TRUE OR resource_snapshot_digest IS NOT NULL)
+        AND (resource_snapshot_digest IS NULL OR resource_snapshot_complete IS NOT NULL)
+    )
 );
 
 -- Retention: the expiry sweep and the bounded prune before each insert.

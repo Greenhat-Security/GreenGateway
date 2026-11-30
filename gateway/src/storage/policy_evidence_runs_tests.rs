@@ -809,6 +809,7 @@ fn direct_insert(dialect: &Dialect, run: u32, overrides: &[(&str, &str)]) -> Str
 /// The rows the checks must refuse, each with its own run id so none fails
 /// on the primary key instead.
 fn forbidden_rows(dialect: &Dialect) -> Vec<(&'static str, String)> {
+    let digest = format!("'{REQUEST}'");
     vec![
         (
             "an inline candidate",
@@ -855,34 +856,78 @@ fn forbidden_rows(dialect: &Dialect) -> Vec<(&'static str, String)> {
         ),
         (
             "a short snapshot digest",
-            direct_insert(dialect, 9, &[("resource_snapshot_digest", "'sha256:abc'")]),
+            direct_insert(
+                dialect,
+                9,
+                &[
+                    ("resource_snapshot_digest", "'sha256:abc'"),
+                    ("resource_snapshot_complete", dialect.no),
+                ],
+            ),
         ),
         (
             "an uppercase snapshot digest",
             direct_insert(
                 dialect,
                 10,
-                &[(
-                    "resource_snapshot_digest",
-                    "'sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'",
-                )],
+                &[
+                    (
+                        "resource_snapshot_digest",
+                        "'sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'",
+                    ),
+                    ("resource_snapshot_complete", dialect.no),
+                ],
+            ),
+        ),
+        (
+            "a complete snapshot without a digest",
+            direct_insert(dialect, 12, &[("resource_snapshot_complete", dialect.yes)]),
+        ),
+        (
+            "a snapshot digest without completeness",
+            direct_insert(
+                dialect,
+                13,
+                &[("resource_snapshot_digest", digest.as_str())],
             ),
         ),
     ]
 }
 
-/// A row with a well-formed resource-snapshot digest, which the snapshot
-/// checks accept although the store never writes one yet.
-fn snapshot_pinned_row(dialect: &Dialect) -> String {
+/// The snapshot states the checks accept besides the base row's (NULL,
+/// NULL), although the store never writes one yet: no digest and
+/// incomplete, a well-formed digest and incomplete, and a well-formed digest
+/// and complete.
+fn snapshot_pinned_rows(dialect: &Dialect) -> Vec<(&'static str, String)> {
     let digest = format!("'{REQUEST}'");
-    direct_insert(
-        dialect,
-        11,
-        &[
-            ("resource_snapshot_digest", digest.as_str()),
-            ("resource_snapshot_complete", dialect.yes),
-        ],
-    )
+    vec![
+        (
+            "an incomplete snapshot without a digest",
+            direct_insert(dialect, 14, &[("resource_snapshot_complete", dialect.no)]),
+        ),
+        (
+            "an incomplete snapshot with a digest",
+            direct_insert(
+                dialect,
+                15,
+                &[
+                    ("resource_snapshot_digest", digest.as_str()),
+                    ("resource_snapshot_complete", dialect.no),
+                ],
+            ),
+        ),
+        (
+            "a complete snapshot with a digest",
+            direct_insert(
+                dialect,
+                11,
+                &[
+                    ("resource_snapshot_digest", digest.as_str()),
+                    ("resource_snapshot_complete", dialect.yes),
+                ],
+            ),
+        ),
+    ]
 }
 
 #[test]
@@ -941,15 +986,17 @@ fn sqlite_rejects_rows_the_checks_forbid() {
             other => panic!("{case} must be refused by a CHECK, got {other:?}"),
         }
     }
-    connection
-        .execute(&snapshot_pinned_row(&SQLITE_DIALECT), [])
-        .expect("a well-formed snapshot digest is accepted");
+    for (case, sql) in snapshot_pinned_rows(&SQLITE_DIALECT) {
+        connection
+            .execute(&sql, [])
+            .unwrap_or_else(|error| panic!("{case} must be accepted: {error}"));
+    }
     let rows: i64 = connection
         .query_row("SELECT count(*) FROM policy_evidence_runs", [], |row| {
             row.get(0)
         })
         .expect("count");
-    assert_eq!(rows, 2);
+    assert_eq!(rows, 4);
 }
 
 /// The selected columns of a summary constant, split on top-level commas.
@@ -1199,17 +1246,19 @@ mod postgres {
             };
             assert_eq!(error.code(), Some(expected), "{case}: {error}");
         }
-        client
-            .batch_execute(&snapshot_pinned_row(&dialect))
-            .await
-            .expect("a well-formed snapshot digest is accepted");
+        for (case, sql) in snapshot_pinned_rows(&dialect) {
+            client
+                .batch_execute(&sql)
+                .await
+                .unwrap_or_else(|error| panic!("{case} must be accepted: {error}"));
+        }
         assert_eq!(
             count(
                 &pool,
                 "SELECT count(*) FROM greengateway.policy_evidence_runs"
             )
             .await,
-            2
+            4
         );
     }
 
