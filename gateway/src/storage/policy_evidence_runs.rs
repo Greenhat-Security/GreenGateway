@@ -72,8 +72,6 @@ pub(crate) const CANDIDATE_KIND_DRAFT: &str = "draft";
 
 const OPERATION_OPEN: &str = "policy_evidence_run_open";
 pub(crate) const OPERATION_INSERT: &str = "policy_evidence_run_insert";
-// Unused outside tests: the fetch route, added next in this change, reads runs with it.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const OPERATION_GET: &str = "policy_evidence_run_get";
 // Unused outside tests: no retry key is offered yet (a later change).
 #[cfg_attr(not(test), allow(dead_code))]
@@ -175,8 +173,6 @@ pub struct PolicyEvidenceRunSummary {
 }
 
 /// A run with its package, whose digest was re-checked when it was read.
-// Unused outside tests: the fetch route, added next in this change, reads runs with it.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PolicyEvidenceRunRecord {
     pub summary: PolicyEvidenceRunSummary,
@@ -245,8 +241,6 @@ pub trait PolicyEvidenceRunStore: Send + Sync {
     ) -> Result<PolicyEvidenceRunInserted, RepositoryError>;
 
     /// The owner's run with its package, expired or not, or `None`.
-    // Unused outside tests: the fetch route, added next in this change, reads runs with it.
-    #[cfg_attr(not(test), allow(dead_code))]
     async fn get(
         &self,
         owner: &PolicyEvidenceRunOwner,
@@ -427,8 +421,6 @@ pub(crate) fn package_digest(package: &[u8]) -> String {
 
 /// Confirm stored bytes reproduce their recorded digest. A row edited out of
 /// band fails closed here rather than being served.
-// Unused outside tests: the fetch route, added next in this change, reads runs with it.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn check_package_digest(
     package: &[u8],
     recorded: &str,
@@ -732,8 +724,6 @@ impl SqlitePolicyEvidenceRunStore {
         })
     }
 
-    // Unused outside tests: the fetch route, added next in this change, reads runs with it.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn get_blocking(
         &self,
         owner: &PolicyEvidenceRunOwner,

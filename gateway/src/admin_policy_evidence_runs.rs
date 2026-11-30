@@ -1,15 +1,26 @@
 //! Stored policy evidence runs (issue #243, item 20): who owns a run, the
 //! refusals the run store adds to `POST /v1{ADMIN_PREFIX}/policy/evidence`,
-//! and the sweeper that deletes expired runs.
+//! `GET /v1{ADMIN_PREFIX}/policy/evidence/{id}`, which serves a run to its
+//! owner again, and the sweeper that deletes expired runs.
 //!
-//! Every package that route serves is stored as a frozen run owned by the
+//! Every package the export serves is stored as a frozen run owned by the
 //! caller for one hour, within the store's per-owner and per-deployment
 //! caps. At a cap the new run is refused, never evicted. The store is the
 //! policy history database's table standalone and migration 38's table in
 //! cluster mode.
+//!
+//! A fetch keeps the export's rules: authorization before any read, the
+//! permissions of each section the stored package holds, owner scope (a run
+//! the caller does not own is the same `404` as one nobody holds, expired or
+//! not), no expired run ever served, and the package released only once its
+//! `policy.evidence_retrieved` event is accepted. Every answer after the
+//! `401` is `Cache-Control: no-store`.
 use super::*;
 
-use storage::policy_evidence_runs::{PolicyEvidenceRunOwner, POLICY_EVIDENCE_RUN_PRUNE_BATCH};
+use storage::policy_evidence_runs::{
+    is_policy_evidence_run_id, EvidenceRunSections, PolicyEvidenceRunOwner,
+    PolicyEvidenceRunRecord, POLICY_EVIDENCE_RUN_PRUNE_BATCH,
+};
 
 /// How often the sweeper deletes a batch of expired runs. Reads judge expiry
 /// on the store's clock themselves, so this bounds only how long an expired
@@ -126,4 +137,166 @@ pub(super) fn spawn_policy_evidence_run_sweeper_every(
     let handle = task.abort_handle();
     lifecycle.register_background_task(task);
     Some(handle)
+}
+
+/// `404` for a malformed id, an id nobody holds and another owner's run
+/// alike, expired or not.
+fn policy_evidence_run_not_found() -> Response {
+    evidence_refusal(
+        StatusCode::NOT_FOUND,
+        "policy evidence run was not found",
+        "policy_evidence_run_not_found",
+    )
+}
+
+/// The permissions a stored run's sections add to the two every package
+/// needs: the mapping the export checks its request against.
+fn stored_section_permissions(sections: &EvidenceRunSections) -> Vec<&'static str> {
+    let mut permissions = Vec::new();
+    if sections.tests || sections.simulation || sections.replay {
+        permissions.push(ADMIN_POLICY_SIMULATE_PERMISSION);
+    }
+    if sections.replay {
+        permissions.push(ADMIN_AUDIT_READ_PERMISSION);
+    }
+    if sections.analysis {
+        permissions.push(ADMIN_POLICY_ANALYZE_PERMISSION);
+    }
+    permissions
+}
+
+fn rfc3339_from_unix(seconds: i64) -> Option<String> {
+    OffsetDateTime::from_unix_timestamp(seconds)
+        .ok()?
+        .format(&Rfc3339)
+        .ok()
+}
+
+/// The `policy.evidence_retrieved` record of one fetch: identifiers,
+/// digests, flags and sizes, never the package.
+fn retrieved_event(
+    state: &PolicyAdminState,
+    parts: &http::request::Parts,
+    principal: &auth::Principal,
+    record: &PolicyEvidenceRunRecord,
+) -> audit::AuditEvent {
+    let summary = &record.summary;
+    let mut payload = json!({
+        "run_id": summary.run_id,
+        "candidate_kind": summary.candidate_kind,
+        "policy_etag": summary.policy_etag,
+        "request_digest": summary.request_digest,
+        "report_digest": summary.report_digest,
+        "package_digest": summary.package_digest,
+        "completeness": if summary.complete { "complete" } else { "incomplete" },
+        "tests_included": summary.sections.tests,
+        "simulation_included": summary.sections.simulation,
+        "analysis_included": summary.sections.analysis,
+        "replay_included": summary.sections.replay,
+        "package_bytes": summary.package_bytes,
+        "created_at": rfc3339_from_unix(summary.created_at),
+        "expires_at": rfc3339_from_unix(summary.expires_at),
+    });
+    if let Some(payload) = payload.as_object_mut() {
+        if let Some(version) = summary.publication_version {
+            payload.insert("publication_version".to_owned(), json!(version));
+        }
+        if let Some(draft_id) = &summary.draft_id {
+            payload.insert("draft_id".to_owned(), json!(draft_id));
+            payload.insert("draft_revision".to_owned(), json!(summary.draft_revision));
+        }
+    }
+    audit::AuditEvent::new(
+        audit::event::POLICY_EVIDENCE_RETRIEVED,
+        client_ip::request_id(&parts.headers, &parts.extensions),
+        client_ip::canonical_client_ip(&parts.headers, &parts.extensions, &state.client_ip_policy),
+        Some(auth::actor_from_principal(principal)),
+        payload,
+    )
+}
+
+/// `GET .../policy/evidence/{id}`: the caller's stored run, the same bytes
+/// and headers its export was answered with.
+pub(super) async fn policy_evidence_run_get_endpoint(
+    State(state): State<PolicyAdminState>,
+    Path(run_id): Path<String>,
+    request: AxumRequest,
+) -> Response {
+    record_request(POLICY_EVIDENCE_RUN_ADMIN_ROUTE);
+
+    let (parts, _) = request.into_parts();
+    let Some(principal) = parts.extensions.get::<auth::Principal>().cloned() else {
+        return unauthorized();
+    };
+    let mut response = fetch_policy_evidence_run(&state, &parts, &principal, &run_id).await;
+    // Every answer from here on, the refusals included: none may be kept.
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn fetch_policy_evidence_run(
+    state: &PolicyAdminState,
+    parts: &http::request::Parts,
+    principal: &auth::Principal,
+    run_id: &str,
+) -> Response {
+    let rbac_state = match authorized_policy_state(state, principal, ADMIN_POLICY_READ_PERMISSION) {
+        Ok(rbac_state) => rbac_state,
+        Err(error) => return policy_admin_authz_error_response(error),
+    };
+    if !rbac_state.principal_has_permission(principal, ADMIN_POLICY_EVIDENCE_READ_PERMISSION) {
+        return admin_permission_denied_response(ADMIN_POLICY_EVIDENCE_READ_PERMISSION.to_owned());
+    }
+    let Some(store) = state.evidence_run_store.as_ref() else {
+        return policy_evidence_runs_unavailable();
+    };
+    // A malformed id never reaches the store.
+    if !is_policy_evidence_run_id(run_id) {
+        return policy_evidence_run_not_found();
+    }
+    // Owner-scoped: another owner's run is not found, expired or not.
+    let record = match store
+        .get(&policy_evidence_run_owner(principal), run_id)
+        .await
+    {
+        Ok(Some(record)) => record,
+        Ok(None) => return policy_evidence_run_not_found(),
+        Err(error) => {
+            tracing::error!(error = %error, "a policy evidence run could not be read");
+            return policy_evidence_runs_unavailable();
+        }
+    };
+    // Judged on the store's clock when the row was read, so an expired run
+    // is never served whether or not the sweeper has deleted it.
+    if record.summary.expired {
+        return evidence_refusal(
+            StatusCode::GONE,
+            "policy evidence run has expired",
+            "policy_evidence_run_expired",
+        );
+    }
+    // Nobody reads through a stored package what they could not read
+    // directly: each stored section's permission, as the export checks it.
+    for permission in stored_section_permissions(&record.summary.sections) {
+        if !rbac_state.principal_has_permission(principal, permission) {
+            return admin_permission_denied_response(permission.to_owned());
+        }
+    }
+
+    // Released only once the retrieval is on the record.
+    let receipt = state
+        .audit
+        .record(retrieved_event(state, parts, principal, &record));
+    if let Err(error) = state.audit.confirm(receipt).await {
+        tracing::error!(error = %error, run_id = %run_id, "a policy evidence retrieval was not recorded; the package is withheld");
+        return evidence_refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the evidence retrieval could not be recorded; no package was released",
+            "policy_evidence_audit_unavailable",
+        );
+    }
+    let PolicyEvidenceRunRecord { summary, package } = record;
+    evidence_package_response(&summary, package)
 }

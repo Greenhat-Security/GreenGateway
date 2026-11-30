@@ -108,6 +108,10 @@ async fn runs_harness(store: Arc<dyn storage::PolicyEvidenceRunStore>) -> RunsHa
                 ))))
                 .layer(Extension(Arc::new(PolicyReplayJobs::new()))),
         )
+        .route(
+            POLICY_EVIDENCE_RUN_ADMIN_ROUTE,
+            get(policy_evidence_run_get_endpoint),
+        )
         .with_state(policy_state);
     RunsHarness {
         router,
@@ -125,6 +129,20 @@ async fn post_evidence(router: &Router, subject: &str) -> Response {
             POLICY_EVIDENCE_ADMIN_ROUTE,
             Some(caller(subject)),
             Some(run_request()),
+            None,
+        ))
+        .await
+        .expect("request should complete")
+}
+
+async fn get_run(router: &Router, subject: &str, run_id: &str) -> Response {
+    router
+        .clone()
+        .oneshot(policy_admin_request(
+            Method::GET,
+            &format!("{POLICY_EVIDENCE_ADMIN_ROUTE}/{run_id}"),
+            Some(caller(subject)),
+            None,
             None,
         ))
         .await
@@ -366,7 +384,65 @@ async fn a_store_refusal_after_the_audit_event_withholds_the_package() {
             .await
             .expect("the store should read")
             .is_none());
+        let fetched = get_run(&harness.router, subject, &run_id).await;
+        assert_eq!(fetched.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            json_body(fetched).await["reason"],
+            "policy_evidence_run_not_found"
+        );
     }
+}
+
+#[tokio::test]
+async fn an_expired_run_is_gone_and_never_served() {
+    let db = TempDb::new("policy-evidence-runs-expired");
+    let store = Arc::new(
+        storage::SqlitePolicyEvidenceRunStore::open(&db.path).expect("the run store should open"),
+    );
+    let harness = runs_harness(store.clone()).await;
+    let subject = "evidence-runs-expired";
+    let response = post_evidence(&harness.router, subject).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let run_id = response.headers()[POLICY_EVIDENCE_RUN_ID_HEADER]
+        .to_str()
+        .expect("a text header")
+        .to_owned();
+
+    // Expired, not yet deleted: the owner is told it is gone, and nothing is
+    // served or recorded.
+    expire_run(&db.path, &run_id);
+    let gone = get_run(&harness.router, subject, &run_id).await;
+    assert_eq!(gone.status(), StatusCode::GONE);
+    assert_eq!(gone.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(
+        json_body(gone).await,
+        json!({
+            "error": "policy evidence run has expired",
+            "reason": "policy_evidence_run_expired"
+        })
+    );
+
+    // Once deleted it is not found, like any run nobody holds.
+    assert_eq!(
+        store
+            .delete_expired(64)
+            .await
+            .expect("expired runs should delete"),
+        1
+    );
+    let deleted = get_run(&harness.router, subject, &run_id).await;
+    assert_eq!(deleted.status(), StatusCode::NOT_FOUND);
+    assert_eq!(deleted.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(
+        json_body(deleted).await["reason"],
+        "policy_evidence_run_not_found"
+    );
+    wait_for_exports(&harness.capture, 1).await;
+    assert!(!harness
+        .capture
+        .events()
+        .iter()
+        .any(|event| event.event_type == audit::event::POLICY_EVIDENCE_RETRIEVED));
 }
 
 fn etag_of(byte: char) -> String {
