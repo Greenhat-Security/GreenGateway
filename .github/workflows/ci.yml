@@ -795,6 +795,7 @@ jobs:
             storage::migrations::tests::migration_thirty_two_journals_document_and_catalog_evidence_and_aligns_the_actor
             storage::migrations::tests::migration_thirty_six_keeps_existing_reservations_and_requires_a_binding_for_new_actions
             storage::migrations::tests::migration_thirty_seven_adds_unbound_suggestion_bindings_and_backfills_nothing
+            storage::migrations::tests::migration_thirty_eight_adds_unpinned_resource_snapshot_columns_and_backfills_nothing
             tests::admin_tokens_app_tests::admin_token_rotate_and_revoke_record_the_authenticated_subject_and_issuer_postgres
           )
           listed="$(cargo test -p gateway --locked --bin gateway -- --list 2>/dev/null)"

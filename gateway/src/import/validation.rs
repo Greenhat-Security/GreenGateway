@@ -113,6 +113,11 @@ pub(super) const EXCLUDED_RUNTIME_TABLES: &[&str] = &[
     // so no standalone suppression could bind there; a reviewer recreates
     // any still wanted against an analysis of the imported policy.
     "policy_analysis_suppressions",
+    // 0038: stored policy evidence runs are owner-scoped packages that
+    // expire within the hour. The import leaves the standalone ones behind
+    // and writes none; an owner requests a new package against the imported
+    // policy.
+    "policy_evidence_runs",
 ];
 
 /// One table's row count on each side.

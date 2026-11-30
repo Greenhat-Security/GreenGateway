@@ -43,6 +43,7 @@ pub mod migrations;
 /// Server-side policy drafts (issue #243, slice 9): the owner-scoped,
 /// expiring candidate workspace and its standalone SQLite adapter.
 pub mod policy_drafts;
+pub mod policy_evidence_runs;
 mod policy_history;
 /// The stored policy test suite (issue #243): the versioned
 /// `policy-tests.v1` resource beside the policy, and its standalone SQLite
@@ -86,6 +87,8 @@ pub mod postgres_pending_logins;
 pub mod postgres_policy;
 #[cfg(feature = "postgres")]
 pub mod postgres_policy_drafts;
+#[cfg(feature = "postgres")]
+pub mod postgres_policy_evidence_runs;
 #[cfg(feature = "postgres")]
 pub(crate) mod postgres_policy_replays;
 #[cfg(feature = "postgres")]
