@@ -7605,6 +7605,36 @@
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     },
     {
+      "file": "gateway/src/admin_policy_evidence_runs.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::admin_policy_evidence_runs::use super :: *#1",
+      "sha256": "5d9f812e6d6973f484fcf6f9205e773ecbb4503112229f85e702d7904367395b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Admin policy evidence run helpers use the crate-root application prelude, like the other admin policy modules; the glob grants no new transport or process capability."
+    },
+    {
+      "file": "gateway/src/admin_policy_evidence_runs.rs",
+      "reasons": [
+        "capability-in-macro-input"
+      ],
+      "scope": "gateway::admin_policy_evidence_runs::spawn_policy_evidence_run_sweeper_every#1",
+      "sha256": "6920aac05de304a77e3e59fa8e031835e88337481ddb1991bc942c4602983f45",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 expiry sweeper: a lifecycle-registered Tokio task that selects on background cancellation and an interval sleep, then deletes a bounded batch of expired policy evidence runs through the run store; no network, process or HTTP authority."
+    },
+    {
+      "file": "gateway/src/main.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::use admin_policy_evidence_runs :: *#1",
+      "sha256": "47da8b57d13077fad46d2604b4f58643a648e1bc8f540e303969d74a6040a81a",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Crate root re-exports the admin policy evidence run helpers (owner, refusals, expiry sweeper) for the evidence route and the app builder; no transport or process capability."
+    },
+    {
       "file": "gateway/src/admin_policy_analyses.rs",
       "reasons": [
         "capability-import-or-glob"
@@ -12784,10 +12814,90 @@
       "reasons": [
         "unexpanded-attribute"
       ],
-      "scope": "gateway::storage::policy_evidence_runs::file_attributes#1",
-      "sha256": "3d53e39c4fb08e6c1d6ac331ec2e7ebcd981cbeb7ecf52fd904947a10df74fcf",
+      "scope": "gateway::storage::policy_evidence_runs::OPERATION_GET#1",
+      "sha256": "6e172de509fea46f901986150a5e47522750f09891513b61f094d8994f787fa1",
       "owner": "GreenGateway maintainers",
-      "purpose": "Issue #243 item 20 evidence run store: module-level cfg_attr(not(test), allow(dead_code)) until step 6 wires the store into the routes. Dead-code gating only; no transport or process capability."
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the get operation label, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::OPERATION_FIND#1",
+      "sha256": "88a763650b8530d6f466c58a5ffb091788cc0c0f695f7ee815602e4d6a66beb7",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the idempotency-key lookup operation label, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::OPERATION_LIST#1",
+      "sha256": "4893640d5079091ca07ba742c65d6f92efa19c66e1764c876c75abaa3826f0c0",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the list operation label, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::OPERATION_OLDEST#1",
+      "sha256": "61489e8f2c621d861714214cb9aa3566a6345adebb06ffe2d14f5a1c5b7efe54",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the oldest-run operation label, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::OPERATION_DELETE#1",
+      "sha256": "e1074122145c102099727d6ff0230e24cd6cae621a3a76edb2548853fae88d1f",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the delete operation label, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::PolicyEvidenceRunRecord#1",
+      "sha256": "25b4f59b7d5e769736c0014dee6a165f65118546d2fb6727ec995ca7581dbd57",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the run-with-package record, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::EvidenceRunAtCap#1",
+      "sha256": "1c45d426f4e90e1a90bf2be3414d0f573dca19cb19d55fdab7cdc5d5d3b941e4",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the EvictOldest variant (plan D3: a new run is refused at a cap), which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::PolicyEvidenceRunStore#1",
+      "sha256": "a4f603f60592026dc1cf494ab2e8fa30f5135a1ebe0993046a75ba18c915a131",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the get, idempotency-key lookup, list, oldest and delete trait methods, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::check_package_digest#1",
+      "sha256": "f2c0e4cf7e9d8882e467b17194f50986d90fb327c2a3a4753ed9659b20e0bd7d",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the stored-package digest check, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
     },
     {
       "file": "gateway/src/storage/policy_evidence_runs.rs",
@@ -12798,6 +12908,56 @@
       "sha256": "7350fca55cf7a403e463e2879ded3d2b1326f9b607a9676c7dc85cc28dfed7aa",
       "owner": "GreenGateway maintainers",
       "purpose": "Lock-poison recovery counter for the standalone policy evidence run SQLite connection; metrics instrumentation only, no network, process or HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::impl  SqlitePolicyEvidenceRunStore::get_blocking#1",
+      "sha256": "6a91c3eebb1895eea4f806c07c048b272c3521f3ab2a1ff6eee04fc0eba0c07b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the standalone get, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::impl  SqlitePolicyEvidenceRunStore::find_blocking#1",
+      "sha256": "62111ba17e471642e00e4c94ab469e1497bdfcd005b033e481ad2466b794da2e",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the standalone idempotency-key lookup, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::impl  SqlitePolicyEvidenceRunStore::list_blocking#1",
+      "sha256": "859d77b3f7684b6f7b9232400699d292bf04e03d5e6a897318e98f21c1c8df56",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the standalone list, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::impl  SqlitePolicyEvidenceRunStore::oldest_blocking#1",
+      "sha256": "797e65197cdc29b078b65abd612f639d0140915ed9f385859f7ed1c5850043da",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the standalone oldest-run read, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::impl  SqlitePolicyEvidenceRunStore::delete_blocking#1",
+      "sha256": "752f8135d60faa95585b35a4adf2598903dac7a7941ec4ebffa4b32996ad236e",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the standalone delete, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
     },
     {
       "file": "gateway/src/storage/policy_evidence_runs.rs",
@@ -14555,16 +14715,6 @@
     {
       "file": "gateway/src/storage/postgres_policy.rs",
       "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::storage::postgres_policy::impl  PostgresPolicyStore::evidence_run_store#1",
-      "sha256": "0b4fffa6a2e2ed550b9d418b932778bf4591cc829b8a1d13dd3812a998aeea20",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Issue #243 item 20 constructor for the PostgreSQL evidence run store over the existing policy pool; its cfg_attr(not(test), allow(dead_code)) is dead-code gating only until step 6 wires it. No transport or process capability."
-    },
-    {
-      "file": "gateway/src/storage/postgres_policy.rs",
-      "reasons": [
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_policy::commit_policy_in#1",
@@ -14661,16 +14811,6 @@
       "sha256": "b9618bf4127da4a3c48146f04769b3bf1026ac7481910dafc4f502dbfdacaf3b",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
-    },
-    {
-      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::storage::postgres_policy_evidence_runs::file_attributes#1",
-      "sha256": "87dd19116b46c4892e2d4e101c5d837f7e852d9cf5d1599a046d96c4f3756caf",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Issue #243 item 20 PostgreSQL evidence run store: module-level cfg_attr(not(test), allow(dead_code)) until step 6 wires the store into the routes. Dead-code gating only; no transport or process capability."
     },
     {
       "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",

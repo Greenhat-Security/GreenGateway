@@ -25,9 +25,6 @@
 //!   read. Bytes that do not reproduce it are `InvalidData` and never served.
 //! - Nothing that identifies a request is stored: no actor envelope, request
 //!   id, source address, user agent, token or candidate document.
-// Step 6 of the plan for item 20 wires this store into the routes; until
-// then only the tests reach it.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::{
     fmt,
@@ -75,11 +72,21 @@ pub(crate) const CANDIDATE_KIND_DRAFT: &str = "draft";
 
 const OPERATION_OPEN: &str = "policy_evidence_run_open";
 pub(crate) const OPERATION_INSERT: &str = "policy_evidence_run_insert";
+// Unused outside tests: the fetch route, added next in this change, reads runs with it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const OPERATION_GET: &str = "policy_evidence_run_get";
+// Unused outside tests: no retry key is offered yet (a later change).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const OPERATION_FIND: &str = "policy_evidence_run_find";
+// Unused outside tests: PR 3's list route (`GET .../policy/evidence`) uses it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const OPERATION_LIST: &str = "policy_evidence_run_list";
 pub(crate) const OPERATION_COUNTS: &str = "policy_evidence_run_counts";
+// Unused outside tests: no route reads the oldest run yet (plan D3, PR 3).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const OPERATION_OLDEST: &str = "policy_evidence_run_oldest";
+// Unused outside tests: no delete route yet; an owner delete is put to the owner for PR 3.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const OPERATION_DELETE: &str = "policy_evidence_run_delete";
 pub(crate) const OPERATION_DELETE_EXPIRED: &str = "policy_evidence_run_delete_expired";
 
@@ -168,6 +175,8 @@ pub struct PolicyEvidenceRunSummary {
 }
 
 /// A run with its package, whose digest was re-checked when it was read.
+// Unused outside tests: the fetch route, added next in this change, reads runs with it.
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PolicyEvidenceRunRecord {
     pub summary: PolicyEvidenceRunSummary,
@@ -188,6 +197,8 @@ pub enum EvidenceRunAtCap {
     Refuse,
     /// Delete the oldest unexpired run (the owner's at the owner cap, the
     /// deployment's, whoever owns it, at the deployment cap) and insert.
+    // Unused outside tests: a new run is refused at a cap (plan D3).
+    #[cfg_attr(not(test), allow(dead_code))]
     EvictOldest,
 }
 
@@ -234,6 +245,8 @@ pub trait PolicyEvidenceRunStore: Send + Sync {
     ) -> Result<PolicyEvidenceRunInserted, RepositoryError>;
 
     /// The owner's run with its package, expired or not, or `None`.
+    // Unused outside tests: the fetch route, added next in this change, reads runs with it.
+    #[cfg_attr(not(test), allow(dead_code))]
     async fn get(
         &self,
         owner: &PolicyEvidenceRunOwner,
@@ -241,6 +254,8 @@ pub trait PolicyEvidenceRunStore: Send + Sync {
     ) -> Result<Option<PolicyEvidenceRunRecord>, RepositoryError>;
 
     /// The owner's unexpired run stored under `key`, or `None`.
+    // Unused outside tests: no retry key is offered yet (a later change).
+    #[cfg_attr(not(test), allow(dead_code))]
     async fn find_by_idempotency_key(
         &self,
         owner: &PolicyEvidenceRunOwner,
@@ -248,6 +263,8 @@ pub trait PolicyEvidenceRunStore: Send + Sync {
     ) -> Result<Option<PolicyEvidenceRunSummary>, RepositoryError>;
 
     /// The owner's unexpired runs, newest first.
+    // Unused outside tests: PR 3's list route (`GET .../policy/evidence`) uses it.
+    #[cfg_attr(not(test), allow(dead_code))]
     async fn list(
         &self,
         owner: &PolicyEvidenceRunOwner,
@@ -260,6 +277,8 @@ pub trait PolicyEvidenceRunStore: Send + Sync {
     ) -> Result<PolicyEvidenceRunCounts, RepositoryError>;
 
     /// The owner's oldest unexpired run, or `None`.
+    // Unused outside tests: no route reads the oldest run yet (plan D3, PR 3).
+    #[cfg_attr(not(test), allow(dead_code))]
     async fn oldest(
         &self,
         owner: &PolicyEvidenceRunOwner,
@@ -267,6 +286,8 @@ pub trait PolicyEvidenceRunStore: Send + Sync {
 
     /// Delete the owner's run, expired or not. `false` means nothing was
     /// deleted.
+    // Unused outside tests: no delete route yet; an owner delete is put to the owner for PR 3.
+    #[cfg_attr(not(test), allow(dead_code))]
     async fn delete(
         &self,
         owner: &PolicyEvidenceRunOwner,
@@ -322,7 +343,9 @@ pub(crate) fn is_idempotency_key(key: &str) -> bool {
     (1..=MAX_POLICY_EVIDENCE_RUN_KEY_BYTES).contains(&key.len()) && !key.contains('\0')
 }
 
-fn is_owner(owner: &PolicyEvidenceRunOwner) -> bool {
+/// Whether `owner` is one a run can be stored under (migration 38's
+/// bounds), so a caller can refuse before doing any work for it.
+pub(crate) fn is_policy_evidence_run_owner(owner: &PolicyEvidenceRunOwner) -> bool {
     owner.issuer.len() <= MAX_OWNER_BYTES
         && (1..=MAX_OWNER_BYTES).contains(&owner.subject.len())
         && !owner.issuer.contains('\0')
@@ -339,7 +362,7 @@ pub(crate) fn validate_new_run(
     if !is_policy_evidence_run_id(run.run_id) {
         return refuse("run_id");
     }
-    if !is_owner(run.owner) {
+    if !is_policy_evidence_run_owner(run.owner) {
         return refuse("owner");
     }
     if run
@@ -404,6 +427,8 @@ pub(crate) fn package_digest(package: &[u8]) -> String {
 
 /// Confirm stored bytes reproduce their recorded digest. A row edited out of
 /// band fails closed here rather than being served.
+// Unused outside tests: the fetch route, added next in this change, reads runs with it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn check_package_digest(
     package: &[u8],
     recorded: &str,
@@ -703,6 +728,8 @@ impl SqlitePolicyEvidenceRunStore {
         })
     }
 
+    // Unused outside tests: the fetch route, added next in this change, reads runs with it.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn get_blocking(
         &self,
         owner: &PolicyEvidenceRunOwner,
@@ -728,6 +755,8 @@ impl SqlitePolicyEvidenceRunStore {
         Ok(Some(PolicyEvidenceRunRecord { summary, package }))
     }
 
+    // Unused outside tests: no retry key is offered yet (a later change).
+    #[cfg_attr(not(test), allow(dead_code))]
     fn find_blocking(
         &self,
         owner: &PolicyEvidenceRunOwner,
@@ -737,6 +766,8 @@ impl SqlitePolicyEvidenceRunStore {
         read_by_key(&connection, owner, key, now_unix(), OPERATION_FIND)
     }
 
+    // Unused outside tests: PR 3's list route (`GET .../policy/evidence`) uses it.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn list_blocking(
         &self,
         owner: &PolicyEvidenceRunOwner,
@@ -775,6 +806,8 @@ impl SqlitePolicyEvidenceRunStore {
         })
     }
 
+    // Unused outside tests: no route reads the oldest run yet (plan D3, PR 3).
+    #[cfg_attr(not(test), allow(dead_code))]
     fn oldest_blocking(
         &self,
         owner: &PolicyEvidenceRunOwner,
@@ -796,6 +829,8 @@ impl SqlitePolicyEvidenceRunStore {
             .map_err(|error| sqlite_failure(OPERATION_OLDEST, &error))
     }
 
+    // Unused outside tests: no delete route yet; an owner delete is put to the owner for PR 3.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn delete_blocking(
         &self,
         owner: &PolicyEvidenceRunOwner,

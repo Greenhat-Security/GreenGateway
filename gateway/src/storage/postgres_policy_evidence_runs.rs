@@ -17,9 +17,6 @@
 //! Nothing here touches the policy control plane: runs are not security
 //! state, advance no revision and write no outbox row. Errors carry a stable
 //! operation label only, never SQL text, values or DSN-derived material.
-// Step 6 of the plan for item 20 wires this store into the routes; until
-// then only the tests reach it.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::sync::LazyLock;
 

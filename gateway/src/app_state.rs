@@ -561,6 +561,11 @@ pub(super) struct PolicyAdminState {
     /// the policy history database standalone, migration 22's table in
     /// cluster mode. `None` leaves the draft routes answering `503`.
     pub(super) draft_store: Option<Arc<dyn storage::PolicyDraftStore>>,
+    /// Stored policy evidence runs (issue #243, item 20): the SQLite table in
+    /// the policy history database standalone, migration 38's table in
+    /// cluster mode. `None` leaves `POST .../policy/evidence` answering
+    /// `503`, because no package is released without its run.
+    pub(super) evidence_run_store: Option<Arc<dyn storage::PolicyEvidenceRunStore>>,
     /// The stored policy test suite (issue #243): a table in the policy
     /// history database standalone, migration 29's tables in cluster mode.
     /// `None` leaves the suite routes, and every run or evidence package

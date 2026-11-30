@@ -205,7 +205,6 @@ impl PostgresPolicyStore {
     /// #243, item 20): migration 38's table, shared by every replica. Runs
     /// are not part of the control plane; they share its pool and nothing
     /// else.
-    #[cfg_attr(not(test), allow(dead_code))] // step 6 wires this
     pub fn evidence_run_store(
         &self,
     ) -> super::postgres_policy_evidence_runs::PostgresPolicyEvidenceRunStore {

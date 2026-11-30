@@ -120,6 +120,7 @@ pub use change_evidence::DocumentAction;
 #[cfg(feature = "postgres")]
 pub use change_evidence::DocumentChange;
 pub use policy_drafts::{PolicyDraftStore, SqlitePolicyDraftStore};
+pub use policy_evidence_runs::{PolicyEvidenceRunStore, SqlitePolicyEvidenceRunStore};
 #[cfg(feature = "postgres")]
 pub(crate) use policy_history::unkeyed_commit;
 pub use policy_history::PolicyHistory;

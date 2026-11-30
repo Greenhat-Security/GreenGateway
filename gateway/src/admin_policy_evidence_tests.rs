@@ -638,6 +638,10 @@ async fn a_package_is_released_only_once_its_export_is_recorded() {
     assert_eq!(body["reason"], "policy_evidence_audit_unavailable");
     assert!(body.get("report").is_none(), "no package was released");
 
+    // The export was refused before the run was inserted, so nothing is
+    // stored under its id.
+    assert!(stored_runs(&policy, &admin_owner()).await.is_empty());
+
     sink.set(audit::sink::tests::DurableBehaviour::Store);
     let response = request_evidence(&router, admin(), &evidence_body(2)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -1328,4 +1332,192 @@ async fn a_draft_package_is_read_as_its_owner_at_its_pinned_etag_and_never_as_a_
     assert_eq!(refused["reason"], "policy_evidence_invalid");
     // Refusals left no export record behind the one served package.
     assert_eq!(exported_events(&harness.capture).len(), 1);
+}
+
+/// The run owner every principal of these tests is.
+fn admin_owner() -> storage::policy_evidence_runs::PolicyEvidenceRunOwner {
+    policy_evidence_run_owner(&admin().expect("a principal"))
+}
+
+fn evidence_run_store(policy: &TempPolicyFile) -> storage::SqlitePolicyEvidenceRunStore {
+    storage::SqlitePolicyEvidenceRunStore::open(default_policy_history_sqlite_path(
+        &policy.path.to_string_lossy(),
+    ))
+    .expect("the history database should open")
+}
+
+/// The owner's unexpired runs in the history database beside `policy`,
+/// read through a store of its own, newest first.
+async fn stored_runs(
+    policy: &TempPolicyFile,
+    owner: &storage::policy_evidence_runs::PolicyEvidenceRunOwner,
+) -> Vec<storage::policy_evidence_runs::PolicyEvidenceRunSummary> {
+    let store = evidence_run_store(policy);
+    storage::PolicyEvidenceRunStore::list(&store, owner)
+        .await
+        .expect("the runs should list")
+}
+
+/// The headers today's callers read, then the two a stored run adds, in the
+/// order a package response sends them.
+const PACKAGE_HEADERS: [&str; 8] = [
+    "content-type",
+    "cache-control",
+    "content-disposition",
+    POLICY_EVIDENCE_COMPLETENESS_HEADER,
+    POLICY_EVIDENCE_DIGEST_HEADER,
+    POLICY_EVIDENCE_CANDIDATE_KIND_HEADER,
+    POLICY_EVIDENCE_RUN_ID_HEADER,
+    POLICY_EVIDENCE_RUN_EXPIRES_AT_HEADER,
+];
+
+/// The package headers a response carries, in the order it carries them.
+fn package_headers(response: &Response) -> Vec<(String, String)> {
+    response
+        .headers()
+        .iter()
+        .filter(|(name, _)| PACKAGE_HEADERS.contains(&name.as_str()))
+        .map(|(name, value)| {
+            (
+                name.as_str().to_owned(),
+                value.to_str().expect("a text header").to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn is_run_id(value: &str) -> bool {
+    value.strip_prefix("evr_").is_some_and(|hex| {
+        hex.len() == 32
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
+}
+
+#[tokio::test]
+async fn a_package_is_stored_as_a_run_and_answers_with_its_id() {
+    let harness = harness();
+    let router = &harness.router;
+    two_publications(router).await;
+
+    let first = request_evidence(router, admin(), &evidence_body(2)).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let first_headers = package_headers(&first);
+    let names = first_headers
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names, PACKAGE_HEADERS,
+        "six headers as today, then the two new ones"
+    );
+    let run_id = header(&first, POLICY_EVIDENCE_RUN_ID_HEADER);
+    assert!(is_run_id(&run_id), "{run_id}");
+    let expires_at = header(&first, POLICY_EVIDENCE_RUN_EXPIRES_AT_HEADER);
+    assert!(expires_at.ends_with('Z'), "{expires_at}");
+    let expires_at = OffsetDateTime::parse(&expires_at, &Rfc3339)
+        .expect("the expiry is RFC 3339")
+        .unix_timestamp();
+    let first_bytes = package_bytes(first).await;
+
+    // The same request again: a new run, and otherwise the response today's
+    // callers already get.
+    let second = request_evidence(router, admin(), &evidence_body(2)).await;
+    assert_eq!(second.status(), StatusCode::OK);
+    let second_headers = package_headers(&second);
+    let second_run_id = header(&second, POLICY_EVIDENCE_RUN_ID_HEADER);
+    assert!(is_run_id(&second_run_id), "{second_run_id}");
+    assert_ne!(second_run_id, run_id, "every package is a run of its own");
+    assert_eq!(first_headers[..6], second_headers[..6]);
+    let second_bytes = package_bytes(second).await;
+    assert_eq!(
+        without_generation_time(&first_bytes),
+        without_generation_time(&second_bytes)
+    );
+
+    let exports = wait_for_exports(&harness.capture, 2).await;
+    assert_eq!(exports[0].payload["run_id"], json!(run_id));
+    assert_eq!(exports[1].payload["run_id"], json!(second_run_id));
+
+    // The run is the exact bytes served, owned by the caller, for one hour.
+    let store = evidence_run_store(&harness._policy);
+    let record = storage::PolicyEvidenceRunStore::get(&store, &admin_owner(), &run_id)
+        .await
+        .expect("the store should read")
+        .expect("the run is stored for its owner");
+    assert_eq!(record.package, first_bytes);
+    assert_eq!(record.summary.expires_at, expires_at);
+    assert_eq!(
+        record.summary.expires_at - record.summary.created_at,
+        60 * 60
+    );
+    assert_eq!(record.summary.candidate_kind, "publication");
+    assert_eq!(record.summary.publication_version, Some(2));
+    assert_eq!(record.summary.idempotency_key, None);
+    assert_eq!(
+        record.summary.sections,
+        storage::policy_evidence_runs::EvidenceRunSections::default()
+    );
+    assert_eq!(stored_runs(&harness._policy, &admin_owner()).await.len(), 2);
+}
+
+#[tokio::test]
+async fn an_idempotency_key_is_refused_and_stores_nothing() {
+    let harness = harness();
+    let router = &harness.router;
+    two_publications(router).await;
+
+    let mut request = policy_admin_request(
+        Method::POST,
+        EVIDENCE,
+        admin(),
+        Some(evidence_body(2).to_string()),
+        None,
+    );
+    request.headers_mut().insert(
+        HeaderName::from_static("idempotency-key"),
+        HeaderValue::from_static("evidence-retry-1"),
+    );
+    let (status, body) = refusal(send(router, request).await).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["reason"], "idempotency_key_unsupported");
+
+    let mut keyed = evidence_body(2);
+    keyed["idempotency_key"] = json!("evidence-retry-1");
+    let (status, body) = refusal(request_evidence(router, admin(), &keyed).await).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["reason"], "policy_evidence_invalid");
+
+    assert!(stored_runs(&harness._policy, &admin_owner())
+        .await
+        .is_empty());
+    assert!(exported_events(&harness.capture).is_empty());
+}
+
+#[tokio::test]
+async fn an_unstorable_owner_is_refused_before_evaluation() {
+    let harness = harness();
+    let router = &harness.router;
+    two_publications(router).await;
+
+    // Authentication refuses an empty or over-long subject before this
+    // route runs; a NUL is the one shape that reaches it and that migration
+    // 38 cannot store.
+    let mut unstorable = test_principal(&["admin"]);
+    unstorable.user_id = "evidence-runs\0subject".to_owned();
+    unstorable.email = None;
+    let (status, body) =
+        refusal(request_evidence(router, Some(unstorable), &evidence_body(2)).await).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["reason"], "policy_evidence_runs_unavailable");
+    assert!(body.get("report").is_none(), "no package was released");
+
+    // A storable caller is answered, so the refusal above was the owner's.
+    let response = request_evidence(router, admin(), &evidence_body(2)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let run_id = header(&response, POLICY_EVIDENCE_RUN_ID_HEADER);
+    let exports = wait_for_exports(&harness.capture, 1).await;
+    assert_eq!(exports.len(), 1, "the refused request emitted no export");
+    assert_eq!(exports[0].payload["run_id"], json!(run_id));
 }
