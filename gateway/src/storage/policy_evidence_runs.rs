@@ -477,8 +477,9 @@ CREATE TABLE IF NOT EXISTS policy_evidence_runs (
     replay_included INTEGER NOT NULL CHECK (replay_included IN (0, 1)),
     package_schema_version TEXT NOT NULL,
     package_digest TEXT NOT NULL,
-    -- The resource-snapshot pin (issue #243, items 8 and 9), the same shape
-    -- as migration 38's columns; nothing writes or reads it yet.
+    -- The resource-snapshot digest and completeness of the packaged
+    -- candidate (issue #243 item 20's stale marker), the same shape as
+    -- migration 38's columns; nothing writes or reads them yet.
     resource_snapshot_digest TEXT CHECK (
         resource_snapshot_digest IS NULL
         OR (
@@ -610,8 +611,6 @@ impl SqlitePolicyEvidenceRunStore {
     ) -> Result<PolicyEvidenceRunInserted, RepositoryError> {
         let fail = |error: rusqlite::Error| sqlite_failure(OPERATION_INSERT, &error);
         let digest = package_digest(run.package);
-        let now = now_unix();
-        let expires_at = now.saturating_add(self.limits.ttl_secs);
         let mut connection = self.connection_guard();
         // IMMEDIATE takes the write lock before anything is read, so the
         // prune, the key check, the counts, any eviction and the insert are
@@ -620,6 +619,11 @@ impl SqlitePolicyEvidenceRunStore {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(fail)?;
+        // The clock is read only once the write lock is held, as the
+        // PostgreSQL adapter does, so a wait for the lock can neither order
+        // this run before one stored ahead of it nor shorten its TTL.
+        let now = now_unix();
+        let expires_at = now.saturating_add(self.limits.ttl_secs);
         transaction
             .execute(
                 "DELETE FROM policy_evidence_runs WHERE run_id IN (
