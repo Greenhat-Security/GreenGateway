@@ -131,6 +131,26 @@ describe('Policy Studio workbench', () => {
     expect(within(viewPanel('Evidence')).queryByRole('link')).toBeNull();
   });
 
+  it('explains a refused export as busy or at the stored-package limit without the response text', async () => {
+    const gateway = fakeGateway({ permissions: [READ, 'admin:policy:evidence:read'] });
+    gateway.evidence = () => jsonResponse(429, {
+      reason: 'policy_evidence_run_owner_quota_exceeded',
+      error: 'private upstream text',
+      max_evidence_runs_per_owner: 8,
+    });
+    renderStudio(gateway);
+    await studioLoaded();
+    openView('Evidence');
+    const panel = viewPanel('Evidence');
+    fireEvent.change(within(panel).getByLabelText('Version from policy history'), { target: { value: '4' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Generate evidence package' }));
+    const alert = await within(viewPanel('Evidence')).findByRole('alert');
+    expect(alert.textContent).toContain(
+      'The gateway is busy generating evidence, or the limit of stored evidence packages (kept for one hour) is reached. Try again later.',
+    );
+    expect(alert.textContent).not.toMatch(/private upstream text|policy_evidence_run_owner_quota_exceeded|already generating/);
+  });
+
   it('simulates the unsaved draft against the live revision and shows each answer as a waterfall', async () => {
     const gateway = fakeGateway();
     renderStudio(gateway);
