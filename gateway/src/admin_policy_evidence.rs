@@ -36,11 +36,14 @@
 //!   supply a result or a digest. A pinned `publication.etag` that is not the
 //!   stored document's is `409`, and so is a replay job whose candidate is
 //!   not the packaged document.
-//! - **Writes nothing.** A package is generated, served and forgotten: it is
-//!   not stored, so there is nothing to expire or to fetch twice, and a draft
-//!   is neither touched nor extended. The only record it leaves is its
-//!   `policy.evidence_exported` audit event, and the package is released
-//!   only once the audit authority accepts that event.
+//! - **Stores one run.** Every package is stored as a frozen run owned by
+//!   the caller for one hour, within the run store's per-owner and
+//!   per-deployment caps (a new run at a cap is refused, `429`), and its
+//!   owner fetches the same bytes again at
+//!   `GET /v1{ADMIN_PREFIX}/policy/evidence/{id}`. No policy or draft is
+//!   touched or extended. The package is released only once its
+//!   `policy.evidence_exported` audit event is accepted and its run is
+//!   stored; a run that cannot be stored withholds it.
 //! - **Bounded.** The body is read under a size bound and a deadline, the
 //!   work under a per-replica and per-actor concurrency bound, a deadline on
 //!   the suite and cases and the analyzer's own deadline, and a package over
