@@ -89,6 +89,19 @@ report digest and Markdown report. **Download canonical JSON** saves the
 original gateway response for offline verification. Changing the inputs or
 leaving the Evidence tab discards the in-page download.
 
+The result also names the stored run, "Stored on the gateway as `evr_...`
+until" its expiry, or says that the package was not reported as stored.
+Below it, **Stored packages** lists your unexpired runs newest first
+([Listing your stored runs](#listing-your-stored-runs)), with how many of
+your slots they use, each run's candidate, completeness, included sections,
+size, creation and expiry times, report digest and policy ETag.
+**Fetch package** downloads a run's exact bytes again through the same
+**Download canonical JSON** link. It is disabled, with the reason, when a
+section the run holds needs a permission you lack. The list loads when the
+Evidence tab opens, after each new package, and after a fetch finds the run
+gone. Nothing retries a request on its own: a list refused with `403` is not
+requested again until you choose **Try again**.
+
 To request the same format from the API:
 
 ```sh
@@ -547,6 +560,60 @@ RFC 8785, so treat a mismatch from this sketch as a reason to check with a
 conforming encoder. A matching digest shows that an artifact is the one the
 manifest names. Without a signature it does not show who produced it.
 
+## Listing your stored runs
+
+`GET /v1/admin/policy/evidence` lists the caller's own unexpired runs as JSON
+metadata. It never carries a package:
+
+```sh
+curl --fail-with-body -sS "$GATEWAY/v1/admin/policy/evidence" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{"runs":[{"run_id":"evr_0123456789abcdef0123456789abcdef","candidate_kind":"publication",
+  "publication_version":7,"policy_etag":"\"sha256:...\"","report_digest":"sha256:...",
+  "completeness":"complete",
+  "sections":{"tests":false,"simulation":false,"analysis":false,"replay":false},
+  "package_bytes":1234,"created_at":"2026-12-01T10:00:00Z","expires_at":"2026-12-01T11:00:00Z"}],
+ "limits":{"ttl_seconds":3600,"max_evidence_runs_per_owner":8,"max_evidence_runs":32}}
+```
+
+- Each run has `run_id`, `candidate_kind`, then `publication_version` (a
+  publication) or `draft_id` and `draft_revision` (a draft); the members of
+  the other kind are absent, never `null`. Then `policy_etag`,
+  `report_digest`, `completeness` (`complete` or `incomplete`), `sections`
+  (whether the package holds `tests`, `simulation`, `analysis` and `replay`),
+  `package_bytes`, and `created_at` and `expires_at` in RFC 3339 UTC. The
+  names are those of the `policy.evidence_retrieved` event ([Audit](#audit)).
+- `limits` states the caps: `ttl_seconds`, `max_evidence_runs_per_owner` and
+  `max_evidence_runs`. How many runs other callers hold is not sent, as the
+  deployment `429` does not say either.
+- The list never sends the package, the request or package digest, the
+  idempotency key, the package schema version or the owner.
+- Runs come newest first by `created_at`, in the store's order. Runs created
+  in the same second come in an order that depends on the backend (SQLite or
+  PostgreSQL); the route does not re-sort them.
+- Only runs whose issuer and subject are exactly the caller's and whose
+  expiry is still ahead on the store's own clock are listed, so the sweeper's
+  timing never matters. Because the caps count unexpired runs, the list holds
+  at most `max_evidence_runs_per_owner` runs.
+- It checks, in this order: authentication (`401`), then `admin:policy:read`
+  and `admin:policy:evidence:read` (`403` naming the missing one). No run
+  store configured, or a store that cannot be read:
+  `503 policy_evidence_runs_unavailable`. A caller whose subject the store
+  could never hold as an owner gets `200` with an empty `runs` and the same
+  `limits`, without the store being read, as its fetch finds nothing (`404`)
+  and its `POST` is `503`. A time that cannot be rendered is `500`.
+- The permissions of each run's sections are not checked: the list carries
+  only metadata the owner's own `POST` already received, never section
+  content. Fetching the run checks them.
+- Every answer after authentication is `Cache-Control: no-store`.
+- Listing is not audited, as listing drafts or suppressions is not; each
+  fetch is.
+- No JSON schema is published for this response, as none is for the other
+  list responses; this section documents it.
+
 ## Fetching a stored run
 
 Every package the gateway serves is stored as a frozen run owned by the
@@ -588,8 +655,8 @@ the route's handler runs, carry no cache header. It checks, in this order:
 
 Nothing counts fetches: each successful fetch is one audit event. Nothing
 frees a run early in this release; there is no delete route. A run whose
-`POST` response was lost still holds its slot until it expires, and its id is
-in the `policy.evidence_exported` event. A retried `POST` stores a new run:
+`POST` response was lost still holds its slot until it expires; its id is in
+the owner's list and in the `policy.evidence_exported` event. A retried `POST` stores a new run:
 the `Idempotency-Key` header is refused with `400 idempotency_key_unsupported`
 as before, and no retry key is offered.
 
@@ -637,6 +704,16 @@ as before, and no retry key is offered.
 | `410` | `policy_evidence_run_expired` | Your run has expired and is not yet deleted |
 | `503` | `policy_evidence_runs_unavailable` | No run store is configured, or it could not be read |
 | `503` | `policy_evidence_audit_unavailable` | The retrieval could not be recorded; no package was released |
+
+`GET /v1/admin/policy/evidence` answers:
+
+| Status | Reason | When |
+| --- | --- | --- |
+| `200` | | Your unexpired runs and the caps; an empty list for an identity the store cannot hold |
+| `401` | | Not authenticated |
+| `403` | | `admin:policy:read` or `admin:policy:evidence:read` is missing; the answer names which |
+| `500` | | A run's time could not be rendered |
+| `503` | `policy_evidence_runs_unavailable` | No run store is configured, or it could not be read |
 
 ## Privacy
 
@@ -687,6 +764,8 @@ It carries the acting principal and the request envelope, `run_id`,
 included, `package_bytes`, and the run's `created_at` and `expires_at` (RFC
 3339). It never carries the package. Refused fetches are not recorded.
 
+Listing your stored runs (`GET /v1/admin/policy/evidence`) is not audited.
+
 ## Limits and what comes later
 
 Generation is synchronous: a body within `MAX_BODY_SIZE` or 2 MiB, whichever
@@ -726,8 +805,8 @@ The per-deployment cap is shared by every caller.
 the deployment holds its maximum of unexpired runs, never whose runs they are
 or which. A few principals at their own caps (four, at the default caps) can
 hold every other caller at that `429` until their runs expire: nothing frees
-a slot early in this release, and whether an owner may delete a run is an open
-question for the change that adds the list route.
+a slot early in this release. This release has no delete route; a run frees
+its slot when it expires.
 
 Expired runs are never served, and a sweeper on every gateway deletes up to
 64 of them a minute (each insert also deletes expired rows); readiness never
