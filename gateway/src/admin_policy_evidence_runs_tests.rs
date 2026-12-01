@@ -26,6 +26,12 @@ fn run_policy() -> Value {
                     ADMIN_POLICY_EVIDENCE_READ_PERMISSION
                 ]
             },
+            "policy-reader": {
+                "permissions": [ADMIN_POLICY_READ_PERMISSION]
+            },
+            "evidence-reader": {
+                "permissions": [ADMIN_POLICY_EVIDENCE_READ_PERMISSION]
+            },
             "simulator": {
                 "permissions": [
                     ADMIN_POLICY_READ_PERMISSION,
@@ -79,7 +85,7 @@ struct RunsHarness {
 
 /// The evidence route over `store`, a policy file authority and a history
 /// whose version 1 is the live policy. No drafts, suite or replay.
-async fn runs_harness(store: Arc<dyn storage::PolicyEvidenceRunStore>) -> RunsHarness {
+async fn runs_harness(store: Option<Arc<dyn storage::PolicyEvidenceRunStore>>) -> RunsHarness {
     let capture = audit::sink::tests::CaptureSink::new();
     let audit_log = audit::AuditLog::new(Arc::new(capture.clone()) as Arc<dyn audit::AuditSink>);
     let source = run_policy().to_string();
@@ -103,7 +109,7 @@ async fn runs_harness(store: Arc<dyn storage::PolicyEvidenceRunStore>) -> RunsHa
         rbac_state: Some(rbac_state),
         history_store: Some(Arc::new(history) as Arc<dyn storage::PolicyHistory>),
         draft_store: None,
-        evidence_run_store: Some(store),
+        evidence_run_store: store,
         test_suite_store: None,
         analysis_suppression_store: None,
         policy_tests_required: false,
@@ -127,7 +133,10 @@ async fn runs_harness(store: Arc<dyn storage::PolicyEvidenceRunStore>) -> RunsHa
                 .layer::<_, Infallible>(Extension(Arc::new(PolicyEvaluationLimiter::new(
                     MAX_CONCURRENT_POLICY_EVIDENCE,
                 ))))
-                .layer(Extension(Arc::new(PolicyReplayJobs::new()))),
+                .layer(Extension(Arc::new(PolicyReplayJobs::new())))
+                // As routing.rs mounts it: the list is read, never
+                // evaluated, and carries neither extension.
+                .get(policy_evidence_runs_list_endpoint),
         )
         .route(
             POLICY_EVIDENCE_RUN_ADMIN_ROUTE,
@@ -229,7 +238,7 @@ async fn the_owner_and_deployment_caps_refuse_before_any_evaluation() {
             max_total: 3,
             ..PolicyEvidenceRunLimits::default()
         });
-    let harness = runs_harness(Arc::new(store)).await;
+    let harness = runs_harness(Some(Arc::new(store))).await;
     let router = &harness.router;
 
     for _ in 0..2 {
@@ -277,6 +286,10 @@ struct ScriptedRunStore {
     reads: storage::SqlitePolicyEvidenceRunStore,
     /// How many times a run was read by id.
     gets: std::sync::atomic::AtomicUsize,
+    /// How many times the owner's runs were listed.
+    lists: std::sync::atomic::AtomicUsize,
+    /// Every list fails while set.
+    list_fails: std::sync::atomic::AtomicBool,
     inserts: std::sync::Mutex<
         std::collections::VecDeque<Result<PolicyEvidenceRunInserted, storage::RepositoryError>>,
     >,
@@ -321,6 +334,13 @@ impl storage::PolicyEvidenceRunStore for ScriptedRunStore {
         &self,
         owner: &PolicyEvidenceRunOwner,
     ) -> Result<Vec<PolicyEvidenceRunSummary>, storage::RepositoryError> {
+        self.lists.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.list_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(storage::RepositoryError::invalid_parameter(
+                "policy_evidence_run_list",
+                "owner",
+            ));
+        }
         self.reads.list(owner).await
     }
 
@@ -361,6 +381,8 @@ async fn a_store_refusal_after_the_audit_event_withholds_the_package() {
         reads: storage::SqlitePolicyEvidenceRunStore::open(&db.path)
             .expect("the run store should open"),
         gets: std::sync::atomic::AtomicUsize::new(0),
+        lists: std::sync::atomic::AtomicUsize::new(0),
+        list_fails: std::sync::atomic::AtomicBool::new(false),
         inserts: std::sync::Mutex::new(
             [
                 Ok(PolicyEvidenceRunInserted::OwnerCapReached),
@@ -372,7 +394,7 @@ async fn a_store_refusal_after_the_audit_event_withholds_the_package() {
             .into(),
         ),
     });
-    let harness = runs_harness(store.clone()).await;
+    let harness = runs_harness(Some(store.clone())).await;
     let subject = "evidence-runs-scripted";
 
     // A cap reached between the count and the insert: the cap refusal.
@@ -432,7 +454,7 @@ async fn an_expired_run_is_gone_and_never_served() {
     let store = Arc::new(
         storage::SqlitePolicyEvidenceRunStore::open(&db.path).expect("the run store should open"),
     );
-    let harness = runs_harness(store.clone()).await;
+    let harness = runs_harness(Some(store.clone())).await;
     let subject = "evidence-runs-expired";
     let response = post_evidence(&harness.router, subject).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -493,9 +515,11 @@ async fn an_owner_the_store_cannot_hold_is_not_found_without_reading_the_store()
         reads: storage::SqlitePolicyEvidenceRunStore::open(&db.path)
             .expect("the run store should open"),
         gets: std::sync::atomic::AtomicUsize::new(0),
+        lists: std::sync::atomic::AtomicUsize::new(0),
+        list_fails: std::sync::atomic::AtomicBool::new(false),
         inserts: std::sync::Mutex::new(std::collections::VecDeque::new()),
     });
-    let harness = runs_harness(store.clone()).await;
+    let harness = runs_harness(Some(store.clone())).await;
     let run_id = storage::policy_evidence_runs::new_policy_evidence_run_id().expect("an id");
 
     // The answer a storable owner gets for a run nobody holds.
@@ -522,7 +546,7 @@ async fn a_fetch_of_a_stored_replay_requires_audit_read() {
     let store = Arc::new(
         storage::SqlitePolicyEvidenceRunStore::open(&db.path).expect("the run store should open"),
     );
-    let harness = runs_harness(store.clone()).await;
+    let harness = runs_harness(Some(store.clone())).await;
     let subject = "evidence-runs-replay";
     let run_id = store_run_with(
         store.as_ref(),
@@ -577,6 +601,22 @@ async fn store_run_with(
     owner: &PolicyEvidenceRunOwner,
     sections: EvidenceRunSections,
 ) -> String {
+    store_run_of(
+        store,
+        owner,
+        EvidenceRunCandidate::Publication { version: 1 },
+        sections,
+    )
+    .await
+}
+
+/// Store a small run of `candidate` for `owner` holding `sections`; its id.
+async fn store_run_of(
+    store: &dyn storage::PolicyEvidenceRunStore,
+    owner: &PolicyEvidenceRunOwner,
+    candidate: EvidenceRunCandidate<'_>,
+    sections: EvidenceRunSections,
+) -> String {
     let run_id = storage::policy_evidence_runs::new_policy_evidence_run_id().expect("an id");
     let etag = etag_of('a');
     let digest = digest_of('b');
@@ -586,7 +626,7 @@ async fn store_run_with(
                 run_id: &run_id,
                 owner,
                 idempotency_key: None,
-                candidate: EvidenceRunCandidate::Publication { version: 1 },
+                candidate,
                 policy_etag: &etag,
                 request_digest: &digest,
                 report_digest: &digest,
@@ -689,4 +729,384 @@ async fn the_sweeper_deletes_expired_runs_and_stops_with_the_lifecycle() {
     .expect("spawning outside a runtime should not panic");
     assert!(!spawned);
     assert_eq!(lifecycle.background_task_count(), 0);
+}
+
+async fn list_runs_as(router: &Router, principal: Option<auth::Principal>) -> Response {
+    router
+        .clone()
+        .oneshot(policy_admin_request(
+            Method::GET,
+            POLICY_EVIDENCE_ADMIN_ROUTE,
+            principal,
+            None,
+            None,
+        ))
+        .await
+        .expect("request should complete")
+}
+
+/// Move a stored run's creation `seconds` into the past, leaving its expiry
+/// in the future: the statement style of [`expire_run`].
+fn backdate_run(database: &std::path::Path, run_id: &str, seconds: i64) {
+    let connection = rusqlite::Connection::open(database).expect("the database should open");
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let changed = connection
+        .execute(
+            "UPDATE policy_evidence_runs SET created_at = ?1 - ?2 WHERE run_id = ?3",
+            rusqlite::params![now, seconds, run_id],
+        )
+        .expect("the run should update");
+    assert_eq!(changed, 1, "{run_id} should be stored");
+}
+
+fn header_text(response: &Response, name: &str) -> String {
+    response.headers()[name]
+        .to_str()
+        .expect("a text header")
+        .to_owned()
+}
+
+fn listed_ids(body: &Value) -> Vec<String> {
+    body["runs"]
+        .as_array()
+        .expect("runs is an array")
+        .iter()
+        .map(|run| run["run_id"].as_str().expect("a run id").to_owned())
+        .collect()
+}
+
+fn listed_limits() -> Value {
+    let limits = PolicyEvidenceRunLimits::default();
+    json!({
+        "ttl_seconds": limits.ttl_secs,
+        "max_evidence_runs_per_owner": limits.max_per_owner,
+        "max_evidence_runs": limits.max_total,
+    })
+}
+
+fn member_names(value: &Value) -> std::collections::BTreeSet<String> {
+    value
+        .as_object()
+        .expect("an object")
+        .keys()
+        .cloned()
+        .collect()
+}
+
+fn names(members: &[&str]) -> std::collections::BTreeSet<String> {
+    members.iter().map(|member| (*member).to_owned()).collect()
+}
+
+fn scripted_store(db: &TempDb, list_fails: bool) -> Arc<ScriptedRunStore> {
+    Arc::new(ScriptedRunStore {
+        reads: storage::SqlitePolicyEvidenceRunStore::open(&db.path)
+            .expect("the run store should open"),
+        gets: std::sync::atomic::AtomicUsize::new(0),
+        lists: std::sync::atomic::AtomicUsize::new(0),
+        list_fails: std::sync::atomic::AtomicBool::new(list_fails),
+        inserts: std::sync::Mutex::new(std::collections::VecDeque::new()),
+    })
+}
+
+#[tokio::test]
+async fn the_list_holds_only_the_callers_unexpired_runs_newest_first() {
+    let db = TempDb::new("policy-evidence-runs-list-owner");
+    let store = Arc::new(
+        storage::SqlitePolicyEvidenceRunStore::open(&db.path).expect("the run store should open"),
+    );
+    let harness = runs_harness(Some(store.clone())).await;
+    let alice = caller("evidence-runs-alice");
+    let mut elsewhere = caller("evidence-runs-alice");
+    elsewhere.issuer = Some("https://other-issuer.example.test".to_owned());
+    let elsewhere_owner = policy_evidence_run_owner(&elsewhere);
+    assert_ne!(elsewhere_owner, policy_evidence_run_owner(&alice));
+
+    let older = store_run(store.as_ref(), &policy_evidence_run_owner(&alice)).await;
+    let newer = store_run(store.as_ref(), &policy_evidence_run_owner(&alice)).await;
+    let expired = store_run(store.as_ref(), &policy_evidence_run_owner(&alice)).await;
+    let bobs = store_run(store.as_ref(), &owner_of("evidence-runs-bob")).await;
+    let other_issuers = store_run(store.as_ref(), &elsewhere_owner).await;
+    backdate_run(&db.path, &older, 600);
+    expire_run(&db.path, &expired);
+
+    // Exactly alice's two live runs, newer first.
+    let response = list_runs_as(&harness.router, Some(alice)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(listed_ids(&json_body(response).await), vec![newer, older]);
+
+    // The same subject under another issuer is another owner.
+    let response = list_runs_as(&harness.router, Some(elsewhere)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(listed_ids(&json_body(response).await), vec![other_issuers]);
+
+    let response = list_runs_as(&harness.router, Some(caller("evidence-runs-bob"))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(listed_ids(&json_body(response).await), vec![bobs]);
+}
+
+#[tokio::test]
+async fn the_list_never_carries_a_package_and_states_the_caps() {
+    let db = TempDb::new("policy-evidence-runs-list-shape");
+    let store = Arc::new(
+        storage::SqlitePolicyEvidenceRunStore::open(&db.path).expect("the run store should open"),
+    );
+    let harness = runs_harness(Some(store.clone())).await;
+    let subject = "evidence-runs-list-shape";
+    let mut posted = Vec::new();
+    for _ in 0..2 {
+        let response = post_evidence(&harness.router, subject).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let run_id = header_text(&response, POLICY_EVIDENCE_RUN_ID_HEADER);
+        let digest = header_text(&response, POLICY_EVIDENCE_DIGEST_HEADER);
+        let expires_at = header_text(&response, POLICY_EVIDENCE_RUN_EXPIRES_AT_HEADER);
+        let package = json_body(response).await;
+        let markdown = package["report_markdown"]
+            .as_str()
+            .expect("the package carries its Markdown rendering")
+            .to_owned();
+        posted.push((run_id, digest, expires_at, markdown));
+    }
+
+    let response = list_runs_as(&harness.router, Some(caller(subject))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body should read");
+    let text = std::str::from_utf8(&bytes).expect("the list is text");
+    for withheld in [
+        "\"package\"",
+        "request_digest",
+        "package_digest",
+        "idempotency_key",
+        "package_schema_version",
+        "\"expired\"",
+        "\"owner\"",
+        "evidence-runs-list-shape",
+    ] {
+        assert!(!text.contains(withheld), "{withheld}");
+    }
+    let body: Value = serde_json::from_slice(&bytes).expect("the list is JSON");
+    assert_eq!(member_names(&body), names(&["limits", "runs"]));
+    assert_eq!(body["limits"], listed_limits());
+    let runs = body["runs"].as_array().expect("runs is an array");
+    assert_eq!(runs.len(), 2);
+    for (run_id, digest, expires_at, markdown) in &posted {
+        assert!(!text.contains(markdown.as_str()), "no report is listed");
+        let run = runs
+            .iter()
+            .find(|run| run["run_id"] == run_id.as_str())
+            .unwrap_or_else(|| panic!("{run_id} is listed"));
+        assert_eq!(
+            member_names(run),
+            names(&[
+                "candidate_kind",
+                "completeness",
+                "created_at",
+                "expires_at",
+                "package_bytes",
+                "policy_etag",
+                "publication_version",
+                "report_digest",
+                "run_id",
+                "sections",
+            ])
+        );
+        assert_eq!(run["candidate_kind"], "publication");
+        assert_eq!(run["publication_version"], 1);
+        assert_eq!(&run["report_digest"], digest.as_str());
+        assert_eq!(&run["expires_at"], expires_at.as_str());
+        assert!(matches!(
+            run["completeness"].as_str(),
+            Some("complete" | "incomplete")
+        ));
+        assert_eq!(
+            member_names(&run["sections"]),
+            names(&["analysis", "replay", "simulation", "tests"])
+        );
+        assert!(run["package_bytes"].as_u64().is_some_and(|bytes| bytes > 0));
+        assert!(run["created_at"]
+            .as_str()
+            .is_some_and(|at| at.ends_with('Z')));
+        assert!(run["policy_etag"]
+            .as_str()
+            .is_some_and(|etag| etag.starts_with("\"sha256:")));
+    }
+}
+
+#[tokio::test]
+async fn the_list_needs_authentication_policy_read_and_evidence_read() {
+    let db = TempDb::new("policy-evidence-runs-list-authz");
+    let store = scripted_store(&db, false);
+    let harness = runs_harness(Some(store.clone())).await;
+    let subject = "evidence-runs-list-authz";
+
+    let response = list_runs_as(&harness.router, None).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    for (roles, missing) in [
+        (&["evidence-reader"][..], ADMIN_POLICY_READ_PERMISSION),
+        (
+            &["policy-reader"][..],
+            ADMIN_POLICY_EVIDENCE_READ_PERMISSION,
+        ),
+    ] {
+        let response = list_runs_as(&harness.router, Some(caller_as(subject, roles))).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{roles:?}");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            response
+                .extensions()
+                .get::<middleware::decision::PolicyDecision>()
+                .and_then(|decision| decision.permission.clone())
+                .as_deref(),
+            Some(missing),
+            "{roles:?}"
+        );
+        assert!(json_body(response).await.get("runs").is_none());
+    }
+    assert_eq!(store.lists.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn the_list_is_unavailable_without_a_store_or_when_the_store_fails() {
+    let unavailable = json!({
+        "error": "policy evidence runs are unavailable",
+        "reason": "policy_evidence_runs_unavailable"
+    });
+    let subject = "evidence-runs-list-unavailable";
+
+    let harness = runs_harness(None).await;
+    let response = list_runs_as(&harness.router, Some(caller(subject))).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(json_body(response).await, unavailable);
+
+    let db = TempDb::new("policy-evidence-runs-list-fails");
+    let store = scripted_store(&db, true);
+    let harness = runs_harness(Some(store.clone())).await;
+    let response = list_runs_as(&harness.router, Some(caller(subject))).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(json_body(response).await, unavailable);
+    assert_eq!(store.lists.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn an_owner_the_store_cannot_hold_lists_nothing_without_reading_the_store() {
+    let db = TempDb::new("policy-evidence-runs-unstorable-list");
+    let store = scripted_store(&db, false);
+    let harness = runs_harness(Some(store.clone())).await;
+    let expected = json!({ "runs": [], "limits": listed_limits() });
+
+    // An empty or NUL-bearing subject can never own a run: nothing is
+    // listed on every backend, and the store is never asked (PostgreSQL
+    // would reject the NUL with an error).
+    for subject in ["", "evidence\0runs"] {
+        let response = list_runs_as(&harness.router, Some(caller(subject))).await;
+        assert_eq!(response.status(), StatusCode::OK, "{subject:?}");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(json_body(response).await, expected, "{subject:?}");
+    }
+    assert_eq!(store.lists.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // A storable owner's list does ask it.
+    let response = list_runs_as(&harness.router, Some(caller("evidence-runs-storable"))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_body(response).await, expected);
+    assert_eq!(store.lists.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn listing_is_not_audited_and_every_answer_is_no_store() {
+    let db = TempDb::new("policy-evidence-runs-list-audit");
+    let store = Arc::new(
+        storage::SqlitePolicyEvidenceRunStore::open(&db.path).expect("the run store should open"),
+    );
+    let harness = runs_harness(Some(store.clone())).await;
+    let subject = "evidence-runs-list-audit";
+    let run_id = store_run(store.as_ref(), &owner_of(subject)).await;
+
+    let response = list_runs_as(&harness.router, Some(caller(subject))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(listed_ids(&json_body(response).await), vec![run_id]);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(harness.capture.events().is_empty());
+}
+
+#[tokio::test]
+async fn a_listed_run_fetches_the_same_bytes_its_post_answered() {
+    let db = TempDb::new("policy-evidence-runs-list-fetch");
+    let store = Arc::new(
+        storage::SqlitePolicyEvidenceRunStore::open(&db.path).expect("the run store should open"),
+    );
+    let harness = runs_harness(Some(store.clone())).await;
+    let subject = "evidence-runs-list-fetch";
+    let response = post_evidence(&harness.router, subject).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let posted = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body should read");
+
+    let response = list_runs_as(&harness.router, Some(caller(subject))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed = json_body(response).await;
+    let run = &listed["runs"][0];
+    let run_id = run["run_id"].as_str().expect("a run id");
+
+    let fetched = get_run(&harness.router, subject, run_id).await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    assert_eq!(
+        &run["report_digest"],
+        header_text(&fetched, POLICY_EVIDENCE_DIGEST_HEADER).as_str()
+    );
+    let bytes = axum::body::to_bytes(fetched.into_body(), usize::MAX)
+        .await
+        .expect("body should read");
+    assert_eq!(bytes, posted);
+}
+
+#[tokio::test]
+async fn a_draft_run_lists_its_draft_identity_and_no_publication_version() {
+    let db = TempDb::new("policy-evidence-runs-list-draft");
+    let store = Arc::new(
+        storage::SqlitePolicyEvidenceRunStore::open(&db.path).expect("the run store should open"),
+    );
+    let harness = runs_harness(Some(store.clone())).await;
+    let subject = "evidence-runs-list-draft";
+    let draft_id = format!(
+        "{}{}",
+        storage::policy_drafts::POLICY_DRAFT_ID_PREFIX,
+        "c".repeat(32)
+    );
+    let draft_run = store_run_of(
+        store.as_ref(),
+        &owner_of(subject),
+        EvidenceRunCandidate::Draft {
+            draft_id: &draft_id,
+            revision: 3,
+        },
+        EvidenceRunSections::default(),
+    )
+    .await;
+    let publication_run = store_run(store.as_ref(), &owner_of(subject)).await;
+    backdate_run(&db.path, &draft_run, 600);
+
+    let response = list_runs_as(&harness.router, Some(caller(subject))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    assert_eq!(listed_ids(&body), vec![publication_run, draft_run]);
+
+    let draft = &body["runs"][1];
+    assert_eq!(draft["candidate_kind"], "draft");
+    assert_eq!(draft["draft_id"], draft_id.as_str());
+    assert_eq!(draft["draft_revision"], 3);
+    assert!(draft.get("publication_version").is_none());
+
+    let publication = &body["runs"][0];
+    assert_eq!(publication["candidate_kind"], "publication");
+    assert_eq!(publication["publication_version"], 1);
+    assert!(publication.get("draft_id").is_none());
+    assert!(publication.get("draft_revision").is_none());
 }

@@ -442,7 +442,11 @@ pub(super) fn add_admin_api_routes(
                         .layer::<_, Infallible>(Extension(Arc::new(PolicyEvaluationLimiter::new(
                             MAX_CONCURRENT_POLICY_EVIDENCE,
                         ))))
-                        .layer(Extension(Arc::clone(&replay_jobs))),
+                        .layer(Extension(Arc::clone(&replay_jobs)))
+                        // Added after the layers, so it carries neither
+                        // extension. A stored run is read, never evaluated:
+                        // no limiter.
+                        .get(policy_evidence_runs_list_endpoint),
                 )
                 .route(
                     routes.admin.policy_evidence_run_route.as_str(),
