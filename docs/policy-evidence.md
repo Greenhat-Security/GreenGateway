@@ -569,9 +569,9 @@ the route's handler runs, carry no cache header. It checks, in this order:
 1. Authentication (`401`), then `admin:policy:read` and
    `admin:policy:evidence:read` (`403` naming the missing one).
 2. No run store configured: `503 policy_evidence_runs_unavailable`.
-3. A malformed id, or a caller the store could never hold as an owner (an
-   empty, NUL-bearing or over-long subject), is `404` without the store being
-   read.
+3. A malformed id, or a caller whose subject the store could never hold as
+   an owner (one containing a NUL character), is `404` without the store
+   being read.
 4. A run the caller does not own is `404`, exactly as one that does not
    exist: the same status, headers and body,
    `{"error":"policy evidence run was not found","reason":"policy_evidence_run_not_found"}`,
