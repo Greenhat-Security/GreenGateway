@@ -25,6 +25,13 @@ fn run_policy() -> Value {
                     ADMIN_POLICY_READ_PERMISSION,
                     ADMIN_POLICY_EVIDENCE_READ_PERMISSION
                 ]
+            },
+            "simulator": {
+                "permissions": [
+                    ADMIN_POLICY_READ_PERMISSION,
+                    ADMIN_POLICY_EVIDENCE_READ_PERMISSION,
+                    ADMIN_POLICY_SIMULATE_PERMISSION
+                ]
             }
         },
         "rules": [
@@ -43,10 +50,24 @@ fn run_request() -> String {
 }
 
 fn caller(subject: &str) -> auth::Principal {
-    let mut principal = test_principal(&["admin"]);
+    caller_as(subject, &["admin"])
+}
+
+fn caller_as(subject: &str, roles: &[&str]) -> auth::Principal {
+    let mut principal = test_principal(roles);
     principal.user_id = subject.to_owned();
     principal.email = None;
     principal
+}
+
+/// A refusal never names a run: neither its id nor its expiry.
+fn assert_no_run_released(response: &Response) {
+    for name in [
+        POLICY_EVIDENCE_RUN_ID_HEADER,
+        POLICY_EVIDENCE_RUN_EXPIRES_AT_HEADER,
+    ] {
+        assert!(response.headers().get(name).is_none(), "{name}");
+    }
 }
 
 struct RunsHarness {
@@ -136,12 +157,16 @@ async fn post_evidence(router: &Router, subject: &str) -> Response {
 }
 
 async fn get_run(router: &Router, subject: &str, run_id: &str) -> Response {
+    get_run_as(router, caller(subject), run_id).await
+}
+
+async fn get_run_as(router: &Router, principal: auth::Principal, run_id: &str) -> Response {
     router
         .clone()
         .oneshot(policy_admin_request(
             Method::GET,
             &format!("{POLICY_EVIDENCE_ADMIN_ROUTE}/{run_id}"),
-            Some(caller(subject)),
+            Some(principal),
             None,
             None,
         ))
@@ -213,6 +238,7 @@ async fn the_owner_and_deployment_caps_refuse_before_any_evaluation() {
     }
     let response = post_evidence(router, "evidence-runs-first").await;
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_no_run_released(&response);
     let body = json_body(response).await;
     assert_eq!(body["reason"], "policy_evidence_run_owner_quota_exceeded");
     assert_eq!(
@@ -229,6 +255,7 @@ async fn the_owner_and_deployment_caps_refuse_before_any_evaluation() {
 
     let response = post_evidence(router, "evidence-runs-third").await;
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_no_run_released(&response);
     let body = json_body(response).await;
     assert_eq!(
         body["reason"],
@@ -248,6 +275,8 @@ async fn the_owner_and_deployment_caps_refuse_before_any_evaluation() {
 /// next scripted outcome. Reads go to a real store that holds nothing.
 struct ScriptedRunStore {
     reads: storage::SqlitePolicyEvidenceRunStore,
+    /// How many times a run was read by id.
+    gets: std::sync::atomic::AtomicUsize,
     inserts: std::sync::Mutex<
         std::collections::VecDeque<Result<PolicyEvidenceRunInserted, storage::RepositoryError>>,
     >,
@@ -276,6 +305,7 @@ impl storage::PolicyEvidenceRunStore for ScriptedRunStore {
         owner: &PolicyEvidenceRunOwner,
         run_id: &str,
     ) -> Result<Option<PolicyEvidenceRunRecord>, storage::RepositoryError> {
+        self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.reads.get(owner, run_id).await
     }
 
@@ -330,6 +360,7 @@ async fn a_store_refusal_after_the_audit_event_withholds_the_package() {
     let store = Arc::new(ScriptedRunStore {
         reads: storage::SqlitePolicyEvidenceRunStore::open(&db.path)
             .expect("the run store should open"),
+        gets: std::sync::atomic::AtomicUsize::new(0),
         inserts: std::sync::Mutex::new(
             [
                 Ok(PolicyEvidenceRunInserted::OwnerCapReached),
@@ -347,6 +378,7 @@ async fn a_store_refusal_after_the_audit_event_withholds_the_package() {
     // A cap reached between the count and the insert: the cap refusal.
     let response = post_evidence(&harness.router, subject).await;
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_no_run_released(&response);
     let body = json_body(response).await;
     assert_eq!(body["reason"], "policy_evidence_run_owner_quota_exceeded");
     assert_eq!(
@@ -358,6 +390,7 @@ async fn a_store_refusal_after_the_audit_event_withholds_the_package() {
     // An insert that fails: unavailable, and still no package.
     let response = post_evidence(&harness.router, subject).await;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_no_run_released(&response);
     let body = json_body(response).await;
     assert_eq!(body["reason"], "policy_evidence_runs_unavailable");
     assert_eq!(
@@ -453,10 +486,96 @@ fn digest_of(byte: char) -> String {
     format!("sha256:{}", byte.to_string().repeat(64))
 }
 
+#[tokio::test]
+async fn an_owner_the_store_cannot_hold_is_not_found_without_reading_the_store() {
+    let db = TempDb::new("policy-evidence-runs-unstorable-fetch");
+    let store = Arc::new(ScriptedRunStore {
+        reads: storage::SqlitePolicyEvidenceRunStore::open(&db.path)
+            .expect("the run store should open"),
+        gets: std::sync::atomic::AtomicUsize::new(0),
+        inserts: std::sync::Mutex::new(std::collections::VecDeque::new()),
+    });
+    let harness = runs_harness(store.clone()).await;
+    let run_id = storage::policy_evidence_runs::new_policy_evidence_run_id().expect("an id");
+
+    // The answer a storable owner gets for a run nobody holds.
+    let expected = get_run(&harness.router, "evidence-runs-storable", &run_id).await;
+    assert_eq!(expected.status(), StatusCode::NOT_FOUND);
+    let expected = json_body(expected).await;
+    assert_eq!(store.gets.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // An empty or NUL-bearing subject can never own a run: the same 404 on
+    // every backend, and the store is never asked (PostgreSQL would reject
+    // the NUL with an error).
+    for subject in ["", "evidence\0runs"] {
+        let response = get_run(&harness.router, subject, &run_id).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{subject:?}");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(json_body(response).await, expected, "{subject:?}");
+    }
+    assert_eq!(store.gets.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_fetch_of_a_stored_replay_requires_audit_read() {
+    let db = TempDb::new("policy-evidence-runs-replay-fetch");
+    let store = Arc::new(
+        storage::SqlitePolicyEvidenceRunStore::open(&db.path).expect("the run store should open"),
+    );
+    let harness = runs_harness(store.clone()).await;
+    let subject = "evidence-runs-replay";
+    let run_id = store_run_with(
+        store.as_ref(),
+        &owner_of(subject),
+        EvidenceRunSections {
+            replay: true,
+            ..EvidenceRunSections::default()
+        },
+    )
+    .await;
+
+    // A stored replay needs `admin:policy:simulate` and `admin:audit:read`,
+    // as exporting one does; the owner holding only the first is refused
+    // with the second named, and nothing is served or recorded.
+    for (roles, missing) in [
+        (&["admin"][..], ADMIN_POLICY_SIMULATE_PERMISSION),
+        (&["simulator"][..], ADMIN_AUDIT_READ_PERMISSION),
+    ] {
+        let refused = get_run_as(&harness.router, caller_as(subject, roles), &run_id).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{roles:?}");
+        assert_eq!(refused.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            refused
+                .extensions()
+                .get::<middleware::decision::PolicyDecision>()
+                .and_then(|decision| decision.permission.clone())
+                .as_deref(),
+            Some(missing),
+            "{roles:?}"
+        );
+        assert!(json_body(refused).await.get("report").is_none());
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!harness
+        .capture
+        .events()
+        .iter()
+        .any(|event| event.event_type == audit::event::POLICY_EVIDENCE_RETRIEVED));
+}
+
 /// Store a small run for `owner` directly; its id.
 async fn store_run(
     store: &dyn storage::PolicyEvidenceRunStore,
     owner: &PolicyEvidenceRunOwner,
+) -> String {
+    store_run_with(store, owner, EvidenceRunSections::default()).await
+}
+
+/// Store a small run for `owner` holding `sections`; its id.
+async fn store_run_with(
+    store: &dyn storage::PolicyEvidenceRunStore,
+    owner: &PolicyEvidenceRunOwner,
+    sections: EvidenceRunSections,
 ) -> String {
     let run_id = storage::policy_evidence_runs::new_policy_evidence_run_id().expect("an id");
     let etag = etag_of('a');
@@ -472,7 +591,7 @@ async fn store_run(
                 request_digest: &digest,
                 report_digest: &digest,
                 complete: true,
-                sections: EvidenceRunSections::default(),
+                sections,
                 package_schema_version: "policy-evidence.v1",
                 package: b"{}",
             },

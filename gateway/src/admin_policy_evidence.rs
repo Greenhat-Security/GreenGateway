@@ -849,7 +849,10 @@ pub(super) async fn policy_evidence_endpoint(
             return policy_evidence_run_deployment_quota_exceeded(run_limits);
         }
         Ok(_) => {}
-        Err(_) => return policy_evidence_runs_unavailable(),
+        Err(error) => {
+            tracing::error!(error = %error, "policy evidence run counts could not be read");
+            return policy_evidence_runs_unavailable();
+        }
     }
 
     // Revalidated as `POST .../policy/validate` would judge the document now.

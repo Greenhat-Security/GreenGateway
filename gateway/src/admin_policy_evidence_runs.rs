@@ -18,8 +18,8 @@
 use super::*;
 
 use storage::policy_evidence_runs::{
-    is_policy_evidence_run_id, EvidenceRunSections, PolicyEvidenceRunOwner,
-    PolicyEvidenceRunRecord, POLICY_EVIDENCE_RUN_PRUNE_BATCH,
+    is_policy_evidence_run_id, is_policy_evidence_run_owner, EvidenceRunSections,
+    PolicyEvidenceRunOwner, PolicyEvidenceRunRecord, POLICY_EVIDENCE_RUN_PRUNE_BATCH,
 };
 
 /// How often the sweeper deletes a batch of expired runs. Reads judge expiry
@@ -256,11 +256,15 @@ async fn fetch_policy_evidence_run(
     if !is_policy_evidence_run_id(run_id) {
         return policy_evidence_run_not_found();
     }
+    // An owner the store cannot hold (an empty, NUL-bearing or over-long
+    // subject) can never own a run: the same `404` as any missing run, on
+    // both backends, without asking the store.
+    let owner = policy_evidence_run_owner(principal);
+    if !is_policy_evidence_run_owner(&owner) {
+        return policy_evidence_run_not_found();
+    }
     // Owner-scoped: another owner's run is not found, expired or not.
-    let record = match store
-        .get(&policy_evidence_run_owner(principal), run_id)
-        .await
-    {
+    let record = match store.get(&owner, run_id).await {
         Ok(Some(record)) => record,
         Ok(None) => return policy_evidence_run_not_found(),
         Err(error) => {

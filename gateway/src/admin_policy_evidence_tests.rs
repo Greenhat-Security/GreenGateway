@@ -633,7 +633,15 @@ async fn a_package_is_released_only_once_its_export_is_recorded() {
     two_publications(&router).await;
 
     sink.set(audit::sink::tests::DurableBehaviour::Refuse);
-    let (status, body) = refusal(request_evidence(&router, admin(), &evidence_body(2)).await).await;
+    let refused = request_evidence(&router, admin(), &evidence_body(2)).await;
+    // No run id or expiry is released with a refusal.
+    for name in [
+        POLICY_EVIDENCE_RUN_ID_HEADER,
+        POLICY_EVIDENCE_RUN_EXPIRES_AT_HEADER,
+    ] {
+        assert!(refused.headers().get(name).is_none(), "{name}");
+    }
+    let (status, body) = refusal(refused).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["reason"], "policy_evidence_audit_unavailable");
     assert!(body.get("report").is_none(), "no package was released");
@@ -1610,10 +1618,23 @@ async fn a_stored_run_is_fetched_only_by_its_owner() {
         })
     );
 
-    // Only the owner's one fetch was recorded.
+    // Only the owner's one fetch was recorded: the one event is the owner's,
+    // so no foreign fetch's event can stand in for it, and no second event
+    // follows.
     let retrievals = wait_for_retrievals(&harness.capture, 1).await;
     assert_eq!(retrievals.len(), 1);
     assert_eq!(retrievals[0].payload["run_id"], json!(run_id));
+    let owner = admin().expect("a principal");
+    let actor = retrievals[0]
+        .actor
+        .as_ref()
+        .expect("the event names its actor");
+    assert_eq!(
+        (actor.user_id.as_str(), actor.issuer.as_deref()),
+        (owner.user_id.as_str(), owner.issuer.as_deref())
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(retrieved_events(harness.capture.events()).len(), 1);
 }
 
 #[tokio::test]

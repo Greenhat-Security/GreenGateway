@@ -561,23 +561,28 @@ curl --fail-with-body -sS "$GATEWAY/v1/admin/policy/evidence/$RUN_ID" \
 ```
 
 The answer is the stored package with the same eight headers the request that
-stored it was answered with, the run id and expiry included. Every answer the
-route gives, refusals included, is `Cache-Control: no-store`. It checks, in
-this order:
+stored it was answered with, the run id and expiry included. Every answer
+after authentication (`200`, `403`, `404`, `410` and `503`), refusals
+included, is `Cache-Control: no-store`; the `401`, and a refusal made before
+the route's handler runs, carry no cache header. It checks, in this order:
 
 1. Authentication (`401`), then `admin:policy:read` and
    `admin:policy:evidence:read` (`403` naming the missing one).
-2. A malformed id is `404` without the store being read.
-3. A run the caller does not own is `404`, exactly as one that does not
+2. No run store configured: `503 policy_evidence_runs_unavailable`.
+3. A malformed id, or a caller the store could never hold as an owner (an
+   empty, NUL-bearing or over-long subject), is `404` without the store being
+   read.
+4. A run the caller does not own is `404`, exactly as one that does not
    exist: the same status, headers and body,
    `{"error":"policy evidence run was not found","reason":"policy_evidence_run_not_found"}`,
-   whether that run has expired or not.
-4. The caller's own run past its expiry is `410 policy_evidence_run_expired`
+   whether that run has expired or not. A store that cannot be read is
+   `503 policy_evidence_runs_unavailable`.
+5. The caller's own run past its expiry is `410 policy_evidence_run_expired`
    and is never served, whether or not it has been deleted yet; once it is
    deleted, it is `404`.
-5. The permissions of each section the stored package holds
+6. The permissions of each section the stored package holds
    ([Permissions](#permissions)), `403` naming the missing one.
-6. A `policy.evidence_retrieved` audit event ([Audit](#audit)). The package
+7. A `policy.evidence_retrieved` audit event ([Audit](#audit)). The package
    is released only once the event is accepted; otherwise the answer is
    `503 policy_evidence_audit_unavailable`.
 
@@ -715,6 +720,14 @@ client, and over a cap you get `429` until a run expires. A run that cannot
 be stored withholds its package (`503`). The caps are checked before any
 evaluation and again, under the store's lock, when the run is inserted after
 its audit event.
+
+The per-deployment cap is shared by every caller.
+`429 policy_evidence_run_deployment_quota_exceeded` tells a caller only that
+the deployment holds its maximum of unexpired runs, never whose runs they are
+or which. A few principals at their own caps (four, at the default caps) can
+hold every other caller at that `429` until their runs expire: nothing frees
+a slot early in this release, and whether an owner may delete a run is an open
+question for the change that adds the list route.
 
 Expired runs are never served, and a sweeper on every gateway deletes up to
 64 of them a minute (each insert also deletes expired rows); readiness never

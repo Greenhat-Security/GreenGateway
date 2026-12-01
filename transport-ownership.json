@@ -12817,7 +12817,7 @@
       "scope": "gateway::storage::policy_evidence_runs::OPERATION_FIND#1",
       "sha256": "88a763650b8530d6f466c58a5ffb091788cc0c0f695f7ee815602e4d6a66beb7",
       "owner": "GreenGateway maintainers",
-      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the idempotency-key lookup operation label, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the idempotency-key lookup operation label, which only the #876 store contract tests use; no retry key is offered or planned, and it is kept as part of the store contract. Dead-code gating only; no transport or process capability."
     },
     {
       "file": "gateway/src/storage/policy_evidence_runs.rs",
@@ -12837,7 +12837,7 @@
       "scope": "gateway::storage::policy_evidence_runs::OPERATION_OLDEST#1",
       "sha256": "61489e8f2c621d861714214cb9aa3566a6345adebb06ffe2d14f5a1c5b7efe54",
       "owner": "GreenGateway maintainers",
-      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the oldest-run operation label, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the oldest-run operation label, which only the #876 store contract tests use; no planned change uses it, and it is kept as part of the store contract. Dead-code gating only; no transport or process capability."
     },
     {
       "file": "gateway/src/storage/policy_evidence_runs.rs",
@@ -12887,7 +12887,7 @@
       "scope": "gateway::storage::policy_evidence_runs::impl  SqlitePolicyEvidenceRunStore::find_blocking#1",
       "sha256": "62111ba17e471642e00e4c94ab469e1497bdfcd005b033e481ad2466b794da2e",
       "owner": "GreenGateway maintainers",
-      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the standalone idempotency-key lookup, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the standalone idempotency-key lookup, which only the #876 store contract tests use; no retry key is offered or planned, and it is kept as part of the store contract. Dead-code gating only; no transport or process capability."
     },
     {
       "file": "gateway/src/storage/policy_evidence_runs.rs",
@@ -12907,7 +12907,7 @@
       "scope": "gateway::storage::policy_evidence_runs::impl  SqlitePolicyEvidenceRunStore::oldest_blocking#1",
       "sha256": "797e65197cdc29b078b65abd612f639d0140915ed9f385859f7ed1c5850043da",
       "owner": "GreenGateway maintainers",
-      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the standalone oldest-run read, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the standalone oldest-run read, which only the #876 store contract tests use; no planned change uses it, and it is kept as part of the store contract. Dead-code gating only; no transport or process capability."
     },
     {
       "file": "gateway/src/storage/policy_evidence_runs.rs",

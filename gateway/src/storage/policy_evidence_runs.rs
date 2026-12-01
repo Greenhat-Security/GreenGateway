@@ -73,14 +73,17 @@ pub(crate) const CANDIDATE_KIND_DRAFT: &str = "draft";
 const OPERATION_OPEN: &str = "policy_evidence_run_open";
 pub(crate) const OPERATION_INSERT: &str = "policy_evidence_run_insert";
 pub(crate) const OPERATION_GET: &str = "policy_evidence_run_get";
-// Unused outside tests: no retry key is offered yet (a later change).
+// Unused outside the #876 store contract tests: no retry key is offered or
+// planned (spec B15). Kept as part of the store contract (an owner question:
+// keep or remove).
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const OPERATION_FIND: &str = "policy_evidence_run_find";
 // Unused outside tests: PR 3's list route (`GET .../policy/evidence`) uses it.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const OPERATION_LIST: &str = "policy_evidence_run_list";
 pub(crate) const OPERATION_COUNTS: &str = "policy_evidence_run_counts";
-// Unused outside tests: no route reads the oldest run yet (plan D3, PR 3).
+// Unused outside the #876 store contract tests, and no planned change uses it:
+// kept as part of the store contract (an owner question: keep or remove).
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const OPERATION_OLDEST: &str = "policy_evidence_run_oldest";
 // Unused outside tests: no delete route yet; an owner delete is put to the owner for PR 3.
@@ -248,7 +251,9 @@ pub trait PolicyEvidenceRunStore: Send + Sync {
     ) -> Result<Option<PolicyEvidenceRunRecord>, RepositoryError>;
 
     /// The owner's unexpired run stored under `key`, or `None`.
-    // Unused outside tests: no retry key is offered yet (a later change).
+    // Unused outside the #876 store contract tests: no retry key is offered or
+    // planned (spec B15). Kept as part of the store contract (an owner question:
+    // keep or remove).
     #[cfg_attr(not(test), allow(dead_code))]
     async fn find_by_idempotency_key(
         &self,
@@ -271,7 +276,8 @@ pub trait PolicyEvidenceRunStore: Send + Sync {
     ) -> Result<PolicyEvidenceRunCounts, RepositoryError>;
 
     /// The owner's oldest unexpired run, or `None`.
-    // Unused outside tests: no route reads the oldest run yet (plan D3, PR 3).
+    // Unused outside the #876 store contract tests, and no planned change uses
+    // it: kept as part of the store contract (an owner question: keep or remove).
     #[cfg_attr(not(test), allow(dead_code))]
     async fn oldest(
         &self,
@@ -757,7 +763,9 @@ impl SqlitePolicyEvidenceRunStore {
         Ok(Some(PolicyEvidenceRunRecord { summary, package }))
     }
 
-    // Unused outside tests: no retry key is offered yet (a later change).
+    // Unused outside the #876 store contract tests: no retry key is offered or
+    // planned (spec B15). Kept as part of the store contract (an owner question:
+    // keep or remove).
     #[cfg_attr(not(test), allow(dead_code))]
     fn find_blocking(
         &self,
@@ -808,7 +816,8 @@ impl SqlitePolicyEvidenceRunStore {
         })
     }
 
-    // Unused outside tests: no route reads the oldest run yet (plan D3, PR 3).
+    // Unused outside the #876 store contract tests, and no planned change uses
+    // it: kept as part of the store contract (an owner question: keep or remove).
     #[cfg_attr(not(test), allow(dead_code))]
     fn oldest_blocking(
         &self,
