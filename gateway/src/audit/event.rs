@@ -59,12 +59,22 @@ pub const POLICY_REPLAY_FAILED: &str = "policy.replay_failed";
 /// reason and the records it had read; no result is ever published for it.
 #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
 pub const POLICY_REPLAY_INTERRUPTED: &str = "policy.replay_interrupted";
-/// A policy evidence package was assembled and released (issue #243, slice
-/// 20). Records the publication version, its ETag and semantic digest, the
-/// request and report digests, completeness and limitation codes; never a
-/// case, fixture value, policy content or package body. A package whose
-/// export is not recorded is never released.
+/// A policy evidence package was assembled (issue #243, slice 20). Records
+/// the `run_id` of the run it is stored as, the publication version or
+/// draft, its ETag and semantic digest, the request and report digests,
+/// completeness and limitation codes; never a case, fixture value, policy
+/// content or package body. A package whose export is not recorded is never
+/// released. Nor is one whose run could not be stored after the event was
+/// accepted (a cap reached or a store failure): that event names no run and
+/// released nothing.
 pub const POLICY_EVIDENCE_EXPORTED: &str = "policy.evidence_exported";
+/// A stored policy evidence run was fetched again by its owner (issue #243,
+/// item 20). Records the run id, the candidate, its ETag, the request,
+/// report and package digests, completeness, the included sections, the
+/// package size and the run's creation and expiry; never the package. The
+/// package is released only once this event is recorded, and every fetch
+/// records one.
+pub const POLICY_EVIDENCE_RETRIEVED: &str = "policy.evidence_retrieved";
 /// A structural policy analysis completed (issue #243, slice 15). Records
 /// the base and candidate ETags, the request digest, completeness and
 /// finding counts, never a finding's element or policy content.

@@ -445,6 +445,11 @@ pub(super) fn add_admin_api_routes(
                         .layer(Extension(Arc::clone(&replay_jobs))),
                 )
                 .route(
+                    routes.admin.policy_evidence_run_route.as_str(),
+                    // A stored run is read, never evaluated: no limiter.
+                    get(policy_evidence_run_get_endpoint),
+                )
+                .route(
                     routes.admin.policy_analyses_route.as_str(),
                     // Its own limiter, so analyses never take a simulation's,
                     // test run's or replay's slots.

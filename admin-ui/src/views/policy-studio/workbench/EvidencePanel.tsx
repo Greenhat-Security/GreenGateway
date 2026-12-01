@@ -140,7 +140,7 @@ function evidenceFailure(error: unknown): string {
     case 404: case 410: return 'The selected candidate or replay job is unavailable.';
     case 409: case 412: return 'The candidate or replay binding changed. Review your selection and try again.';
     case 422: return 'The gateway could not generate a package from these inputs. Review the candidate and optional evidence.';
-    case 429: return 'The gateway is already generating evidence. Try again after the current request finishes.';
+    case 429: return 'The gateway is busy generating evidence, or the limit of stored evidence packages (kept for one hour) is reached. Try again later.';
     default: return `The gateway could not release the evidence package (HTTP ${error.status}).`;
   }
 }

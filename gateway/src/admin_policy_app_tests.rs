@@ -5832,6 +5832,7 @@ mod cluster_policy_tests {
             rbac_state: Some(rbac_state.clone().with_revision_gate(gate.clone())),
             history_store: Some(store.clone() as Arc<dyn storage::PolicyHistory>),
             draft_store: Some(Arc::new(store.draft_store()) as Arc<dyn storage::PolicyDraftStore>),
+            evidence_run_store: None,
             test_suite_store: Some(
                 Arc::new(store.test_suite_store()) as Arc<dyn storage::PolicyTestSuiteStore>
             ),

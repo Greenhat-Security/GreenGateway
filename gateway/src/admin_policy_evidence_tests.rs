@@ -633,10 +633,22 @@ async fn a_package_is_released_only_once_its_export_is_recorded() {
     two_publications(&router).await;
 
     sink.set(audit::sink::tests::DurableBehaviour::Refuse);
-    let (status, body) = refusal(request_evidence(&router, admin(), &evidence_body(2)).await).await;
+    let refused = request_evidence(&router, admin(), &evidence_body(2)).await;
+    // No run id or expiry is released with a refusal.
+    for name in [
+        POLICY_EVIDENCE_RUN_ID_HEADER,
+        POLICY_EVIDENCE_RUN_EXPIRES_AT_HEADER,
+    ] {
+        assert!(refused.headers().get(name).is_none(), "{name}");
+    }
+    let (status, body) = refusal(refused).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["reason"], "policy_evidence_audit_unavailable");
     assert!(body.get("report").is_none(), "no package was released");
+
+    // The export was refused before the run was inserted, so nothing is
+    // stored under its id.
+    assert!(stored_runs(&policy, &admin_owner()).await.is_empty());
 
     sink.set(audit::sink::tests::DurableBehaviour::Store);
     let response = request_evidence(&router, admin(), &evidence_body(2)).await;
@@ -1328,4 +1340,511 @@ async fn a_draft_package_is_read_as_its_owner_at_its_pinned_etag_and_never_as_a_
     assert_eq!(refused["reason"], "policy_evidence_invalid");
     // Refusals left no export record behind the one served package.
     assert_eq!(exported_events(&harness.capture).len(), 1);
+}
+
+/// The run owner every principal of these tests is.
+fn admin_owner() -> storage::policy_evidence_runs::PolicyEvidenceRunOwner {
+    policy_evidence_run_owner(&admin().expect("a principal"))
+}
+
+fn evidence_run_store(policy: &TempPolicyFile) -> storage::SqlitePolicyEvidenceRunStore {
+    storage::SqlitePolicyEvidenceRunStore::open(default_policy_history_sqlite_path(
+        &policy.path.to_string_lossy(),
+    ))
+    .expect("the history database should open")
+}
+
+/// The owner's unexpired runs in the history database beside `policy`,
+/// read through a store of its own, newest first.
+async fn stored_runs(
+    policy: &TempPolicyFile,
+    owner: &storage::policy_evidence_runs::PolicyEvidenceRunOwner,
+) -> Vec<storage::policy_evidence_runs::PolicyEvidenceRunSummary> {
+    let store = evidence_run_store(policy);
+    storage::PolicyEvidenceRunStore::list(&store, owner)
+        .await
+        .expect("the runs should list")
+}
+
+/// The headers today's callers read, then the two a stored run adds, in the
+/// order a package response sends them.
+const PACKAGE_HEADERS: [&str; 8] = [
+    "content-type",
+    "cache-control",
+    "content-disposition",
+    POLICY_EVIDENCE_COMPLETENESS_HEADER,
+    POLICY_EVIDENCE_DIGEST_HEADER,
+    POLICY_EVIDENCE_CANDIDATE_KIND_HEADER,
+    POLICY_EVIDENCE_RUN_ID_HEADER,
+    POLICY_EVIDENCE_RUN_EXPIRES_AT_HEADER,
+];
+
+/// The package headers a response carries, in the order it carries them.
+fn package_headers(response: &Response) -> Vec<(String, String)> {
+    response
+        .headers()
+        .iter()
+        .filter(|(name, _)| PACKAGE_HEADERS.contains(&name.as_str()))
+        .map(|(name, value)| {
+            (
+                name.as_str().to_owned(),
+                value.to_str().expect("a text header").to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn is_run_id(value: &str) -> bool {
+    value.strip_prefix("evr_").is_some_and(|hex| {
+        hex.len() == 32
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
+}
+
+#[tokio::test]
+async fn a_package_is_stored_as_a_run_and_answers_with_its_id() {
+    let harness = harness();
+    let router = &harness.router;
+    two_publications(router).await;
+
+    let first = request_evidence(router, admin(), &evidence_body(2)).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let first_headers = package_headers(&first);
+    let names = first_headers
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names, PACKAGE_HEADERS,
+        "six headers as today, then the two new ones"
+    );
+    let run_id = header(&first, POLICY_EVIDENCE_RUN_ID_HEADER);
+    assert!(is_run_id(&run_id), "{run_id}");
+    let expires_at = header(&first, POLICY_EVIDENCE_RUN_EXPIRES_AT_HEADER);
+    assert!(expires_at.ends_with('Z'), "{expires_at}");
+    let expires_at = OffsetDateTime::parse(&expires_at, &Rfc3339)
+        .expect("the expiry is RFC 3339")
+        .unix_timestamp();
+    let first_bytes = package_bytes(first).await;
+
+    // The same request again: a new run, and otherwise the response today's
+    // callers already get.
+    let second = request_evidence(router, admin(), &evidence_body(2)).await;
+    assert_eq!(second.status(), StatusCode::OK);
+    let second_headers = package_headers(&second);
+    let second_run_id = header(&second, POLICY_EVIDENCE_RUN_ID_HEADER);
+    assert!(is_run_id(&second_run_id), "{second_run_id}");
+    assert_ne!(second_run_id, run_id, "every package is a run of its own");
+    assert_eq!(first_headers[..6], second_headers[..6]);
+    let second_bytes = package_bytes(second).await;
+    assert_eq!(
+        without_generation_time(&first_bytes),
+        without_generation_time(&second_bytes)
+    );
+
+    let exports = wait_for_exports(&harness.capture, 2).await;
+    assert_eq!(exports[0].payload["run_id"], json!(run_id));
+    assert_eq!(exports[1].payload["run_id"], json!(second_run_id));
+
+    // The run is the exact bytes served, owned by the caller, for one hour.
+    let store = evidence_run_store(&harness._policy);
+    let record = storage::PolicyEvidenceRunStore::get(&store, &admin_owner(), &run_id)
+        .await
+        .expect("the store should read")
+        .expect("the run is stored for its owner");
+    assert_eq!(record.package, first_bytes);
+    assert_eq!(record.summary.expires_at, expires_at);
+    assert_eq!(
+        record.summary.expires_at - record.summary.created_at,
+        60 * 60
+    );
+    assert_eq!(record.summary.candidate_kind, "publication");
+    assert_eq!(record.summary.publication_version, Some(2));
+    assert_eq!(record.summary.idempotency_key, None);
+    assert_eq!(
+        record.summary.sections,
+        storage::policy_evidence_runs::EvidenceRunSections::default()
+    );
+    assert_eq!(stored_runs(&harness._policy, &admin_owner()).await.len(), 2);
+
+    // Its owner fetches it again: the same bytes under the same eight
+    // headers, the expiry included.
+    let fetched = fetch_run(router, admin(), &run_id).await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    assert_eq!(package_headers(&fetched), first_headers);
+    assert_eq!(package_bytes(fetched).await, first_bytes);
+}
+
+fn run_path(run_id: &str) -> String {
+    format!("{EVIDENCE}/{run_id}")
+}
+
+async fn fetch_run(router: &Router, principal: Option<auth::Principal>, run_id: &str) -> Response {
+    send(
+        router,
+        policy_admin_request(Method::GET, &run_path(run_id), principal, None, None),
+    )
+    .await
+}
+
+fn retrieved_events(events: Vec<audit::AuditEvent>) -> Vec<audit::AuditEvent> {
+    events
+        .into_iter()
+        .filter(|event| event.event_type == audit::event::POLICY_EVIDENCE_RETRIEVED)
+        .collect()
+}
+
+/// Audit delivery is asynchronous: wait, bounded, for `count` retrievals.
+async fn wait_for_retrievals(
+    capture: &audit::sink::tests::CaptureSink,
+    count: usize,
+) -> Vec<audit::AuditEvent> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let events = retrieved_events(capture.events());
+            if events.len() >= count {
+                return events;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the retrieval records should be delivered")
+}
+
+/// The history database the run store of these tests writes.
+fn history_database(policy: &TempPolicyFile) -> std::path::PathBuf {
+    default_policy_history_sqlite_path(&policy.path.to_string_lossy())
+}
+
+/// A response as another request would see it: its status, its headers but
+/// the per-request ones (the date, the request id and a fresh CSRF cookie),
+/// and its body.
+async fn as_seen(response: Response) -> (StatusCode, Vec<(String, String)>, Vec<u8>) {
+    let status = response.status();
+    let headers = response
+        .headers()
+        .iter()
+        .filter(|(name, _)| !matches!(name.as_str(), "date" | "x-request-id" | "set-cookie"))
+        .map(|(name, value)| {
+            (
+                name.as_str().to_owned(),
+                value.to_str().expect("a text header").to_owned(),
+            )
+        })
+        .collect();
+    (status, headers, package_bytes(response).await)
+}
+
+/// The permission a `403` names.
+fn denied_permission(response: &Response) -> Option<String> {
+    response
+        .extensions()
+        .get::<middleware::decision::PolicyDecision>()
+        .and_then(|decision| decision.permission.clone())
+}
+
+#[tokio::test]
+async fn a_stored_run_is_fetched_only_by_its_owner() {
+    let harness = harness();
+    let router = &harness.router;
+    two_publications(router).await;
+    let response = request_evidence(router, admin(), &evidence_body(2)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let run_id = header(&response, POLICY_EVIDENCE_RUN_ID_HEADER);
+
+    // Another subject, and the owner's subject under another issuer.
+    let mut other_subject = test_principal(&["admin"]);
+    other_subject.user_id = "another-operator".to_owned();
+    other_subject.email = None;
+    let mut other_issuer = admin().expect("a principal");
+    other_issuer.issuer = Some("https://other-issuer.example.test".to_owned());
+    for principal in [&other_subject, &other_issuer] {
+        assert_ne!(policy_evidence_run_owner(principal), admin_owner());
+    }
+
+    // A malformed id, an id nobody holds and another owner's run are one
+    // and the same answer.
+    let not_found = as_seen(fetch_run(router, admin(), "not-an-id").await).await;
+    assert_eq!(not_found.0, StatusCode::NOT_FOUND);
+    assert!(not_found
+        .1
+        .contains(&("cache-control".to_owned(), "no-store".to_owned())));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&not_found.2).expect("a JSON refusal"),
+        json!({
+            "error": "policy evidence run was not found",
+            "reason": "policy_evidence_run_not_found"
+        })
+    );
+    let unheld = storage::policy_evidence_runs::new_policy_evidence_run_id().expect("an id");
+    assert_eq!(
+        as_seen(fetch_run(router, admin(), &unheld).await).await,
+        not_found
+    );
+    for principal in [&other_subject, &other_issuer] {
+        assert_eq!(
+            as_seen(fetch_run(router, Some(principal.clone()), &run_id).await).await,
+            not_found,
+            "{:?} does not own the run",
+            principal.issuer
+        );
+    }
+    let fetched = fetch_run(router, admin(), &run_id).await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+
+    // Expired: gone for its owner, and still not found for everyone else.
+    super::admin_policy_evidence_runs_tests::expire_run(
+        &history_database(&harness._policy),
+        &run_id,
+    );
+    for principal in [&other_subject, &other_issuer] {
+        assert_eq!(
+            as_seen(fetch_run(router, Some(principal.clone()), &run_id).await).await,
+            not_found
+        );
+    }
+    let gone = fetch_run(router, admin(), &run_id).await;
+    assert_eq!(gone.status(), StatusCode::GONE);
+    assert_eq!(header(&gone, "cache-control"), "no-store");
+    let (_, body) = refusal(gone).await;
+    assert_eq!(
+        body,
+        json!({
+            "error": "policy evidence run has expired",
+            "reason": "policy_evidence_run_expired"
+        })
+    );
+
+    // Only the owner's one fetch was recorded: the one event is the owner's,
+    // so no foreign fetch's event can stand in for it, and no second event
+    // follows.
+    let retrievals = wait_for_retrievals(&harness.capture, 1).await;
+    assert_eq!(retrievals.len(), 1);
+    assert_eq!(retrievals[0].payload["run_id"], json!(run_id));
+    let owner = admin().expect("a principal");
+    let actor = retrievals[0]
+        .actor
+        .as_ref()
+        .expect("the event names its actor");
+    assert_eq!(
+        (actor.user_id.as_str(), actor.issuer.as_deref()),
+        (owner.user_id.as_str(), owner.issuer.as_deref())
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(retrieved_events(harness.capture.events()).len(), 1);
+}
+
+#[tokio::test]
+async fn a_draft_run_is_fetched_with_its_draft_headers() {
+    let harness = harness();
+    let router = &harness.router;
+    let (_, second) = two_publications(router).await;
+    let (draft_id, draft_etag) = create_draft(router, &analyzed_document(), &second).await;
+    let response = request_evidence(router, admin(), &draft_body(&draft_id, &draft_etag)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let exported = package_headers(&response);
+    let run_id = header(&response, POLICY_EVIDENCE_RUN_ID_HEADER);
+    let bytes = package_bytes(response).await;
+
+    let fetched = fetch_run(router, admin(), &run_id).await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    assert_eq!(
+        header(&fetched, POLICY_EVIDENCE_CANDIDATE_KIND_HEADER),
+        "draft"
+    );
+    assert_eq!(
+        header(&fetched, "content-disposition"),
+        "attachment; filename=\"policy-draft-evidence.json\""
+    );
+    assert_eq!(package_headers(&fetched), exported);
+    assert_eq!(package_bytes(fetched).await, bytes);
+
+    let retrievals = wait_for_retrievals(&harness.capture, 1).await;
+    let payload = &retrievals[0].payload;
+    assert_eq!(payload["candidate_kind"], "draft");
+    assert_eq!(payload["draft_id"], json!(draft_id));
+    assert_eq!(payload["draft_revision"], 1);
+    assert!(payload.get("publication_version").is_none());
+}
+
+#[tokio::test]
+async fn a_fetch_rechecks_each_stored_sections_permission() {
+    let harness = harness();
+    let router = &harness.router;
+    two_publications(router).await;
+    let mut body = evidence_body(2);
+    body["suite"] = suite();
+    body["simulation"] = simulation();
+    body["analysis"] = json!(true);
+    let response = request_evidence(router, admin(), &body).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let run_id = header(&response, POLICY_EVIDENCE_RUN_ID_HEADER);
+
+    // The owner's subject each time, short of one permission the stored
+    // package's sections or every package needs.
+    for (roles, missing) in [
+        (
+            &["evidence-reader", "analyst-auditor"][..],
+            ADMIN_POLICY_SIMULATE_PERMISSION,
+        ),
+        (&["evidence-simulator"][..], ADMIN_POLICY_ANALYZE_PERMISSION),
+        (
+            &["analyst-simulator"][..],
+            ADMIN_POLICY_EVIDENCE_READ_PERMISSION,
+        ),
+    ] {
+        let refused = fetch_run(router, principal(roles), &run_id).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{roles:?}");
+        assert_eq!(
+            denied_permission(&refused).as_deref(),
+            Some(missing),
+            "{roles:?}"
+        );
+        assert_eq!(header(&refused, "cache-control"), "no-store");
+    }
+    let fetched = fetch_run(router, admin(), &run_id).await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    let retrievals = wait_for_retrievals(&harness.capture, 1).await;
+    assert_eq!(retrievals.len(), 1, "refused fetches are not recorded");
+    let payload = &retrievals[0].payload;
+    assert_eq!(payload["tests_included"], true);
+    assert_eq!(payload["simulation_included"], true);
+    assert_eq!(payload["analysis_included"], true);
+    assert_eq!(payload["replay_included"], false);
+}
+
+#[tokio::test]
+async fn every_retrieval_is_audited_and_none_is_released_unrecorded() {
+    let sink = audit::sink::tests::DurableCaptureSink::new();
+    let audit_log = audit::AuditLog::new_required(
+        Arc::new(sink.clone()) as Arc<dyn audit::AuditSink>,
+        Duration::from_secs(2),
+    );
+    let policy = policy_file();
+    let audit_db = TempDb::new("policy-evidence-retrievals");
+    let router = evidence_router(audit_log, &policy, &audit_db);
+    two_publications(&router).await;
+    let mut body = evidence_body(2);
+    body["suite"] = suite();
+    body["simulation"] = simulation();
+    let response = request_evidence(&router, admin(), &body).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let run_id = header(&response, POLICY_EVIDENCE_RUN_ID_HEADER);
+    let digest = header(&response, POLICY_EVIDENCE_DIGEST_HEADER);
+    let completeness = header(&response, POLICY_EVIDENCE_COMPLETENESS_HEADER);
+    let expires_at = header(&response, POLICY_EVIDENCE_RUN_EXPIRES_AT_HEADER);
+    let bytes = package_bytes(response).await;
+
+    for _ in 0..2 {
+        let fetched = fetch_run(&router, admin(), &run_id).await;
+        assert_eq!(fetched.status(), StatusCode::OK);
+        assert_eq!(package_bytes(fetched).await, bytes);
+    }
+    let retrievals = retrieved_events(sink.events());
+    assert_eq!(retrievals.len(), 2, "every fetch is recorded");
+    for event in &retrievals {
+        let payload = &event.payload;
+        assert_eq!(payload["run_id"], json!(run_id));
+        assert_eq!(payload["candidate_kind"], "publication");
+        assert_eq!(payload["publication_version"], 2);
+        assert_eq!(payload["report_digest"], json!(digest));
+        assert_eq!(payload["completeness"], json!(completeness));
+        assert_eq!(payload["tests_included"], true);
+        assert_eq!(payload["simulation_included"], true);
+        assert_eq!(payload["analysis_included"], false);
+        assert_eq!(payload["package_bytes"], bytes.len());
+        assert_eq!(payload["expires_at"], json!(expires_at));
+        for member in [
+            "policy_etag",
+            "request_digest",
+            "package_digest",
+            "created_at",
+        ] {
+            assert!(payload[member].is_string(), "{member}");
+        }
+        // Identifiers and digests only: never the package or a case.
+        for member in ["report", "manifest", "package", "report_markdown"] {
+            assert!(payload.get(member).is_none(), "{member} is not recorded");
+        }
+        let text = payload.to_string();
+        for absent in ["restricted-is-closed", PATH_CANARY, SUBJECT_CANARY] {
+            assert!(!text.contains(absent), "{absent} is not recorded");
+        }
+    }
+
+    sink.set(audit::sink::tests::DurableBehaviour::Refuse);
+    let refused = fetch_run(&router, admin(), &run_id).await;
+    assert_eq!(header(&refused, "cache-control"), "no-store");
+    let (status, body) = refusal(refused).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body,
+        json!({
+            "error": "the evidence retrieval could not be recorded; no package was released",
+            "reason": "policy_evidence_audit_unavailable"
+        })
+    );
+}
+
+#[tokio::test]
+async fn an_idempotency_key_is_refused_and_stores_nothing() {
+    let harness = harness();
+    let router = &harness.router;
+    two_publications(router).await;
+
+    let mut request = policy_admin_request(
+        Method::POST,
+        EVIDENCE,
+        admin(),
+        Some(evidence_body(2).to_string()),
+        None,
+    );
+    request.headers_mut().insert(
+        HeaderName::from_static("idempotency-key"),
+        HeaderValue::from_static("evidence-retry-1"),
+    );
+    let (status, body) = refusal(send(router, request).await).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["reason"], "idempotency_key_unsupported");
+
+    let mut keyed = evidence_body(2);
+    keyed["idempotency_key"] = json!("evidence-retry-1");
+    let (status, body) = refusal(request_evidence(router, admin(), &keyed).await).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["reason"], "policy_evidence_invalid");
+
+    assert!(stored_runs(&harness._policy, &admin_owner())
+        .await
+        .is_empty());
+    assert!(exported_events(&harness.capture).is_empty());
+}
+
+#[tokio::test]
+async fn an_unstorable_owner_is_refused_before_evaluation() {
+    let harness = harness();
+    let router = &harness.router;
+    two_publications(router).await;
+
+    // Authentication refuses an empty or over-long subject before this
+    // route runs; a NUL is the one shape that reaches it and that migration
+    // 38 cannot store.
+    let mut unstorable = test_principal(&["admin"]);
+    unstorable.user_id = "evidence-runs\0subject".to_owned();
+    unstorable.email = None;
+    let (status, body) =
+        refusal(request_evidence(router, Some(unstorable), &evidence_body(2)).await).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["reason"], "policy_evidence_runs_unavailable");
+    assert!(body.get("report").is_none(), "no package was released");
+
+    // A storable caller is answered, so the refusal above was the owner's.
+    let response = request_evidence(router, admin(), &evidence_body(2)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let run_id = header(&response, POLICY_EVIDENCE_RUN_ID_HEADER);
+    let exports = wait_for_exports(&harness.capture, 1).await;
+    assert_eq!(exports.len(), 1, "the refused request emitted no export");
+    assert_eq!(exports[0].payload["run_id"], json!(run_id));
 }
