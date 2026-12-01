@@ -61,6 +61,7 @@ const POLICY_ADMIN_ROUTES = [
   { methods: ['POST', 'DELETE'], path_prefix: '/v1/admin/policy/replays', permission: 'admin:policy:simulate' },
   { methods: ['POST', 'DELETE'], path_prefix: '/v1/admin/policy/analyses/suppressions', permission: 'admin:policy:write' },
   { methods: ['POST'], path_prefix: '/v1/admin/policy/analyses', permission: 'admin:policy:analyze' },
+  { methods: ['POST'], path_prefix: '/v1/admin/policy/evidence', permission: 'admin:policy:evidence:read' },
   { methods: ['PUT', 'POST', 'PATCH', 'DELETE'], path_prefix: '/v1/admin/policy', permission: 'admin:policy:write' },
 ];
 
@@ -132,6 +133,7 @@ function prepareRuntimeFiles() {
               'admin:policy:write',
               'admin:policy:simulate',
               'admin:policy:analyze',
+              'admin:policy:evidence:read',
               'admin:audit:read',
             ],
           },
