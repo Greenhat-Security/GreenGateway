@@ -1326,7 +1326,10 @@ registration and suite write refused, and admission on Unix builds),
 `an_admitted_policy_change_finishes_after_its_client_goes_away` (a keyed
 `PUT .../policy` whose client disconnects commits, and its retry gets the receipt;
 the test fails if the request was answered before its commit was observed, so it
-cannot pass without a disconnect).
+cannot pass without a disconnect; in test builds the change wrappers withhold the
+answer from a request the test abandons, so the drop always follows the observed
+commit, and the Connection, secret and token rotation disconnect tests make the
+same check).
 The acceptance and draft publication routes are proved through the suggestion
 admin handlers of a cluster replica, against PostgreSQL, by
 `admin_observability_app_tests::cluster_discovery_tests::`
