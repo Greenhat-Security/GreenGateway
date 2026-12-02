@@ -49,6 +49,11 @@
     "node": "26.13.1",
     "npm": "11.20.0"
   },
+  "overrides": {
+    "miniflare@5.20261119.0-beta": {
+      "ws": "8.23.1"
+    }
+  },
   "allowScripts": {
     "https://registry.npmjs.org/esbuild/-/esbuild-0.28.2.tgz": false,
     "https://registry.npmjs.org/fsevents/-/fsevents-2.3.3.tgz": false,
