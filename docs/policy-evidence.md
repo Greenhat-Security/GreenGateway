@@ -309,11 +309,14 @@ differently once one expires.)
 
 **Document digests.** The history and the drafts store keep the normalized
 document, not the bytes it was submitted as, so a package carries no source
-digest. A policy v1 document's semantic digest is the one
-`POST /policy/validate` reports for the same document. A 0.x document has no
-normative normalization, so it has no semantic digest; it is bound by its
-policy ETag alone, which is a compatibility mechanism, and the report says so
-with `policy_semantic_digest_unavailable`.
+digest.
+[ADR-0004](adr/0004-policy-studio-authority-and-evidence.md#exact-versions-stable-identity-and-resource-snapshots)
+records this as the exception to its rule of keeping both digests. A policy v1
+document's semantic digest is the one `POST /policy/validate` reports for the
+same document. A 0.x document has no normative normalization, so it has no
+semantic digest; it is bound by its policy ETag alone, which is a
+compatibility mechanism, and the report says so with
+`policy_semantic_digest_unavailable`.
 
 **The predecessor.** `predecessor` is the history version immediately before
 the publication: what it replaced, as far as the history knows. When the
