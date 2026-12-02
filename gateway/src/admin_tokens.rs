@@ -33,7 +33,10 @@ async fn token_change_to_completion(
         async move { crate::middleware::rbac::with_request_pins(Some(&pins), change).await }
             .instrument(tracing::Span::current()),
     );
-    match task.await {
+    let finished = task.await;
+    #[cfg(test)]
+    super::admin_connections::answer_unless_withheld(&finished).await;
+    match finished {
         Ok(response) => response,
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
         Err(error) => {

@@ -2525,29 +2525,69 @@ async fn required_mode_authorizes_a_connection_change_before_it_asks_the_evidenc
 /// Drive `request` through `router` until `committed` says its change is in
 /// the store, then drop it: what a client that disconnects at that moment
 /// leaves behind. The store's own transaction keeps running when a handler's
-/// future is dropped (SQLite runs it on the blocking pool). Returns whether
-/// the request was dropped unanswered; `false` means it was answered before
-/// the commit was observed, so nothing was abandoned.
+/// future is dropped (SQLite runs it on the blocking pool). Returns `Ok` when
+/// the request was dropped unanswered, and the answer's status and body when
+/// it was answered, so nothing was abandoned. A panic in the request is
+/// resumed here.
+///
+/// The request runs on a task of its own, which the runtime drives while
+/// `committed` reads the store, and it is dropped by aborting that task.
+/// Polled only between reads, it would make one step of progress per read:
+/// a read that blocks its thread, as a PostgreSQL one does, would stall it
+/// while the admin revision gate's 250 ms deadline runs, and the gate would
+/// refuse it more often than load alone makes it.
+///
+/// The request also runs inside `admin_connections::WITHHOLD_CHANGE_ANSWER`,
+/// so the Connection, service-token and document change wrappers hold back
+/// its successful answer, even once its change has finished on its own
+/// task: the test, not the scheduler, orders the drop before the answer.
+/// Without that, `committed` could read the store just before the commit (a
+/// PostgreSQL query takes its snapshot when it starts) while the change
+/// committed and was answered before the next look. A refusal, from
+/// middleware such as the revision gate or from the handler itself, is not
+/// held and comes back at once.
 pub(super) async fn abandon_once_committed(
     router: &Router,
     request: Request<Body>,
     committed: impl Fn() -> bool,
-) -> bool {
-    let mut in_flight = std::pin::pin!(router.clone().oneshot(request));
-    for _ in 0..10_000 {
+) -> Result<(), (StatusCode, String)> {
+    const PATIENCE: Duration = Duration::from_secs(30);
+    let withheld = Arc::new(std::sync::OnceLock::new());
+    let in_flight = tokio::spawn(
+        super::admin_connections::WITHHOLD_CHANGE_ANSWER
+            .scope(Arc::clone(&withheld), router.clone().oneshot(request)),
+    );
+    let started = Instant::now();
+    while !in_flight.is_finished() {
         if committed() {
-            return true;
+            in_flight.abort();
+            break;
         }
-        let polled = std::future::poll_fn(|context| {
-            std::task::Poll::Ready(std::future::Future::poll(in_flight.as_mut(), context))
-        })
-        .await;
-        if polled.is_ready() {
-            return false;
+        if started.elapsed() > PATIENCE {
+            in_flight.abort();
+            match withheld.get() {
+                Some(status) => panic!(
+                    "the change was not observed committed within {PATIENCE:?}, though it finished with {status}, which is held back"
+                ),
+                None => panic!(
+                    "the change was not observed committed within {PATIENCE:?}, and the request has not finished"
+                ),
+            }
         }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
-    panic!("the change never committed");
+    match in_flight.await {
+        Err(dropped) if dropped.is_cancelled() => Ok(()),
+        Err(dropped) => std::panic::resume_unwind(dropped.into_panic()),
+        Ok(answered) => {
+            let Ok(response) = answered;
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap_or_default();
+            Err((status, String::from_utf8_lossy(&body).into_owned()))
+        }
+    }
 }
 
 /// The status, ETag and body of `GET` on `route` once `settled` accepts
@@ -2633,7 +2673,9 @@ async fn an_admitted_connection_change_finishes_after_its_client_goes_away() {
             Some(&replace_key),
         )
     };
-    abandon_once_committed(&router, replace(), recorded("connection.replace")).await;
+    abandon_once_committed(&router, replace(), recorded("connection.replace"))
+        .await
+        .expect("the change was answered before its commit was observed, so nothing was abandoned");
     let (status, _, receipt) = exchange(&router, replace()).await;
     assert_eq!(status, StatusCode::OK, "{receipt}");
     assert_eq!(receipt["operation"], json!("connection.replace"));
@@ -2660,7 +2702,9 @@ async fn an_admitted_connection_change_finishes_after_its_client_goes_away() {
             Some(&delete_key),
         )
     };
-    abandon_once_committed(&router, delete(), recorded("connection.delete")).await;
+    abandon_once_committed(&router, delete(), recorded("connection.delete"))
+        .await
+        .expect("the change was answered before its commit was observed, so nothing was abandoned");
     let (status, _, receipt) = exchange(&router, delete()).await;
     assert_eq!(status, StatusCode::OK, "{receipt}");
     assert_eq!(receipt["operation"], json!("connection.delete"));
@@ -2689,6 +2733,71 @@ async fn an_admitted_connection_change_finishes_after_its_client_goes_away() {
     };
     assert_eventually(Duration::from_secs(5), || changes() >= 3);
     assert_eq!(changes(), 3);
+}
+
+/// `abandon_once_committed` holds back only a successful answer: a change
+/// its handler refuses commits nothing and comes back to the helper at once
+/// with its refusal, instead of being held until the helper gives up
+/// waiting for a commit that never comes.
+#[tokio::test]
+async fn abandon_once_committed_returns_a_refused_change_at_once() {
+    let connection_db = TempDb::new("keyed-connection-abandon-refused");
+    let policy = TempPolicyFile::new(&connection_policy_document_string());
+    let (audit_log, _capture) = captured_audit();
+    let router = keyed_connection_router(&connection_db, &policy, audit_log, |_| {});
+    let admin = keyed_admin(&["connections-superadmin"]);
+    let collection_etag = connection_collection_etag(&router).await;
+    let (status, etag, created) = exchange(
+        &router,
+        keyed_connection_request(
+            Method::POST,
+            CONNECTIONS_ADMIN_ROUTE,
+            admin.clone(),
+            Some(aliased_connection_body(
+                "Refused API",
+                "refused-alias",
+                "refused-header",
+            )),
+            Some(&collection_etag),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().expect("an ID").to_owned();
+    let route = format!("{CONNECTIONS_ADMIN_ROUTE}/{id}");
+    let etag = etag.expect("an ETag");
+    let replace = |name: &str, etag: &str, key: &str| {
+        keyed_connection_request(
+            Method::PUT,
+            &route,
+            admin.clone(),
+            Some(aliased_connection_body(
+                name,
+                "refused-alias",
+                "refused-header",
+            )),
+            Some(etag),
+            Some(key),
+        )
+    };
+    let (status, _, replaced) = exchange(
+        &router,
+        replace("Refused API renamed", &etag, &caller_key(67)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{replaced}");
+
+    let reservations = standalone_reservations(&connection_db.path);
+    let (status, body) = abandon_once_committed(
+        &router,
+        replace("Refused API stale", &etag, &caller_key(68)),
+        || false,
+    )
+    .await
+    .expect_err("a refused change is answered");
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{body}");
+    assert_eq!(standalone_reservations(&connection_db.path), reservations);
 }
 
 /// Keyed Connection changes in cluster mode, through the admin handlers of a
