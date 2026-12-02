@@ -683,24 +683,36 @@ fn retained(path: &str) -> audit::AuditEvent {
 
 /// Start a replay job over the last hour and wait until it finishes.
 async fn finished_replay(router: &Router, base_etag: &str, candidate: Value) -> Value {
+    finished_replay_with(router, base_etag, candidate, json!({})).await
+}
+
+/// `finished_replay` with `extra`'s members merged into the request body,
+/// replacing the members of the same name.
+async fn finished_replay_with(
+    router: &Router,
+    base_etag: &str,
+    candidate: Value,
+    extra: Value,
+) -> Value {
     let from = (OffsetDateTime::now_utc() - time::Duration::hours(1))
         .format(&Rfc3339)
         .expect("a window bound formats");
+    let mut body = json!({
+        "schema_version": "policy-replay.v1",
+        "base_etag": base_etag,
+        "candidate": candidate,
+        "window": { "from": from }
+    });
+    for (name, value) in extra.as_object().expect("extra members are an object") {
+        body[name] = value.clone();
+    }
     let response = send(
         router,
         policy_admin_request(
             Method::POST,
             POLICY_REPLAYS_ADMIN_ROUTE,
             admin(),
-            Some(
-                json!({
-                    "schema_version": "policy-replay.v1",
-                    "base_etag": base_etag,
-                    "candidate": candidate,
-                    "window": { "from": from }
-                })
-                .to_string(),
-            ),
+            Some(body.to_string()),
             None,
         ),
     )
@@ -845,6 +857,79 @@ async fn a_replay_job_is_bound_to_the_publication_it_replayed() {
     unknown["replay_job_id"] = json!("rpl_ffffffffffffffffffffffffffffffff");
     let (status, _) = refusal(request_evidence(router, admin(), &unknown).await).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_package_names_the_replay_window_cutoff_counts_transitions_and_shadow_projection() {
+    let harness = harness();
+    let router = &harness.router;
+    let initial = live_etag(router).await;
+    let first = put_policy(router, &first_document(), &initial).await;
+    {
+        let mut connection =
+            rusqlite::Connection::open(&harness.audit_db.path).expect("audit log opens");
+        audit::sqlite_sink::write_events(
+            &mut connection,
+            &[
+                retained(&format!("/orders/{PATH_CANARY}")),
+                retained("/orders/restricted"),
+                retained("/public/a"),
+            ],
+        )
+        .expect("retained events are written");
+    }
+    let from = (OffsetDateTime::now_utc() - time::Duration::hours(1))
+        .format(&Rfc3339)
+        .expect("a window bound formats");
+    let projections = json!(["as_authored", "enforce_all_shadow"]);
+    let job = finished_replay_with(
+        router,
+        &first,
+        json!({ "source": "inline", "policy": second_document() }),
+        json!({ "window": { "from": from }, "projections": projections }),
+    )
+    .await;
+    publish_draft(router, &second_document(), &first).await;
+    let mut body = evidence_body(2);
+    body["replay_job_id"] = job["job_id"].clone();
+    let response = request_evidence(router, admin(), &body).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let replay = json_body(response).await["report"]["replay"].clone();
+
+    assert_eq!(replay["state"], "completed", "{}", replay["result"]);
+    assert_eq!(replay["projections"], projections);
+    // The job resolves the window when it is created: `from` in UTC as given,
+    // and an open end closed at the creation time (`resolve_window`).
+    assert_eq!(replay["window"]["from"], json!(from));
+    let to = replay["window"]["to"].as_str().expect("the window end");
+    let to = OffsetDateTime::parse(to, &Rfc3339).expect("the window end is RFC 3339");
+    let from_time = OffsetDateTime::parse(&from, &Rfc3339).expect("the window start");
+    assert!(from_time < to && to <= OffsetDateTime::now_utc());
+    // The audit database is the test's own: its three rows are all there is.
+    assert_eq!(replay["cutoff"]["high_water"], 3);
+    assert_eq!(replay["cutoff"]["selected_records"], 3);
+    let result = &replay["result"];
+    assert_eq!(result["complete"], true);
+    assert_eq!(result["limitations"], json!([]));
+    let records = &result["records"];
+    assert_eq!(records["selected"], 3, "{records}");
+    assert_eq!(records["replayable"], 3, "{records}");
+    assert_eq!(records["malformed"], 0, "{records}");
+    assert_eq!(result["replayed"]["total"], 3);
+    // Version 2 adds `lockdown`, which denies `/orders/restricted`; the
+    // other two paths are allowed by both versions.
+    let impact = &result["impact"]["projections"];
+    let transitions = &impact["as_authored"]["http"]["transitions"];
+    assert_eq!(transitions["newly_denied"], 1, "{transitions}");
+    assert_eq!(transitions["unchanged_allow"], 2, "{transitions}");
+    assert_eq!(transitions["newly_allowed"], 0, "{transitions}");
+    assert_eq!(transitions["indeterminate"], 0, "{transitions}");
+    assert_eq!(transitions["unsupported_context"], 0, "{transitions}");
+    // No rule is shadowed, so enforcing the shadowed ones changes nothing.
+    assert_eq!(
+        impact["enforce_all_shadow"]["http"]["transitions"],
+        *transitions
+    );
 }
 
 #[tokio::test]
