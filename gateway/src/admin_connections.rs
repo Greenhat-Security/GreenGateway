@@ -1060,20 +1060,38 @@ tokio::task_local! {
     /// Test builds only: set around a request by
     /// `authority_evidence_app_tests::abandon_once_committed`, which drops
     /// the request once its change is observed in the store. While it is
-    /// set, a handler whose change has finished on its own task never
+    /// set, a handler whose change finished with a successful answer never
     /// answers, so the test, not the scheduler, decides that the client
-    /// goes away before the answer.
-    pub(super) static WITHHOLD_CHANGE_ANSWER: ();
+    /// goes away before the answer. The status of the answer held back is
+    /// recorded here, so the test can name it if no commit is observed.
+    pub(super) static WITHHOLD_CHANGE_ANSWER:
+        std::sync::Arc<std::sync::OnceLock<http::StatusCode>>;
 }
 
 /// Test builds only: waits forever when the request runs inside
-/// `WITHHOLD_CHANGE_ANSWER`, and returns at once otherwise. The Connection,
+/// `WITHHOLD_CHANGE_ANSWER` and its change finished with a successful
+/// answer, and returns at once otherwise. A refusal, an error or a panic
+/// is never held, so it reaches the test at once. The Connection,
 /// service-token and document change wrappers await it between their
 /// change's task finishing and their answer; release builds do not have it.
 #[cfg(test)]
-pub(super) async fn answer_unless_withheld() {
-    if WITHHOLD_CHANGE_ANSWER.try_with(|()| ()).is_ok() {
-        std::future::pending::<()>().await;
+pub(super) fn answer_unless_withheld(
+    finished: &Result<Response, tokio::task::JoinError>,
+) -> impl std::future::Future<Output = ()> + Send {
+    // Decided before the wait, so the future borrows nothing: a response
+    // body is not `Sync`, and a handler's future must stay `Send`.
+    let held = match finished {
+        Ok(response) if response.status().is_success() => WITHHOLD_CHANGE_ANSWER
+            .try_with(std::sync::Arc::clone)
+            .ok()
+            .map(|withheld| (withheld, response.status())),
+        _ => None,
+    };
+    async move {
+        if let Some((withheld, status)) = held {
+            let _ = withheld.set(status);
+            std::future::pending::<()>().await;
+        }
     }
 }
 
@@ -1103,7 +1121,7 @@ async fn connection_change_to_completion(
     );
     let finished = task.await;
     #[cfg(test)]
-    answer_unless_withheld().await;
+    answer_unless_withheld(&finished).await;
     match finished {
         Ok(response) => response,
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),

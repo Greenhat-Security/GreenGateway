@@ -686,11 +686,12 @@ mod cluster_document_keys {
         };
         // The request is dropped unanswered, or this test proves nothing
         // about a client that goes away. While the helper holds it, an
-        // admitted change is never answered, so an answer can only come
-        // from before the handler: the admin revision gate refuses with
-        // `503` when its 250 ms budget runs out, which a loaded host can
-        // cause. Such an attempt admitted nothing, which is checked, and is
-        // made again with a fresh key; any other answer fails the test.
+        // admitted change's successful answer is held back, so an answer is
+        // a refusal. The one expected comes from before the handler: the
+        // admin revision gate refuses with `503` when its 250 ms budget runs
+        // out, which a loaded host can cause. Such an attempt admitted
+        // nothing, which is checked, and is made again with a fresh key;
+        // any other answer fails the test.
         const ATTEMPTS: u8 = 5;
         let mut refusals = Vec::new();
         let key = loop {
@@ -708,7 +709,8 @@ mod cluster_document_keys {
             assert!(
                 status == StatusCode::SERVICE_UNAVAILABLE
                     && body.contains("policy state unavailable"),
-                "the change was answered before its commit was observed, so nothing was abandoned: {status} {body}"
+                "attempt {} of {ATTEMPTS}: the change was answered before its commit was observed, so nothing was abandoned: {status} {body}; earlier refusals: {refusals:?}",
+                refusals.len() + 1
             );
             assert!(!reserved(&key), "a refused attempt reserved its key");
             assert_eq!(

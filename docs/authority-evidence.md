@@ -1324,14 +1324,14 @@ registration and suite write refused, and admission on Unix builds),
 `required_mode_preflight_refuses_to_seed_an_empty_tools_document`,
 `required_mode_preflight_passes_when_the_tools_document_exists` and
 `an_admitted_policy_change_finishes_after_its_client_goes_away` (a keyed
-`PUT .../policy` whose client disconnects commits, and its retry gets the receipt;
-the test fails if the request was answered before its commit was observed, so it
-cannot pass without a disconnect; in test builds the change wrappers withhold the
-answer from a request the test abandons, so the drop always follows the observed
-commit; an attempt the admin revision gate refuses with `503` before its handler
-admitted nothing, which the test checks, and is made again with a fresh key, at
-most five attempts in all; the Connection, secret and token rotation disconnect
-tests also fail when the request was answered).
+`PUT .../policy` whose client disconnects commits, and its retry gets the receipt).
+That test and the Connection, secret and token rotation disconnect tests fail if
+the request was answered, so none of them can pass without a disconnect. In test
+builds the change wrappers hold back a successful answer from a request such a
+test abandons, so the drop always follows the observed commit. The policy test
+makes a new attempt, with a fresh key, only when the admin revision gate refused
+the last one with `503` before its handler, and only after checking that the
+refused attempt admitted nothing. It makes at most five attempts.
 The acceptance and draft publication routes are proved through the suggestion
 admin handlers of a cluster replica, against PostgreSQL, by
 `admin_observability_app_tests::cluster_discovery_tests::`

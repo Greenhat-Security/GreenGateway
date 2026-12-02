@@ -7040,9 +7040,9 @@
         "capability-import-or-glob"
       ],
       "scope": "gateway::admin_connections::connection_change_to_completion#1",
-      "sha256": "1645d1764df8a81514f4357fac62e46f070e768b2acda776830e0c6fcc954c88",
+      "sha256": "a2f4744d6cffef421536cf8b8e3c9649e8315fac780fefb097207bbb19b95be2",
       "owner": "GreenGateway authority evidence maintainers",
-      "purpose": "Runs an admitted Connection create, replace or delete on its own Tokio task so a client disconnect cannot separate the store commit from its runtime publication, catalog reconcile and audit event (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, so an abandoned-client test can drop the request after its commit; release builds compile no such await."
+      "purpose": "Runs an admitted Connection create, replace or delete on its own Tokio task so a client disconnect cannot separate the store commit from its runtime publication, catalog reconcile and audit event (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, which holds back a successful answer from a request an abandoned-client test runs, so the test can drop it after its commit; release builds compile no such await."
     },
     {
       "file": "gateway/src/main.rs",
@@ -7080,9 +7080,9 @@
         "capability-import-or-glob"
       ],
       "scope": "gateway::admin_policy::document_change_to_completion#1",
-      "sha256": "dec94c34bb6cf9c8c320da830871cfeece29d5a8845e6d6fc780790d735add08",
+      "sha256": "7b56d1b47ad6264eba80b3182e440b2e33cdde377c508ca699289cdabf3f5d13",
       "owner": "GreenGateway authority evidence maintainers",
-      "purpose": "Runs an admitted policy, tools or policy test change on its own Tokio task so a client disconnect cannot separate the store commit from its policy install, tools reconcile and audit event (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, so an abandoned-client test can drop the request after its commit; release builds compile no such await."
+      "purpose": "Runs an admitted policy, tools or policy test change on its own Tokio task so a client disconnect cannot separate the store commit from its policy install, tools reconcile and audit event (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, which holds back a successful answer from a request an abandoned-client test runs, so the test can drop it after its commit; release builds compile no such await."
     },
     {
       "file": "gateway/src/main.rs",
@@ -7130,9 +7130,9 @@
         "capability-import-or-glob"
       ],
       "scope": "gateway::admin_tokens::token_change_to_completion#1",
-      "sha256": "ee5e0bb77c363df43568418166fc973c6de23c611601e2268c4a21eb42b096be",
+      "sha256": "af00846ffa19d78a50f6a4834338d7cc8e9e7bff9b1be1225c0aadfc787834cd",
       "owner": "GreenGateway authority evidence maintainers",
-      "purpose": "Runs a service-token issue or rotation on its own Tokio task so a client disconnect cannot separate the store commit from its audit event and validator-cache invalidation (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, so an abandoned-client test can drop the request after its commit; release builds compile no such await."
+      "purpose": "Runs a service-token issue or rotation on its own Tokio task so a client disconnect cannot separate the store commit from its audit event and validator-cache invalidation (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, which holds back a successful answer from a request an abandoned-client test runs, so the test can drop it after its commit; release builds compile no such await."
     },
     {
       "file": "gateway/src/main.rs",

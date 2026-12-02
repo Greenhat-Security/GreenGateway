@@ -2901,7 +2901,7 @@ pub(super) async fn document_change_to_completion(
     );
     let finished = task.await;
     #[cfg(test)]
-    super::admin_connections::answer_unless_withheld().await;
+    super::admin_connections::answer_unless_withheld(&finished).await;
     match finished {
         Ok(response) => response,
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
