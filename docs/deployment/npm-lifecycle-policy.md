@@ -116,6 +116,20 @@ and Vite `8.3.4` or later, past the dev-server fixes for
 [GHSA-9jrq-w75r-8gcw](https://github.com/advisories/GHSA-9jrq-w75r-8gcw).
 These updates do not require dependency install hooks.
 
+The root package overrides `miniflare@5.20261119.0-beta`'s pinned ws
+dependency to `8.23.1`, past `8.23.0`, the first patched 8.x release for
+[GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
+(unbounded automatic pong responses). Miniflare pins ws `8.21.0` exactly, and
+every Wrangler release up to 4.170.0 brings a Miniflare that does the same, so
+no Wrangler update clears the advisory. ws reaches the root project only
+through Wrangler's Miniflare, the local Worker runtime; it is not part of the
+deployed Worker, the gateway image or the admin UI, whose lockfile has no ws.
+The override is limited to that reviewed Miniflare version, so a Wrangler update
+that moves Miniflare drops it and `npm audit` reports the advisory again until
+it is reassessed. Remove it once the Miniflare that Wrangler brings depends on
+ws `8.23.0` or later itself and clean installs and audits pass. ws `8.23.1`
+has no install hooks.
+
 1. Use the pinned tools and produce a proposed lockfile without running hooks:
    `npm install --package-lock-only --ignore-scripts <package>@<version>` in the
    appropriate project. This is a review preparation command; do not use that
