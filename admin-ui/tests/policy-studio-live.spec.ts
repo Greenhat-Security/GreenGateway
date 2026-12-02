@@ -204,7 +204,7 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
           new URL(response.url()).pathname === '/v1/admin/policy/drafts' && response.request().method() === 'POST'),
         group.getByRole('button', { name: 'Start a draft with this change' }).click(),
       ]);
-      expect(created.status()).toBe(201);
+      expect(created.status(), await created.text()).toBe(201);
       expect(await created.request().headerValue('if-match')).toBe(live.etag);
       await expect(page.getByText('Draft created')).toBeVisible();
       const draft = (await created.json()) as { draft_id: string; policy: { rules: Array<{ id: string }> } };
@@ -414,7 +414,7 @@ function suite(ids: string[]) {
 async function readSuite(request: APIRequestContext): Promise<Stored | null> {
   const answer = await request.get(`${ADMIN_API}/policy/tests`, { headers: bearer(tokens.operator) });
   if (answer.status() === 404) return null;
-  expect(answer.status()).toBe(200);
+  expect(answer.status(), await answer.text()).toBe(200);
   return {
     etag: answer.headers().etag,
     version: Number(answer.headers()['x-greengateway-policy-tests-version']),
@@ -433,7 +433,7 @@ async function storeSuite(request: APIRequestContext, document: unknown, etag?: 
     },
     data: JSON.stringify(document),
   });
-  expect([200, 201]).toContain(answer.status());
+  expect([200, 201], await answer.text()).toContain(answer.status());
   return {
     etag: answer.headers().etag,
     version: Number(answer.headers()['x-greengateway-policy-tests-version']),
@@ -442,7 +442,7 @@ async function storeSuite(request: APIRequestContext, document: unknown, etag?: 
 
 async function readLive(request: APIRequestContext): Promise<{ etag: string; policy: Record<string, unknown> }> {
   const answer = await request.get(`${ADMIN_API}/policy`, { headers: bearer(tokens.operator) });
-  expect(answer.status()).toBe(200);
+  expect(answer.status(), await answer.text()).toBe(200);
   return { etag: answer.headers().etag, policy: await answer.json() };
 }
 
@@ -453,13 +453,13 @@ async function createDraft(request: APIRequestContext, liveEtag: string, policy:
     headers: { ...bearer(tokens.operator), 'Content-Type': 'application/json', 'If-Match': liveEtag },
     data: JSON.stringify({ policy }),
   });
-  expect(answer.status()).toBe(201);
+  expect(answer.status(), await answer.text()).toBe(201);
   return { id: (await answer.json()).draft_id, etag: answer.headers().etag };
 }
 
 async function listDrafts(request: APIRequestContext): Promise<Draft[]> {
   const answer = await request.get(`${ADMIN_API}/policy/drafts`, { headers: bearer(tokens.operator) });
-  expect(answer.status()).toBe(200);
+  expect(answer.status(), await answer.text()).toBe(200);
   const drafts = (await answer.json()).drafts as Array<{ draft_id: string }>;
   const listed: Draft[] = [];
   for (const draft of drafts) {
@@ -473,7 +473,7 @@ async function deleteDraft(request: APIRequestContext, draft: Draft) {
   const answer = await request.delete(`${ADMIN_API}/policy/drafts/${draft.id}`, {
     headers: { ...bearer(tokens.operator), 'If-Match': draft.etag },
   });
-  expect(answer.ok()).toBe(true);
+  expect(answer.ok(), await answer.text()).toBe(true);
 }
 
 // The requests above are audited before they are answered under the default
@@ -495,7 +495,7 @@ async function waitForReplayableRecords(request: APIRequestContext) {
             max_records: 1000,
           }),
         });
-        expect(started.status()).toBe(202);
+        expect(started.status(), await started.text()).toBe(202);
         const id = (await started.json()).job_id as string;
         let state = 'queued';
         for (let attempt = 0; attempt < 40 && (state === 'queued' || state === 'running'); attempt += 1) {

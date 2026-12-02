@@ -6,8 +6,22 @@
 // (drafts, the stored suite, replay jobs) and POLICY_TESTS_REQUIRED=true.
 // Everything is generated for the run under a temporary directory and
 // deleted on exit. Values are low-entropy fakes.
+//
+// Everything the gateway writes to stdout and stderr is also kept, in full,
+// in admin-ui/test-results/policy-studio-live-gateway.log. That folder is
+// Playwright's output folder for this run (the default outputDir of
+// playwright.issue240.config.ts): Playwright empties it before it starts the
+// web servers, so the file holds this run only, and CI's
+// admin-ui-test-diagnostics artifact uploads the folder. The artifact keeps
+// this file only when the live step fails: after a pass the screenshot run
+// empties test-results/ before it starts. The gateway logs at
+// its fixed production level (info and above, whatever RUST_LOG says), which
+// includes the error lines of a store failure behind a 503, and writes its
+// audit events to stdout; neither carries a bearer token or key material.
 import {
+  appendFileSync,
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
@@ -35,6 +49,12 @@ const workspaceRoot = path.resolve(
 );
 const runtimeRoot = mkdtempSync(path.join(realpathSync(tmpdir()), RUNTIME_PREFIX));
 const policyPath = path.join(runtimeRoot, 'policy.json');
+const gatewayLogPath = path.join(
+  workspaceRoot,
+  'admin-ui',
+  'test-results',
+  'policy-studio-live-gateway.log',
+);
 const masterKeyName = 'local-secret-primary.key';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -88,6 +108,7 @@ const fixtureServer = createServer((request, response) => {
 let gatewayProcess;
 let shuttingDown = false;
 let gatewayOutputTail = '';
+let gatewayLogFailed = false;
 
 fixtureServer.on('error', (error) => {
   console.error(`[policy-studio-fixture] local service failed: ${error.message}`);
@@ -175,14 +196,15 @@ function startGateway() {
     'debug',
     process.platform === 'win32' ? 'gateway.exe' : 'gateway',
   );
+  startGatewayLog();
   gatewayProcess = spawn(executable, [], {
     cwd: workspaceRoot,
     env: gatewayEnvironment(),
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
-  gatewayProcess.stdout.on('data', rememberGatewayOutput);
-  gatewayProcess.stderr.on('data', rememberGatewayOutput);
+  gatewayProcess.stdout.on('data', keepGatewayOutput);
+  gatewayProcess.stderr.on('data', keepGatewayOutput);
   gatewayProcess.on('error', (error) => {
     console.error(`[policy-studio-fixture] gateway process failed: ${error.message}`);
     void shutdown(1);
@@ -283,6 +305,38 @@ function json(response, status, body) {
     'Content-Type': 'application/json',
   });
   response.end(encoded);
+}
+
+// The log file is diagnostics: a failure to create or append to it is
+// reported once and never stops the run.
+function startGatewayLog() {
+  try {
+    mkdirSync(path.dirname(gatewayLogPath), { recursive: true });
+    writeFileSync(gatewayLogPath, '', { mode: 0o600 });
+    console.error(
+      `[policy-studio-fixture] gateway output: ${path.relative(workspaceRoot, gatewayLogPath)}`,
+    );
+  } catch (error) {
+    gatewayLogNotKept(error);
+  }
+}
+
+// Appends each chunk to the log file as it arrives, so a gateway or fixture
+// killed mid-run loses nothing already written, then keeps the tail.
+function keepGatewayOutput(chunk) {
+  if (!gatewayLogFailed) {
+    try {
+      appendFileSync(gatewayLogPath, chunk);
+    } catch (error) {
+      gatewayLogNotKept(error);
+    }
+  }
+  rememberGatewayOutput(chunk);
+}
+
+function gatewayLogNotKept(error) {
+  gatewayLogFailed = true;
+  console.error(`[policy-studio-fixture] gateway output not kept: ${safeError(error)}`);
 }
 
 function rememberGatewayOutput(chunk) {
