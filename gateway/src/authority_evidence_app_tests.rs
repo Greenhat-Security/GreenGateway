@@ -2528,12 +2528,26 @@ async fn required_mode_authorizes_a_connection_change_before_it_asks_the_evidenc
 /// future is dropped (SQLite runs it on the blocking pool). Returns whether
 /// the request was dropped unanswered; `false` means it was answered before
 /// the commit was observed, so nothing was abandoned.
+///
+/// The request runs inside `admin_connections::WITHHOLD_CHANGE_ANSWER`, so
+/// the Connection, service-token and document change wrappers never answer
+/// it, even once its change has finished on its own task: the test, not the
+/// scheduler, orders the drop before the answer. Without that, `committed`
+/// could read the store just before the commit (a PostgreSQL query takes its
+/// snapshot when it starts) while the change committed and was answered
+/// before the next poll, and the request was answered rather than abandoned
+/// (`cluster_document_keys::an_admitted_policy_change_finishes_after_its_client_goes_away`
+/// failed that way once in CI). Only an answer produced outside those
+/// wrappers, such as a refusal before the handler, can still come first, and
+/// the callers assert that it did not.
 pub(super) async fn abandon_once_committed(
     router: &Router,
     request: Request<Body>,
     committed: impl Fn() -> bool,
 ) -> bool {
-    let mut in_flight = std::pin::pin!(router.clone().oneshot(request));
+    let mut in_flight =
+        std::pin::pin!(super::admin_connections::WITHHOLD_CHANGE_ANSWER
+            .scope((), router.clone().oneshot(request)));
     for _ in 0..10_000 {
         if committed() {
             return true;
@@ -2633,7 +2647,10 @@ async fn an_admitted_connection_change_finishes_after_its_client_goes_away() {
             Some(&replace_key),
         )
     };
-    abandon_once_committed(&router, replace(), recorded("connection.replace")).await;
+    assert!(
+        abandon_once_committed(&router, replace(), recorded("connection.replace")).await,
+        "the change was answered before its commit was observed, so nothing was abandoned"
+    );
     let (status, _, receipt) = exchange(&router, replace()).await;
     assert_eq!(status, StatusCode::OK, "{receipt}");
     assert_eq!(receipt["operation"], json!("connection.replace"));
@@ -2660,7 +2677,10 @@ async fn an_admitted_connection_change_finishes_after_its_client_goes_away() {
             Some(&delete_key),
         )
     };
-    abandon_once_committed(&router, delete(), recorded("connection.delete")).await;
+    assert!(
+        abandon_once_committed(&router, delete(), recorded("connection.delete")).await,
+        "the change was answered before its commit was observed, so nothing was abandoned"
+    );
     let (status, _, receipt) = exchange(&router, delete()).await;
     assert_eq!(status, StatusCode::OK, "{receipt}");
     assert_eq!(receipt["operation"], json!("connection.delete"));

@@ -1055,6 +1055,28 @@ pub(super) async fn connection_create_endpoint(
     connection_change_to_completion(pins, Box::pin(connection_create(state, request))).await
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    /// Test builds only: set around a request by
+    /// `authority_evidence_app_tests::abandon_once_committed`, which drops
+    /// the request once its change is observed in the store. While it is
+    /// set, a handler whose change has finished on its own task never
+    /// answers, so the test, not the scheduler, decides that the client
+    /// goes away before the answer.
+    pub(super) static WITHHOLD_CHANGE_ANSWER: ();
+}
+
+/// Test builds only: waits forever when the request runs inside
+/// `WITHHOLD_CHANGE_ANSWER`, and returns at once otherwise. The Connection,
+/// service-token and document change wrappers await it between their
+/// change's task finishing and their answer; release builds do not have it.
+#[cfg(test)]
+pub(super) async fn answer_unless_withheld() {
+    if WITHHOLD_CHANGE_ANSWER.try_with(|()| ()).is_ok() {
+        std::future::pending::<()>().await;
+    }
+}
+
 /// Runs a Connection create, replace or delete on a task of its own, so it
 /// finishes whether or not anyone is still waiting for the response (issue
 /// #425). axum drops a handler's future when the client disconnects, while
@@ -1079,7 +1101,10 @@ async fn connection_change_to_completion(
         async move { crate::middleware::rbac::with_request_pins(Some(&pins), change).await }
             .instrument(tracing::Span::current()),
     );
-    match task.await {
+    let finished = task.await;
+    #[cfg(test)]
+    answer_unless_withheld().await;
+    match finished {
         Ok(response) => response,
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
         Err(error) => {
