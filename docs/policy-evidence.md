@@ -282,10 +282,11 @@ The package is deterministic: the same candidate, suite, cases, replay job
 and, with the analysis, suppression records, judged by the same gateway build
 under the same deployment checks, produce a byte-identical report, analysis
 and Markdown, and so identical digests, on any platform and however many
-packages are assembled at once. Two exports of the same inputs differ only in
-`generated_at`. (Whether a suppression has ended is the store's judgement when
-the package is assembled, so the same records can read differently once one
-expires.)
+packages are assembled at once. A test pins the digests of a package assembled
+from fixed inputs, and it runs on Linux and on Windows. Two exports of the same
+inputs differ only in `generated_at`. (Whether a suppression has ended is the
+store's judgement when the package is assembled, so the same records can read
+differently once one expires.)
 
 ### The report
 
@@ -733,7 +734,9 @@ simulation and analysis sections are the same value-free results their own
 endpoints return: an analysis names elements by section, JSON Pointer,
 position, stable id and, for a role, its name, as `POST /policy/analyses`
 does, and its texts are the analyzer's fixed rationales and remediations. The
-Markdown rendering carries no more than the report.
+Markdown rendering carries no more than the report. The evidence routes write
+no file other than their stores, and tests keep planted secrets and personal
+values out of the logs and the metrics.
 
 A package is not self-contained: it does not embed the suite, the cases, the
 policy documents or the replayed records, so it cannot be replayed without the

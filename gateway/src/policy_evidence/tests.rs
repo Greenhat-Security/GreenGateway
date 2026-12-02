@@ -948,6 +948,342 @@ fn the_same_inputs_produce_byte_identical_packages_across_runs_and_threads() {
     assert_eq!(first, later);
 }
 
+/// The gateway version the pinned packages are stamped with, in place of the
+/// crate version, so a release does not move the pinned digests.
+const PINNED_GATEWAY_VERSION: &str = "0.0.0-evidence-pin";
+/// What `crate::storage::policy_evidence_runs::package_digest` records for
+/// `pinned(complete_inputs())`.
+const PINNED_PACKAGE_DIGEST: &str =
+    "sha256:0b6f3c4aa0452770c4d636589b307dd6bab8fa54e9ec5dcda98afe98e32ec0e2";
+/// The report digest of `pinned(complete_inputs())`.
+const PINNED_REPORT_DIGEST: &str =
+    "sha256:35be786131061bf668ee15e3138f9bb412fdfac7c23cff4e413078f33327dfce";
+/// What `crate::storage::policy_evidence_runs::package_digest` records for
+/// `pinned(draft_inputs())`.
+const PINNED_DRAFT_PACKAGE_DIGEST: &str =
+    "sha256:2d46ea7ca46b948bf329f8d592f6df9aba34c9499f15cdf5d5a3548d8d9ee5ec";
+
+/// The package of `inputs` with every gateway version stamp fixed: the
+/// tests report's, the analyzer's and the resource snapshot's in the inputs,
+/// and the report's through the assembler. The snapshot's digest covers its
+/// components, so it is fixed too.
+fn pinned(mut inputs: EvidenceInputs) -> super::package::EvidencePackage {
+    if let Some(tests) = inputs.tests.as_mut() {
+        tests.gateway_version = PINNED_GATEWAY_VERSION;
+    }
+    if let Some(analysis) = inputs.analysis.as_mut() {
+        analysis.results["analyzer"]["gateway_version"] = json!(PINNED_GATEWAY_VERSION);
+        let snapshot = &mut analysis.results["resource_snapshot"];
+        snapshot["components"]["gateway_build"] = json!(PINNED_GATEWAY_VERSION);
+        snapshot["digest"] = json!(SEMANTIC_DIGEST);
+    }
+    super::package::assemble_with_gateway_version(inputs, GENERATED_AT, PINNED_GATEWAY_VERSION)
+        .expect("package assembles")
+}
+
+#[test]
+fn the_package_digests_are_pinned_for_fixed_inputs_on_every_platform() {
+    use crate::{
+        policy_eval::{
+            tools::{TOOL_CONTEXT_VERSION, TOOL_SEMANTICS_VERSION},
+            CONTEXT_VERSION, HTTP_SEMANTICS_VERSION,
+        },
+        policy_replay::REPLAY_CONTEXT_SCHEMA_VERSION,
+        storage::policy_evidence_runs::package_digest,
+    };
+
+    let complete = pinned(complete_inputs());
+    let draft = pinned(draft_inputs());
+    let actual = (
+        package_digest(&complete.bytes),
+        complete.report_digest.clone(),
+        package_digest(&draft.bytes),
+    );
+    let message = format!(
+        "The evidence package bytes for fixed inputs changed.\n\
+         PINNED_PACKAGE_DIGEST expected {PINNED_PACKAGE_DIGEST}, actual {}\n\
+         PINNED_REPORT_DIGEST expected {PINNED_REPORT_DIGEST}, actual {}\n\
+         PINNED_DRAFT_PACKAGE_DIGEST expected {PINNED_DRAFT_PACKAGE_DIGEST}, actual {}\n\
+         package: analysis_digest {:?}, markdown_digest {}\n\
+         draft package: report_digest {}, analysis_digest {:?}, markdown_digest {}\n\
+         REPORT_SCHEMA_VERSION {REPORT_SCHEMA_VERSION}, PACKAGE_SCHEMA_VERSION \
+         {PACKAGE_SCHEMA_VERSION}, MARKDOWN_SCHEMA_VERSION {MARKDOWN_SCHEMA_VERSION}, \
+         REDACTION_PROFILE {REDACTION_PROFILE}\n\
+         evaluator: http_semantics_version {HTTP_SEMANTICS_VERSION}, http_context_version \
+         {CONTEXT_VERSION}, tool_semantics_version {TOOL_SEMANTICS_VERSION}, \
+         tool_context_version {TOOL_CONTEXT_VERSION}, replay_context_version \
+         {REPLAY_CONTEXT_SCHEMA_VERSION}\n\
+         If the package format, a schema or an evaluator changed on purpose, set the PINNED_* \
+         constants in gateway/src/policy_evidence/tests.rs to the actual values above in the \
+         same commit and say why in the pull request. A change to an analyzer rationale, a \
+         diagnostic or a case result for these fixtures also changes the bytes. Otherwise the \
+         package is not reproducible: look for platform-dependent formatting, ordering or line \
+         endings.",
+        actual.0,
+        actual.1,
+        actual.2,
+        complete.analysis_digest,
+        complete.markdown_digest,
+        draft.report_digest,
+        draft.analysis_digest,
+        draft.markdown_digest,
+    );
+    assert_eq!(
+        (actual.0.as_str(), actual.1.as_str(), actual.2.as_str()),
+        (
+            PINNED_PACKAGE_DIGEST,
+            PINNED_REPORT_DIGEST,
+            PINNED_DRAFT_PACKAGE_DIGEST
+        ),
+        "{message}"
+    );
+
+    // Each worker evaluates the suite, the cases and the analysis itself,
+    // concurrently with the others, and must reach the same literals.
+    let concurrent = std::thread::scope(|scope| {
+        let workers = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    let complete = pinned(complete_inputs());
+                    let draft = pinned(draft_inputs());
+                    (
+                        package_digest(&complete.bytes),
+                        complete.report_digest,
+                        package_digest(&draft.bytes),
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().expect("worker finishes"))
+            .collect::<Vec<_>>()
+    });
+    for digests in &concurrent {
+        assert_eq!(digests, &actual, "{message}");
+    }
+
+    // The pin holds no trace of the crate version, so a release cannot move it.
+    for bytes in [&complete.bytes, &draft.bytes] {
+        let text = std::str::from_utf8(bytes).expect("canonical JSON is UTF-8");
+        for stamp in ["gateway_version", "gateway_build"] {
+            let unpinned = format!("\"{stamp}\":\"{}\"", env!("CARGO_PKG_VERSION"));
+            assert!(
+                !text.contains(&unpinned),
+                "the pinned package still carries {unpinned}"
+            );
+        }
+    }
+    // A real export still names the crate version.
+    let report = report_of(complete_inputs());
+    assert_eq!(report["gateway_version"], env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
+fn the_simulation_section_names_its_cases_and_aggregate_results() {
+    // Version 12 adds `lockdown`, which denies `/orders/restricted`; the
+    // predecessor allows it, and both allow `/orders/7`.
+    let report = report_of(complete_inputs());
+    let simulation = &report["simulation"];
+    let summary = &simulation["summary"];
+    assert_eq!(summary["cases"], 2, "{summary}");
+    for projection in ["as_authored", "enforce_all_shadow"] {
+        let counts = &summary["projections"][projection];
+        assert_eq!(counts["would_forward"], 1, "{projection}: {counts}");
+        assert_eq!(counts["would_block"], 1, "{projection}: {counts}");
+        assert_eq!(counts["unknown"], 0, "{projection}: {counts}");
+        assert_eq!(counts["shadowed"], 0, "{projection}: {counts}");
+        assert_eq!(counts["changed_from_base"], 1, "{projection}: {counts}");
+    }
+    assert_eq!(summary["projection_changed"], 0, "{summary}");
+    assert_eq!(
+        simulation["projections"],
+        json!(["as_authored", "enforce_all_shadow"])
+    );
+    let ids = simulation["cases"]
+        .as_array()
+        .expect("cases")
+        .iter()
+        .map(|case| case["id"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [json!("restricted-order"), json!("plain-order")]);
+}
+
+/// The evidence path keeps what it handles in memory and in its stores: no
+/// source file on it names a file API, so no temporary file can carry a
+/// request's values. A scan of the source, so an alias (`use std::fs as f`)
+/// would get past it; reviewers grep these files too.
+#[test]
+fn the_evidence_path_writes_no_file_of_its_own() {
+    const SOURCES: [(&str, &str); 38] = [
+        ("policy_evidence/mod.rs", include_str!("mod.rs")),
+        ("policy_evidence/package.rs", include_str!("package.rs")),
+        ("policy_evidence/request.rs", include_str!("request.rs")),
+        ("policy_evidence/markdown.rs", include_str!("markdown.rs")),
+        (
+            "admin_policy_evidence.rs",
+            include_str!("../admin_policy_evidence.rs"),
+        ),
+        (
+            "admin_policy_evidence_runs.rs",
+            include_str!("../admin_policy_evidence_runs.rs"),
+        ),
+        (
+            "storage/policy_evidence_runs.rs",
+            include_str!("../storage/policy_evidence_runs.rs"),
+        ),
+        (
+            "storage/postgres_policy_evidence_runs.rs",
+            include_str!("../storage/postgres_policy_evidence_runs.rs"),
+        ),
+        // What the evidence handler reads: the policy history, the caller's
+        // draft and the base it is pinned to, the replay job, the analysis
+        // suppressions and the resource view, each with its stores.
+        (
+            "storage/policy_history.rs",
+            include_str!("../storage/policy_history.rs"),
+        ),
+        (
+            "storage/postgres_policy.rs",
+            include_str!("../storage/postgres_policy.rs"),
+        ),
+        (
+            "admin_policy_drafts.rs",
+            include_str!("../admin_policy_drafts.rs"),
+        ),
+        (
+            "admin_policy_simulations.rs",
+            include_str!("../admin_policy_simulations.rs"),
+        ),
+        (
+            "storage/policy_drafts.rs",
+            include_str!("../storage/policy_drafts.rs"),
+        ),
+        (
+            "storage/postgres_policy_drafts.rs",
+            include_str!("../storage/postgres_policy_drafts.rs"),
+        ),
+        (
+            "admin_policy_replays.rs",
+            include_str!("../admin_policy_replays.rs"),
+        ),
+        (
+            "admin_policy_replays_cluster.rs",
+            include_str!("../admin_policy_replays_cluster.rs"),
+        ),
+        (
+            "storage/postgres_policy_replays.rs",
+            include_str!("../storage/postgres_policy_replays.rs"),
+        ),
+        (
+            "admin_policy_analysis_suppressions.rs",
+            include_str!("../admin_policy_analysis_suppressions.rs"),
+        ),
+        (
+            "storage/analysis_suppressions.rs",
+            include_str!("../storage/analysis_suppressions.rs"),
+        ),
+        (
+            "storage/postgres_analysis_suppressions.rs",
+            include_str!("../storage/postgres_analysis_suppressions.rs"),
+        ),
+        (
+            "rbac/policy_resources.rs",
+            include_str!("../rbac/policy_resources.rs"),
+        ),
+        (
+            "policy_testing/mod.rs",
+            include_str!("../policy_testing/mod.rs"),
+        ),
+        (
+            "policy_testing/report.rs",
+            include_str!("../policy_testing/report.rs"),
+        ),
+        (
+            "policy_testing/runner.rs",
+            include_str!("../policy_testing/runner.rs"),
+        ),
+        (
+            "policy_testing/suite.rs",
+            include_str!("../policy_testing/suite.rs"),
+        ),
+        (
+            "policy_testing/synthetic.rs",
+            include_str!("../policy_testing/synthetic.rs"),
+        ),
+        (
+            "policy_simulation/mod.rs",
+            include_str!("../policy_simulation/mod.rs"),
+        ),
+        (
+            "policy_simulation/edits.rs",
+            include_str!("../policy_simulation/edits.rs"),
+        ),
+        (
+            "policy_simulation/request.rs",
+            include_str!("../policy_simulation/request.rs"),
+        ),
+        (
+            "policy_simulation/run.rs",
+            include_str!("../policy_simulation/run.rs"),
+        ),
+        (
+            "policy_analysis/mod.rs",
+            include_str!("../policy_analysis/mod.rs"),
+        ),
+        (
+            "policy_analysis/checks.rs",
+            include_str!("../policy_analysis/checks.rs"),
+        ),
+        (
+            "policy_analysis/coverage.rs",
+            include_str!("../policy_analysis/coverage.rs"),
+        ),
+        (
+            "policy_analysis/observations.rs",
+            include_str!("../policy_analysis/observations.rs"),
+        ),
+        (
+            "policy_analysis/report.rs",
+            include_str!("../policy_analysis/report.rs"),
+        ),
+        (
+            "policy_analysis/request.rs",
+            include_str!("../policy_analysis/request.rs"),
+        ),
+        (
+            "policy_analysis/suppression.rs",
+            include_str!("../policy_analysis/suppression.rs"),
+        ),
+        (
+            "gateway-config/src/canonical_json.rs",
+            include_str!("../../../gateway-config/src/canonical_json.rs"),
+        ),
+    ];
+    const FILE_APIS: [&str; 7] = [
+        "std::fs",
+        "tokio::fs",
+        "fs::",
+        "File::create",
+        "OpenOptions",
+        "tempfile",
+        "temp_dir",
+    ];
+    for (file, source) in SOURCES {
+        for api in FILE_APIS {
+            let lines = source
+                .lines()
+                .filter(|line| line.contains(api))
+                .collect::<Vec<_>>();
+            assert!(
+                lines.is_empty(),
+                "{file} names {api}: {lines:?}. A file written on the evidence path needs \
+                 a canary test of its own, showing no request value reaches it."
+            );
+        }
+    }
+}
+
 #[test]
 fn every_missing_or_incomplete_section_is_a_limitation() {
     let inputs = EvidenceInputs {
