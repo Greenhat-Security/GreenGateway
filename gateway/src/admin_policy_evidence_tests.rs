@@ -2064,6 +2064,10 @@ fn canary_suite() -> Value {
     let mut suite = suite();
     let expectations = [
         json!({ "logical": "allow" }),
+        // Never compared: this harness configures no egress controls, so the
+        // egress case ends incomplete (`missing_egress_controls`) before any
+        // evaluator decides its host. A well-formed placeholder, not a value
+        // an evaluator was seen to decide.
         json!({ "logical": "deny", "reason": "host_not_allowed" }),
         json!({ "logical": "allow", "matched": { "rule": "exports-open" } }),
     ];
@@ -2106,9 +2110,37 @@ fn assert_no_canary_logged_or_rendered(canaries: &[&str], logged: &str, rendered
     assert!(leaks.is_empty(), "{}", leaks.join("\n"));
 }
 
+/// No canary in an answer of an evidence route. A package is one line of
+/// canonical JSON, so a failure names the canary and the answer and prints
+/// only the text around each place it occurs.
+fn assert_no_canary_answered(canaries: &[&str], answer: &str, text: &str) {
+    for canary in canaries {
+        let around = text
+            .match_indices(canary)
+            .map(|(at, _)| {
+                let mut start = at.saturating_sub(80);
+                while !text.is_char_boundary(start) {
+                    start -= 1;
+                }
+                let mut end = (at + canary.len() + 80).min(text.len());
+                while !text.is_char_boundary(end) {
+                    end += 1;
+                }
+                &text[start..end]
+            })
+            .collect::<Vec<_>>();
+        assert!(around.is_empty(), "{canary} reached {answer}: {around:#?}");
+    }
+}
+
 /// POST `body` as the canary caller, fetch the run it stored and list the
-/// caller's runs: each of the three evidence routes answered. The package.
-async fn canary_package_fetched_and_listed(router: &Router, body: &Value) -> Vec<u8> {
+/// caller's runs: each of the three evidence routes answered, and none of
+/// `canaries` is in the package or the list. The package.
+async fn canary_package_fetched_and_listed(
+    router: &Router,
+    body: &Value,
+    canaries: &[&str],
+) -> Vec<u8> {
     let response = send(
         router,
         canary_request(
@@ -2122,6 +2154,11 @@ async fn canary_package_fetched_and_listed(router: &Router, body: &Value) -> Vec
     assert_eq!(response.status(), StatusCode::OK);
     let run_id = header(&response, POLICY_EVIDENCE_RUN_ID_HEADER);
     let bytes = package_bytes(response).await;
+    assert_no_canary_answered(
+        canaries,
+        "the package",
+        std::str::from_utf8(&bytes).expect("a package is UTF-8"),
+    );
     let fetched = send(
         router,
         canary_request(Method::GET, &run_path(&run_id), canary_principal(), None),
@@ -2136,6 +2173,7 @@ async fn canary_package_fetched_and_listed(router: &Router, body: &Value) -> Vec
     .await;
     assert_eq!(listed.status(), StatusCode::OK);
     let listed = json_body(listed).await;
+    assert_no_canary_answered(canaries, "the list", &listed.to_string());
     assert!(
         listed["runs"]
             .as_array()
@@ -2156,6 +2194,24 @@ async fn canary_package_fetched_and_listed(router: &Router, body: &Value) -> Vec
 /// records and the audit writer's own thread, which the capture cannot see.
 #[test]
 fn the_evidence_routes_keep_every_canary_out_of_logs_and_metrics() {
+    let canaries = [
+        ACTOR_CANARY,
+        EMAIL_CANARY,
+        CREDENTIAL_CANARY,
+        COOKIE_CANARY,
+        USER_AGENT_CANARY,
+        SUBJECT_CANARY,
+        PATH_CANARY,
+        QUERY_CANARY,
+        CASE_QUERY_CANARY,
+        ARGUMENT_CANARY,
+        REQUEST_ID_CANARY,
+        SOURCE_IP_CANARY,
+        CASE_SOURCE_IP_CANARY,
+        HEADER_CANARY,
+        REFUSED_HEADER_CANARY,
+        EGRESS_HOST_CANARY,
+    ];
     let ((records, report), logged, rendered) =
         super::admin_tokens_app_tests::capture_logs_and_metrics_on_every_runtime_thread(async {
             let harness = harness();
@@ -2188,7 +2244,7 @@ fn the_evidence_routes_keep_every_canary_out_of_logs_and_metrics() {
             body["suite"] = canary_suite();
             body["simulation"] = canary_simulation();
             body["replay_job_id"] = job["job_id"].clone();
-            let bytes = canary_package_fetched_and_listed(router, &body).await;
+            let bytes = canary_package_fetched_and_listed(router, &body, &canaries).await;
             let report = serde_json::from_slice::<Value>(&bytes).expect("a package is JSON")
                 ["report"]
                 .clone();
@@ -2241,28 +2297,7 @@ fn the_evidence_routes_keep_every_canary_out_of_logs_and_metrics() {
     assert_eq!(egress["id"], "egress-host");
     assert_eq!(egress["actual"]["limitation"], "missing_egress_controls");
     assert_eq!(report["replay"]["included"], true);
-    assert_no_canary_logged_or_rendered(
-        &[
-            ACTOR_CANARY,
-            EMAIL_CANARY,
-            CREDENTIAL_CANARY,
-            COOKIE_CANARY,
-            USER_AGENT_CANARY,
-            SUBJECT_CANARY,
-            PATH_CANARY,
-            QUERY_CANARY,
-            CASE_QUERY_CANARY,
-            ARGUMENT_CANARY,
-            REQUEST_ID_CANARY,
-            SOURCE_IP_CANARY,
-            CASE_SOURCE_IP_CANARY,
-            HEADER_CANARY,
-            REFUSED_HEADER_CANARY,
-            EGRESS_HOST_CANARY,
-        ],
-        &logged,
-        &rendered,
-    );
+    assert_no_canary_logged_or_rendered(&canaries, &logged, &rendered);
 }
 
 /// Requests the evidence route refuses keep their canaries out of the answer,
@@ -2343,6 +2378,16 @@ fn refused_evidence_requests_keep_every_canary_out_of_logs_and_metrics() {
 /// and the metrics on all three evidence routes.
 #[test]
 fn an_analysed_package_keeps_the_suppression_reason_out_of_logs_and_metrics() {
+    let canaries = [
+        REASON_CANARY,
+        ACTOR_CANARY,
+        EMAIL_CANARY,
+        CREDENTIAL_CANARY,
+        COOKIE_CANARY,
+        USER_AGENT_CANARY,
+        SUBJECT_CANARY,
+        PATH_CANARY,
+    ];
     let (report, logged, rendered) =
         super::admin_tokens_app_tests::capture_logs_and_metrics_on_every_runtime_thread(async {
             let harness = harness();
@@ -2357,7 +2402,7 @@ fn an_analysed_package_keeps_the_suppression_reason_out_of_logs_and_metrics() {
             body["suite"] = suite();
             body["simulation"] = simulation();
             body["analysis"] = json!(true);
-            let bytes = canary_package_fetched_and_listed(router, &body).await;
+            let bytes = canary_package_fetched_and_listed(router, &body, &canaries).await;
             serde_json::from_slice::<Value>(&bytes).expect("a package is JSON")["report"].clone()
         });
 
@@ -2368,18 +2413,5 @@ fn an_analysed_package_keeps_the_suppression_reason_out_of_logs_and_metrics() {
     );
     let summarized = finding_with_code(&report["analysis"]["findings"], "rule_unreachable");
     assert_eq!(summarized["suppression"]["state"], "suppressed");
-    assert_no_canary_logged_or_rendered(
-        &[
-            REASON_CANARY,
-            ACTOR_CANARY,
-            EMAIL_CANARY,
-            CREDENTIAL_CANARY,
-            COOKIE_CANARY,
-            USER_AGENT_CANARY,
-            SUBJECT_CANARY,
-            PATH_CANARY,
-        ],
-        &logged,
-        &rendered,
-    );
+    assert_no_canary_logged_or_rendered(&canaries, &logged, &rendered);
 }

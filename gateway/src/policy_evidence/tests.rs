@@ -1115,7 +1115,7 @@ fn the_simulation_section_names_its_cases_and_aggregate_results() {
 /// would get past it; reviewers grep these files too.
 #[test]
 fn the_evidence_path_writes_no_file_of_its_own() {
-    const SOURCES: [(&str, &str); 25] = [
+    const SOURCES: [(&str, &str); 38] = [
         ("policy_evidence/mod.rs", include_str!("mod.rs")),
         ("policy_evidence/package.rs", include_str!("package.rs")),
         ("policy_evidence/request.rs", include_str!("request.rs")),
@@ -1135,6 +1135,61 @@ fn the_evidence_path_writes_no_file_of_its_own() {
         (
             "storage/postgres_policy_evidence_runs.rs",
             include_str!("../storage/postgres_policy_evidence_runs.rs"),
+        ),
+        // What the evidence handler reads: the policy history, the caller's
+        // draft and the base it is pinned to, the replay job, the analysis
+        // suppressions and the resource view, each with its stores.
+        (
+            "storage/policy_history.rs",
+            include_str!("../storage/policy_history.rs"),
+        ),
+        (
+            "storage/postgres_policy.rs",
+            include_str!("../storage/postgres_policy.rs"),
+        ),
+        (
+            "admin_policy_drafts.rs",
+            include_str!("../admin_policy_drafts.rs"),
+        ),
+        (
+            "admin_policy_simulations.rs",
+            include_str!("../admin_policy_simulations.rs"),
+        ),
+        (
+            "storage/policy_drafts.rs",
+            include_str!("../storage/policy_drafts.rs"),
+        ),
+        (
+            "storage/postgres_policy_drafts.rs",
+            include_str!("../storage/postgres_policy_drafts.rs"),
+        ),
+        (
+            "admin_policy_replays.rs",
+            include_str!("../admin_policy_replays.rs"),
+        ),
+        (
+            "admin_policy_replays_cluster.rs",
+            include_str!("../admin_policy_replays_cluster.rs"),
+        ),
+        (
+            "storage/postgres_policy_replays.rs",
+            include_str!("../storage/postgres_policy_replays.rs"),
+        ),
+        (
+            "admin_policy_analysis_suppressions.rs",
+            include_str!("../admin_policy_analysis_suppressions.rs"),
+        ),
+        (
+            "storage/analysis_suppressions.rs",
+            include_str!("../storage/analysis_suppressions.rs"),
+        ),
+        (
+            "storage/postgres_analysis_suppressions.rs",
+            include_str!("../storage/postgres_analysis_suppressions.rs"),
+        ),
+        (
+            "rbac/policy_resources.rs",
+            include_str!("../rbac/policy_resources.rs"),
         ),
         (
             "policy_testing/mod.rs",
