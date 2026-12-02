@@ -12,6 +12,23 @@ const ACTOR_CANARY: &str = "evidence-api-actor-canary-e19b";
 const SUBJECT_CANARY: &str = "evidence-api-subject-canary-27fd";
 const PATH_CANARY: &str = "evidence-api-path-canary-6a03";
 const REASON_CANARY: &str = "evidence-api-reason-canary-b3c1";
+/// Values the canary tests plant in every other input that can reach the
+/// evidence routes: the caller and its request headers, the cases' facts and
+/// destinations, a refused member, and the retained records a replay reads.
+/// None may reach a log line or a metric.
+const EMAIL_CANARY: &str = "evidence-api-email-canary-41d8@example.invalid";
+const CREDENTIAL_CANARY: &str = "evidence-api-credential-canary-9c52";
+const COOKIE_CANARY: &str = "evidence-api-cookie-canary-7e19";
+const USER_AGENT_CANARY: &str = "evidence-api-agent-canary-0b6a";
+const QUERY_CANARY: &str = "evidence-api-query-canary-d3f4";
+const CASE_QUERY_CANARY: &str = "evidence-api-case-query-canary-81e0";
+const ARGUMENT_CANARY: &str = "evidence-api-argument-canary-58ce";
+const REQUEST_ID_CANARY: &str = "evidence-api-request-canary-a2b7";
+const SOURCE_IP_CANARY: &str = "203.0.113.77";
+const CASE_SOURCE_IP_CANARY: &str = "198.51.100.23";
+const HEADER_CANARY: &str = "evidence-api-header-canary-6f30";
+const REFUSED_HEADER_CANARY: &str = "evidence-api-refused-header-canary-c47d";
+const EGRESS_HOST_CANARY: &str = "evidence-api-egress-canary-1c2e.example.test";
 
 fn roles() -> Value {
     json!({
@@ -1932,4 +1949,437 @@ async fn an_unstorable_owner_is_refused_before_evaluation() {
     let exports = wait_for_exports(&harness.capture, 1).await;
     assert_eq!(exports.len(), 1, "the refused request emitted no export");
     assert_eq!(exports[0].payload["run_id"], json!(run_id));
+}
+
+/// The caller of the canary tests: the admin, named by the actor canary and
+/// carrying the email canary.
+fn canary_principal() -> Option<auth::Principal> {
+    let mut principal = test_principal(&["admin"]);
+    principal.user_id = ACTOR_CANARY.to_owned();
+    principal.email = Some(EMAIL_CANARY.to_owned());
+    Some(principal)
+}
+
+/// `policy_admin_request` with the credential, cookie and user agent
+/// canaries in its headers, the credential replacing the test token.
+fn canary_request(
+    method: Method,
+    uri: &str,
+    principal: Option<auth::Principal>,
+    body: Option<String>,
+) -> Request<Body> {
+    let mut request = policy_admin_request(method, uri, principal, body, None);
+    let headers = request.headers_mut();
+    headers.insert(
+        header::AUTHORIZATION,
+        HeaderValue::from_str(&format!("Bearer {CREDENTIAL_CANARY}")).expect("a header value"),
+    );
+    headers.insert(
+        header::COOKIE,
+        HeaderValue::from_str(&format!("session={COOKIE_CANARY}")).expect("a header value"),
+    );
+    headers.insert(
+        header::USER_AGENT,
+        HeaderValue::from_static(USER_AGENT_CANARY),
+    );
+    request
+}
+
+/// A retained request record carrying the request id, source address, actor,
+/// email and user agent canaries.
+fn canary_retained(path: &str) -> audit::AuditEvent {
+    audit::AuditEvent::new(
+        "http.request_observed",
+        REQUEST_ID_CANARY,
+        SOURCE_IP_CANARY,
+        Some(audit::Actor {
+            user_id: SUBJECT_CANARY.to_owned(),
+            issuer: None,
+            email: Some(EMAIL_CANARY.to_owned()),
+            roles: Some(vec!["orders-reader".to_owned()]),
+            auth_mode: "bearer_token".to_owned(),
+        }),
+        json!({
+            "method": "GET",
+            "path": path,
+            "status": 200,
+            "policy_decision": "allowed",
+            "routing_context_known": true,
+        }),
+    )
+    .with_user_agent(USER_AGENT_CANARY)
+}
+
+/// Version 2 with a declared tool whose rule reads an argument, so a tool
+/// case's argument is decided rather than refused as an unknown tool. The
+/// replayed HTTP paths are untouched by tool rules.
+fn canary_second_document() -> Value {
+    let mut document = second_document();
+    document["tools"] = json!({ "reports.export": {} });
+    if let Some(rules) = document["rules"].as_array_mut() {
+        rules.push(json!({
+            "id": "no-eu-exports",
+            "tool_name": "reports.export",
+            "action": "deny",
+            "conditions": { "tool_argument": { "pointer": "/region", "in": ["eu"] } }
+        }));
+        rules.push(
+            json!({ "id": "exports-open", "tool_name": "reports.export", "action": "allow" }),
+        );
+    }
+    document
+}
+
+/// An HTTP case stating header, query and source address facts, an egress
+/// case naming the host canary and a tool case with the argument canary.
+fn canary_cases() -> [Value; 3] {
+    [
+        json!({
+            "id": "stated-facts",
+            "kind": "http",
+            "request": { "method": "GET", "path": "/orders/7" },
+            "principal": orders_reader(),
+            "facts": {
+                "headers": { "x-environment": [HEADER_CANARY] },
+                "query": { "format": [CASE_QUERY_CANARY] },
+                "source_ip": CASE_SOURCE_IP_CANARY
+            }
+        }),
+        json!({
+            "id": "egress-host",
+            "kind": "egress",
+            "destination": { "scheme": "https", "host": EGRESS_HOST_CANARY, "port": 443 }
+        }),
+        json!({
+            "id": "tool-argument",
+            "kind": "tool",
+            "tool": { "name": "reports.export" },
+            "principal": "anonymous",
+            "facts": { "arguments": { "region": ARGUMENT_CANARY } }
+        }),
+    ]
+}
+
+fn canary_suite() -> Value {
+    let mut suite = suite();
+    let expectations = [
+        json!({ "logical": "allow" }),
+        json!({ "logical": "deny", "reason": "host_not_allowed" }),
+        json!({ "logical": "allow", "matched": { "rule": "exports-open" } }),
+    ];
+    let cases = suite["cases"].as_array_mut().expect("cases");
+    for (mut case, expect) in canary_cases().into_iter().zip(expectations) {
+        case["expect"] = expect;
+        cases.push(case);
+    }
+    suite
+}
+
+fn canary_simulation() -> Value {
+    let mut simulation = simulation();
+    let cases = simulation["cases"].as_array_mut().expect("cases");
+    cases.push(json!({
+        "id": "path-order",
+        "kind": "http",
+        "request": { "method": "GET", "path": format!("/orders/{PATH_CANARY}") },
+        "principal": orders_reader()
+    }));
+    cases.extend(canary_cases());
+    simulation
+}
+
+/// No canary in any captured log line or rendered metric; a failure names
+/// every canary that leaked and prints only the lines that carry it.
+fn assert_no_canary_logged_or_rendered(canaries: &[&str], logged: &str, rendered: &str) {
+    let mut leaks = Vec::new();
+    for canary in canaries {
+        for (place, text) in [("a log line", logged), ("a metric", rendered)] {
+            let lines = text
+                .lines()
+                .filter(|line| line.contains(canary))
+                .collect::<Vec<_>>();
+            if !lines.is_empty() {
+                leaks.push(format!("{canary} reached {place}: {lines:#?}"));
+            }
+        }
+    }
+    assert!(leaks.is_empty(), "{}", leaks.join("\n"));
+}
+
+/// POST `body` as the canary caller, fetch the run it stored and list the
+/// caller's runs: each of the three evidence routes answered. The package.
+async fn canary_package_fetched_and_listed(router: &Router, body: &Value) -> Vec<u8> {
+    let response = send(
+        router,
+        canary_request(
+            Method::POST,
+            EVIDENCE,
+            canary_principal(),
+            Some(body.to_string()),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let run_id = header(&response, POLICY_EVIDENCE_RUN_ID_HEADER);
+    let bytes = package_bytes(response).await;
+    let fetched = send(
+        router,
+        canary_request(Method::GET, &run_path(&run_id), canary_principal(), None),
+    )
+    .await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    assert_eq!(package_bytes(fetched).await, bytes, "the stored package");
+    let listed = send(
+        router,
+        canary_request(Method::GET, EVIDENCE, canary_principal(), None),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let listed = json_body(listed).await;
+    assert!(
+        listed["runs"]
+            .as_array()
+            .expect("runs")
+            .iter()
+            .any(|run| run["run_id"] == run_id.as_str()),
+        "the list names the run: {listed}"
+    );
+    bytes
+}
+
+/// The three evidence routes, driven with a canary in every input that can
+/// reach them, keep each one out of every log line at every level and out of
+/// the metrics. The router is built inside the capture, so its replay worker
+/// and store calls are captured too. Authentication is off in this harness,
+/// so the credential and cookie canaries cover only the layers behind it.
+/// Out of scope: audit records (they name the actor by design), `log`-crate
+/// records and the audit writer's own thread, which the capture cannot see.
+#[test]
+fn the_evidence_routes_keep_every_canary_out_of_logs_and_metrics() {
+    let ((records, report), logged, rendered) =
+        super::admin_tokens_app_tests::capture_logs_and_metrics_on_every_runtime_thread(async {
+            let harness = harness();
+            let router = &harness.router;
+            let initial = live_etag(router).await;
+            let first = put_policy(router, &first_document(), &initial).await;
+            {
+                let mut connection =
+                    rusqlite::Connection::open(&harness.audit_db.path).expect("audit log opens");
+                audit::sqlite_sink::write_events(
+                    &mut connection,
+                    &[
+                        canary_retained(&format!("/orders/{PATH_CANARY}")),
+                        canary_retained("/orders/restricted"),
+                        canary_retained("/public/a"),
+                        canary_retained(&format!("/orders/q?token={QUERY_CANARY}")),
+                    ],
+                )
+                .expect("retained events are written");
+            }
+            let job = finished_replay(
+                router,
+                &first,
+                json!({ "source": "inline", "policy": canary_second_document() }),
+            )
+            .await;
+            publish_draft(router, &canary_second_document(), &first).await;
+
+            let mut body = evidence_body(2);
+            body["suite"] = canary_suite();
+            body["simulation"] = canary_simulation();
+            body["replay_job_id"] = job["job_id"].clone();
+            let bytes = canary_package_fetched_and_listed(router, &body).await;
+            let report = serde_json::from_slice::<Value>(&bytes).expect("a package is JSON")
+                ["report"]
+                .clone();
+
+            // A credential-named header on a case is refused, and the refusal
+            // does not repeat it.
+            let mut refused = evidence_body(2);
+            refused["suite"] = suite();
+            refused["suite"]["cases"][0]["headers"] =
+                json!({ "authorization": REFUSED_HEADER_CANARY });
+            let response = send(
+                router,
+                canary_request(
+                    Method::POST,
+                    EVIDENCE,
+                    canary_principal(),
+                    Some(refused.to_string()),
+                ),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            let text = String::from_utf8(package_bytes(response).await).expect("UTF-8");
+            assert!(!text.contains(REFUSED_HEADER_CANARY), "{text}");
+            let answer: Value = serde_json::from_str(&text).expect("a refusal is JSON");
+            assert_eq!(answer["reason"], "policy_evidence_invalid");
+            assert!(
+                answer["diagnostics"]
+                    .as_array()
+                    .expect("diagnostics")
+                    .iter()
+                    .any(|diagnostic| diagnostic["code"] == "forbidden_field"),
+                "{answer}"
+            );
+            (job["result"]["records"].clone(), report)
+        });
+
+    // Both the replayed and the malformed branch read a canary row.
+    assert_eq!(records["replayable"], 3, "{records}");
+    assert_eq!(records["malformed"], 1, "{records}");
+    // The cases were evaluated, not refused, so their facts were read. This
+    // harness configures no egress controls, so the egress case is parsed
+    // and carried but ends incomplete before its host is decided.
+    let tests = &report["tests"]["results"];
+    assert_eq!(
+        tests["summary"],
+        json!({ "errors": 0, "failed": 0, "incomplete": 1, "passed": 4, "total": 5 }),
+        "{tests}"
+    );
+    let egress = &tests["cases"][3];
+    assert_eq!(egress["id"], "egress-host");
+    assert_eq!(egress["actual"]["limitation"], "missing_egress_controls");
+    assert_eq!(report["replay"]["included"], true);
+    assert_no_canary_logged_or_rendered(
+        &[
+            ACTOR_CANARY,
+            EMAIL_CANARY,
+            CREDENTIAL_CANARY,
+            COOKIE_CANARY,
+            USER_AGENT_CANARY,
+            SUBJECT_CANARY,
+            PATH_CANARY,
+            QUERY_CANARY,
+            CASE_QUERY_CANARY,
+            ARGUMENT_CANARY,
+            REQUEST_ID_CANARY,
+            SOURCE_IP_CANARY,
+            CASE_SOURCE_IP_CANARY,
+            HEADER_CANARY,
+            REFUSED_HEADER_CANARY,
+            EGRESS_HOST_CANARY,
+        ],
+        &logged,
+        &rendered,
+    );
+}
+
+/// Requests the evidence route refuses keep their canaries out of the answer,
+/// the logs and the metrics: a body that is not JSON, an unknown member, an
+/// invalid case value, and a replay job nobody owns.
+#[test]
+fn refused_evidence_requests_keep_every_canary_out_of_logs_and_metrics() {
+    let (answers, logged, rendered) =
+        super::admin_tokens_app_tests::capture_logs_and_metrics_on_every_runtime_thread(async {
+            let harness = harness();
+            let router = &harness.router;
+            let initial = live_etag(router).await;
+            put_policy(router, &first_document(), &initial).await;
+
+            let mut unknown_member = evidence_body(1);
+            unknown_member["comment"] = json!(CASE_QUERY_CANARY);
+            let mut invalid_case = evidence_body(1);
+            invalid_case["suite"] = suite();
+            invalid_case["suite"]["cases"][0]["expect"]["logical"] = json!(ARGUMENT_CANARY);
+            let mut unowned_job = evidence_body(1);
+            unowned_job["replay_job_id"] = json!("rpl_ffffffffffffffffffffffffffffffff");
+            let mut answers = Vec::new();
+            for body in [
+                format!("{{\"schema_version\": \"{QUERY_CANARY}\""),
+                unknown_member.to_string(),
+                invalid_case.to_string(),
+                unowned_job.to_string(),
+            ] {
+                let response = send(
+                    router,
+                    canary_request(Method::POST, EVIDENCE, canary_principal(), Some(body)),
+                )
+                .await;
+                let status = response.status();
+                let text = String::from_utf8(package_bytes(response).await).expect("UTF-8");
+                answers.push((status, text));
+            }
+            answers
+        });
+
+    let expected = [
+        (StatusCode::BAD_REQUEST, "policy_evidence_request_invalid"),
+        (StatusCode::UNPROCESSABLE_ENTITY, "policy_evidence_invalid"),
+        (StatusCode::UNPROCESSABLE_ENTITY, "policy_evidence_invalid"),
+        (
+            StatusCode::NOT_FOUND,
+            "policy_evidence_replay_job_not_found",
+        ),
+    ];
+    let canaries = [
+        ACTOR_CANARY,
+        EMAIL_CANARY,
+        CREDENTIAL_CANARY,
+        COOKIE_CANARY,
+        USER_AGENT_CANARY,
+        SUBJECT_CANARY,
+        PATH_CANARY,
+        QUERY_CANARY,
+        CASE_QUERY_CANARY,
+        ARGUMENT_CANARY,
+    ];
+    for ((status, text), (expected_status, reason)) in answers.iter().zip(expected) {
+        assert_eq!(*status, expected_status, "{text}");
+        let answer: Value = serde_json::from_str(text).expect("a refusal is JSON");
+        assert_eq!(answer["reason"], reason, "{answer}");
+        for canary in canaries {
+            assert!(
+                !text.contains(canary),
+                "the answer repeats {canary}: {text}"
+            );
+        }
+    }
+    assert_no_canary_logged_or_rendered(&canaries, &logged, &rendered);
+}
+
+/// A package with the analysis, whose finding a reviewer suppressed with the
+/// reason canary, keeps the reason and the caller's canaries out of the logs
+/// and the metrics on all three evidence routes.
+#[test]
+fn an_analysed_package_keeps_the_suppression_reason_out_of_logs_and_metrics() {
+    let (report, logged, rendered) =
+        super::admin_tokens_app_tests::capture_logs_and_metrics_on_every_runtime_thread(async {
+            let harness = harness();
+            let router = &harness.router;
+            let (_, second) = two_publications(router).await;
+            let third = publish_draft(router, &analyzed_document(), &second).await;
+            let reviewed = analyze_active(router, &third).await;
+            let duplicate = finding_with_code(&reviewed["findings"], "rule_unreachable").clone();
+            suppress(router, &third, &reviewed, &duplicate).await;
+
+            let mut body = evidence_body(3);
+            body["suite"] = suite();
+            body["simulation"] = simulation();
+            body["analysis"] = json!(true);
+            let bytes = canary_package_fetched_and_listed(router, &body).await;
+            serde_json::from_slice::<Value>(&bytes).expect("a package is JSON")["report"].clone()
+        });
+
+    // The suppression was read and applied.
+    assert_eq!(
+        report["analysis"]["suppressions"],
+        json!({ "available": true, "records": 1 })
+    );
+    let summarized = finding_with_code(&report["analysis"]["findings"], "rule_unreachable");
+    assert_eq!(summarized["suppression"]["state"], "suppressed");
+    assert_no_canary_logged_or_rendered(
+        &[
+            REASON_CANARY,
+            ACTOR_CANARY,
+            EMAIL_CANARY,
+            CREDENTIAL_CANARY,
+            COOKIE_CANARY,
+            USER_AGENT_CANARY,
+            SUBJECT_CANARY,
+            PATH_CANARY,
+        ],
+        &logged,
+        &rendered,
+    );
 }

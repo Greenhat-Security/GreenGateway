@@ -1109,6 +1109,126 @@ fn the_simulation_section_names_its_cases_and_aggregate_results() {
     assert_eq!(ids, [json!("restricted-order"), json!("plain-order")]);
 }
 
+/// The evidence path keeps what it handles in memory and in its stores: no
+/// source file on it names a file API, so no temporary file can carry a
+/// request's values. A scan of the source, so an alias (`use std::fs as f`)
+/// would get past it; reviewers grep these files too.
+#[test]
+fn the_evidence_path_writes_no_file_of_its_own() {
+    const SOURCES: [(&str, &str); 25] = [
+        ("policy_evidence/mod.rs", include_str!("mod.rs")),
+        ("policy_evidence/package.rs", include_str!("package.rs")),
+        ("policy_evidence/request.rs", include_str!("request.rs")),
+        ("policy_evidence/markdown.rs", include_str!("markdown.rs")),
+        (
+            "admin_policy_evidence.rs",
+            include_str!("../admin_policy_evidence.rs"),
+        ),
+        (
+            "admin_policy_evidence_runs.rs",
+            include_str!("../admin_policy_evidence_runs.rs"),
+        ),
+        (
+            "storage/policy_evidence_runs.rs",
+            include_str!("../storage/policy_evidence_runs.rs"),
+        ),
+        (
+            "storage/postgres_policy_evidence_runs.rs",
+            include_str!("../storage/postgres_policy_evidence_runs.rs"),
+        ),
+        (
+            "policy_testing/mod.rs",
+            include_str!("../policy_testing/mod.rs"),
+        ),
+        (
+            "policy_testing/report.rs",
+            include_str!("../policy_testing/report.rs"),
+        ),
+        (
+            "policy_testing/runner.rs",
+            include_str!("../policy_testing/runner.rs"),
+        ),
+        (
+            "policy_testing/suite.rs",
+            include_str!("../policy_testing/suite.rs"),
+        ),
+        (
+            "policy_testing/synthetic.rs",
+            include_str!("../policy_testing/synthetic.rs"),
+        ),
+        (
+            "policy_simulation/mod.rs",
+            include_str!("../policy_simulation/mod.rs"),
+        ),
+        (
+            "policy_simulation/edits.rs",
+            include_str!("../policy_simulation/edits.rs"),
+        ),
+        (
+            "policy_simulation/request.rs",
+            include_str!("../policy_simulation/request.rs"),
+        ),
+        (
+            "policy_simulation/run.rs",
+            include_str!("../policy_simulation/run.rs"),
+        ),
+        (
+            "policy_analysis/mod.rs",
+            include_str!("../policy_analysis/mod.rs"),
+        ),
+        (
+            "policy_analysis/checks.rs",
+            include_str!("../policy_analysis/checks.rs"),
+        ),
+        (
+            "policy_analysis/coverage.rs",
+            include_str!("../policy_analysis/coverage.rs"),
+        ),
+        (
+            "policy_analysis/observations.rs",
+            include_str!("../policy_analysis/observations.rs"),
+        ),
+        (
+            "policy_analysis/report.rs",
+            include_str!("../policy_analysis/report.rs"),
+        ),
+        (
+            "policy_analysis/request.rs",
+            include_str!("../policy_analysis/request.rs"),
+        ),
+        (
+            "policy_analysis/suppression.rs",
+            include_str!("../policy_analysis/suppression.rs"),
+        ),
+        (
+            "gateway-config/src/canonical_json.rs",
+            include_str!("../../../gateway-config/src/canonical_json.rs"),
+        ),
+    ];
+    const FILE_APIS: [&str; 7] = [
+        "std::fs",
+        "tokio::fs",
+        "fs::",
+        "File::create",
+        "OpenOptions",
+        "tempfile",
+        "temp_dir",
+    ];
+    for (file, source) in SOURCES {
+        for api in FILE_APIS {
+            let lines = source
+                .lines()
+                .filter(|line| line.contains(api))
+                .collect::<Vec<_>>();
+            assert!(
+                lines.is_empty(),
+                "{file} names {api}: {lines:?}. A file written on the evidence path needs \
+                 a canary test of its own, showing no request value reaches it."
+            );
+        }
+    }
+}
+
 #[test]
 fn every_missing_or_incomplete_section_is_a_limitation() {
     let inputs = EvidenceInputs {
