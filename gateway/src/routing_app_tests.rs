@@ -4875,8 +4875,8 @@ async fn an_idempotency_key_on_a_route_that_does_not_honour_it_is_refused_and_ch
 }
 
 /// `GET .../policy/evidence` lists the caller's stored evidence runs on the
-/// path whose `POST` generates a package, under any admin prefix; other
-/// methods are still `405`.
+/// path whose `POST` generates a package, under any admin prefix; `HEAD`
+/// answers like the `GET`, and `PUT`, `DELETE` and `PATCH` are still `405`.
 #[tokio::test]
 async fn the_evidence_path_lists_on_get_and_still_generates_on_post() {
     for prefix in [config::DEFAULT_ADMIN_PREFIX, "/ops"] {
@@ -4917,8 +4917,23 @@ async fn the_evidence_path_lists_on_get_and_still_generates_on_post() {
         assert_eq!(body["runs"], json!([]), "{prefix}");
         assert!(body["limits"].is_object(), "{prefix}");
 
-        let put = router.clone().oneshot(request(Method::PUT)).await.unwrap();
-        assert_eq!(put.status(), StatusCode::METHOD_NOT_ALLOWED, "{prefix}");
+        // axum answers HEAD from the GET handler, as on every GET admin route.
+        let head = router.clone().oneshot(request(Method::HEAD)).await.unwrap();
+        assert_eq!(head.status(), StatusCode::OK, "{prefix}");
+        assert_eq!(head.headers()[header::CACHE_CONTROL], "no-store");
+
+        for method in [Method::PUT, Method::DELETE, Method::PATCH] {
+            let refused = router
+                .clone()
+                .oneshot(request(method.clone()))
+                .await
+                .unwrap();
+            assert_eq!(
+                refused.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "{prefix} {method}"
+            );
+        }
         // The POST is still mounted: an empty body is refused by its
         // handler, never by the router.
         let posted = router.clone().oneshot(request(Method::POST)).await.unwrap();

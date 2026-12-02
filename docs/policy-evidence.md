@@ -100,7 +100,8 @@ size, creation and expiry times, report digest and policy ETag.
 section the run holds needs a permission you lack. The list loads when the
 Evidence tab opens, after each new package, and after a fetch finds the run
 gone. Nothing retries a request on its own: a list refused with `403` is not
-requested again until you choose **Try again**.
+requested again until you choose **Try again** or generate a package, and a
+list that then loads clears the refusal.
 
 To request the same format from the API:
 
@@ -608,7 +609,9 @@ curl --fail-with-body -sS "$GATEWAY/v1/admin/policy/evidence" \
 - The permissions of each run's sections are not checked: the list carries
   only metadata the owner's own `POST` already received, never section
   content. Fetching the run checks them.
-- Every answer after authentication is `Cache-Control: no-store`.
+- Every answer from the handler (`200`, `403`, `500` and `503`) is
+  `Cache-Control: no-store`; the `401`, and a refusal made before the route's
+  handler runs, carry no cache header.
 - Listing is not audited, as listing drafts or suppressions is not; each
   fetch is.
 - No JSON schema is published for this response, as none is for the other

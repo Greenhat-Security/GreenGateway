@@ -63,6 +63,8 @@ export function EvidencePanel({
       if (!request.signal.aborted) {
         setStored(list);
         setListError('');
+        // A list that loads, here after a generated package, ends a refusal.
+        if (evidenceRejected === 'list') onEvidenceRejected(null);
       }
     } catch (failure) {
       // Before the abort check: the capability reload a 403 starts may
@@ -79,7 +81,8 @@ export function EvidencePanel({
 
   useEffect(() => {
     // The rejection is read once, on mount: a refused list waits for the
-    // operator, and a refused fetch is shown once and then forgotten.
+    // operator (Try again, or a generated package, which reloads it), and a
+    // refused fetch is shown once and then forgotten.
     if (evidenceRejected === 'fetch') onEvidenceRejected(null);
     if (evidenceRejected !== 'list') void loadStored();
     return () => listRequest.current?.abort();

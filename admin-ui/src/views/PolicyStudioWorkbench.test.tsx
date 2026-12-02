@@ -330,6 +330,8 @@ describe('Policy Studio workbench', () => {
       const region = screen.getByRole('region', { name: 'Stored packages' });
       expect(within(region).getByRole('alert')).toBe(text);
       await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      // The capabilities were read again, so the panel did remount.
+      expect(gateway.requests('GET', '/v1/admin/capabilities').length).toBeGreaterThanOrEqual(2);
       expect(listRequests()).toHaveLength(1);
       fireEvent.click(within(region).getByRole('button', { name: 'Try again' }));
       await within(region).findByText('No stored packages.', {}, WAIT);
@@ -338,6 +340,86 @@ describe('Policy Studio workbench', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('a refused list that loads after a generated package shows no refusal', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const gateway = fakeGateway({ permissions: [READ, EVIDENCE] });
+      let refused = false;
+      gateway.evidenceRuns = () => {
+        if (refused) return runList([storedRun()]);
+        refused = true;
+        return refusal(403);
+      };
+      gateway.evidence = () => packageResponse(publicationPackage());
+      stubBlobUrls();
+      const listRequests = () => gateway.requests('GET', '/v1/admin/policy/evidence');
+      renderStudio(gateway);
+      await studioLoaded();
+      openView('Evidence');
+      await waitFor(() => expect(listRequests()).toHaveLength(1), WAIT);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      await screen.findByText('This session cannot list stored evidence packages.', {}, { timeout: 7_000 });
+      expect(gateway.requests('GET', '/v1/admin/capabilities').length).toBeGreaterThanOrEqual(2);
+      expect(listRequests()).toHaveLength(1);
+      generatePublication();
+      const region = screen.getByRole('region', { name: 'Stored packages' });
+      await within(region).findByRole('list', { name: 'Your stored evidence packages' }, WAIT);
+      expect(listRequests()).toHaveLength(2);
+      expect(within(region).queryByRole('alert')).toBeNull();
+      expect(within(region).queryByRole('button', { name: 'Try again' })).toBeNull();
+      expect(document.body.textContent).not.toContain('This session cannot list stored evidence packages.');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a refused fetch shows its fixed text once the panel remounts, then forgets it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const gateway = fakeGateway({ permissions: [READ, EVIDENCE] });
+      gateway.evidenceRuns = () => runList([storedRun()]);
+      gateway.evidenceRun = () => refusal(403);
+      renderStudio(gateway);
+      await studioLoaded();
+      openView('Evidence');
+      fireEvent.click(await screen.findByRole('button', { name: `Fetch package ${RUN_ID}` }, WAIT));
+      await waitFor(() => expect(gateway.requests('GET', `/v1/admin/policy/evidence/${RUN_ID}`)).toHaveLength(1), WAIT);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      const text = 'This session lacks a permission this stored package requires.';
+      await waitFor(() => expect(within(viewPanel('Evidence')).getByRole('alert').textContent).toBe(text), { timeout: 7_000 });
+      expect(document.body.textContent).not.toContain('private upstream text');
+      // Shown once: the next mount starts without it.
+      openView('Edit');
+      openView('Evidence');
+      await screen.findByRole('button', { name: `Fetch package ${RUN_ID}` }, WAIT);
+      expect(document.body.textContent).not.toContain(text);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('focus moves to the stored packages heading when a fetched run is gone', async () => {
+    const gateway = fakeGateway({ permissions: [READ, EVIDENCE] });
+    let gone = false;
+    gateway.evidenceRuns = () => runList(gone ? [] : [storedRun()]);
+    gateway.evidenceRun = () => {
+      gone = true;
+      return refusal(404);
+    };
+    renderStudio(gateway);
+    await studioLoaded();
+    openView('Evidence');
+    const button = await screen.findByRole('button', { name: `Fetch package ${RUN_ID}` }, WAIT);
+    button.focus();
+    fireEvent.click(button);
+    button.blur();
+    await within(viewPanel('Evidence')).findByText('This stored package was not found. It may have expired.', {}, WAIT);
+    const region = screen.getByRole('region', { name: 'Stored packages' });
+    await within(region).findByText('No stored packages.', {}, WAIT);
+    const heading = within(region).getByRole('heading', { name: 'Stored packages' });
+    await waitFor(() => expect(document.activeElement).toBe(heading), WAIT);
   });
 
   it('a run whose sections need a missing permission cannot be fetched', async () => {
