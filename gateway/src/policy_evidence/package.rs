@@ -292,8 +292,28 @@ fn manifest_entry(
 
 /// Assemble the package for `inputs`, stamped with `generated_at`.
 pub(crate) fn assemble(
+    inputs: EvidenceInputs,
+    generated_at: &str,
+) -> Result<EvidencePackage, PackageError> {
+    assemble_stamped(inputs, generated_at, env!("CARGO_PKG_VERSION"))
+}
+
+/// The package as `assemble` builds it, with the report's `gateway_version`
+/// set to `gateway_version`, so a test can pin the bytes across releases. No
+/// production caller can pass another version.
+#[cfg(test)]
+pub(super) fn assemble_with_gateway_version(
+    inputs: EvidenceInputs,
+    generated_at: &str,
+    gateway_version: &str,
+) -> Result<EvidencePackage, PackageError> {
+    assemble_stamped(inputs, generated_at, gateway_version)
+}
+
+fn assemble_stamped(
     mut inputs: EvidenceInputs,
     generated_at: &str,
+    gateway_version: &str,
 ) -> Result<EvidencePackage, PackageError> {
     let analysis = match inputs.analysis.take() {
         None => None,
@@ -312,6 +332,7 @@ pub(crate) fn assemble(
         analysis
             .as_ref()
             .map(|(analysis, artifact)| (analysis, &artifact.entry)),
+        gateway_version,
     )?;
     let complete = limitations.is_empty();
     let report_artifact = json_artifact(
@@ -365,9 +386,11 @@ pub(crate) fn assemble(
 
 /// The report for `inputs` and its sorted limitation codes. `analysis` is the
 /// analysis artifact and its manifest entry, which the report repeats.
+/// `gateway_version` is the version the report names.
 fn report(
     inputs: EvidenceInputs,
     analysis: Option<(&AnalysisEvidence, &Value)>,
+    gateway_version: &str,
 ) -> Result<(Value, Vec<&'static str>), PackageError> {
     let EvidenceInputs {
         request_digest,
@@ -540,10 +563,7 @@ fn report(
     members.insert("schema_version".to_owned(), json!(REPORT_SCHEMA_VERSION));
     members.insert("redaction_profile".to_owned(), json!(REDACTION_PROFILE));
     members.insert("candidate_kind".to_owned(), json!(candidate.kind()));
-    members.insert(
-        "gateway_version".to_owned(),
-        json!(env!("CARGO_PKG_VERSION")),
-    );
+    members.insert("gateway_version".to_owned(), json!(gateway_version));
     members.insert(
         "evaluator".to_owned(),
         json!({
