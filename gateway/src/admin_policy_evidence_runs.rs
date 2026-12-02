@@ -1,7 +1,9 @@
 //! Stored policy evidence runs (issue #243, item 20): who owns a run, the
 //! refusals the run store adds to `POST /v1{ADMIN_PREFIX}/policy/evidence`,
-//! `GET /v1{ADMIN_PREFIX}/policy/evidence/{id}`, which serves a run to its
-//! owner again, and the sweeper that deletes expired runs.
+//! `GET /v1{ADMIN_PREFIX}/policy/evidence`, which lists the caller's
+//! unexpired runs as metadata, `GET /v1{ADMIN_PREFIX}/policy/evidence/{id}`,
+//! which serves a run to its owner again, and the sweeper that deletes
+//! expired runs.
 //!
 //! Every package the export serves is stored as a frozen run owned by the
 //! caller for one hour, within the store's per-owner and per-deployment
@@ -19,7 +21,8 @@ use super::*;
 
 use storage::policy_evidence_runs::{
     is_policy_evidence_run_id, is_policy_evidence_run_owner, EvidenceRunSections,
-    PolicyEvidenceRunOwner, PolicyEvidenceRunRecord, POLICY_EVIDENCE_RUN_PRUNE_BATCH,
+    PolicyEvidenceRunOwner, PolicyEvidenceRunRecord, PolicyEvidenceRunSummary,
+    POLICY_EVIDENCE_RUN_PRUNE_BATCH,
 };
 
 /// How often the sweeper deletes a batch of expired runs. Reads judge expiry
@@ -213,6 +216,116 @@ fn retrieved_event(
         Some(auth::actor_from_principal(principal)),
         payload,
     )
+}
+
+/// One listed run: [`retrieved_event`]'s names, its four section flags as
+/// one `sections` object, and neither the request nor the package digest.
+/// `None` when a time cannot be rendered.
+fn listed_run(summary: &PolicyEvidenceRunSummary) -> Option<Value> {
+    let mut run = json!({
+        "run_id": summary.run_id,
+        "candidate_kind": summary.candidate_kind,
+        "policy_etag": summary.policy_etag,
+        "report_digest": summary.report_digest,
+        "completeness": if summary.complete { "complete" } else { "incomplete" },
+        "sections": {
+            "tests": summary.sections.tests,
+            "simulation": summary.sections.simulation,
+            "analysis": summary.sections.analysis,
+            "replay": summary.sections.replay,
+        },
+        "package_bytes": summary.package_bytes,
+        "created_at": rfc3339_from_unix(summary.created_at)?,
+        "expires_at": rfc3339_from_unix(summary.expires_at)?,
+    });
+    let members = run.as_object_mut()?;
+    if let Some(version) = summary.publication_version {
+        members.insert("publication_version".to_owned(), json!(version));
+    }
+    if let Some(draft_id) = &summary.draft_id {
+        members.insert("draft_id".to_owned(), json!(draft_id));
+        members.insert("draft_revision".to_owned(), json!(summary.draft_revision));
+    }
+    Some(run)
+}
+
+/// `GET .../policy/evidence`: the caller's unexpired stored runs, newest
+/// first as the store orders them, as metadata only (never a package), and
+/// the caps that apply. A list is not audited, as the draft and suppression
+/// lists are not; each fetch of a run is.
+pub(super) async fn policy_evidence_runs_list_endpoint(
+    State(state): State<PolicyAdminState>,
+    request: AxumRequest,
+) -> Response {
+    record_request(POLICY_EVIDENCE_ADMIN_ROUTE);
+
+    let Some(principal) = request.extensions().get::<auth::Principal>().cloned() else {
+        return unauthorized();
+    };
+    let mut response = list_policy_evidence_runs(&state, &principal).await;
+    // Every answer from here on, the refusals included: none may be kept.
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn list_policy_evidence_runs(
+    state: &PolicyAdminState,
+    principal: &auth::Principal,
+) -> Response {
+    let rbac_state = match authorized_policy_state(state, principal, ADMIN_POLICY_READ_PERMISSION) {
+        Ok(rbac_state) => rbac_state,
+        Err(error) => return policy_admin_authz_error_response(error),
+    };
+    if !rbac_state.principal_has_permission(principal, ADMIN_POLICY_EVIDENCE_READ_PERMISSION) {
+        return admin_permission_denied_response(ADMIN_POLICY_EVIDENCE_READ_PERMISSION.to_owned());
+    }
+    let Some(store) = state.evidence_run_store.as_ref() else {
+        return policy_evidence_runs_unavailable();
+    };
+    // The caps a POST is refused at, under the names of its `429` members.
+    // The deployment's own count is never sent.
+    let limits = store.limits();
+    let limits = json!({
+        "ttl_seconds": limits.ttl_secs,
+        "max_evidence_runs_per_owner": limits.max_per_owner,
+        "max_evidence_runs": limits.max_total,
+    });
+    // An owner the store cannot hold (an empty, NUL-bearing or over-long
+    // subject) can never own a run: nothing is listed, on both backends,
+    // without asking the store.
+    let owner = policy_evidence_run_owner(principal);
+    if !is_policy_evidence_run_owner(&owner) {
+        return (
+            StatusCode::OK,
+            Json(json!({ "runs": [], "limits": limits })),
+        )
+            .into_response();
+    }
+    // Owner-scoped and unexpired on the store's clock. Section permissions
+    // are not re-checked: the list holds only what the owner's own export
+    // answered, and a fetch re-checks them.
+    let summaries = match store.list(&owner).await {
+        Ok(summaries) => summaries,
+        Err(error) => {
+            tracing::error!(error = %error, "policy evidence runs could not be listed");
+            return policy_evidence_runs_unavailable();
+        }
+    };
+    let mut runs = Vec::with_capacity(summaries.len());
+    for summary in &summaries {
+        let Some(run) = listed_run(summary) else {
+            tracing::error!("a policy evidence run timestamp is outside the representable range");
+            return internal_server_error("policy evidence runs could not be rendered");
+        };
+        runs.push(run);
+    }
+    (
+        StatusCode::OK,
+        Json(json!({ "runs": runs, "limits": limits })),
+    )
+        .into_response()
 }
 
 /// `GET .../policy/evidence/{id}`: the caller's stored run, the same bytes

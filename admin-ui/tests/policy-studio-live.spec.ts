@@ -3,8 +3,11 @@ import {
   test,
   type APIRequestContext,
   type Browser,
+  type Locator,
   type Page,
 } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 
 // The Policy Studio workbench against a real standalone gateway
 // (tests/fixtures/policy-studio-live-server.mjs), driving the admin UI the
@@ -287,6 +290,63 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
       await close();
     }
   });
+
+  test('stores a generated evidence package, lists it and fetches the same bytes again', async ({ browser, request }) => {
+    // The run is left to expire: it holds one of the operator's eight
+    // stored-package slots for an hour, and no other test generates evidence.
+    const live = await readLive(request);
+    const draft = await createDraft(request, live.etag, { ...live.policy, id: 'policy-studio-live-evidence' });
+    const { page, close } = await studio(browser, tokens.operator);
+    try {
+      await page.getByRole('button', { name: `Open draft ${draft.id}` }).click();
+      await openView(page, 'Evidence');
+      const panel = viewPanel(page, 'Evidence');
+      const generate = panel.getByRole('button', { name: 'Generate evidence package' });
+      await expect(generate).toBeEnabled({ timeout: 20_000 });
+      await generate.click();
+      const result = panel.getByRole('region', { name: 'Evidence package' });
+      const link = result.getByRole('link', { name: 'Download canonical JSON' });
+      await expect(link).toBeVisible({ timeout: 20_000 });
+      const stored = result.getByText(/^Stored on the gateway as/);
+      const runId = (await stored.locator('code').textContent()) ?? '';
+      expect(runId).toMatch(/^evr_[0-9a-f]{32}$/);
+      const digest = (await result.getByText(/^Report digest/).locator('code').textContent()) ?? '';
+      expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+      const first = await downloaded(page, link);
+
+      const listed = panel.getByRole('list', { name: 'Your stored evidence packages' })
+        .getByRole('listitem').filter({ hasText: runId });
+      await expect(listed).toHaveCount(1, { timeout: 20_000 });
+      await expect(listed.getByText(digest)).toBeVisible();
+      await listed.getByRole('button', { name: `Fetch package ${runId}` }).click();
+      await expect(link).toBeVisible({ timeout: 20_000 });
+      await expect(stored.locator('code')).toHaveText(runId);
+      await expect(result.getByText(/^Report digest/).locator('code')).toHaveText(digest);
+      const second = await downloaded(page, link);
+      expect(second.name).toBe('policy-draft-evidence.json');
+      expect(second.sha256).toBe(first.sha256);
+
+      for (const value of [runId, digest, draft.id]) {
+        expect(page.url()).not.toContain(value);
+      }
+      const browserStorage = await page.evaluate(() => {
+        const values: string[] = [];
+        for (const storage of [window.localStorage, window.sessionStorage]) {
+          for (let index = 0; index < storage.length; index += 1) {
+            const key = storage.key(index) ?? '';
+            values.push(key, storage.getItem(key) ?? '');
+          }
+        }
+        return values.join('\n');
+      });
+      for (const value of [runId, digest, draft.id]) {
+        expect(browserStorage).not.toContain(value);
+      }
+    } finally {
+      await close();
+      await deleteDraft(request, draft);
+    }
+  });
 });
 
 async function studio(browser: Browser, token: string): Promise<{ page: Page; close: () => Promise<void> }> {
@@ -304,6 +364,15 @@ async function studio(browser: Browser, token: string): Promise<{ page: Page; cl
   await expect(page.getByRole('heading', { level: 2, name: 'Policy Studio' })).toBeVisible();
   await expect(page.getByText('Loading the live policy and your drafts')).toHaveCount(0, { timeout: 20_000 });
   return { page, close: () => context.close() };
+}
+
+async function downloaded(page: Page, link: Locator): Promise<{ name: string; sha256: string }> {
+  const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
+  const path = await download.path();
+  return {
+    name: download.suggestedFilename(),
+    sha256: createHash('sha256').update(await readFile(path)).digest('hex'),
+  };
 }
 
 async function openView(page: Page, name: string) {

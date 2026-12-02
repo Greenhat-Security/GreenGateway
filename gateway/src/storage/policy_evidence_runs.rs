@@ -78,15 +78,14 @@ pub(crate) const OPERATION_GET: &str = "policy_evidence_run_get";
 // keep or remove).
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const OPERATION_FIND: &str = "policy_evidence_run_find";
-// Unused outside tests: PR 3's list route (`GET .../policy/evidence`) uses it.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const OPERATION_LIST: &str = "policy_evidence_run_list";
 pub(crate) const OPERATION_COUNTS: &str = "policy_evidence_run_counts";
 // Unused outside the #876 store contract tests, and no planned change uses it:
 // kept as part of the store contract (an owner question: keep or remove).
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const OPERATION_OLDEST: &str = "policy_evidence_run_oldest";
-// Unused outside tests: no delete route yet; an owner delete is put to the owner for PR 3.
+// Unused outside tests: no delete route; the owner was offered one with the
+// list route (2026-12-01) and did not ask for it.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const OPERATION_DELETE: &str = "policy_evidence_run_delete";
 pub(crate) const OPERATION_DELETE_EXPIRED: &str = "policy_evidence_run_delete_expired";
@@ -262,8 +261,6 @@ pub trait PolicyEvidenceRunStore: Send + Sync {
     ) -> Result<Option<PolicyEvidenceRunSummary>, RepositoryError>;
 
     /// The owner's unexpired runs, newest first.
-    // Unused outside tests: PR 3's list route (`GET .../policy/evidence`) uses it.
-    #[cfg_attr(not(test), allow(dead_code))]
     async fn list(
         &self,
         owner: &PolicyEvidenceRunOwner,
@@ -286,7 +283,8 @@ pub trait PolicyEvidenceRunStore: Send + Sync {
 
     /// Delete the owner's run, expired or not. `false` means nothing was
     /// deleted.
-    // Unused outside tests: no delete route yet; an owner delete is put to the owner for PR 3.
+    // Unused outside tests: no delete route; the owner was offered one with the
+    // list route (2026-12-01) and did not ask for it.
     #[cfg_attr(not(test), allow(dead_code))]
     async fn delete(
         &self,
@@ -776,8 +774,6 @@ impl SqlitePolicyEvidenceRunStore {
         read_by_key(&connection, owner, key, now_unix(), OPERATION_FIND)
     }
 
-    // Unused outside tests: PR 3's list route (`GET .../policy/evidence`) uses it.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn list_blocking(
         &self,
         owner: &PolicyEvidenceRunOwner,
@@ -840,7 +836,8 @@ impl SqlitePolicyEvidenceRunStore {
             .map_err(|error| sqlite_failure(OPERATION_OLDEST, &error))
     }
 
-    // Unused outside tests: no delete route yet; an owner delete is put to the owner for PR 3.
+    // Unused outside tests: no delete route; the owner was offered one with the
+    // list route (2026-12-01) and did not ask for it.
     #[cfg_attr(not(test), allow(dead_code))]
     fn delete_blocking(
         &self,

@@ -4873,3 +4873,71 @@ async fn an_idempotency_key_on_a_route_that_does_not_honour_it_is_refused_and_ch
     assert_eq!(revoked.status(), StatusCode::OK);
     assert!(json_body(revoked).await["revoked_at"].is_string());
 }
+
+/// `GET .../policy/evidence` lists the caller's stored evidence runs on the
+/// path whose `POST` generates a package, under any admin prefix; `HEAD`
+/// answers like the `GET`, and `PUT`, `DELETE` and `PATCH` are still `405`.
+#[tokio::test]
+async fn the_evidence_path_lists_on_get_and_still_generates_on_post() {
+    for prefix in [config::DEFAULT_ADMIN_PREFIX, "/ops"] {
+        let routes = AdminRoutes::from_prefix(prefix);
+        // A policy file, so standalone keeps evidence runs in its history.
+        let policy = TempPolicyFile::new(&token_policy_document_string());
+        let mut config = test_config(Vec::new());
+        config.auth_enabled = false;
+        config.admin_prefix = prefix.to_owned();
+        config.policy_file = Some(policy.path.to_string_lossy().into_owned());
+        config.rbac_exempt_paths.push(format!("/v1{prefix}"));
+        let recorder = PrometheusBuilder::new().build_recorder();
+        let router = app(
+            config,
+            recorder.handle(),
+            test_audit_log(),
+            test_audit_event_sender(),
+        )
+        .expect("app should build");
+        let request = |method: Method| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(routes.policy_evidence_route.as_str())
+                .header(header::AUTHORIZATION, "Bearer test-token")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::empty())
+                .expect("request builds");
+            request
+                .extensions_mut()
+                .insert(test_principal(&["superadmin"]));
+            request
+        };
+
+        let listed = router.clone().oneshot(request(Method::GET)).await.unwrap();
+        assert_eq!(listed.status(), StatusCode::OK, "{prefix}");
+        assert_eq!(listed.headers()[header::CACHE_CONTROL], "no-store");
+        let body = json_body(listed).await;
+        assert_eq!(body["runs"], json!([]), "{prefix}");
+        assert!(body["limits"].is_object(), "{prefix}");
+
+        // axum answers HEAD from the GET handler, as on every GET admin route.
+        let head = router.clone().oneshot(request(Method::HEAD)).await.unwrap();
+        assert_eq!(head.status(), StatusCode::OK, "{prefix}");
+        assert_eq!(head.headers()[header::CACHE_CONTROL], "no-store");
+
+        for method in [Method::PUT, Method::DELETE, Method::PATCH] {
+            let refused = router
+                .clone()
+                .oneshot(request(method.clone()))
+                .await
+                .unwrap();
+            assert_eq!(
+                refused.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "{prefix} {method}"
+            );
+        }
+        // The POST is still mounted: an empty body is refused by its
+        // handler, never by the router.
+        let posted = router.clone().oneshot(request(Method::POST)).await.unwrap();
+        assert_ne!(posted.status(), StatusCode::METHOD_NOT_ALLOWED, "{prefix}");
+        assert_ne!(posted.status(), StatusCode::NOT_FOUND, "{prefix}");
+    }
+}
