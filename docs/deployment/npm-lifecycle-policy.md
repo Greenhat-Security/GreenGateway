@@ -127,8 +127,9 @@ deployed Worker, the gateway image or the admin UI, whose lockfile has no ws.
 The override is limited to that reviewed Miniflare version, so a Wrangler update
 that moves Miniflare drops it and `npm audit` reports the advisory again until
 it is reassessed. Remove it once the Miniflare that Wrangler brings depends on
-ws `8.23.0` or later itself and clean installs and audits pass. ws `8.23.1`
-has no install hooks.
+ws `8.23.0` or later itself and clean installs, audits and the local runtime
+smoke check (`wrangler dev` starts and serves requests) pass. ws `8.23.1` has
+no install hooks.
 
 1. Use the pinned tools and produce a proposed lockfile without running hooks:
    `npm install --package-lock-only --ignore-scripts <package>@<version>` in the
