@@ -2547,19 +2547,17 @@ async fn an_admitted_token_rotation_finishes_after_its_client_goes_away() {
     );
 
     let path = token_db.path.clone();
-    assert!(
-        super::authority_evidence_app_tests::abandon_once_committed(
-            &router,
-            keyed_bearer_rotation(&created.record.id, &replaced, &token_key(51)),
-            move || {
-                token_evidence(&path)
-                    .iter()
-                    .any(|(_, action, _)| action == "service_token.rotate")
-            },
-        )
-        .await,
-        "the change was answered before its commit was observed, so nothing was abandoned"
-    );
+    super::authority_evidence_app_tests::abandon_once_committed(
+        &router,
+        keyed_bearer_rotation(&created.record.id, &replaced, &token_key(51)),
+        move || {
+            token_evidence(&path)
+                .iter()
+                .any(|(_, action, _)| action == "service_token.rotate")
+        },
+    )
+    .await
+    .expect("the change was answered before its commit was observed, so nothing was abandoned");
 
     let started = Instant::now();
     loop {

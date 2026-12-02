@@ -1328,8 +1328,10 @@ registration and suite write refused, and admission on Unix builds),
 the test fails if the request was answered before its commit was observed, so it
 cannot pass without a disconnect; in test builds the change wrappers withhold the
 answer from a request the test abandons, so the drop always follows the observed
-commit, and the Connection, secret and token rotation disconnect tests make the
-same check).
+commit; an attempt the admin revision gate refuses with `503` before its handler
+admitted nothing, which the test checks, and is made again with a fresh key, at
+most five attempts in all; the Connection, secret and token rotation disconnect
+tests also fail when the request was answered).
 The acceptance and draft publication routes are proved through the suggestion
 admin handlers of a cluster replica, against PostgreSQL, by
 `admin_observability_app_tests::cluster_discovery_tests::`

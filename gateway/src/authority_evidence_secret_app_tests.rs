@@ -774,10 +774,9 @@ async fn an_admitted_secret_change_finishes_after_its_client_goes_away() {
             Some(&rotate_key),
         )
     };
-    assert!(
-        abandon_once_committed(&router, rotate(), recorded("secret.rotate")).await,
-        "the change was answered before its commit was observed, so nothing was abandoned"
-    );
+    abandon_once_committed(&router, rotate(), recorded("secret.rotate"))
+        .await
+        .expect("the change was answered before its commit was observed, so nothing was abandoned");
     let (status, _, receipt) = exchange(&router, rotate()).await;
     assert_eq!(status, StatusCode::OK, "{receipt}");
     assert_secret_receipt(&receipt, &rotate_key, "secret.rotate", &id, 2);
@@ -813,10 +812,9 @@ async fn an_admitted_secret_change_finishes_after_its_client_goes_away() {
             Some(&delete_key),
         )
     };
-    assert!(
-        abandon_once_committed(&router, delete(), recorded("secret.delete")).await,
-        "the change was answered before its commit was observed, so nothing was abandoned"
-    );
+    abandon_once_committed(&router, delete(), recorded("secret.delete"))
+        .await
+        .expect("the change was answered before its commit was observed, so nothing was abandoned");
     let (status, _, receipt) = exchange(&router, delete()).await;
     assert_eq!(status, StatusCode::OK, "{receipt}");
     assert_secret_receipt(&receipt, &delete_key, "secret.delete", &id, 2);
