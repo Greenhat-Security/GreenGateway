@@ -204,7 +204,7 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
           new URL(response.url()).pathname === '/v1/admin/policy/drafts' && response.request().method() === 'POST'),
         group.getByRole('button', { name: 'Start a draft with this change' }).click(),
       ]);
-      expect(created.status()).toBe(201);
+      expect(created.status(), await created.text()).toBe(201);
       expect(await created.request().headerValue('if-match')).toBe(live.etag);
       await expect(page.getByText('Draft created')).toBeVisible();
       const draft = (await created.json()) as { draft_id: string; policy: { rules: Array<{ id: string }> } };

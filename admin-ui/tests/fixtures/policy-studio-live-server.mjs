@@ -12,7 +12,9 @@
 // Playwright's output folder for this run (the default outputDir of
 // playwright.issue240.config.ts): Playwright empties it before it starts the
 // web servers, so the file holds this run only, and CI's
-// admin-ui-test-diagnostics artifact uploads the folder. The gateway logs at
+// admin-ui-test-diagnostics artifact uploads the folder. The artifact keeps
+// this file only when the live step fails: after a pass the screenshot run
+// empties test-results/ before it starts. The gateway logs at
 // its fixed production level (info and above, whatever RUST_LOG says), which
 // includes the error lines of a store failure behind a 503, and writes its
 // audit events to stdout; neither carries a bearer token or key material.
