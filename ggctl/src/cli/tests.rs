@@ -716,3 +716,61 @@ fn only_a_path_value_may_be_non_utf8() {
         assert_eq!(refused.argument, Some(position));
     }
 }
+
+/// Every `ggctl` line in a fenced block of the GitOps guide is a runnable
+/// command with every option it names spelled as the table spells it, and it
+/// carries the options its command requires. `parse` leaves required options
+/// to the command, so they are checked here from a small table.
+#[test]
+fn every_ggctl_command_in_the_gitops_guide_parses() {
+    let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/gitops.md"))
+        .expect("docs/gitops.md should be readable")
+        .replace("\r\n", "\n");
+    let mut fenced = false;
+    let mut names = Vec::new();
+    for line in guide.lines() {
+        let line = line.trim();
+        if line.starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        let Some(command) = line
+            .strip_prefix("run: ")
+            .unwrap_or(line)
+            .strip_prefix("ggctl ")
+            .filter(|_| fenced)
+        else {
+            continue;
+        };
+        let end = [" >", " |", " #", " &&"]
+            .iter()
+            .filter_map(|cut| command.find(cut))
+            .min()
+            .unwrap_or(command.len());
+        let words: Vec<_> = command[..end].split_whitespace().collect();
+        let invocation = runnable(&words);
+        let has = |option: &str| invocation.flag(option).is_some();
+        let bundle = invocation.has_positional(0);
+        let name = invocation.command.name;
+        let required = match name {
+            "init" => has("--profile") && has("--output"),
+            "validate" => bundle || has("--env"),
+            "pin" => bundle,
+            "diff" => (has("--against") != has("--against-env")) && (bundle != has("--env")),
+            "doctor" => bundle || has("--env") || has("--state-dir"),
+            "ledger seed" => bundle && has("--state-dir"),
+            other => panic!("the guide runs `ggctl {other}`, which this test has no rule for"),
+        };
+        assert!(
+            required,
+            "`ggctl {command}` lacks an option `{name}` requires"
+        );
+        names.push(name);
+    }
+    for expected in ["init", "pin", "validate", "diff", "ledger seed"] {
+        assert!(
+            names.contains(&expected),
+            "the guide has no fenced `ggctl {expected}` line"
+        );
+    }
+}
