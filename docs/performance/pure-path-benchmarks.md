@@ -106,14 +106,15 @@ and the whole comparison, including the two gateway test-binary builds the
 kernel targets below need, within 490 seconds. Exceeding either budget fails
 the comparison. The total was raised from 480 to 490 seconds on 2026-12-03
 (owner decision D17), the most the ten-minute job timeout allows with a
-15-second margin (see the [hosted CI record](#hosted-ci-record)). The controller checks the applicable budget before each child
-process and again at completion. Compiler processes have a 30-second limit,
-benchmark processes a 15-second limit, each gateway build 300 seconds, other
-Cargo and test-binary processes and Git archives 60 seconds, and Git lookups
-their own ten-second timeout. Source projection and tree extraction are not
-forcibly interrupted, so neither budget is a hard kill deadline for the entire
-controller. CI imposes a separate ten-minute job timeout, including checkout,
-pinned tool setup, fixture tests and artifact upload. The
+15-second margin (see the [hosted CI record](#hosted-ci-record)). The
+controller checks the applicable budget before each child process and again at
+completion. Compiler processes have a 30-second limit, benchmark processes a
+15-second limit, each gateway build 300 seconds, other Cargo and test-binary
+processes and Git archives 60 seconds, and Git lookups their own ten-second
+timeout. Source projection and tree extraction are not forcibly interrupted,
+so neither budget is a hard kill deadline for the entire controller. CI
+imposes a separate ten-minute job timeout, including checkout, pinned tool
+setup, fixture tests and artifact upload. The
 [hosted CI record](#hosted-ci-record) shows the pure-path stage finishing well
 inside its budget and the gateway builds taking most of the total.
 
