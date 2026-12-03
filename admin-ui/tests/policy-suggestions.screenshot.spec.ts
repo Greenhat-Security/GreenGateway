@@ -337,6 +337,9 @@ test('captures the Policy Studio suggestions workspace and a suggestion under re
   const review = page.getByRole('region', { name: 'GET /billing/{id}' });
   await expect(review.getByText('✓ The suggested rule decides')).toBeVisible();
   await expect(review.getByText(/The analyzer reports nothing about the suggested rule/)).toBeVisible();
+  // Publish draft stays disabled until the gateway has validated the saved
+  // draft, and axe skips disabled buttons, so wait for it before scanning.
+  await expect(page.getByRole('button', { name: 'Publish draft', exact: true })).toBeEnabled();
   await assertBasicAccessibility(page);
   await expectStudioAccessible(page, 'suggestions-review');
   await page.screenshot({ path: path.join(screenshotDir, 'policy-suggestions-review-light.png'), fullPage: true });
