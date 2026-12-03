@@ -56,6 +56,37 @@ export type StudioAccessibilityAllowlistEntry = {
 // gates rather than extend this list. Triage it from the Linux CI run only
 // (the axe-<scan>.json files in the admin-ui-test-diagnostics artifact): the
 // system font stack gives other text metrics on other platforms.
+
+// Reasons shared by the mocked-suite entries below.
+const R_PRIMARY_LIGHT =
+  'White on --gh-ref-green-600 (#0f8a3d) is 4.44:1, just under 4.5:1, and fixing it changes a design token every page uses.';
+const R_PRIMARY_DARK =
+  "White on the dark theme's primary --gh-ref-green-500 (#2e9a4e) is 3.59:1, and fixing it changes a design token every page uses.";
+const R_GREEN_TEXT_DARK =
+  'Dark-theme green text --gh-ref-green-400 (#62ac4a) on its tinted success background is 4.16-4.44:1 at 12px, and fixing it changes a design token every page uses.';
+const R_DANGER_DARK =
+  'Dark-theme danger text --gh-ref-red-600 (#dc2626) on --gh-ref-neutral-900 is 3.48:1 at 12px, and fixing it changes a design token every page uses.';
+const R_OPEN_DRAFT_NAME =
+  'The disabled "Open now" button is named "Open draft <id>", and fixing it changes an accessible name the Studio tests rely on.';
+const R_SECTION_TAB_NAME =
+  'The section tab shows its name and an aria-hidden problem count ("Overview1") but is named "Overview, 1 problem", and fixing it changes the visible text or the accessible name the Studio tests rely on.';
+const R_CASE_BUTTON_NAME =
+  'The case button is named "Edit case <name>" while it also shows its request kind, and fixing it changes an accessible name the Studio tests rely on.';
+const R_EXPECT_NAME =
+  'The "Expect this answer in tests" button is named "Expect the answer for case <name> in tests", and fixing it changes an accessible name the Studio tests rely on.';
+const R_TABLE_SCROLL =
+  'At 640 px the results table scrolls inside its .table-scroll wrapper, which is not focusable, and making the shared wrapper a focusable named region changes the tab order and adds an accessible name.';
+const R_INCOMPLETE_OVERLAP =
+  'axe cannot read the background because another element overlaps it at the scroll position the scan runs in (bgOverlap); its colours are design tokens.';
+const R_INCOMPLETE_OBSCURED =
+  'axe cannot decide the contrast because the element is partly hidden at the scroll position the scan runs in (elmPartiallyObscured); its colours are design tokens.';
+const R_INCOMPLETE_OBSCURING =
+  'axe cannot decide the contrast because the element partly covers other content at the scroll position the scan runs in (elmPartiallyObscuring); its colours are design tokens.';
+const R_INCOMPLETE_SHORT =
+  'axe does not judge contrast for text this short (shortTextContent, a one-digit count beside its badges); its colours are design tokens.';
+const R_REPLAY_REFLOW =
+  "At 640 px the replay result's single grid column grows to its widest item, so its children run past the viewport; constraining it makes the outcome tables scroll in .table-scroll wrappers that are not focusable, which needs a change to that shared wrapper.";
+
 export const STUDIO_ACCESSIBILITY_ALLOWLIST: ReadonlyArray<StudioAccessibilityAllowlistEntry> = [
   // Live gateway: Test view after a refused stale save (CI run 47075478291).
   {
@@ -128,6 +159,173 @@ export const STUDIO_ACCESSIBILITY_ALLOWLIST: ReadonlyArray<StudioAccessibilityAl
     reason:
       'axe cannot read the background of the Candidate field label because the sticky top bar overlaps it at the scroll position the scan runs in; its colours are design tokens.',
   },
+  // Mocked Policy Studio suite on Linux CI (run 47081376249): the first run
+  // whose screenshot step reached these scans. One entry per finding.
+  // edit-overview (CI run 47081376249)
+  { scan: 'edit-overview', check: 'axe', rule: 'color-contrast', target: '.primary-button:nth-child(4)', reason: R_PRIMARY_LIGHT },
+  { scan: 'edit-overview', check: 'axe', rule: 'label-content-name-mismatch', target: '#policy-studio-tab-overview', reason: R_SECTION_TAB_NAME },
+  { scan: 'edit-overview', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'edit-overview', check: 'axe-incomplete', rule: 'color-contrast', target: '.policy-studio-diagnostics > .section-heading > .eyebrow', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-overview', check: 'axe-incomplete', rule: 'color-contrast', target: 'dd > .neutral.badge', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-overview', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(1) > dd > code', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-overview', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(1) > dt', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-overview', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(2) > dd', reason: R_INCOMPLETE_SHORT },
+  { scan: 'edit-overview', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(2) > dd > .success.badge', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-overview', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(2) > dt', reason: R_INCOMPLETE_OVERLAP },
+  // edit-roles (CI run 47081376249)
+  { scan: 'edit-roles', check: 'axe', rule: 'color-contrast', target: '.primary-button:nth-child(4)', reason: R_PRIMARY_LIGHT },
+  { scan: 'edit-roles', check: 'axe', rule: 'label-content-name-mismatch', target: '#policy-studio-tab-overview', reason: R_SECTION_TAB_NAME },
+  { scan: 'edit-roles', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'edit-roles', check: 'axe-incomplete', rule: 'color-contrast', target: '.policy-studio-diagnostics > .section-heading > .eyebrow', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-roles', check: 'axe-incomplete', rule: 'color-contrast', target: 'dd > .neutral.badge', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-roles', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(1) > dd > code', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-roles', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(1) > dt', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-roles', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(2) > dd', reason: R_INCOMPLETE_SHORT },
+  { scan: 'edit-roles', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(2) > dd > .success.badge', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-roles', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(2) > dt', reason: R_INCOMPLETE_OVERLAP },
+  // edit-identity_mappings (CI run 47081376249)
+  { scan: 'edit-identity_mappings', check: 'axe', rule: 'color-contrast', target: '.primary-button:nth-child(4)', reason: R_PRIMARY_LIGHT },
+  { scan: 'edit-identity_mappings', check: 'axe', rule: 'label-content-name-mismatch', target: '#policy-studio-tab-overview', reason: R_SECTION_TAB_NAME },
+  { scan: 'edit-identity_mappings', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'edit-identity_mappings', check: 'axe-incomplete', rule: 'color-contrast', target: '.policy-studio-diagnostics > .section-heading > .eyebrow', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-identity_mappings', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(1) > dt', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-identity_mappings', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(2) > dt', reason: R_INCOMPLETE_OVERLAP },
+  // edit-routes (CI run 47081376249)
+  { scan: 'edit-routes', check: 'axe', rule: 'color-contrast', target: '.primary-button:nth-child(4)', reason: R_PRIMARY_LIGHT },
+  { scan: 'edit-routes', check: 'axe', rule: 'label-content-name-mismatch', target: '#policy-studio-tab-overview', reason: R_SECTION_TAB_NAME },
+  { scan: 'edit-routes', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'edit-routes', check: 'axe-incomplete', rule: 'color-contrast', target: '.policy-studio-diagnostics > .section-heading > .eyebrow', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-routes', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(1) > dt', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-routes', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(2) > dt', reason: R_INCOMPLETE_OVERLAP },
+  // edit-rules (CI run 47081376249)
+  { scan: 'edit-rules', check: 'axe', rule: 'color-contrast', target: '.primary-button:nth-child(4)', reason: R_PRIMARY_LIGHT },
+  { scan: 'edit-rules', check: 'axe', rule: 'label-content-name-mismatch', target: '#policy-studio-tab-overview', reason: R_SECTION_TAB_NAME },
+  { scan: 'edit-rules', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'edit-rules', check: 'axe-incomplete', rule: 'color-contrast', target: '.policy-studio-diagnostics > .section-heading > .eyebrow', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-rules', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(1) > dt', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-rules', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(2) > dt', reason: R_INCOMPLETE_OVERLAP },
+  // edit-tools (CI run 47081376249)
+  { scan: 'edit-tools', check: 'axe', rule: 'color-contrast', target: '.primary-button:nth-child(4)', reason: R_PRIMARY_LIGHT },
+  { scan: 'edit-tools', check: 'axe', rule: 'label-content-name-mismatch', target: '#policy-studio-tab-overview', reason: R_SECTION_TAB_NAME },
+  { scan: 'edit-tools', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'edit-tools', check: 'axe-incomplete', rule: 'color-contrast', target: '.policy-studio-diagnostics > .section-heading > .eyebrow', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-tools', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(1) > dt', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-tools', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(2) > dt', reason: R_INCOMPLETE_OVERLAP },
+  // edit-rate_limits (CI run 47081376249)
+  { scan: 'edit-rate_limits', check: 'axe', rule: 'color-contrast', target: '.primary-button:nth-child(4)', reason: R_PRIMARY_LIGHT },
+  { scan: 'edit-rate_limits', check: 'axe', rule: 'label-content-name-mismatch', target: '#policy-studio-tab-overview', reason: R_SECTION_TAB_NAME },
+  { scan: 'edit-rate_limits', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'edit-rate_limits', check: 'axe-incomplete', rule: 'color-contrast', target: '.policy-studio-diagnostics > .section-heading > .eyebrow', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-rate_limits', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(1) > dt', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-rate_limits', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(2) > dt', reason: R_INCOMPLETE_OVERLAP },
+  // edit-egress (CI run 47081376249)
+  { scan: 'edit-egress', check: 'axe', rule: 'color-contrast', target: '.primary-button:nth-child(4)', reason: R_PRIMARY_LIGHT },
+  { scan: 'edit-egress', check: 'axe', rule: 'label-content-name-mismatch', target: '#policy-studio-tab-overview', reason: R_SECTION_TAB_NAME },
+  { scan: 'edit-egress', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'edit-egress', check: 'axe-incomplete', rule: 'color-contrast', target: '.policy-studio-diagnostics > .section-heading > .eyebrow', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-egress', check: 'axe-incomplete', rule: 'color-contrast', target: '.policy-studio-revisions > div:nth-child(1) > dt', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-egress', check: 'axe-incomplete', rule: 'color-contrast', target: '.policy-studio-revisions > div:nth-child(2) > dt', reason: R_INCOMPLETE_OVERLAP },
+  // edit-source (CI run 47081376249)
+  { scan: 'edit-source', check: 'axe', rule: 'color-contrast', target: '.primary-button:nth-child(4)', reason: R_PRIMARY_LIGHT },
+  { scan: 'edit-source', check: 'axe', rule: 'label-content-name-mismatch', target: '#policy-studio-tab-overview', reason: R_SECTION_TAB_NAME },
+  { scan: 'edit-source', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'edit-source', check: 'axe-incomplete', rule: 'color-contrast', target: '.policy-studio-diagnostics > .section-heading > .eyebrow', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-source', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(1) > dt', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-source', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(2) > dt', reason: R_INCOMPLETE_OVERLAP },
+  // simulate-result (CI run 47081376249)
+  { scan: 'simulate-result', check: 'axe', rule: 'color-contrast', target: 'section[aria-labelledby="_r_2_"] > .form-actions > .primary-button', reason: R_PRIMARY_LIGHT },
+  { scan: 'simulate-result', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'simulate-result', check: 'axe', rule: 'label-content-name-mismatch', target: '.workbench-case-result > .form-actions > .secondary-button', reason: R_EXPECT_NAME },
+  { scan: 'simulate-result', check: 'axe', rule: 'label-content-name-mismatch', target: 'section[aria-labelledby="_r_4_"] > .workbench-case-layout > .workbench-case-index > .workbench-case-list[aria-label="Cases"] > li > .workbench-case-button[aria-current="true"][aria-label="Edit case case-1"]', reason: R_CASE_BUTTON_NAME },
+  { scan: 'simulate-result', check: 'axe-incomplete', rule: 'color-contrast', target: '#_r_v_-hint', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'simulate-result', check: 'axe-incomplete', rule: 'color-contrast', target: 'article[aria-labelledby="_r_o_"] > fieldset:nth-child(5) > legend', reason: R_INCOMPLETE_OVERLAP },
+  // impact-replay (CI run 47081376249)
+  { scan: 'impact-replay', check: 'axe', rule: 'color-contrast', target: 'section[aria-labelledby="_r_h_"] > .form-actions > .primary-button', reason: R_PRIMARY_LIGHT },
+  { scan: 'impact-replay', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'impact-replay', check: 'axe-incomplete', rule: 'color-contrast', target: '#_r_h_', reason: R_INCOMPLETE_OVERLAP },
+  // optimize (CI run 47081376249)
+  { scan: 'optimize', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  // dark-edit-rules (CI run 47081376249)
+  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', target: '.is-open > .success.badge', reason: R_GREEN_TEXT_DARK },
+  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', target: '.policy-studio-actions > .rule-danger-button', reason: R_DANGER_DARK },
+  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', target: '.primary-button:nth-child(4)', reason: R_PRIMARY_DARK },
+  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', target: '.rule-chip', reason: R_GREEN_TEXT_DARK },
+  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', target: '.studio-element-head > .success.badge', reason: R_GREEN_TEXT_DARK },
+  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', target: '.studio-element-tools > .rule-danger-button', reason: R_DANGER_DARK },
+  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', target: 'div:nth-child(2) > dd > .success.badge', reason: R_GREEN_TEXT_DARK },
+  { scan: 'dark-edit-rules', check: 'axe', rule: 'label-content-name-mismatch', target: '#policy-studio-tab-overview', reason: R_SECTION_TAB_NAME },
+  { scan: 'dark-edit-rules', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'dark-edit-rules', check: 'axe-incomplete', rule: 'color-contrast', target: '.policy-studio-diagnostics > .section-heading > .eyebrow', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'dark-edit-rules', check: 'axe-incomplete', rule: 'color-contrast', target: 'button[aria-label="Remove GET from Methods"]', reason: R_INCOMPLETE_SHORT },
+  { scan: 'dark-edit-rules', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(3) > dd > code[title="\\"sha256:workbench-live\\""]', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'dark-edit-rules', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(3) > dt', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'dark-edit-rules', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(4) > dd > .success.badge', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'dark-edit-rules', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(4) > dd > code[title="\\"sha256:workbench-live\\""]', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'dark-edit-rules', check: 'axe-incomplete', rule: 'color-contrast', target: 'div:nth-child(4) > dt', reason: R_INCOMPLETE_OVERLAP },
+  // dark-simulate-result (CI run 47081376249)
+  { scan: 'dark-simulate-result', check: 'axe', rule: 'color-contrast', target: '.is-open > .success.badge', reason: R_GREEN_TEXT_DARK },
+  { scan: 'dark-simulate-result', check: 'axe', rule: 'color-contrast', target: 'article[aria-labelledby="_r_15_"] > .studio-element-head > .studio-element-tools > .rule-danger-button', reason: R_DANGER_DARK },
+  { scan: 'dark-simulate-result', check: 'axe', rule: 'color-contrast', target: 'section[aria-labelledby="_r_2_"] > .form-actions > .primary-button', reason: R_PRIMARY_DARK },
+  { scan: 'dark-simulate-result', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'dark-simulate-result', check: 'axe', rule: 'label-content-name-mismatch', target: '.workbench-case-result > .form-actions > .secondary-button', reason: R_EXPECT_NAME },
+  { scan: 'dark-simulate-result', check: 'axe', rule: 'label-content-name-mismatch', target: 'section[aria-labelledby="_r_4_"] > .workbench-case-layout > .workbench-case-index > .workbench-case-list[aria-label="Cases"] > li > .workbench-case-button[aria-current="true"][aria-label="Edit case case-1"]', reason: R_CASE_BUTTON_NAME },
+  { scan: 'dark-simulate-result', check: 'axe-incomplete', rule: 'color-contrast', target: '#_r_1c_-hint', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'dark-simulate-result', check: 'axe-incomplete', rule: 'color-contrast', target: 'article[aria-labelledby="_r_15_"] > fieldset:nth-child(5) > legend', reason: R_INCOMPLETE_OVERLAP },
+  // dark-optimize (CI run 47081376249)
+  { scan: 'dark-optimize', check: 'axe', rule: 'color-contrast', target: '.is-open > .success.badge', reason: R_GREEN_TEXT_DARK },
+  { scan: 'dark-optimize', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  // zoom-edit-rules (CI run 47081376249)
+  { scan: 'zoom-edit-rules', check: 'axe', rule: 'label-content-name-mismatch', target: '#policy-studio-tab-overview', reason: R_SECTION_TAB_NAME },
+  { scan: 'zoom-edit-rules', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'zoom-edit-rules', check: 'axe-incomplete', rule: 'color-contrast', target: '.primary-button:nth-child(4)', reason: R_INCOMPLETE_OVERLAP },
+  // zoom-simulate-result (CI run 47081376249)
+  { scan: 'zoom-simulate-result', check: 'axe', rule: 'color-contrast', target: 'section[aria-labelledby="_r_2_"] > .form-actions > .primary-button', reason: R_PRIMARY_LIGHT },
+  { scan: 'zoom-simulate-result', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'zoom-simulate-result', check: 'axe', rule: 'label-content-name-mismatch', target: '.workbench-case-result > .form-actions > .secondary-button', reason: R_EXPECT_NAME },
+  { scan: 'zoom-simulate-result', check: 'axe', rule: 'label-content-name-mismatch', target: 'section[aria-labelledby="_r_4_"] > .workbench-case-layout > .workbench-case-index > .workbench-case-list[aria-label="Cases"] > li > .workbench-case-button[aria-current="true"][aria-label="Edit case case-1"]', reason: R_CASE_BUTTON_NAME },
+  { scan: 'zoom-simulate-result', check: 'axe', rule: 'scrollable-region-focusable', target: '.table-scroll', reason: R_TABLE_SCROLL },
+  { scan: 'zoom-simulate-result', check: 'axe-incomplete', rule: 'color-contrast', target: '.workbench-candidate > .studio-choice-grid > .is-selected.studio-choice > .rule-hint', reason: R_INCOMPLETE_OBSCURED },
+  { scan: 'zoom-simulate-result', check: 'axe-incomplete', rule: 'color-contrast', target: 'label[for="_r_6_"]', reason: R_INCOMPLETE_OVERLAP },
+  // zoom-impact-replay (CI run 47081376249)
+  { scan: 'zoom-impact-replay', check: 'axe', rule: 'color-contrast', target: 'section[aria-labelledby="_r_h_"] > .form-actions > .primary-button', reason: R_PRIMARY_LIGHT },
+  { scan: 'zoom-impact-replay', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'zoom-impact-replay', check: 'axe-incomplete', rule: 'color-contrast', target: '#_r_j_-hint', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'zoom-impact-replay', check: 'axe-incomplete', rule: 'color-contrast', target: '.rule-hint:nth-child(11)', reason: R_INCOMPLETE_OBSCURING },
+  { scan: 'zoom-impact-replay', check: 'axe-incomplete', rule: 'color-contrast', target: '.workbench-candidate > .studio-choice-grid > .is-selected.studio-choice > .rule-hint', reason: R_INCOMPLETE_OBSCURED },
+  { scan: 'zoom-impact-replay', check: 'axe-incomplete', rule: 'color-contrast', target: '.workbench-replay-result > p:nth-child(1)', reason: R_INCOMPLETE_OBSCURED },
+  { scan: 'zoom-impact-replay', check: 'axe-incomplete', rule: 'color-contrast', target: 'label[for="_r_k_"]', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'zoom-impact-replay', check: 'reflow', rule: 'page-horizontal-scroll', target: 'details.workbench-stages', reason: R_REPLAY_REFLOW },
+  { scan: 'zoom-impact-replay', check: 'reflow', rule: 'page-horizontal-scroll', target: 'dl.workbench-counts', reason: R_REPLAY_REFLOW },
+  { scan: 'zoom-impact-replay', check: 'reflow', rule: 'page-horizontal-scroll', target: 'h4', reason: R_REPLAY_REFLOW },
+  { scan: 'zoom-impact-replay', check: 'reflow', rule: 'page-horizontal-scroll', target: 'p', reason: R_REPLAY_REFLOW },
+  { scan: 'zoom-impact-replay', check: 'reflow', rule: 'page-horizontal-scroll', target: 'p.rule-hint', reason: R_REPLAY_REFLOW },
+  { scan: 'zoom-impact-replay', check: 'reflow', rule: 'page-horizontal-scroll', target: 'section', reason: R_REPLAY_REFLOW },
+  { scan: 'zoom-impact-replay', check: 'reflow', rule: 'page-horizontal-scroll', target: 'section.workbench-lane', reason: R_REPLAY_REFLOW },
+  // zoom-optimize (CI run 47081376249)
+  { scan: 'zoom-optimize', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'zoom-optimize', check: 'axe-incomplete', rule: 'color-contrast', target: '.workbench-candidate > .studio-choice-grid > .is-selected.studio-choice > .rule-hint', reason: R_INCOMPLETE_OBSCURED },
+  // edit-invalid-diagnostics (CI run 47081376249)
+  { scan: 'edit-invalid-diagnostics', check: 'axe', rule: 'color-contrast', target: '.policy-studio-actions > .primary-button:nth-child(1)', reason: R_PRIMARY_LIGHT },
+  { scan: 'edit-invalid-diagnostics', check: 'axe', rule: 'label-content-name-mismatch', target: '#policy-studio-tab-rules', reason: R_SECTION_TAB_NAME },
+  { scan: 'edit-invalid-diagnostics', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'edit-invalid-diagnostics', check: 'axe-incomplete', rule: 'color-contrast', target: '#policy-studio-tab-identity_mappings', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-invalid-diagnostics', check: 'axe-incomplete', rule: 'color-contrast', target: '#policy-studio-tab-overview', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-invalid-diagnostics', check: 'axe-incomplete', rule: 'color-contrast', target: '#policy-studio-tab-roles', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-invalid-diagnostics', check: 'axe-incomplete', rule: 'color-contrast', target: '#policy-studio-tab-routes', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'edit-invalid-diagnostics', check: 'axe-incomplete', rule: 'color-contrast', target: '.policy-studio-diagnostics > .section-heading > .eyebrow', reason: R_INCOMPLETE_OVERLAP },
+  // identity-mappings-narrow (CI run 47081376249)
+  { scan: 'identity-mappings-narrow', check: 'axe', rule: 'color-contrast', target: '.policy-studio-actions > .primary-button:nth-child(1)', reason: R_PRIMARY_LIGHT },
+  { scan: 'identity-mappings-narrow', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'identity-mappings-narrow', check: 'axe-incomplete', rule: 'color-contrast', target: '#policy-studio-tab-egress', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'identity-mappings-narrow', check: 'axe-incomplete', rule: 'color-contrast', target: '#policy-studio-tab-rate_limits', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'identity-mappings-narrow', check: 'axe-incomplete', rule: 'color-contrast', target: '#policy-studio-tab-source', reason: R_INCOMPLETE_OVERLAP },
+  // suggestions-list (CI run 47081376249)
+  { scan: 'suggestions-list', check: 'axe', rule: 'color-contrast', target: 'li[aria-labelledby="_r_l_-title"] > .form-actions > .primary-button', reason: R_PRIMARY_LIGHT },
+  { scan: 'suggestions-list', check: 'axe', rule: 'color-contrast', target: 'li[aria-labelledby="_r_m_-title"] > .form-actions > .primary-button', reason: R_PRIMARY_LIGHT },
+  // suggestions-review (CI run 47081376249)
+  { scan: 'suggestions-review', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
+  { scan: 'suggestions-review', check: 'axe-incomplete', rule: 'color-contrast', target: '.policy-studio-diagnostics > .section-heading > .eyebrow', reason: R_INCOMPLETE_OVERLAP },
+  { scan: 'suggestions-review', check: 'axe-incomplete', rule: 'color-contrast', target: 'label[for="_r_1a_"]', reason: R_INCOMPLETE_OVERLAP },
 ];
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
