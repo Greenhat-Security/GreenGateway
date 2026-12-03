@@ -207,8 +207,10 @@ audit records ([decision facts](policy-replay.md#decision-facts)).
 `policy.analysis_suppression_withdrawn`, `policy.evidence_exported`,
 `policy.evidence_retrieved` and `policy.publication_refused` (a policy
 write, draft publication included, that the cross-resource checks, the
-required suite or a stale resource snapshot refused; codes, the replaced policy's ETag and the resource
-snapshot digest only) (`gateway/src/audit/event.rs`), with the
+required suite or a stale resource snapshot refused; it carries the action,
+codes, the replaced policy's ETag and the resource snapshot digest, and, for a
+required-suite refusal, the suite's status, version, ETag and summary counts)
+(`gateway/src/audit/event.rs`), with the
 `policy.changed` a publication commits.
 
 **Retained**
