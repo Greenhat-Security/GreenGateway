@@ -1,13 +1,16 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { STUDIO_SECTIONS } from '../src/views/policy-studio/model';
 import {
+  expectNoClippedContent,
+  expectNoPageHorizontalScroll,
   expectStudioAccessible,
   expectVisibleFocus,
   STUDIO_ACCESSIBILITY_ALLOWLIST,
   STUDIO_ACCESSIBILITY_SCANS,
+  tabTo,
 } from './fixtures/accessibility';
-import { routeWorkbench, WORKBENCH_DRAFT_ID } from './fixtures/policy-studio-mocks';
+import { routeStudio, routeWorkbench, STUDIO_DRAFT_ID, WORKBENCH_DRAFT_ID } from './fixtures/policy-studio-mocks';
 
 // Accessibility gates for the Policy Studio (#243 item 22). Every scan runs
 // after a visibility assertion on the state it names; known violations live in
@@ -48,6 +51,102 @@ async function openOptimize(page: Page) {
   await expect(page.getByRole('tabpanel', { name: 'Optimize' }).getByText('Risks to review (1)')).toBeVisible();
 }
 
+type KeyboardOptions = { forcedColors: boolean };
+
+function viewTab(page: Page, name: string): Locator {
+  return page.getByRole('tablist', { name: 'Policy Studio views' }).getByRole('tab', { name, exact: true });
+}
+
+function sectionTab(page: Page, label: string): Locator {
+  return page.getByRole('tablist', { name: 'Policy sections' }).getByRole('tab', { name: new RegExp(`^${label}(,|$)`) });
+}
+
+async function expectSelectedAndFocused(tab: Locator) {
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(tab).toBeFocused();
+}
+
+async function primaryActionInViewport(action: Locator) {
+  await action.scrollIntoViewIfNeeded();
+  await expect(action).toBeInViewport();
+}
+
+// Opens a draft, edits a rule path into an invalid and then a new valid
+// value, and saves, using the keyboard only (routeStudio).
+async function editAndSaveWithKeyboard(page: Page, options: KeyboardOptions) {
+  await routeStudio(page);
+  await page.goto('/admin/policy/studio');
+  await expect(page.getByRole('heading', { level: 2, name: 'Policy Studio' })).toBeVisible();
+  await tabTo(page, page.getByRole('button', { name: `Open draft ${STUDIO_DRAFT_ID}` }), options);
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Valid: the gateway reports no diagnostics.')).toBeVisible();
+
+  await tabTo(page, sectionTab(page, 'Overview'), options);
+  for (let step = 0; step < 4; step += 1) await page.keyboard.press('ArrowRight');
+  await expectSelectedAndFocused(sectionTab(page, 'HTTP and MCP rules'));
+
+  await tabTo(page, page.getByLabel('Path pattern'), options);
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type('billing/{id}');
+  const invalid = page.getByText('Invalid: 1 error.');
+  await expect(invalid).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type('/billing/invoices/{id}');
+  await expect(invalid).toBeHidden();
+
+  await tabTo(page, page.getByRole('button', { name: 'Save draft' }), { ...options, backward: true });
+  const saved = page.waitForRequest(
+    (request) =>
+      request.method() === 'PATCH' && new URL(request.url()).pathname === `/v1/admin/policy/drafts/${STUDIO_DRAFT_ID}`,
+  );
+  await page.keyboard.press('Enter');
+  await saved;
+}
+
+// Opens a draft, adds a simulation case and runs it, using the keyboard only
+// (routeWorkbench).
+async function simulateWithKeyboard(page: Page, options: KeyboardOptions) {
+  await routeWorkbench(page);
+  await page.goto('/admin/policy/studio');
+  await expect(page.getByRole('heading', { level: 2, name: 'Policy Studio' })).toBeVisible();
+  await tabTo(page, page.getByRole('button', { name: `Open draft ${WORKBENCH_DRAFT_ID}` }), options);
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Valid, with 1 risk.')).toBeVisible();
+
+  await tabTo(page, viewTab(page, 'Edit'), options);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expectSelectedAndFocused(viewTab(page, 'Simulate'));
+
+  const simulate = page.getByRole('tabpanel', { name: 'Simulate' });
+  await tabTo(page, simulate.getByRole('button', { name: 'Add case' }), options);
+  await page.keyboard.press('Enter');
+  await tabTo(page, simulate.getByLabel('Request path'), options);
+  await page.keyboard.type('/billing/exports/2026');
+  await tabTo(page, simulate.getByRole('button', { name: 'Run simulation' }), options);
+  await page.keyboard.press('Enter');
+  await expect(simulate.getByRole('heading', { name: 'Simulation result' })).toBeVisible();
+}
+
+// The selected tab must differ from an unselected one in something forced
+// colours keep: text decoration, border style or width, outline or weight.
+async function expectSelectedTabCue(tablist: Locator) {
+  const read = (tab: Locator) =>
+    tab.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return {
+        textDecorationLine: style.textDecorationLine,
+        borderStyle: style.borderStyle,
+        borderWidth: style.borderWidth,
+        outlineStyle: style.outlineStyle,
+        fontWeight: style.fontWeight,
+      };
+    });
+  const selected = await read(tablist.locator('[role="tab"][aria-selected="true"]'));
+  const unselected = await read(tablist.locator('[role="tab"][aria-selected="false"]').first());
+  expect(selected, 'the selected tab has a cue that forced colours keep').not.toEqual(unselected);
+}
+
 test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
   test('has no unlisted axe violations in the editor sections', async ({ page }) => {
     await openWorkbenchDraft(page);
@@ -82,6 +181,89 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
 
     await openOptimize(page);
     await expectStudioAccessible(page, 'dark-optimize');
+  });
+
+  test('switches Studio views with arrow, Home and End keys only', async ({ page }) => {
+    await routeWorkbench(page);
+    await page.goto('/admin/policy/studio');
+    await expect(page.getByRole('heading', { level: 2, name: 'Policy Studio' })).toBeVisible();
+    await tabTo(page, viewTab(page, 'Edit'), { forcedColors: false });
+    await expectSelectedAndFocused(viewTab(page, 'Edit'));
+    for (const [key, name] of [
+      ['ArrowRight', 'Suggestions'],
+      ['End', 'Evidence'],
+      ['Home', 'Edit'],
+      ['ArrowLeft', 'Evidence'],
+    ] as const) {
+      await page.keyboard.press(key);
+      await expectSelectedAndFocused(viewTab(page, name));
+    }
+  });
+
+  test('edits a rule path and saves the draft with the keyboard only', async ({ page }) => {
+    await editAndSaveWithKeyboard(page, { forcedColors: false });
+  });
+
+  test('adds and runs a simulation case with the keyboard only', async ({ page }) => {
+    await simulateWithKeyboard(page, { forcedColors: false });
+  });
+
+  test('keeps a visible outline and selected-tab cue under forced colours', async ({ context, page }) => {
+    await page.emulateMedia({ forcedColors: 'active' });
+    await editAndSaveWithKeyboard(page, { forcedColors: true });
+    await expectSelectedTabCue(page.getByRole('tablist', { name: 'Policy Studio views' }));
+    await expectSelectedTabCue(page.getByRole('tablist', { name: 'Policy sections' }));
+
+    const simulation = await context.newPage();
+    await simulation.emulateMedia({ forcedColors: 'active' });
+    await simulateWithKeyboard(simulation, { forcedColors: true });
+  });
+
+  test.describe('at 200% zoom', () => {
+    // 640x360 CSS px is 200% of the suite's effective 1280x720 viewport.
+    test.use({ viewport: { width: 640, height: 360 } });
+
+    test('reflows at 200% zoom without loss of content or function', async ({ page }) => {
+      await openWorkbenchDraft(page);
+      await openSection(page, 'rules', 'HTTP and MCP rules');
+      await expectNoPageHorizontalScroll(page, 'zoom-edit-rules');
+      await expectNoClippedContent(page, 'zoom-edit-rules');
+      await expectStudioAccessible(page, 'zoom-edit-rules');
+      await primaryActionInViewport(page.getByRole('button', { name: 'Save draft' }));
+      await primaryActionInViewport(page.getByRole('button', { name: 'Publish draft' }));
+
+      await page.getByRole('tab', { name: 'Simulate' }).click();
+      const simulate = page.getByRole('tabpanel', { name: 'Simulate' });
+      await simulate.getByRole('button', { name: 'Add case' }).click();
+      await simulate.getByLabel('Request path').fill('/billing/exports/2026');
+      await simulate.getByLabel('Caller roles').fill('support');
+      const run = simulate.getByRole('button', { name: 'Run simulation' });
+      await primaryActionInViewport(run);
+      await run.click();
+      await expect(simulate.getByRole('heading', { name: 'Simulation result' })).toBeVisible();
+      await expectNoPageHorizontalScroll(page, 'zoom-simulate-result');
+      await expectNoClippedContent(page, 'zoom-simulate-result');
+      await expectStudioAccessible(page, 'zoom-simulate-result');
+
+      await page.getByRole('tab', { name: 'Impact' }).click();
+      const impact = page.getByRole('tabpanel', { name: 'Impact' });
+      const replay = impact.getByRole('button', { name: 'Start replay' });
+      await primaryActionInViewport(replay);
+      await replay.click();
+      await expect(impact.getByText('✓ Completed').first()).toBeVisible({ timeout: 10_000 });
+      await expectNoPageHorizontalScroll(page, 'zoom-impact-replay');
+      await expectNoClippedContent(page, 'zoom-impact-replay');
+      await expectStudioAccessible(page, 'zoom-impact-replay');
+
+      await openOptimize(page);
+      await expectNoPageHorizontalScroll(page, 'zoom-optimize');
+      await expectNoClippedContent(page, 'zoom-optimize');
+      await expectStudioAccessible(page, 'zoom-optimize');
+    });
+
+    test('runs a simulation with the keyboard only at 200% zoom', async ({ page }) => {
+      await simulateWithKeyboard(page, { forcedColors: false });
+    });
   });
 
   test('every accessibility allowlist entry names a known scan and a reason', () => {
