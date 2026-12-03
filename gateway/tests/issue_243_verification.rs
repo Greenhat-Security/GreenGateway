@@ -31,10 +31,9 @@
 //!   whose workflow text names it.
 //! - Every repository path in backticks, and every relative link, exists.
 //!
-//! `DOCS` lists the ledger and the Policy Studio privacy and threat
-//! documents; the migration guide is added when it lands. Their backticked
-//! `path#name` tokens, ledger IDs, paths and links are held to the same
-//! rules.
+//! `DOCS` lists the ledger, the Policy Studio privacy and threat documents
+//! and the policy migration guide. Their backticked `path#name` tokens,
+//! ledger IDs, paths and links are held to the same rules.
 //!
 //! It needs no database: it reads files, so `cargo test --workspace` runs it
 //! on every pull request.
@@ -53,6 +52,7 @@ const DOCS: &[&str] = &[
     LEDGER,
     "docs/policy-studio-privacy.md",
     "docs/policy-studio-threats.md",
+    "docs/policy-migration.md",
 ];
 
 /// The workflow whose job keys the ledger's CI job column names.

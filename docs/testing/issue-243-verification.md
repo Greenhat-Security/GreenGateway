@@ -44,6 +44,13 @@ The owner's item 20 close-out of 2026-12-02
 records evidence that is met only in a narrower form and the canary tests'
 known gaps. Rows those touch carry them in Missing and are never `automated`.
 
+The [policy migration guide](../policy-migration.md#documented-not-tested)
+labels these steps documented, not tested: a standalone rollback from a live
+v1 policy to a 0.x revision; a `PUT` of a 0.x document over a live v1
+policy; a release predating v1 refusing a v1 document (no such release is in
+this repository); and a binary downgrade across database migrations. The
+cluster rollback to a 0.x revision is tested, in `postgres-foundation-pg`.
+
 `gateway/tests/issue_243_verification.rs` checks this file: the 40 IDs once
 each and in order, the status, evidence and Missing columns against each
 other, that every cited test exists and is not `#[ignore]`d, that every job
