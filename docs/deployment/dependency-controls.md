@@ -200,8 +200,8 @@ remain mandatory: compiled Rust binaries and embedded JavaScript bundles do not
 provide a complete language dependency inventory to an image scanner. Passing
 this gate is not a claim that every embedded component has been identified.
 
-`image-scan-policy.json` contains the reviewed exceptions, listed below.
-Each entry requires `advisory`, exact `package`, exact installed `version`,
+`image-scan-policy.json` holds the reviewed exceptions, and each one is listed
+below. Each entry requires `advisory`, exact `package`, exact installed `version`,
 `owner`, substantive `rationale`, and timezone-qualified `expires`, at most 90
 days ahead. Optional `digest` further restricts the exception to one OCI index.
 Wildcards, missing fields, duplicates and expired exceptions fail validation.
@@ -211,28 +211,35 @@ Reports retain both the original finding and the applied review metadata.
 
 ### Image scan exceptions
 
-- [CVE-2026-121757](https://security-tracker.debian.org/tracker/CVE-2026-121757)
-  (CP949 to UTF-8 with `//IGNORE`),
-  [CVE-2026-121758](https://security-tracker.debian.org/tracker/CVE-2026-121758)
-  (ISO-2022-CN-EXT to UTF-8) and
-  [CVE-2026-124024](https://security-tracker.debian.org/tracker/CVE-2026-124024)
-  (UCS-4 to IBM1390/IBM1399), `libc6` 2.41-12+deb13u5 from the distroless
-  `base-nossl-debian13` runtime base. Owner: GreenGateway maintainers, part of
-  #420; approved by the repository owner on 2026-11-25 for `2.41-12+deb13u4` and
-  re-approved on 2026-11-26 for `2.41-12+deb13u5`, which fixes other glibc CVEs
-  but none of these three, keeping the same expiry. Each is a glibc iconv
-  converter reading past the end of its input buffer. Trivy reports them with
-  unknown severity, which blocks. Debian marks all three `no-dsa` (minor issue)
-  for trixie and lists no fixed version, so no base-image update clears them.
-  Exposure: exploitation needs attacker-controlled input and charset passed to
-  `iconv`. The gateway binary is Rust and never calls `iconv_open` or `iconv`;
-  no crate in `Cargo.lock`, including the bundled SQLite and AWS-LC C sources,
-  calls them (the `libc` crate only declares the bindings). Each exception
-  matches the exact advisory, package and installed version, so a base-image
-  update that changes `libc6` needs a fresh review. Expires 2026-12-25T00:00:00Z.
-  Removal condition: Debian ships a fixed `libc6` for trixie and the runtime base
-  digest moves to it, or the exception expires; then remove the three entries
-  and this one.
+There are none at present.
+
+Removed on 2026-12-03, with the repository owner's approval: the exceptions for
+[CVE-2026-121757](https://security-tracker.debian.org/tracker/CVE-2026-121757)
+(CP949 to UTF-8 with `//IGNORE`),
+[CVE-2026-121758](https://security-tracker.debian.org/tracker/CVE-2026-121758)
+(ISO-2022-CN-EXT to UTF-8) and
+[CVE-2026-124024](https://security-tracker.debian.org/tracker/CVE-2026-124024)
+(UCS-4 to IBM1390/IBM1399), glibc iconv converter over-reads in `libc6`
+2.41-12+deb13u5 from the distroless `base-nossl-debian13` runtime base. They
+were approved on 2026-11-25 and 2026-11-26 because Trivy then reported the three
+findings with unknown severity, which blocked. The removal condition was not
+met: Debian's security tracker still lists all three as vulnerable and `no-dsa`
+(minor issue) for trixie in `glibc` 2.41-12+deb13u5, with no fixed version. The
+exceptions were removed because they no longer did anything. On 2026-12-03 the
+pull-request preview scan, which uses the same evaluator and Trivy options with
+every exception stripped, passed on two pull requests built on that runtime
+base, so no finding in the image is rated high, critical or unknown any more.
+The NVD now lists each CVE with a CVSS 3.1 base score of 5.9 (MEDIUM) from the
+CNA; its own analysis is still "Awaiting Analysis". The severity Trivy now
+assigns is inferred from these two facts; the scan report itself was not read.
+Exposure is unchanged: exploitation needs attacker-controlled input and charset
+passed to `iconv`, and the gateway never calls `iconv_open` or `iconv`. The
+entries had to go before they expired on 2026-12-25, because an expired
+exception fails validation of the whole policy file, and from then on the release
+scan and every pull-request preview scan would have failed. If the scanner's database
+rates any of the three high, critical or unknown again, for example after the
+NVD finishes its own analysis, the scan blocks again and a new exception needs a
+fresh review and the owner's approval.
 
 Update the scanner release and its verified official Linux archive checksum
 together, run the gate regressions and a real registry scan, and review changes
