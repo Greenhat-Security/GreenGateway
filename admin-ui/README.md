@@ -38,6 +38,19 @@ The Policy Studio (`/admin/policy/studio`) edits a whole policy in one of the op
 
 Its Simulate, Test, Impact and Optimize views judge the open draft's candidate, unsaved edits included, or the live policy, through the gateway's simulation, policy test, replay job and validation endpoints. They change nothing, keep their cases, results and jobs in page memory only, and show missing, incomplete and undecided answers as their own states rather than as zero or a pass.
 
+## Accessibility checks
+
+The Policy Studio's Playwright tests gate its accessibility. They run in the required `admin-ui` CI job: the mocked tests in `tests/policy-studio-accessibility.screenshot.spec.ts`, plus scans added to the Studio, suggestions and live Studio specs, through `npm run screenshots` and the live config `playwright.issue240.config.ts`. The job fails when the Studio:
+
+- has an axe violation of WCAG 2.0 or 2.1 level A or AA inside `main.policy-studio-page`, in light or dark theme, or an incomplete axe text-contrast result;
+- scrolls the page horizontally or clips content at 200% zoom (a 640x360 viewport, half the suite's 1280x720);
+- shows no visible focus indicator at a Tab stop of the keyboard flows, in normal colours and under forced colours (the focused style must differ from the same control's unfocused style, read with the pointer parked), or loses the cue of the selected view or section tab under forced colours;
+- can no longer be driven by keyboard alone through editing and saving a draft, switching views, running a simulation, publishing with confirmation and cancel, running the stored suite, and generating an evidence package and reaching its download link.
+
+Not gated: non-text contrast (WCAG 1.4.11) and focus-appearance contrast (2.4.11 and 2.4.13), which axe does not test; screen-reader output; reduced motion. Each scan writes `axe-<scan>.json` under `test-results/`, which CI uploads as the `admin-ui-test-diagnostics` artifact.
+
+Known violations that cannot be fixed small are listed, each with a reason, in `STUDIO_ACCESSIBILITY_ALLOWLIST` in `tests/fixtures/accessibility.ts`. An entry names one rule and one element key in one scan, with how many elements it covers: an unlisted finding fails, a different number of elements fails, and an entry whose violation no longer occurs fails the test as stale. An entry is fixed or removed, never widened. Every check (axe, reflow and clipping) keys an element the same way, by its nearest labelled ancestor, its tag, stable id, role and component classes, and its accessible name, never by a React `useId` value or a position, so unrelated changes to the Studio do not make entries stale; the `findings` in each `axe-<scan>.json` are already keyed and counted. Axe scans run from the top of the page with every sticky element (the top bar, the Studio's aside) laid out as it is when not stuck, so no result depends on where the test scrolled; and each scan runs after explicit assertions on the state it names, never a fixed wait. The focus check compares each focus stop's style with the unfocused style of the same element, so an outline that is painted all the time does not count as a focus indicator, and it parks the pointer first and fails if the control is still hovered, so a hover style does not count either. An incomplete contrast result's key ends with the cause axe gives (for example `(shortTextContent)`), so an entry allows that cause only, and a leading ordinal in a label (a rule card's `#1`) is keyed as `#<n>`. The allowlist is triaged from the Linux CI output only: the system font stack gives different text metrics on other platforms, so a local Windows or macOS run may disagree with it.
+
 ## Connections, Inventory, and Playground
 
 The embedded UI includes the managed Connections inventory/editor, unified

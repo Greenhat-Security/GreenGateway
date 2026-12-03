@@ -654,7 +654,7 @@ textarea:focus-visible {
 .filter-form input:focus,
 .filter-form select:focus,
 .filter-form textarea:focus {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--gh-sys-primary);
   box-shadow: 0 0 0 2px
     color-mix(in srgb, var(--gh-sys-primary) 25%, transparent);
@@ -1036,7 +1036,7 @@ textarea:focus-visible {
 .connection-form input:focus,
 .connection-form select:focus,
 .connection-form textarea:focus {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--gh-sys-primary);
   box-shadow: 0 0 0 2px
     color-mix(in srgb, var(--gh-sys-primary) 25%, transparent);
@@ -1605,7 +1605,7 @@ textarea:focus-visible {
 
 .rule-input:focus,
 .rule-preview-window select:focus {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--gh-sys-primary);
   box-shadow: 0 0 0 2px
     color-mix(in srgb, var(--gh-sys-primary) 25%, transparent);
@@ -2162,6 +2162,15 @@ textarea:focus-visible {
   border-color: color-mix(in srgb, var(--gh-sys-primary) 38%, transparent);
   color: var(--gh-sys-primary-text);
   background: var(--gh-sys-primary-subtle);
+}
+
+/* Forced colours replace the border, text and background colours that mark
+   the selected tab, so it keeps an underline instead. */
+@media (forced-colors: active) {
+  .rule-workspace-tab.is-active {
+    text-decoration: underline 2px;
+    text-underline-offset: 4px;
+  }
 }
 
 .rule-order-note {
@@ -2956,6 +2965,8 @@ textarea:focus-visible {
 
 .studio-choice .rule-hint {
   grid-column: 2;
+  /* A long draft id wraps inside its card at 200% zoom instead of running past it. */
+  overflow-wrap: anywhere;
 }
 
 .studio-choice.is-selected {
@@ -3169,6 +3180,12 @@ textarea:focus-visible {
 .workbench-decision p,
 .workbench-replay-result p {
   margin: 0;
+}
+
+/* One column no wider than the result, so a wide outcome table scrolls in its
+   own wrapper instead of pushing the page past the viewport at 200% zoom. */
+.workbench-replay-result {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .workbench-decision-title {
@@ -3869,7 +3886,7 @@ textarea:focus-visible {
 }
 
 .mcp-template-text:focus {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--gh-sys-primary);
   box-shadow: 0 0 0 2px
     color-mix(in srgb, var(--gh-sys-primary) 25%, transparent);

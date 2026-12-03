@@ -9,6 +9,8 @@ import {
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
+import { expectStudioAccessible, tabTo } from './fixtures/accessibility';
+
 // The Policy Studio workbench against a real standalone gateway
 // (tests/fixtures/policy-studio-live-server.mjs), driving the admin UI the
 // gateway embeds and serves on its own origin. The gateway was built from
@@ -95,6 +97,9 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
       await expect(tests.getByRole('heading', { name: 'Stored suite changed' })).toBeVisible();
       await expect(tests.getByRole('button', { name: /Edit case watched-observed/ })).toBeVisible();
       await expect(tests.getByRole('button', { name: /Edit case case-2/ })).toBeVisible();
+      // The save has ended: the button reads "Storing the suite" until then.
+      await expect(tests.getByRole('button', { name: 'Save as the stored suite' })).toBeVisible();
+      await expectStudioAccessible(page, 'live-test-view');
       await expect(tests.getByRole('button', { name: /Edit case theirs-1/ })).toHaveCount(0);
       await expect(tests.getByText(`Stored suite: version ${theirs.version}`, { exact: false })).toBeVisible();
       // Nothing was stored over the other writer's version.
@@ -118,10 +123,19 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
       await page.getByRole('button', { name: `Open draft ${draft.id}` }).click();
       const publish = page.getByRole('button', { name: 'Publish draft' });
       await expect(publish).toBeEnabled({ timeout: 20_000 });
-      await publish.click();
+      // Keyboard only: open the confirmation, cancel it with Escape (focus
+      // returns to Publish draft), open it again and confirm.
+      await tabTo(page, publish, { forcedColors: false });
+      await page.keyboard.press('Enter');
+      const confirm = page.getByRole('group', { name: 'Publish this draft?' }).getByRole('button', { name: 'Confirm publish' });
+      await expect(confirm).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(publish).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(confirm).toBeFocused();
       const [refused] = await Promise.all([
         page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/publish')),
-        page.getByRole('group', { name: 'Publish this draft?' }).getByRole('button', { name: 'Confirm publish' }).click(),
+        page.keyboard.press('Enter'),
       ]);
       expect(refused.status()).toBe(422);
       const problem = page.locator('.policy-studio-problem');
@@ -131,7 +145,8 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
       await expect(problem.getByText('1 case: 0 passed, 1 failed, 0 incomplete, 0 errors.')).toBeVisible();
       expect((await readLive(request)).etag).toBe(live.etag);
 
-      await problem.getByRole('button', { name: 'Run the stored suite against this draft' }).click();
+      await tabTo(page, problem.getByRole('button', { name: 'Run the stored suite against this draft' }), { forcedColors: false });
+      await page.keyboard.press('Enter');
       const tests = viewPanel(page, 'Test');
       await expect(tests.getByText(`Ran the stored suite, version ${stored.version}.`, { exact: false })).toBeVisible();
       await expect(tests.getByText('✕ Failed').first()).toBeVisible();
@@ -303,10 +318,17 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
       const panel = viewPanel(page, 'Evidence');
       const generate = panel.getByRole('button', { name: 'Generate evidence package' });
       await expect(generate).toBeEnabled({ timeout: 20_000 });
-      await generate.click();
+      await tabTo(page, generate, { forcedColors: false });
+      await page.keyboard.press('Enter');
       const result = panel.getByRole('region', { name: 'Evidence package' });
       const link = result.getByRole('link', { name: 'Download canonical JSON' });
       await expect(link).toBeVisible({ timeout: 20_000 });
+      // The button reads "Generating package…" and is disabled until then.
+      await expect(generate).toBeEnabled();
+      await expectStudioAccessible(page, 'live-evidence-package');
+      // Reachable by keyboard; the download itself is checked by request below.
+      await tabTo(page, link, { forcedColors: false });
+      await expect(link).toBeFocused();
       const stored = result.getByText(/^Stored on the gateway as/);
       const runId = (await stored.locator('code').textContent()) ?? '';
       expect(runId).toMatch(/^evr_[0-9a-f]{32}$/);
