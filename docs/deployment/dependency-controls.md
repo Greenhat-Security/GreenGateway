@@ -200,8 +200,8 @@ remain mandatory: compiled Rust binaries and embedded JavaScript bundles do not
 provide a complete language dependency inventory to an image scanner. Passing
 this gate is not a claim that every embedded component has been identified.
 
-`image-scan-policy.json` holds the reviewed exceptions, and each one is listed
-below. Each entry requires `advisory`, exact `package`, exact installed `version`,
+`image-scan-policy.json` holds any reviewed exceptions; each is listed below.
+Each entry requires `advisory`, exact `package`, exact installed `version`,
 `owner`, substantive `rationale`, and timezone-qualified `expires`, at most 90
 days ahead. Optional `digest` further restricts the exception to one OCI index.
 Wildcards, missing fields, duplicates and expired exceptions fail validation.
@@ -224,22 +224,23 @@ Removed on 2026-12-03, with the repository owner's approval: the exceptions for
 were approved on 2026-11-25 and 2026-11-26 because Trivy then reported the three
 findings with unknown severity, which blocked. The removal condition was not
 met: Debian's security tracker still lists all three as vulnerable and `no-dsa`
-(minor issue) for trixie in `glibc` 2.41-12+deb13u5, with no fixed version. The
-exceptions were removed because they no longer did anything. On 2026-12-03 the
-pull-request preview scan, which uses the same evaluator and Trivy options with
-every exception stripped, passed on two pull requests built on that runtime
-base, so no finding in the image is rated high, critical or unknown any more.
-The NVD now lists each CVE with a CVSS 3.1 base score of 5.9 (MEDIUM) from the
-CNA; its own analysis is still "Awaiting Analysis". The severity Trivy now
-assigns is inferred from these two facts; the scan report itself was not read.
-Exposure is unchanged: exploitation needs attacker-controlled input and charset
-passed to `iconv`, and the gateway never calls `iconv_open` or `iconv`. The
-entries had to go before they expired on 2026-12-25, because an expired
-exception fails validation of the whole policy file, and from then on the release
-scan and every pull-request preview scan would have failed. If the scanner's database
-rates any of the three high, critical or unknown again, for example after the
-NVD finishes its own analysis, the scan blocks again and a new exception needs a
-fresh review and the owner's approval.
+(minor issue) for trixie in `glibc` 2.41-12+deb13u5, with no fixed version for
+trixie. The exceptions were removed because they no longer did anything. On
+2026-12-03 the pull-request preview scan, which uses the same evaluator and
+Trivy options with every exception stripped, passed on two pull requests built
+on that runtime base, so no finding in the image is rated high, critical or
+unknown any more. The NVD now lists each CVE with a CVSS 3.1 base score of 5.9
+(MEDIUM) from the CNA; its own analysis is still "Awaiting Analysis". The
+severity Trivy now assigns is inferred from these two facts; the scan report
+itself was not read. Exposure is unchanged: exploitation needs
+attacker-controlled input and charset passed to `iconv`, and the gateway never
+calls `iconv_open` or `iconv`. The entries had to go before they expired on
+2026-12-25, because an expired exception fails validation of the whole policy
+file, and from then on the release scan and every pull-request preview scan
+would have failed. If the scanner's database rates any of the three high,
+critical or unknown again, for example after the NVD finishes its own analysis,
+the scan blocks again and a new exception needs a fresh review and the owner's
+approval.
 
 Update the scanner release and its verified official Linux archive checksum
 together, run the gate regressions and a real registry scan, and review changes
