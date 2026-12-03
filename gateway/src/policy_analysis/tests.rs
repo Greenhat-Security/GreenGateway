@@ -122,6 +122,7 @@ fn resource_view_for(policy: &Policy) -> PolicyResourceView {
         }),
         security_revision: None,
         verified_claims: ClaimAllowlists::default(),
+        principal_issuers: None,
     }
 }
 

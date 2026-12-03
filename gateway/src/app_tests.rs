@@ -1512,6 +1512,10 @@ fn test_policy_resource_sources() -> rbac::policy_resources::PolicyResourceSourc
         configuration_fingerprint: format!("sha256:{}", "c".repeat(64)),
         policy_route: POLICY_ADMIN_ROUTE.to_owned(),
         verified_claims: rbac::policy_resources::ClaimAllowlists::default(),
+        principal_issuers: rbac::policy_resources::PrincipalIssuers::from_config(
+            &config.auth_providers,
+            config.client_certificate_auth_enabled(),
+        ),
     }
 }
 

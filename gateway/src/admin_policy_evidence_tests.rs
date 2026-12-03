@@ -546,6 +546,64 @@ async fn a_package_names_every_section_it_lacks() {
     );
 }
 
+/// An issuer no authentication source stamps and an `admin:` grant nothing
+/// checks are reported in a package's validation, and limit nothing: the
+/// package lacks exactly what the same request lacks for a publication
+/// without them.
+#[tokio::test]
+async fn evidence_for_a_policy_with_issuer_and_permission_warnings_is_not_limited_by_them() {
+    let harness = harness();
+    let (_, second) = two_publications(&harness.router).await;
+    let mut warned = second_document();
+    warned["roles"]["partner"] = json!({
+        "permissions": ["admin:polcy:write"],
+        "issuers": ["https://unconfigured.example.test"]
+    });
+    publish_draft(&harness.router, &warned, &second).await;
+
+    let mut limitations = Vec::new();
+    for version in [2, 3] {
+        let response = request_evidence(&harness.router, admin(), &evidence_body(version)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let report = json_body(response).await["report"].clone();
+        let warnings: Vec<Value> = report["validation"]["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .map(|diagnostic| {
+                assert_eq!(
+                    diagnostic["blocks"],
+                    json!({ "simulation": false, "tests": false, "publication": false, "evidence": false })
+                );
+                json!([diagnostic["code"], diagnostic["severity"]])
+            })
+            .collect();
+        if version == 3 {
+            assert_eq!(
+                warnings,
+                vec![
+                    json!(["issuer_not_configured", "warning"]),
+                    json!(["admin_permission_unknown", "warning"])
+                ],
+                "{report}"
+            );
+        } else {
+            assert_eq!(warnings, Vec::<Value>::new(), "{report}");
+        }
+        limitations.push(report["limitations"].clone());
+    }
+    assert_eq!(limitations[1], limitations[0]);
+    assert_eq!(
+        limitations[1],
+        json!([
+            "analysis_not_included",
+            "replay_not_included",
+            "simulation_not_included",
+            "tests_not_included"
+        ])
+    );
+}
+
 #[tokio::test]
 async fn a_publication_is_read_from_the_history_and_pinned_exactly() {
     let harness = harness();

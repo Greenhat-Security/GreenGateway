@@ -789,8 +789,8 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
     // What a candidate policy is validated against before it is published
     // (issue #243, slice 8): the live tool registry and Connection control
     // plane, the egress lane the egress client decides by, and this
-    // process's configuration fingerprint, and the claims each JWT
-    // provider's validation captures. Attached before any admin state takes
+    // process's configuration fingerprint, the claims each JWT provider's
+    // validation captures, and the issuers its authentication sources stamp. Attached before any admin state takes
     // its copy of the RBAC state.
     let rbac_state = rbac_state.map(|state| {
         state.with_policy_resources(rbac::policy_resources::PolicyResourceSources {
@@ -804,6 +804,10 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
             policy_route: routes.admin.policy_route.clone(),
             verified_claims: rbac::policy_resources::ClaimAllowlists::from_providers(
                 &config.auth_providers,
+            ),
+            principal_issuers: rbac::policy_resources::PrincipalIssuers::from_config(
+                &config.auth_providers,
+                config.client_certificate_auth_enabled(),
             ),
         })
     });
