@@ -450,6 +450,71 @@ async fn a_candidate_is_judged_without_being_written() {
     );
 }
 
+/// A run against an inline candidate judges its egress cases by the
+/// candidate's own `egress` section layered on this gateway's egress
+/// controls, and its report says so and marks the answers restart-required.
+/// The same suite against the running section is judged by the running
+/// controls and carries no marker.
+#[tokio::test]
+async fn a_test_run_against_an_inline_candidate_reports_its_egress_section() {
+    let harness = harness();
+    let suite = json!({
+        "schema_version": "policy-tests.v1",
+        "cases": [{
+            "id": "candidate-host",
+            "kind": "egress",
+            "destination": { "scheme": "https", "host": "api.candidate.example.test", "port": 443 },
+            "resolution": { "hypothetical_addresses": ["93.184.216.34:443"] },
+            "expect": { "logical": "allow", "reason": "allowed" }
+        }]
+    });
+
+    let response = run_request(
+        &harness,
+        tester(),
+        json!({ "suite": suite, "policy": runs_policy_document() }).to_string(),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let running = json_body(response).await;
+    assert_eq!(running["status"], json!("failed"), "{running}");
+    assert_eq!(
+        running["cases"][0]["actual"]["reason"],
+        json!("host_not_allowed")
+    );
+    let bound = &running["synthetic_resources"];
+    assert_eq!(bound["egress_section"], json!("active"), "{bound}");
+    assert!(bound.get("candidate_egress").is_none(), "{bound}");
+
+    let mut candidate = runs_policy_document();
+    candidate["egress"] = json!({ "hosts": ["*.candidate.example.test"] });
+    let response = run_request(
+        &harness,
+        tester(),
+        json!({ "suite": suite, "policy": candidate }).to_string(),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let report = json_body(response).await;
+    assert_eq!(report["policy"]["source"], json!("inline_candidate"));
+    assert_eq!(report["status"], json!("passed"), "{report}");
+    let bound = &report["synthetic_resources"];
+    assert_eq!(bound["egress_section"], json!("candidate"), "{bound}");
+    assert_eq!(
+        bound["candidate_egress"],
+        json!("egress_change_requires_restart")
+    );
+    assert!(bound["egress_controls_digest"]
+        .as_str()
+        .is_some_and(|digest| digest.starts_with("sha256:")));
+    assert_ne!(
+        bound["egress_controls_digest"],
+        running["synthetic_resources"]["egress_controls_digest"]
+    );
+}
+
 /// A candidate is read from the bytes of its `policy` member by the parser
 /// `PUT /policy` reads a body with, so a v1 number spelled as serde_json's
 /// private tag -- a number through a `Value`, an object in the bytes -- is
