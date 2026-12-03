@@ -1,4 +1,6 @@
 use super::*;
+#[path = "admin_audit_openapi_tests.rs"]
+mod admin_audit_openapi_tests;
 #[path = "admin_config_app_tests.rs"]
 mod admin_config_app_tests;
 #[path = "admin_connections_app_tests.rs"]

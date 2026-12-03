@@ -7,7 +7,7 @@
 //! fixtures stay in `app_tests.rs`.
 use super::*;
 
-fn test_audit_log_with_broadcast() -> (audit::AuditLog, audit::AuditEventSender) {
+pub(super) fn test_audit_log_with_broadcast() -> (audit::AuditLog, audit::AuditEventSender) {
     let (sender, _) = tokio::sync::broadcast::channel(16);
     let audit_log = audit::AuditLog::new(
         Arc::new(audit::sink::BroadcastSink::new(sender.clone())) as Arc<dyn audit::AuditSink>
@@ -2323,6 +2323,175 @@ mod durable_sse_tests {
             .await
             .expect("invalid request should complete");
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// The stream's cluster-only answers are the admin OpenAPI document's
+    /// examples, and a durable replay's frames are what its description
+    /// says: an integer `id:` and data valid against the published audit
+    /// event schema.
+    #[tokio::test]
+    async fn the_admin_openapi_durable_stream_answers_match_the_document() {
+        use super::super::admin_audit_openapi_tests::{
+            checked_audit_frames, published_audit_event_validator,
+        };
+        use super::super::cluster_app_tests::resolve_local_ref;
+
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let document = super::super::admin_openapi_tests::admin_openapi_document();
+        let operation = &document["paths"][AUDIT_EVENTS_STREAM_ROUTE]["get"];
+        let example = |status: &str| {
+            resolve_local_ref(&document, &operation["responses"][status])["content"]
+                ["application/json"]["example"]
+                .clone()
+        };
+        let database = create_test_database(&admin_dsn).await;
+        let store = migrated_store(&database.dsn).await;
+        let mut event_ids = Vec::new();
+        for path in ["/kept-a", "/kept-b"] {
+            let event = sse_event("audit.sse.openapi", path);
+            event_ids.push(event.event_id.clone());
+            store
+                .insert_events(&[event])
+                .await
+                .expect("seed event should commit");
+        }
+        let (router, _sender) = durable_stream_router(store);
+
+        // A replay from 0 frames both events, each with its position.
+        let response = router
+            .clone()
+            .oneshot(stream_request(
+                Some("0"),
+                Some(streamer_principal("streamer")),
+            ))
+            .await
+            .expect("replay should start");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = read_sse_until(response.into_body(), |body| {
+            event_ids.iter().all(|id| body.contains(id.as_str())) && body.ends_with("\n\n")
+        })
+        .await;
+        let published = published_audit_event_validator();
+        let (frames, closing) = checked_audit_frames(&body, &published, None, true);
+        assert!(closing.is_none());
+        for id in &event_ids {
+            assert!(
+                frames.iter().any(|frame| frame["event_id"] == id.as_str()),
+                "{id} was not framed: {body}"
+            );
+        }
+
+        // A row retained from v0.6.0 or earlier (position 3) is replayed
+        // as stored: schema_version "0.1.0", which the published schema
+        // refuses, and nothing else that it refuses.
+        let mut legacy = sse_event("audit.sse.openapi", "/kept-legacy");
+        legacy.schema_version = "0.1.0".to_owned();
+        let legacy_id = legacy.event_id.clone();
+        {
+            let dsn_file = write_dsn_file(&database.dsn);
+            let mut config = test_config(Vec::new());
+            config.state_backend = config::StateBackend::Postgres;
+            config.deployment_id = Some("deploy-durable-sse".to_owned());
+            config.database.url_file = Some(dsn_file.path.clone());
+            config.database.tls_mode = config::DatabaseTlsMode::LoopbackDev;
+            let foundation = PostgresFoundation::establish(&config)
+                .await
+                .expect("legacy connection should establish");
+            PostgresAuditEventStore::new(
+                foundation.pool().clone(),
+                Some(IngestIdentity {
+                    instance_id: uuid::Uuid::new_v4(),
+                    boot_id: uuid::Uuid::new_v4(),
+                }),
+            )
+            .insert_events(&[legacy])
+            .await
+            .expect("legacy row should commit");
+        }
+        let response = router
+            .clone()
+            .oneshot(stream_request(
+                Some("2"),
+                Some(streamer_principal("streamer")),
+            ))
+            .await
+            .expect("legacy replay should start");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = read_sse_until(response.into_body(), |body| {
+            body.contains(legacy_id.as_str()) && body.ends_with("\n\n")
+        })
+        .await;
+        let frame = body
+            .split("\n\n")
+            .find(|frame| frame.contains(legacy_id.as_str()))
+            .expect("the legacy row should be framed");
+        assert!(
+            frame
+                .lines()
+                .filter_map(|line| line.strip_prefix("id: "))
+                .any(|id| id.parse::<i64>().is_ok()),
+            "the legacy frame's id is not a stream position: {frame:?}"
+        );
+        let data: Value = frame
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .map(|data| serde_json::from_str(data).expect("legacy frame data should be JSON"))
+            .expect("the legacy frame should carry data");
+        assert_eq!(data["event_id"], legacy_id.as_str());
+        assert_eq!(data["schema_version"], "0.1.0");
+        assert!(!published.is_valid(&data));
+        let mut relabelled = data.clone();
+        relabelled["schema_version"] = json!(audit::event::SCHEMA_VERSION);
+        assert!(
+            published.is_valid(&relabelled),
+            "the legacy frame differs from the published envelope beyond its version: {data}"
+        );
+
+        // A Last-Event-ID that is not a position.
+        let response = router
+            .clone()
+            .oneshot(stream_request(
+                Some("not-a-position"),
+                Some(streamer_principal("streamer")),
+            ))
+            .await
+            .expect("invalid request should complete");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(json_body(response).await, example("400"));
+
+        // Retention removes position 1, so a client at 0 has missed it
+        // (the earliest retained event becomes 2), as the example says.
+        {
+            let dsn_file = write_dsn_file(&database.dsn);
+            let mut config = test_config(Vec::new());
+            config.state_backend = config::StateBackend::Postgres;
+            config.deployment_id = Some("deploy-durable-sse".to_owned());
+            config.database.url_file = Some(dsn_file.path.clone());
+            config.database.tls_mode = config::DatabaseTlsMode::LoopbackDev;
+            let foundation = PostgresFoundation::establish(&config)
+                .await
+                .expect("expiry connection should establish");
+            foundation
+                .pool()
+                .get()
+                .await
+                .expect("expiry checkout")
+                .batch_execute("DELETE FROM greengateway.audit_stream WHERE position = 1")
+                .await
+                .expect("expiry delete should run");
+        }
+        let response = router
+            .oneshot(stream_request(
+                Some("0"),
+                Some(streamer_principal("streamer")),
+            ))
+            .await
+            .expect("expired request should complete");
+        assert_eq!(response.status(), StatusCode::GONE);
+        assert_eq!(json_body(response).await, example("410"));
     }
 
     /// An authority that accepts the stream's credential until it is told
@@ -6721,7 +6890,7 @@ fn audit_query_config(sqlite_path: Option<&PathBuf>) -> config::Config {
     config
 }
 
-fn audit_query_config_with_policy(
+pub(super) fn audit_query_config_with_policy(
     sqlite_path: Option<&PathBuf>,
     policy: &TempPolicyFile,
 ) -> config::Config {
@@ -7261,7 +7430,7 @@ fn schema_inference_router(
 /// A stream request as the authentication middleware passes it on: the
 /// principal, and beside it the credential the stream re-checks for as long
 /// as it stays open -- here one whose authority keeps accepting it.
-fn audit_stream_request(uri: &str, principal: auth::Principal) -> Request<Body> {
+pub(super) fn audit_stream_request(uri: &str, principal: auth::Principal) -> Request<Body> {
     let mut request = audit_query_request(uri, Some(principal.clone()));
     request
         .extensions_mut()
@@ -7282,7 +7451,7 @@ impl auth::SessionValidator for AcceptingAuthority {
     }
 }
 
-fn accepted_reauthentication(principal: auth::Principal) -> auth::Reauthentication {
+pub(super) fn accepted_reauthentication(principal: auth::Principal) -> auth::Reauthentication {
     auth::Reauthentication::new(
         auth::CredentialJudge::Validator(Arc::new(AcceptingAuthority(principal))),
         auth::SessionCredential::Bearer(format!("test-{}", uuid::Uuid::new_v4())),
@@ -7318,7 +7487,7 @@ async fn status_json(router: Router, principal: Option<auth::Principal>) -> Valu
     json_body(response).await
 }
 
-async fn read_sse_until(body: Body, predicate: impl Fn(&str) -> bool) -> String {
+pub(super) async fn read_sse_until(body: Body, predicate: impl Fn(&str) -> bool) -> String {
     let mut stream = body.into_data_stream();
 
     tokio::time::timeout(Duration::from_secs(2), async move {
@@ -8325,16 +8494,16 @@ fn seed_filter_events(path: &PathBuf) {
     );
 }
 
-struct SeedAuditEvent<'a> {
-    event_id: &'a str,
-    event_type: &'a str,
-    timestamp: &'a str,
-    actor_user_id: &'a str,
-    path: &'a str,
-    status: i64,
+pub(super) struct SeedAuditEvent<'a> {
+    pub(super) event_id: &'a str,
+    pub(super) event_type: &'a str,
+    pub(super) timestamp: &'a str,
+    pub(super) actor_user_id: &'a str,
+    pub(super) path: &'a str,
+    pub(super) status: i64,
 }
 
-fn insert_audit_event(path: &PathBuf, event: SeedAuditEvent<'_>) {
+pub(super) fn insert_audit_event(path: &PathBuf, event: SeedAuditEvent<'_>) {
     let connection = Connection::open(path).expect("test database should open");
     let actor_json = json!({
         "user_id": event.actor_user_id,
