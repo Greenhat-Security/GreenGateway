@@ -230,8 +230,10 @@ fn audit_stream_parameter_names() -> BTreeSet<String> {
 }
 
 /// Every reason a stream's closing frame can give. The `match` names each
-/// variant and has no `_` arm, so a fifth variant does not compile until
-/// it is listed here, and then fails until the document's enum lists it.
+/// variant and has no `_` arm, so a fifth variant stops this test from
+/// compiling until it gets an arm. Rust cannot list an enum's variants, so
+/// whoever adds that arm must also build the new variant in the array:
+/// only the variants built there are compared with the document's enum.
 fn audit_stream_close_reasons() -> Vec<&'static str> {
     [
         AuditStreamClose::SessionEnded {
@@ -538,8 +540,11 @@ async fn the_admin_openapi_audit_operations_match_the_router() {
     let stream_description = stream["description"].as_str().expect("stream description");
     let limits = AuditStreamLimits::SERVED;
     for bound in [
-        format!("{} s", limits.recheck_interval.as_secs()),
-        format!("{} min", limits.max_lifetime.as_secs() / 60),
+        format!(
+            "re-checks the caller every {} s",
+            limits.recheck_interval.as_secs()
+        ),
+        format!("ends after {} min", limits.max_lifetime.as_secs() / 60),
     ] {
         assert!(
             stream_description.contains(&bound),
@@ -685,6 +690,8 @@ async fn the_admin_openapi_audit_operations_match_the_router() {
         ("status=x".to_owned(), "status"),
         ("limit=0".to_owned(), "limit"),
         ("limit=x".to_owned(), "limit"),
+        // Clamped only up to the largest unsigned 64-bit integer.
+        (format!("limit={}", u128::from(u64::MAX) + 1), "limit"),
         ("before_id=-1".to_owned(), "before_id"),
         ("reason=Bad".to_owned(), "reason"),
         ("reason=".to_owned(), "reason"),
@@ -718,6 +725,7 @@ async fn the_admin_openapi_audit_operations_match_the_router() {
     for query_string in [
         "limit=1".to_owned(),
         "limit=501".to_owned(),
+        format!("limit={}", u64::MAX),
         "before_id=0".to_owned(),
         format!("reason={longest_reason}"),
     ] {
@@ -870,6 +878,10 @@ async fn the_admin_openapi_audit_schemas_accept_every_body_the_routes_send() {
     assert_eq!(legacy.len(), 1);
     assert_eq!(legacy[0]["schema_version"], "0.1.0");
     assert!(!published.is_valid(legacy[0]));
+    // ... and differs from the published envelope only in that version.
+    let mut relabelled = legacy[0].clone();
+    relabelled["schema_version"] = json!(audit::event::SCHEMA_VERSION);
+    assert_valid(&published, &relabelled, "the retained row, relabelled");
 
     // The query body is closed; an event is held by the published schema.
     let mut widened = first.clone();

@@ -2384,6 +2384,72 @@ mod durable_sse_tests {
             );
         }
 
+        // A row retained from v0.6.0 or earlier (position 3) is replayed
+        // as stored: schema_version "0.1.0", which the published schema
+        // refuses, and nothing else that it refuses.
+        let mut legacy = sse_event("audit.sse.openapi", "/kept-legacy");
+        legacy.schema_version = "0.1.0".to_owned();
+        let legacy_id = legacy.event_id.clone();
+        {
+            let dsn_file = write_dsn_file(&database.dsn);
+            let mut config = test_config(Vec::new());
+            config.state_backend = config::StateBackend::Postgres;
+            config.deployment_id = Some("deploy-durable-sse".to_owned());
+            config.database.url_file = Some(dsn_file.path.clone());
+            config.database.tls_mode = config::DatabaseTlsMode::LoopbackDev;
+            let foundation = PostgresFoundation::establish(&config)
+                .await
+                .expect("legacy connection should establish");
+            PostgresAuditEventStore::new(
+                foundation.pool().clone(),
+                Some(IngestIdentity {
+                    instance_id: uuid::Uuid::new_v4(),
+                    boot_id: uuid::Uuid::new_v4(),
+                }),
+            )
+            .insert_events(&[legacy])
+            .await
+            .expect("legacy row should commit");
+        }
+        let response = router
+            .clone()
+            .oneshot(stream_request(
+                Some("2"),
+                Some(streamer_principal("streamer")),
+            ))
+            .await
+            .expect("legacy replay should start");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = read_sse_until(response.into_body(), |body| {
+            body.contains(legacy_id.as_str()) && body.ends_with("\n\n")
+        })
+        .await;
+        let frame = body
+            .split("\n\n")
+            .find(|frame| frame.contains(legacy_id.as_str()))
+            .expect("the legacy row should be framed");
+        assert!(
+            frame
+                .lines()
+                .filter_map(|line| line.strip_prefix("id: "))
+                .any(|id| id.parse::<i64>().is_ok()),
+            "the legacy frame's id is not a stream position: {frame:?}"
+        );
+        let data: Value = frame
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .map(|data| serde_json::from_str(data).expect("legacy frame data should be JSON"))
+            .expect("the legacy frame should carry data");
+        assert_eq!(data["event_id"], legacy_id.as_str());
+        assert_eq!(data["schema_version"], "0.1.0");
+        assert!(!published.is_valid(&data));
+        let mut relabelled = data.clone();
+        relabelled["schema_version"] = json!(audit::event::SCHEMA_VERSION);
+        assert!(
+            published.is_valid(&relabelled),
+            "the legacy frame differs from the published envelope beyond its version: {data}"
+        );
+
         // A Last-Event-ID that is not a position.
         let response = router
             .clone()
