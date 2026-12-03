@@ -453,7 +453,8 @@ impl PolicyResourceSnapshot {
     /// either side is incomplete; `current` only when there is no reason.
     /// The cluster security revision is never compared.
     ///
-    /// It says only whether the resources changed during this request.
+    /// It says only whether the resources changed during this request, or
+    /// that one of the two reads was incomplete.
     /// Within one process only `tools` and `connections` can change, and
     /// synthetic evaluation reads neither, so `stale` never means the outcome
     /// differs. It is not staleness against a caller's pin (D6).

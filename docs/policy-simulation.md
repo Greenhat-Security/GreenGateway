@@ -448,7 +448,10 @@ plus `empty_simulation`, `empty_edits`, `too_many_edits`,
   reported, never refused: it is still a `200`.
 
 `resource_freshness` says only whether the policy resources changed while this
-request was evaluated. Within one gateway only tools and Connections can
+request was evaluated, or that one of the two reads was incomplete. A gateway
+whose resources cannot be read completely reports `stale` with
+`resource_snapshot_incomplete` on every request, even when nothing changed.
+Within one gateway only tools and Connections can
 change, and synthetic evaluation reads neither, so `stale` never means the
 outcome differs. To check at use time, send `resource_snapshot.digest` as
 `X-GreenGateway-Resource-Snapshot` on the policy write. That compares the full
