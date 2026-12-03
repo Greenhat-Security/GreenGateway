@@ -25,6 +25,9 @@ const A = REPLICA_ORIGINS.a;
 const B = REPLICA_ORIGINS.b;
 // How long one replica may take to show what the other wrote.
 const CONVERGENCE = { timeout: 20_000, intervals: [250, 500, 1_000] };
+// The permission blockers the Studio shows (SimulatorPanel.tsx, TestsPanel.tsx).
+const SIMULATE_PERMISSION_BLOCKER = 'Simulating needs admin:policy:read and admin:policy:simulate.';
+const TESTS_PERMISSION_BLOCKER = 'Running policy tests needs admin:policy:read and admin:policy:simulate.';
 // What the Impact view says when there is nothing it can replay from, or no
 // cluster job store (src/views/policy-studio/workbench/common.tsx).
 const REPLAY_UNAVAILABLE_TEXTS = [
@@ -294,8 +297,12 @@ test.describe.serial('Policy Studio against a two-replica cluster gateway (#243 
       data: JSON.stringify(v1),
     });
     expect(validated.status(), await validated.text()).toBe(200);
-    const diagnostics = ((await validated.json()) as { diagnostics?: Array<{ code: string }> }).diagnostics ?? [];
-    expect(diagnostics.map((diagnostic) => diagnostic.code)).not.toContain('document_format_unsupported_in_cluster');
+    // The answer must carry its diagnostics array, so a renamed or missing
+    // member cannot make the check below pass on nothing.
+    const { diagnostics } = (await validated.json()) as { diagnostics?: unknown };
+    expect(Array.isArray(diagnostics), `diagnostics ${JSON.stringify(diagnostics)}`).toBe(true);
+    const codes = (diagnostics as Array<{ code: string }>).map((diagnostic) => diagnostic.code);
+    expect(codes).not.toContain('document_format_unsupported_in_cluster');
 
     const { page, close } = await studio(browser, A, tokens.operator);
     try {
@@ -319,9 +326,15 @@ test.describe.serial('Policy Studio against a two-replica cluster gateway (#243 
         await openView(page, 'Test');
         const tests = viewPanel(page, 'Test');
         await expect(tests.getByRole('button', { name: 'Run tests' })).toBeDisabled();
-        await expect(tests.getByText('Running policy tests needs admin:policy:read and admin:policy:simulate.')).toBeVisible();
+        await expect(tests.getByText(TESTS_PERMISSION_BLOCKER)).toBeVisible();
+        // With a case on screen, the missing permission is what holds the
+        // simulation back, not the empty suite.
         await openView(page, 'Simulate');
-        await expect(viewPanel(page, 'Simulate').getByRole('button', { name: 'Run simulation' })).toBeDisabled();
+        const panel = viewPanel(page, 'Simulate');
+        await panel.getByRole('button', { name: 'Add case' }).click();
+        await panel.getByLabel('Request path').fill('/upstream/watched');
+        await expect(panel.getByRole('button', { name: 'Run simulation' })).toBeDisabled();
+        await expect(panel.getByText(SIMULATE_PERMISSION_BLOCKER)).toBeVisible();
       } finally {
         await close();
       }
@@ -356,6 +369,10 @@ test.describe.serial('Policy Studio against a two-replica cluster gateway (#243 
       await panel.getByRole('button', { name: 'Add case' }).click();
       await panel.getByLabel('Request path').fill('/upstream/watched');
       await expect(panel.getByRole('button', { name: 'Run simulation' })).toBeEnabled();
+      await expect(panel.getByText(SIMULATE_PERMISSION_BLOCKER)).toHaveCount(0);
+      // The tests' permission blocker shown above is gone too.
+      await openView(page, 'Test');
+      await expect(viewPanel(page, 'Test').getByText(TESTS_PERMISSION_BLOCKER)).toHaveCount(0);
     } finally {
       await close();
     }
@@ -514,11 +531,18 @@ async function createDraft(request: APIRequestContext, origin: Origin, liveEtag:
   return { id: (await answer.json()).draft_id, etag: answer.headers().etag };
 }
 
+// Cleanup in `finally` blocks, best effort: it never asserts or throws, so a
+// failed delete (say a draft a product bug already published) cannot replace
+// the test body's own failure in the report. Each run gets a fresh database.
 async function deleteDraft(request: APIRequestContext, origin: Origin, draft: Draft) {
-  const answer = await request.delete(`${origin}/v1/admin/policy/drafts/${draft.id}`, {
-    headers: { ...bearer(tokens.operator), 'If-Match': draft.etag },
-  });
-  expect(answer.ok(), await answer.text()).toBe(true);
+  try {
+    const answer = await request.delete(`${origin}/v1/admin/policy/drafts/${draft.id}`, {
+      headers: { ...bearer(tokens.operator), 'If-Match': draft.etag },
+    });
+    if (!answer.ok()) console.warn(`draft ${draft.id} cleanup answered ${answer.status()}`);
+  } catch (error) {
+    console.warn(`draft ${draft.id} cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 // The requests above are audited before they are answered under the default

@@ -63,6 +63,11 @@ const PULL_RETRY_DELAYS_MS = [5_000, 15_000];
 const DATABASE_READY_TIMEOUT_MS = 60_000;
 const DATABASE_READY_POLL_MS = 500;
 const REPLICA_PROBE_TIMEOUT_MS = 2_000;
+// Each attempt is bounded in time as well as in number: a stalled pull or a
+// hung `docker exec` is killed, so the retry and the deadline above apply.
+const PULL_ATTEMPT_TIMEOUT_MS = 120_000;
+const READY_PROBE_TIMEOUT_MS = 5_000;
+const DOCKER_COMMAND_TIMEOUT_MS = 30_000;
 const RUNTIME_PREFIX = 'greengateway-policy-studio-cluster-live-';
 const LOG_PREFIX = '[policy-studio-cluster-fixture]';
 const STARTED_AT = new Date().toISOString();
@@ -116,7 +121,14 @@ const POLICY_ADMIN_ROUTES = [
 ];
 
 let containerId;
+// Set once `docker run` is asked for: from then on shutdown removes the
+// labelled containers, including one whose `docker run` it interrupted.
+let databaseRequested = false;
 let setupComplete = false;
+let readyReported = false;
+// Setup commands still running (docker, cargo, gateway migrate/import):
+// shutdown kills them rather than leave them behind.
+const setupProcesses = new Set();
 let shuttingDown = false;
 let gatewayLogFailed = false;
 const replicaProcesses = new Map();
@@ -139,7 +151,13 @@ const fixtureServer = createServer((request, response) => {
     // Ready only while both replicas answer /readyz with 200, asked now: a
     // replica that has stopped serving makes the fixture unready again.
     return void clusterReady().then(
-      (ready) => json(response, ready ? 200 : 503, { ready }),
+      (ready) => {
+        if (ready && !readyReported) {
+          readyReported = true;
+          progress('both replicas ready');
+        }
+        json(response, ready ? 200 : 503, { ready });
+      },
       () => json(response, 503, { ready: false }),
     );
   }
@@ -172,20 +190,34 @@ fixtureServer.listen(FIXTURE_PORT, HOST, async () => {
     const image = await step('database image', pinnedDatabaseImage);
     await step('container sweep', removeLabelledContainers);
     await step('docker pull', () => pullImage(image));
+    progress(`pulled ${image}`);
+    databaseRequested = true;
     containerId = await step('docker run', () => runDatabase(image));
     await step('gateway build', buildGateway);
     await step('database readiness', waitForDatabase);
+    progress(`PostgreSQL ready (container ${containerId.slice(0, 12)})`);
     await step('gateway migrate up', () => runGatewayCommand(['migrate', 'up']));
     await step('gateway import-standalone', () =>
       runGatewayCommand(['import-standalone', '--from', standaloneEnvPath, '--apply']),
     );
+    progress('gateway migrate up and import-standalone done');
     await step('replica start', startReplicas);
+    progress(`replicas ${REPLICAS.map((replica) => `${replica.name} (${replica.port})`).join(' and ')} started`);
     setupComplete = true;
   } catch (error) {
-    console.error(`${LOG_PREFIX} ${safeError(error)}`);
+    // A setup command killed by shutdown is not a second failure to report.
+    if (!shuttingDown) console.error(`${LOG_PREFIX} ${safeError(error)}`);
     await shutdown(1);
   }
 });
+
+/**
+ * One console line per setup step, so a passing CI log shows the cluster was
+ * really set up. No secrets: the DSN carries no password and no token is printed.
+ */
+function progress(message) {
+  console.error(`${LOG_PREFIX} ${message}`);
+}
 
 /** Runs one setup step and names it in the failure. */
 async function step(name, action) {
@@ -265,17 +297,29 @@ function pinnedDatabaseImage() {
   throw new Error(`the db service of ${path.relative(workspaceRoot, composeFile)} names no image`);
 }
 
-/** Removes containers a killed earlier run left behind. */
+/**
+ * Removes every container with this suite's label: at start, those a killed
+ * earlier run left behind; at shutdown, this run's, even one whose
+ * `docker run` was interrupted before it printed its id. Returns how many.
+ */
 async function removeLabelledContainers() {
-  const listed = await runCaptured('docker', ['ps', '--all', '--quiet', '--filter', `label=${CONTAINER_LABEL}`], 'docker');
+  const bounded = { timeoutMs: DOCKER_COMMAND_TIMEOUT_MS };
+  const listed = await runCaptured(
+    'docker',
+    ['ps', '--all', '--quiet', '--filter', `label=${CONTAINER_LABEL}`],
+    'docker',
+    process.env,
+    bounded,
+  );
   const ids = listed.stdout.split(/\s+/).filter(Boolean);
-  if (ids.length > 0) await runCaptured('docker', ['rm', '--force', ...ids], 'docker');
+  if (ids.length > 0) await runCaptured('docker', ['rm', '--force', ...ids], 'docker', process.env, bounded);
+  return ids.length;
 }
 
 async function pullImage(image) {
   for (let attempt = 1; attempt <= PULL_ATTEMPTS; attempt += 1) {
     try {
-      await runCaptured('docker', ['pull', image], 'docker');
+      await runCaptured('docker', ['pull', image], 'docker', process.env, { timeoutMs: PULL_ATTEMPT_TIMEOUT_MS });
       return;
     } catch (error) {
       console.error(`${LOG_PREFIX} pull attempt ${attempt} failed: ${safeError(error)}`);
@@ -305,6 +349,8 @@ async function runDatabase(image) {
       image,
     ],
     'docker',
+    process.env,
+    { timeoutMs: DOCKER_COMMAND_TIMEOUT_MS },
   );
   const id = started.stdout.trim();
   if (!/^[0-9a-f]{12,64}$/.test(id)) throw new Error(`docker run printed no container id: ${id}`);
@@ -319,7 +365,13 @@ async function waitForDatabase() {
   const deadline = Date.now() + DATABASE_READY_TIMEOUT_MS;
   for (;;) {
     try {
-      await runCaptured('docker', ['exec', containerId, 'pg_isready', '-h', HOST, '-U', DATABASE_ROLE], 'docker');
+      await runCaptured(
+        'docker',
+        ['exec', containerId, 'pg_isready', '-h', HOST, '-U', DATABASE_ROLE],
+        'docker',
+        process.env,
+        { timeoutMs: READY_PROBE_TIMEOUT_MS },
+      );
       return;
     } catch (error) {
       if (Date.now() + DATABASE_READY_POLL_MS > deadline) {
@@ -479,7 +531,7 @@ function probeStatus(target) {
 /** Cargo's progress goes to the web server's own output, as in the standalone fixture. */
 function runInherited(command, arguments_, cwd) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, arguments_, { cwd, env: process.env, stdio: 'inherit', windowsHide: true });
+    const child = tracked(spawn(command, arguments_, { cwd, env: process.env, stdio: 'inherit', windowsHide: true }));
     child.on('error', reject);
     child.on('exit', (code, signalName) => {
       if (code === 0) {
@@ -491,18 +543,37 @@ function runInherited(command, arguments_, cwd) {
   });
 }
 
+/** Keeps a setup command in `setupProcesses` until it has finished. */
+function tracked(child) {
+  setupProcesses.add(child);
+  child.once('close', () => setupProcesses.delete(child));
+  child.once('error', () => setupProcesses.delete(child));
+  return child;
+}
+
 /**
  * Runs a command to completion, keeping its output in the log file. Rejects
- * with the tail of its stderr (or stdout) unless it exits 0.
+ * with the tail of its stderr (or stdout) unless it exits 0. With
+ * `timeoutMs`, a command still running then is killed and rejects.
  */
-function runCaptured(command, arguments_, source, environment = process.env) {
+function runCaptured(command, arguments_, source, environment = process.env, { timeoutMs } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, arguments_, {
-      cwd: workspaceRoot,
-      env: environment,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
+    const child = tracked(
+      spawn(command, arguments_, {
+        cwd: workspaceRoot,
+        env: environment,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      }),
+    );
+    let timedOut = false;
+    const timer =
+      timeoutMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            timedOut = true;
+            child.kill('SIGKILL');
+          }, timeoutMs);
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => {
@@ -513,9 +584,17 @@ function runCaptured(command, arguments_, source, environment = process.env) {
       keepOutput(source, chunk);
       stderr = `${stderr}${chunk.toString('utf8')}`.slice(-4_096);
     });
-    child.on('error', reject);
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
     child.on('close', (code, signalName) => {
+      clearTimeout(timer);
       flushOutput(source);
+      if (timedOut) {
+        reject(new Error(`${path.basename(command)} ${arguments_[0]} did not finish within ${timeoutMs / 1000} s`));
+        return;
+      }
       if (code === 0) {
         resolve({ stdout, stderr });
         return;
@@ -620,6 +699,11 @@ function gatewayLogNotKept(error) {
 async function shutdown(exitCode) {
   if (shuttingDown) return;
   shuttingDown = true;
+  // A signal during setup: stop the command in flight (a pull, `docker run`,
+  // cargo or a gateway command) instead of leaving it running.
+  for (const child of setupProcesses) {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  }
   await Promise.all(
     [...replicaProcesses.values()].map(async (child) => {
       if (child.exitCode !== null || child.signalCode !== null) return;
@@ -633,9 +717,12 @@ async function shutdown(exitCode) {
   );
   for (const source of [...pendingLines.keys()]) flushOutput(source);
   await new Promise((resolve) => fixtureServer.close(resolve));
-  if (containerId) {
+  // By label rather than by id alone: `docker run` may have created the
+  // container without having printed its id yet.
+  if (containerId || databaseRequested) {
     try {
-      await runCaptured('docker', ['rm', '--force', containerId], 'docker');
+      const removed = await removeLabelledContainers();
+      if (removed > 0) progress(`removed the PostgreSQL container (${removed})`);
     } catch (error) {
       console.error(`${LOG_PREFIX} container removal failed: ${safeError(error)}`);
       exitCode = 1;
