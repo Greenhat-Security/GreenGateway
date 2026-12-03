@@ -28,16 +28,7 @@ that maintainers check by hand; it is not enforced by CI.
 
 ### Advisory exceptions
 
-- [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html),
-  `chrono` 0.4.45, informational "unmaintained". Owner: GreenGateway
-  maintainers, part of #420; approved by the repository owner on 2026-11-19.
-  Chain: `gateway` -> `rmcp` 3.9.0 -> `chrono`, and `rmcp` -> `schemars` 1.2.2
-  (`chrono04` feature, enabled by rmcp) -> `chrono`. Every rmcp 3.x release up
-  to 3.11.0 depends on chrono unconditionally, and the advisory lists no patched
-  version. Exposure: the notice reports no vulnerability; the workspace does not
-  use chrono directly, and rmcp uses it for MCP timestamps and durations.
-  Review date: 2027-01-18. Removal condition: rmcp drops or replaces chrono;
-  then remove the ID from `.cargo/audit.toml` and this entry.
+There are none at present.
 
 ## September 2026 audit reconciliation
 
