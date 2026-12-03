@@ -3,7 +3,7 @@
   "info": {
     "title": "GreenGateway Admin API",
     "version": "0.1.0",
-    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
+    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes and the status and capabilities routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
   },
   "servers": [
     {
@@ -22,6 +22,9 @@
   "tags": [
     {
       "name": "Cluster"
+    },
+    {
+      "name": "Status"
     }
   ],
   "paths": {
@@ -189,6 +192,164 @@
           }
         }
       }
+    },
+    "/v1/admin/status": {
+      "get": {
+        "operationId": "getAdminStatus",
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the gateway's status",
+        "description": "Requires admin:status:read. Reports this gateway's build version and uptime, its data listener address, whether authentication is enabled, whether a policy is loaded and its id, the audit sinks, the read and write rate limits, the CORS origins, whether proxy headers are trusted, whether CSRF protection is enabled, egress counts, the lifecycle phase and, when the gateway proxies, upstream health. Read-only. The body has the same shape in standalone and cluster mode. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the route answers 401.",
+        "x-greengateway-permission": "admin:status:read",
+        "responses": {
+          "200": {
+            "description": "The gateway's status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminStatus"
+                },
+                "example": {
+                  "version": "0.0.0-example",
+                  "uptime_seconds": 3600,
+                  "listen_addr": "127.0.0.1:8080",
+                  "auth_enabled": true,
+                  "rbac": {
+                    "policy_loaded": true,
+                    "policy_id": "example-policy"
+                  },
+                  "audit_sinks": {
+                    "stdout": true,
+                    "file": false,
+                    "sqlite": true,
+                    "broadcast": true
+                  },
+                  "rate_limits": {
+                    "read": {
+                      "requests_per_second": 50.0,
+                      "burst": 100
+                    },
+                    "write": {
+                      "requests_per_second": 10.0,
+                      "burst": 20
+                    }
+                  },
+                  "cors_allow_origins": [
+                    "https://admin.example.test"
+                  ],
+                  "trust_proxy_headers": false,
+                  "csrf_enabled": true,
+                  "egress": {
+                    "allowed_hosts_count": 2,
+                    "nat64_prefixes_count": 0,
+                    "deny_private_ips": true
+                  },
+                  "lifecycle": {
+                    "phase": "ready",
+                    "accepting_work": true
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/StatusRbacNotConfigured"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config/capabilities": {
+      "get": {
+        "operationId": "getConfigCapabilities",
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the gateway's configuration capabilities",
+        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. A gateway in environment mode lists no documents and no operations. Read-only and not cacheable. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the route answers 401.",
+        "x-greengateway-permission": "admin:config:read",
+        "responses": {
+          "200": {
+            "description": "The configuration capabilities document.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../schemas/gateway-capabilities.v1alpha1.schema.json"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/capabilities": {
+      "get": {
+        "operationId": "getAdminCapabilities",
+        "tags": [
+          "Status"
+        ],
+        "summary": "List the caller's admin permissions",
+        "description": "Requires an authenticated principal; no permission. Lists the admin permissions the caller holds and, when the caller holds both admin:policy:read and admin:policy:simulate, the policy simulation route's schemas and limits. Read-only and not cacheable. Without a POLICY_FILE it answers 503 (not 404). The handler refuses no authenticated principal: its 403 {\"error\":\"forbidden\"} comes only from the policy's route rules, for example default_action: deny with no route for this path. With AUTH_ENABLED=false no principal is injected, so the route answers 401.",
+        "x-greengateway-permission": null,
+        "responses": {
+          "200": {
+            "description": "The caller's admin permissions.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCapabilities"
+                },
+                "example": {
+                  "permissions": [
+                    "admin:status:read",
+                    "admin:cluster:read"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -203,6 +364,15 @@
         "in": "cookie",
         "name": "session",
         "description": "The default session cookie. AUTH_COOKIE_NAME changes this name. The routes in this document are reads, so no CSRF token is needed."
+      }
+    },
+    "headers": {
+      "NoStore": {
+        "description": "The response is not cacheable.",
+        "schema": {
+          "type": "string",
+          "const": "no-store"
+        }
       }
     },
     "responses": {
@@ -263,6 +433,32 @@
             },
             "example": {
               "error": "policy state unavailable"
+            }
+          }
+        }
+      },
+      "StatusRbacNotConfigured": {
+        "description": "RBAC is not configured: no POLICY_FILE is set.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "status API requires POLICY_FILE to be configured"
+            }
+          }
+        }
+      },
+      "ConfigRbacNotConfigured": {
+        "description": "RBAC is not configured: no POLICY_FILE is set.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "configuration API requires POLICY_FILE to be configured"
             }
           }
         }
@@ -837,6 +1033,611 @@
           },
           "live": {
             "type": "boolean"
+          }
+        }
+      },
+      "AdminStatus": {
+        "description": "The gateway's status. The body has the same shape in standalone and cluster mode; upstream is present only when the gateway proxies.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AdminStatusWithoutUpstream"
+          },
+          {
+            "$ref": "#/components/schemas/AdminStatusWithUpstream"
+          }
+        ]
+      },
+      "AdminStatusWithoutUpstream": {
+        "description": "The status of a gateway that does not proxy.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "uptime_seconds",
+          "listen_addr",
+          "auth_enabled",
+          "rbac",
+          "audit_sinks",
+          "rate_limits",
+          "cors_allow_origins",
+          "trust_proxy_headers",
+          "csrf_enabled",
+          "egress",
+          "lifecycle"
+        ],
+        "properties": {
+          "version": {
+            "description": "The gateway build's version.",
+            "type": "string"
+          },
+          "uptime_seconds": {
+            "description": "Whole seconds since this process started.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "listen_addr": {
+            "description": "The data listener's socket address (LISTEN_ADDR).",
+            "type": "string"
+          },
+          "auth_enabled": {
+            "description": "AUTH_ENABLED.",
+            "type": "boolean"
+          },
+          "rbac": {
+            "$ref": "#/components/schemas/AdminStatusRbac"
+          },
+          "audit_sinks": {
+            "$ref": "#/components/schemas/AdminStatusAuditSinks"
+          },
+          "rate_limits": {
+            "$ref": "#/components/schemas/AdminStatusRateLimits"
+          },
+          "cors_allow_origins": {
+            "description": "CORS_ALLOW_ORIGINS, in configured order.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "trust_proxy_headers": {
+            "description": "TRUST_PROXY_HEADERS.",
+            "type": "boolean"
+          },
+          "csrf_enabled": {
+            "description": "CSRF_ENABLED.",
+            "type": "boolean"
+          },
+          "egress": {
+            "$ref": "#/components/schemas/AdminStatusEgress"
+          },
+          "lifecycle": {
+            "$ref": "#/components/schemas/AdminStatusLifecycle"
+          }
+        }
+      },
+      "AdminStatusWithUpstream": {
+        "description": "The status of a gateway that proxies.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "uptime_seconds",
+          "listen_addr",
+          "auth_enabled",
+          "rbac",
+          "audit_sinks",
+          "rate_limits",
+          "cors_allow_origins",
+          "trust_proxy_headers",
+          "csrf_enabled",
+          "egress",
+          "lifecycle",
+          "upstream"
+        ],
+        "properties": {
+          "version": {
+            "description": "The gateway build's version.",
+            "type": "string"
+          },
+          "uptime_seconds": {
+            "description": "Whole seconds since this process started.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "listen_addr": {
+            "description": "The data listener's socket address (LISTEN_ADDR).",
+            "type": "string"
+          },
+          "auth_enabled": {
+            "description": "AUTH_ENABLED.",
+            "type": "boolean"
+          },
+          "rbac": {
+            "$ref": "#/components/schemas/AdminStatusRbac"
+          },
+          "audit_sinks": {
+            "$ref": "#/components/schemas/AdminStatusAuditSinks"
+          },
+          "rate_limits": {
+            "$ref": "#/components/schemas/AdminStatusRateLimits"
+          },
+          "cors_allow_origins": {
+            "description": "CORS_ALLOW_ORIGINS, in configured order.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "trust_proxy_headers": {
+            "description": "TRUST_PROXY_HEADERS.",
+            "type": "boolean"
+          },
+          "csrf_enabled": {
+            "description": "CSRF_ENABLED.",
+            "type": "boolean"
+          },
+          "egress": {
+            "$ref": "#/components/schemas/AdminStatusEgress"
+          },
+          "lifecycle": {
+            "$ref": "#/components/schemas/AdminStatusLifecycle"
+          },
+          "upstream": {
+            "description": "Upstream health. Present only when the gateway proxies (UPSTREAM_URL or proxy routes are configured).",
+            "$ref": "#/components/schemas/AdminStatusUpstream"
+          }
+        }
+      },
+      "AdminStatusRbac": {
+        "description": "The loaded policy.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policy_loaded",
+          "policy_id"
+        ],
+        "properties": {
+          "policy_loaded": {
+            "description": "Whether a POLICY_FILE policy is loaded.",
+            "type": "boolean"
+          },
+          "policy_id": {
+            "description": "The loaded policy's id; null when it has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AdminStatusAuditSinks": {
+        "description": "Which audit sinks receive events.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stdout",
+          "file",
+          "sqlite",
+          "broadcast"
+        ],
+        "properties": {
+          "stdout": {
+            "description": "Always true.",
+            "type": "boolean"
+          },
+          "file": {
+            "description": "Whether AUDIT_LOG_FILE is set.",
+            "type": "boolean"
+          },
+          "sqlite": {
+            "description": "Whether AUDIT_SQLITE_PATH is set.",
+            "type": "boolean"
+          },
+          "broadcast": {
+            "description": "Always true: the live event stream.",
+            "type": "boolean"
+          }
+        }
+      },
+      "AdminStatusRateLimits": {
+        "description": "The read and write rate limits.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "read",
+          "write"
+        ],
+        "properties": {
+          "read": {
+            "description": "RATE_LIMIT_READ_RPS and RATE_LIMIT_READ_BURST.",
+            "$ref": "#/components/schemas/AdminStatusRateLimit"
+          },
+          "write": {
+            "description": "RATE_LIMIT_WRITE_RPS and RATE_LIMIT_WRITE_BURST.",
+            "$ref": "#/components/schemas/AdminStatusRateLimit"
+          }
+        }
+      },
+      "AdminStatusRateLimit": {
+        "description": "One rate limit.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "requests_per_second",
+          "burst"
+        ],
+        "properties": {
+          "requests_per_second": {
+            "description": "Sustained requests per second; finite and not negative.",
+            "type": "number",
+            "minimum": 0
+          },
+          "burst": {
+            "description": "The burst size.",
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "AdminStatusEgress": {
+        "description": "The egress controls.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "allowed_hosts_count",
+          "nat64_prefixes_count",
+          "deny_private_ips"
+        ],
+        "properties": {
+          "allowed_hosts_count": {
+            "description": "Host rules on the effective egress allow-list.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "nat64_prefixes_count": {
+            "description": "Prefixes in EGRESS_NAT64_PREFIXES.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "deny_private_ips": {
+            "description": "EGRESS_DENY_PRIVATE_IPS.",
+            "type": "boolean"
+          }
+        }
+      },
+      "AdminStatusLifecycle": {
+        "description": "This process's lifecycle.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "phase",
+          "accepting_work"
+        ],
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "starting",
+              "ready",
+              "draining",
+              "unknown"
+            ]
+          },
+          "accepting_work": {
+            "description": "Whether this process accepts new work.",
+            "type": "boolean"
+          }
+        }
+      },
+      "AdminStatusUpstream": {
+        "description": "Upstream health.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ready",
+          "pools"
+        ],
+        "properties": {
+          "ready": {
+            "description": "Whether every pool is ready.",
+            "type": "boolean"
+          },
+          "pools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminStatusUpstreamPool"
+            }
+          }
+        }
+      },
+      "AdminStatusUpstreamPool": {
+        "description": "One upstream pool.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pool_id",
+          "required_for_readiness",
+          "minimum_healthy",
+          "eligible_endpoints",
+          "total_endpoints",
+          "ready",
+          "endpoints"
+        ],
+        "properties": {
+          "pool_id": {
+            "type": "string"
+          },
+          "required_for_readiness": {
+            "type": "boolean"
+          },
+          "minimum_healthy": {
+            "description": "Eligible endpoints the pool needs to be ready.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "eligible_endpoints": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total_endpoints": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ready": {
+            "description": "false only when the pool is required for readiness and has fewer eligible endpoints than minimum_healthy.",
+            "type": "boolean"
+          },
+          "endpoints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminStatusUpstreamEndpoint"
+            }
+          }
+        }
+      },
+      "AdminStatusUpstreamEndpoint": {
+        "description": "One upstream endpoint.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "endpoint_id",
+          "state",
+          "last_checked",
+          "last_failure_category",
+          "consecutive_successes",
+          "consecutive_failures",
+          "passive_consecutive_successes",
+          "passive_consecutive_failures"
+        ],
+        "properties": {
+          "endpoint_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "unhealthy",
+              "unknown"
+            ]
+          },
+          "last_checked": {
+            "description": "RFC 3339 time of the last active probe; null before the first.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_failure_category": {
+            "description": "The category of the latest failure; null when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "consecutive_successes": {
+            "description": "The active probe's success streak.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "consecutive_failures": {
+            "description": "The active probe's failure streak.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "passive_consecutive_successes": {
+            "description": "The passive success streak, from proxied traffic.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "passive_consecutive_failures": {
+            "description": "The passive failure streak, from proxied traffic.",
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "AdminCapabilities": {
+        "description": "What the caller may do. policy_simulation is present only when the caller holds both admin:policy:read and admin:policy:simulate.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AdminCapabilitiesWithoutPolicySimulation"
+          },
+          {
+            "$ref": "#/components/schemas/AdminCapabilitiesWithPolicySimulation"
+          }
+        ]
+      },
+      "AdminCapabilitiesWithoutPolicySimulation": {
+        "description": "The capabilities of a caller that cannot simulate policies.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "permissions"
+        ],
+        "properties": {
+          "permissions": {
+            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "admin:audit:read",
+                "admin:audit:stream",
+                "admin:status:read",
+                "admin:cluster:read",
+                "admin:mcp:clients:read",
+                "admin:policy:read",
+                "admin:policy:write",
+                "admin:policy:simulate",
+                "admin:policy:evidence:read",
+                "admin:policy:analyze",
+                "admin:tokens:read",
+                "admin:tokens:write",
+                "admin:connections:read",
+                "admin:connections:write",
+                "admin:connections:secrets:write",
+                "admin:connections:test",
+                "admin:connections:refresh",
+                "admin:tools:read",
+                "admin:tools:write",
+                "admin:tools:execute",
+                "admin:schema:read",
+                "admin:signals:read",
+                "admin:signals:write",
+                "admin:suggestions:read",
+                "admin:suggestions:write",
+                "admin:traffic:read",
+                "admin:traffic:write",
+                "admin:principals:read",
+                "admin:principals:write"
+              ]
+            }
+          }
+        }
+      },
+      "AdminCapabilitiesWithPolicySimulation": {
+        "description": "The capabilities of a caller that can simulate policies.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "permissions",
+          "policy_simulation"
+        ],
+        "properties": {
+          "permissions": {
+            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "admin:audit:read",
+                "admin:audit:stream",
+                "admin:status:read",
+                "admin:cluster:read",
+                "admin:mcp:clients:read",
+                "admin:policy:read",
+                "admin:policy:write",
+                "admin:policy:simulate",
+                "admin:policy:evidence:read",
+                "admin:policy:analyze",
+                "admin:tokens:read",
+                "admin:tokens:write",
+                "admin:connections:read",
+                "admin:connections:write",
+                "admin:connections:secrets:write",
+                "admin:connections:test",
+                "admin:connections:refresh",
+                "admin:tools:read",
+                "admin:tools:write",
+                "admin:tools:execute",
+                "admin:schema:read",
+                "admin:signals:read",
+                "admin:signals:write",
+                "admin:suggestions:read",
+                "admin:suggestions:write",
+                "admin:traffic:read",
+                "admin:traffic:write",
+                "admin:principals:read",
+                "admin:principals:write"
+              ]
+            }
+          },
+          "policy_simulation": {
+            "$ref": "#/components/schemas/PolicySimulationCapabilities"
+          }
+        }
+      },
+      "PolicySimulationCapabilities": {
+        "description": "The policy simulation route's schemas and limits.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_schema",
+          "result_schema",
+          "max_request_bytes",
+          "max_result_bytes",
+          "max_cases",
+          "max_edits",
+          "max_trace_stages",
+          "max_concurrent_per_replica",
+          "max_concurrent_per_actor",
+          "evaluation_deadline_ms"
+        ],
+        "properties": {
+          "request_schema": {
+            "type": "string",
+            "enum": [
+              "policy-simulation.v1"
+            ]
+          },
+          "result_schema": {
+            "type": "string",
+            "enum": [
+              "policy-simulation-results.v1"
+            ]
+          },
+          "max_request_bytes": {
+            "description": "Request body bytes, including the candidate and cases: the smaller of the configured MAX_BODY_SIZE and the endpoint ceiling.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_result_bytes": {
+            "description": "Bytes in the serialized result. A larger result is refused in full.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_cases": {
+            "description": "Cases in one batch.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_edits": {
+            "description": "Position-aware edits in one candidate.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_trace_stages": {
+            "description": "Stage steps across the whole report.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_concurrent_per_replica": {
+            "description": "Evaluations admitted at once on one replica.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_concurrent_per_actor": {
+            "description": "Evaluations admitted at once for one issuer and subject on one replica.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "evaluation_deadline_ms": {
+            "description": "The evaluation worker's budget in milliseconds.",
+            "type": "integer",
+            "minimum": 0
           }
         }
       }
