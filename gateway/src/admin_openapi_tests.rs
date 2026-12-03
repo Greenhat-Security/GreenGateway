@@ -1,0 +1,1170 @@
+//! The admin OpenAPI route ledger (issue #242 PR 12): every admin API path
+//! the gateway registers is named here once, with where it is documented,
+//! and the published OpenAPI documents are held to it in both directions.
+use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The document this ledger grows, one route family at a time.
+const ADMIN_DOCUMENT: &str = "admin.v1alpha1.openapi.json";
+/// The published connections, secrets, tools and mutation-approvals contract.
+const CONNECTIONS_DOCUMENT: &str = "admin-connections.v1.openapi.json";
+/// The published MCP client templates contract.
+const MCP_CLIENTS_DOCUMENT: &str = "admin-mcp-client-configs.v1alpha1.openapi.json";
+
+/// Where an admin API path is documented.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Coverage {
+    /// In `docs/openapi/admin.v1alpha1.openapi.json`.
+    Documented,
+    /// In an existing published document, named by its file name under
+    /// `docs/openapi`.
+    PublishedIn(&'static str),
+    /// Not documented yet. The label names the route family whose later
+    /// pull request documents it.
+    Pending(&'static str),
+}
+
+use Coverage::{Documented, Pending, PublishedIn};
+
+/// Every admin API path the gateway registers, spelled as `KEYED_ROUTES`
+/// spells it (`/v1{ADMIN_PREFIX}/...` with the router's `{name}`
+/// parameters), exactly once, whatever methods it serves.
+const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
+    // Cluster status.
+    ("/v1{ADMIN_PREFIX}/cluster", Documented),
+    ("/v1{ADMIN_PREFIX}/cluster/replicas", Documented),
+    // Status and capabilities.
+    ("/v1{ADMIN_PREFIX}/status", Pending("status")),
+    ("/v1{ADMIN_PREFIX}/config/capabilities", Pending("status")),
+    ("/v1{ADMIN_PREFIX}/capabilities", Pending("status")),
+    // Audit.
+    ("/v1{ADMIN_PREFIX}/audit", Pending("audit")),
+    ("/v1{ADMIN_PREFIX}/events/stream", Pending("audit")),
+    // Service tokens.
+    ("/v1{ADMIN_PREFIX}/tokens", Pending("service tokens")),
+    ("/v1{ADMIN_PREFIX}/tokens/{id}", Pending("service tokens")),
+    (
+        "/v1{ADMIN_PREFIX}/tokens/{id}/revoke",
+        Pending("service tokens"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/tokens/{id}/rotate",
+        Pending("service tokens"),
+    ),
+    // Observability: schema, signals, traffic and principals.
+    (
+        "/v1{ADMIN_PREFIX}/schema/coverage",
+        Pending("observability"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/schema/inferred",
+        Pending("observability"),
+    ),
+    ("/v1{ADMIN_PREFIX}/signals", Pending("observability")),
+    (
+        "/v1{ADMIN_PREFIX}/signals/{id}/acknowledge",
+        Pending("observability"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/signals/{id}/dismiss",
+        Pending("observability"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/traffic/endpoints",
+        Pending("observability"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/traffic/endpoint",
+        Pending("observability"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/traffic/endpoints/review",
+        Pending("observability"),
+    ),
+    ("/v1{ADMIN_PREFIX}/principals", Pending("observability")),
+    ("/v1{ADMIN_PREFIX}/principal", Pending("observability")),
+    (
+        "/v1{ADMIN_PREFIX}/principal/delegated-tokens/revoke",
+        Pending("observability"),
+    ),
+    // Admin sign-in.
+    ("/v1{ADMIN_PREFIX}/auth/login", Pending("admin sign-in")),
+    ("/v1{ADMIN_PREFIX}/auth/callback", Pending("admin sign-in")),
+    ("/v1{ADMIN_PREFIX}/auth/logout", Pending("admin sign-in")),
+    ("/v1{ADMIN_PREFIX}/auth/config", Pending("admin sign-in")),
+    // Legacy tool registration, which admin-connections.v1 does not cover.
+    (
+        "/v1{ADMIN_PREFIX}/tools/openapi/preview",
+        Pending("legacy tool registration"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/tools/openapi/register",
+        Pending("legacy tool registration"),
+    ),
+    // Policy Studio and suggestions: their route suffixes wait on D11.
+    ("/v1{ADMIN_PREFIX}/policy", Pending("policy (D11)")),
+    ("/v1{ADMIN_PREFIX}/policy/history", Pending("policy (D11)")),
+    (
+        "/v1{ADMIN_PREFIX}/policy/rollback/{version}",
+        Pending("policy (D11)"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/policy/rules/preview",
+        Pending("policy (D11)"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/policy/rules/hits",
+        Pending("policy (D11)"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/policy/rules/shadow-review",
+        Pending("policy (D11)"),
+    ),
+    ("/v1{ADMIN_PREFIX}/policy/validate", Pending("policy (D11)")),
+    ("/v1{ADMIN_PREFIX}/policy/convert", Pending("policy (D11)")),
+    ("/v1{ADMIN_PREFIX}/policy/tests", Pending("policy (D11)")),
+    (
+        "/v1{ADMIN_PREFIX}/policy/tests/runs",
+        Pending("policy (D11)"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/policy/simulations",
+        Pending("policy (D11)"),
+    ),
+    ("/v1{ADMIN_PREFIX}/policy/replays", Pending("policy (D11)")),
+    ("/v1{ADMIN_PREFIX}/policy/analyses", Pending("policy (D11)")),
+    (
+        "/v1{ADMIN_PREFIX}/policy/analyses/suppressions",
+        Pending("policy (D11)"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/policy/analyses/suppressions/{id}",
+        Pending("policy (D11)"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/policy/replays/{id}",
+        Pending("policy (D11)"),
+    ),
+    ("/v1{ADMIN_PREFIX}/policy/evidence", Pending("policy (D11)")),
+    (
+        "/v1{ADMIN_PREFIX}/policy/evidence/{id}",
+        Pending("policy (D11)"),
+    ),
+    ("/v1{ADMIN_PREFIX}/policy/rules", Pending("policy (D11)")),
+    (
+        "/v1{ADMIN_PREFIX}/policy/rules/{id}",
+        Pending("policy (D11)"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/policy/rules/order",
+        Pending("policy (D11)"),
+    ),
+    ("/v1{ADMIN_PREFIX}/policy/drafts", Pending("policy (D11)")),
+    (
+        "/v1{ADMIN_PREFIX}/policy/drafts/{id}",
+        Pending("policy (D11)"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/policy/drafts/{id}/publish",
+        Pending("policy (D11)"),
+    ),
+    ("/v1{ADMIN_PREFIX}/suggestions", Pending("policy (D11)")),
+    (
+        "/v1{ADMIN_PREFIX}/suggestions/generate",
+        Pending("policy (D11)"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/suggestions/{id}/accept",
+        Pending("policy (D11)"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/suggestions/{id}/dismiss",
+        Pending("policy (D11)"),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/suggestions/{id}/draft",
+        Pending("policy (D11)"),
+    ),
+    // Connections, secrets, tools and mutation approvals (published).
+    (
+        "/v1{ADMIN_PREFIX}/connections",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/connections/{id}",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/connections/{id}/refresh",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/connections/{id}/test",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/connections/{id}/openapi/preview",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/connections/{id}/openapi/register",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/connections/{id}/overlay",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/connection-secrets",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/connection-secrets/{id}",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    ("/v1{ADMIN_PREFIX}/tools", PublishedIn(CONNECTIONS_DOCUMENT)),
+    (
+        "/v1{ADMIN_PREFIX}/tools/{id}",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/tools/{id}/execute",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/tools/{id}/mutation-approvals",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/tools/{id}/mutation-approvals/{approval_id}/execute",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/mutation-approvals/{id}",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/mutation-approvals/{id}/review",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/mutation-approvals/{id}/revoke",
+        PublishedIn(CONNECTIONS_DOCUMENT),
+    ),
+    // MCP client templates (published).
+    (
+        "/v1{ADMIN_PREFIX}/mcp/client-configs",
+        PublishedIn(MCP_CLIENTS_DOCUMENT),
+    ),
+];
+
+/// The admin API paths `routing.rs` mounts from an inline expression rather
+/// than an `AdminRoutes` field: the ledger path, and the first argument of
+/// its `.route(` call exactly as written today with all whitespace removed.
+const INLINE_ADMIN_ROUTES: &[(&str, &str)] = &[
+    (
+        "/v1{ADMIN_PREFIX}/capabilities",
+        r#"&format!("{}/capabilities",routes.admin.api_prefix)"#,
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/auth/logout",
+        r#"format!("/v1{}/auth/logout",state.admin_prefix).as_str()"#,
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/auth/config",
+        r#"format!("/v1{}/auth/config",state.admin_prefix).as_str()"#,
+    ),
+];
+
+/// The first argument of every `.route(` call `routing.rs` makes outside
+/// `add_admin_api_routes` and `admin_auth_router`, with all whitespace
+/// removed. None of them is an admin API path: the probes, metrics, the
+/// well-known and JWKS documents, the admin UI shell, the MCP paths and the
+/// test-only principal probe. An admin API path mounted anywhere else in
+/// `routing.rs` is not on this list, so the ledger cannot miss it.
+const NON_ADMIN_API_ROUTE_EXPRESSIONS: &[&str] = &[
+    r#""/health""#,
+    r#""/livez""#,
+    r#""/startupz""#,
+    r#""/readyz""#,
+    r#""/version""#,
+    r#""/metrics""#,
+    "auth::protected_resource::WELL_KNOWN_PATH",
+    "auth::protected_resource::WELL_KNOWN_SUFFIX_ROUTE",
+    "connections::caller_assertion::JWKS_PATH",
+    "routes.admin.ui_prefix.as_str()",
+    "routes.admin.ui_slash_route.as_str()",
+    "routes.admin.ui_asset_route.as_str()",
+    "route_path.as_str()",
+    r#""/__test/principal""#,
+];
+
+/// How the routers in the two admin route functions may be bound, with all
+/// whitespace removed: built fresh, wrapped in a layer, or (for `auth`)
+/// taken from `admin_auth_router`, which the scan also reads. A binding
+/// from anything else, such as a helper that adds routes, is refused.
+const ADMIN_ROUTER_BINDINGS: &[&str] = &[
+    "Router::new()",
+    "api.layer(",
+    "admin_auth_router(routes,",
+    "ifstate.sessions.is_some(){Router::new()",
+];
+
+/// The route families later pull requests document, one at a time
+/// (spec s19, section 10).
+const PENDING_FAMILIES: [&str; 7] = [
+    "status",
+    "audit",
+    "service tokens",
+    "observability",
+    "admin sign-in",
+    "legacy tool registration",
+    "policy (D11)",
+];
+
+/// `AdminRoutes` field names with their values.
+type RouteFields = Vec<(&'static str, String)>;
+
+/// The `AdminRoutes` fields of the default prefix, split into the ones that
+/// are not admin API routes (the UI paths and the API prefix itself) and
+/// the API route fields, each with its field name.
+///
+/// The destructuring names every field and uses no `..`, so a new
+/// `AdminRoutes` field does not compile until it is classified here.
+fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
+    let AdminRoutes {
+        ui_prefix,
+        ui_slash_route,
+        ui_asset_route,
+        api_prefix,
+        audit_route,
+        events_stream_route,
+        auth_login_route,
+        auth_callback_route,
+        status_route,
+        config_capabilities_route,
+        mcp_client_configs_route,
+        cluster_route,
+        cluster_replicas_route,
+        policy_route,
+        policy_history_route,
+        policy_rollback_route,
+        policy_rule_preview_route,
+        policy_rule_hits_route,
+        policy_rule_shadow_review_route,
+        policy_validate_route,
+        policy_convert_route,
+        policy_tests_route,
+        policy_test_runs_route,
+        policy_simulations_route,
+        policy_replays_route,
+        policy_analyses_route,
+        policy_analysis_suppressions_route,
+        policy_analysis_suppression_route,
+        policy_replay_route,
+        policy_evidence_route,
+        policy_evidence_run_route,
+        policy_rules_route,
+        policy_rule_route,
+        policy_rules_order_route,
+        policy_drafts_route,
+        policy_draft_route,
+        policy_draft_publish_route,
+        tokens_route,
+        token_route,
+        token_keyed_revoke_route,
+        token_rotate_route,
+        connections_route,
+        connection_route,
+        connection_refresh_route,
+        connection_test_route,
+        connection_openapi_preview_route,
+        connection_openapi_register_route,
+        connection_openapi_overlay_route,
+        connection_secrets_route,
+        connection_secret_route,
+        tools_route,
+        tool_route,
+        tool_execute_route,
+        tool_mutation_approval_create_route,
+        tool_mutation_approval_execute_route,
+        mutation_approval_route,
+        mutation_approval_review_route,
+        mutation_approval_revoke_route,
+        tools_openapi_preview_route,
+        tools_openapi_register_route,
+        schema_coverage_route,
+        signals_route,
+        signal_acknowledge_route,
+        signal_dismiss_route,
+        suggestions_route,
+        suggestions_generate_route,
+        suggestion_accept_route,
+        suggestion_dismiss_route,
+        suggestion_draft_route,
+        schema_inferred_route,
+        traffic_endpoints_route,
+        traffic_endpoint_detail_route,
+        traffic_endpoint_review_route,
+        principals_route,
+        principal_detail_route,
+        principal_delegated_tokens_revoke_route,
+    } = AdminRoutes::from_prefix(config::DEFAULT_ADMIN_PREFIX);
+
+    let not_api = vec![
+        ("ui_prefix", ui_prefix),
+        ("ui_slash_route", ui_slash_route),
+        ("ui_asset_route", ui_asset_route),
+        ("api_prefix", api_prefix),
+    ];
+    let api = vec![
+        ("audit_route", audit_route),
+        ("events_stream_route", events_stream_route),
+        ("auth_login_route", auth_login_route),
+        ("auth_callback_route", auth_callback_route),
+        ("status_route", status_route),
+        ("config_capabilities_route", config_capabilities_route),
+        ("mcp_client_configs_route", mcp_client_configs_route),
+        ("cluster_route", cluster_route),
+        ("cluster_replicas_route", cluster_replicas_route),
+        ("policy_route", policy_route),
+        ("policy_history_route", policy_history_route),
+        ("policy_rollback_route", policy_rollback_route),
+        ("policy_rule_preview_route", policy_rule_preview_route),
+        ("policy_rule_hits_route", policy_rule_hits_route),
+        (
+            "policy_rule_shadow_review_route",
+            policy_rule_shadow_review_route,
+        ),
+        ("policy_validate_route", policy_validate_route),
+        ("policy_convert_route", policy_convert_route),
+        ("policy_tests_route", policy_tests_route),
+        ("policy_test_runs_route", policy_test_runs_route),
+        ("policy_simulations_route", policy_simulations_route),
+        ("policy_replays_route", policy_replays_route),
+        ("policy_analyses_route", policy_analyses_route),
+        (
+            "policy_analysis_suppressions_route",
+            policy_analysis_suppressions_route,
+        ),
+        (
+            "policy_analysis_suppression_route",
+            policy_analysis_suppression_route,
+        ),
+        ("policy_replay_route", policy_replay_route),
+        ("policy_evidence_route", policy_evidence_route),
+        ("policy_evidence_run_route", policy_evidence_run_route),
+        ("policy_rules_route", policy_rules_route),
+        ("policy_rule_route", policy_rule_route),
+        ("policy_rules_order_route", policy_rules_order_route),
+        ("policy_drafts_route", policy_drafts_route),
+        ("policy_draft_route", policy_draft_route),
+        ("policy_draft_publish_route", policy_draft_publish_route),
+        ("tokens_route", tokens_route),
+        ("token_route", token_route),
+        ("token_keyed_revoke_route", token_keyed_revoke_route),
+        ("token_rotate_route", token_rotate_route),
+        ("connections_route", connections_route),
+        ("connection_route", connection_route),
+        ("connection_refresh_route", connection_refresh_route),
+        ("connection_test_route", connection_test_route),
+        (
+            "connection_openapi_preview_route",
+            connection_openapi_preview_route,
+        ),
+        (
+            "connection_openapi_register_route",
+            connection_openapi_register_route,
+        ),
+        (
+            "connection_openapi_overlay_route",
+            connection_openapi_overlay_route,
+        ),
+        ("connection_secrets_route", connection_secrets_route),
+        ("connection_secret_route", connection_secret_route),
+        ("tools_route", tools_route),
+        ("tool_route", tool_route),
+        ("tool_execute_route", tool_execute_route),
+        (
+            "tool_mutation_approval_create_route",
+            tool_mutation_approval_create_route,
+        ),
+        (
+            "tool_mutation_approval_execute_route",
+            tool_mutation_approval_execute_route,
+        ),
+        ("mutation_approval_route", mutation_approval_route),
+        (
+            "mutation_approval_review_route",
+            mutation_approval_review_route,
+        ),
+        (
+            "mutation_approval_revoke_route",
+            mutation_approval_revoke_route,
+        ),
+        ("tools_openapi_preview_route", tools_openapi_preview_route),
+        ("tools_openapi_register_route", tools_openapi_register_route),
+        ("schema_coverage_route", schema_coverage_route),
+        ("signals_route", signals_route),
+        ("signal_acknowledge_route", signal_acknowledge_route),
+        ("signal_dismiss_route", signal_dismiss_route),
+        ("suggestions_route", suggestions_route),
+        ("suggestions_generate_route", suggestions_generate_route),
+        ("suggestion_accept_route", suggestion_accept_route),
+        ("suggestion_dismiss_route", suggestion_dismiss_route),
+        ("suggestion_draft_route", suggestion_draft_route),
+        ("schema_inferred_route", schema_inferred_route),
+        ("traffic_endpoints_route", traffic_endpoints_route),
+        (
+            "traffic_endpoint_detail_route",
+            traffic_endpoint_detail_route,
+        ),
+        (
+            "traffic_endpoint_review_route",
+            traffic_endpoint_review_route,
+        ),
+        ("principals_route", principals_route),
+        ("principal_detail_route", principal_detail_route),
+        (
+            "principal_delegated_tokens_revoke_route",
+            principal_delegated_tokens_revoke_route,
+        ),
+    ];
+    (not_api, api)
+}
+
+/// A path of the default prefix (`/v1/admin/...`) in the ledger's spelling.
+fn ledger_spelling(path: &str) -> String {
+    let suffix = path
+        .strip_prefix(DEFAULT_ADMIN_API_PREFIX)
+        .unwrap_or_else(|| panic!("{path} is not under {DEFAULT_ADMIN_API_PREFIX}"));
+    format!("{KEYED_ROUTE_PREFIX}{suffix}")
+}
+
+/// A ledger path as the published documents spell it, with the default
+/// `ADMIN_PREFIX`.
+fn document_spelling(ledger_path: &str) -> String {
+    ledger_path.replace("{ADMIN_PREFIX}", config::DEFAULT_ADMIN_PREFIX)
+}
+
+/// One of the committed documents under `docs/openapi`, by file name.
+pub(super) fn openapi_document(file_name: &str) -> Value {
+    let path = format!("{}/../docs/openapi/{file_name}", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{path} should be committed: {error}"));
+    serde_json::from_str(&text).unwrap_or_else(|error| panic!("{path} should be JSON: {error}"))
+}
+
+/// `docs/openapi/admin.v1alpha1.openapi.json`.
+pub(super) fn admin_openapi_document() -> Value {
+    openapi_document(ADMIN_DOCUMENT)
+}
+
+/// A validator for one of the admin document's component schemas, with the
+/// document's components alongside so internal `$ref`s resolve, and the
+/// draft pinned to 2020-12 (OpenAPI 3.1's) rather than the crate default.
+pub(super) fn admin_openapi_validator(
+    document: &Value,
+    schema_name: &str,
+) -> jsonschema::Validator {
+    assert!(
+        document["components"]["schemas"].get(schema_name).is_some(),
+        "the admin OpenAPI document has no schema {schema_name}"
+    );
+    let wrapper = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$ref": format!("#/components/schemas/{schema_name}"),
+        "components": document["components"],
+    });
+    jsonschema::validator_for(&wrapper)
+        .unwrap_or_else(|error| panic!("schema {schema_name} should compile: {error}"))
+}
+
+/// The path keys of one published document.
+fn document_paths(document: &Value) -> BTreeSet<String> {
+    document["paths"]
+        .as_object()
+        .expect("an OpenAPI document has paths")
+        .keys()
+        .cloned()
+        .collect()
+}
+
+/// The ledger's paths under one coverage, in the documents' spelling.
+fn ledger_paths_with(coverage: Coverage) -> BTreeSet<String> {
+    ADMIN_ROUTE_LEDGER
+        .iter()
+        .filter(|(_, entry)| *entry == coverage)
+        .map(|(path, _)| document_spelling(path))
+        .collect()
+}
+
+#[test]
+fn admin_openapi_ledger_names_every_admin_route_field() {
+    let (not_api, api) = classified_admin_route_fields();
+
+    let mut ledger = BTreeSet::new();
+    for (path, coverage) in ADMIN_ROUTE_LEDGER {
+        if let Pending(family) = coverage {
+            assert!(
+                PENDING_FAMILIES.contains(family),
+                "{path} is pending under an unknown family {family:?}"
+            );
+        }
+        assert!(
+            ledger.insert(*path),
+            "{path} is in the admin route ledger more than once"
+        );
+        assert!(
+            path.starts_with(KEYED_ROUTE_PREFIX),
+            "{path} is not spelled {KEYED_ROUTE_PREFIX}/..."
+        );
+    }
+
+    let mut expected = BTreeMap::new();
+    for (field, value) in &api {
+        let spelled = ledger_spelling(value);
+        if let Some(other) = expected.insert(spelled.clone(), *field) {
+            panic!("{field} and {other} are both {spelled}");
+        }
+    }
+    for (path, _) in INLINE_ADMIN_ROUTES {
+        assert!(
+            expected.insert((*path).to_owned(), "inline").is_none(),
+            "the inline route {path} is also an AdminRoutes field"
+        );
+    }
+
+    let missing: Vec<_> = expected
+        .iter()
+        .filter(|(path, _)| !ledger.contains(path.as_str()))
+        .map(|(path, field)| format!("{field} ({path})"))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "admin routes with no ledger entry: {missing:?}"
+    );
+    let extra: Vec<_> = ledger
+        .iter()
+        .filter(|path| !expected.contains_key(**path))
+        .collect();
+    assert!(
+        extra.is_empty(),
+        "ledger entries that name no admin route: {extra:?}"
+    );
+
+    // NOT_API: the UI paths and the API prefix are not admin API routes,
+    // so none of them may be in the ledger.
+    for (field, value) in &not_api {
+        let as_ledger = value.replacen(config::DEFAULT_ADMIN_PREFIX, "{ADMIN_PREFIX}", 1);
+        assert!(
+            !ledger.contains(as_ledger.as_str()) && !ledger.contains(value.as_str()),
+            "{field} ({value}) is not an admin API route and must stay out of the ledger"
+        );
+    }
+    assert_eq!(
+        not_api.iter().map(|(field, _)| *field).collect::<Vec<_>>(),
+        [
+            "ui_prefix",
+            "ui_slash_route",
+            "ui_asset_route",
+            "api_prefix"
+        ]
+    );
+}
+
+/// `source` with comments removed and every whitespace character outside
+/// string literals dropped.
+fn strip_comments_and_whitespace(source: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = String::with_capacity(source.len());
+    let mut index = 0;
+    while index < chars.len() {
+        let current = chars[index];
+        let next = chars.get(index + 1).copied();
+        if current == '"' {
+            out.push(current);
+            index += 1;
+            while index < chars.len() {
+                out.push(chars[index]);
+                if chars[index] == '\\' {
+                    if let Some(escaped) = chars.get(index + 1) {
+                        out.push(*escaped);
+                    }
+                    index += 2;
+                    continue;
+                }
+                index += 1;
+                if chars[index - 1] == '"' {
+                    break;
+                }
+            }
+        } else if current == '/' && next == Some('/') {
+            while index < chars.len() && chars[index] != '\n' {
+                index += 1;
+            }
+        } else if current == '/' && next == Some('*') {
+            index += 2;
+            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
+                index += 1;
+            }
+            index += 2;
+        } else {
+            if !current.is_whitespace() {
+                out.push(current);
+            }
+            index += 1;
+        }
+    }
+    out
+}
+
+/// The body of `fn <name>(` in stripped source, braces included.
+fn function_body<'a>(stripped: &'a str, name: &str) -> &'a str {
+    let signature = format!("fn{name}(");
+    let start = stripped
+        .find(&signature)
+        .unwrap_or_else(|| panic!("routing.rs has no fn {name}"));
+    let open = start
+        + stripped[start..]
+            .find('{')
+            .unwrap_or_else(|| panic!("fn {name} has no body"));
+    let end = balanced_end(stripped, open);
+    &stripped[open..end]
+}
+
+/// The index just past the bracket that closes the one at `open`, skipping
+/// string literals.
+fn balanced_end(text: &str, open: usize) -> usize {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (offset, character) in text[open..].char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match character {
+            '"' => in_string = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return open + offset + character.len_utf8();
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("unbalanced brackets in routing.rs");
+}
+
+/// The first argument of every `<call>(` in `body`.
+fn first_arguments<'a>(body: &'a str, call: &str) -> Vec<&'a str> {
+    let mut arguments = Vec::new();
+    let mut search = 0;
+    while let Some(found) = body[search..].find(call) {
+        let open = search + found + call.len() - 1;
+        let close = balanced_end(body, open);
+        let inner = &body[open + 1..close - 1];
+        let mut depth = 0usize;
+        let mut in_string = false;
+        let mut escaped = false;
+        let mut end = inner.len();
+        for (offset, character) in inner.char_indices() {
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if character == '\\' {
+                    escaped = true;
+                } else if character == '"' {
+                    in_string = false;
+                }
+                continue;
+            }
+            match character {
+                '"' => in_string = true,
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    end = offset;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        arguments.push(&inner[..end]);
+        search = open + 1;
+    }
+    arguments
+}
+
+/// The right-hand side of every `let <name> =`, `let mut <name> =` and
+/// `<name> =` statement in stripped `body`.
+fn router_bindings<'a>(body: &'a str, name: &str) -> Vec<&'a str> {
+    let mut bindings = Vec::new();
+    for lead in ["let", "letmut", ";", "{", "}"] {
+        let pattern = format!("{lead}{name}=");
+        let mut search = 0;
+        while let Some(found) = body[search..].find(&pattern) {
+            let rhs = search + found + pattern.len();
+            if !body[rhs..].starts_with('=') {
+                bindings.push(&body[rhs..]);
+            }
+            search = rhs;
+        }
+    }
+    bindings
+}
+
+/// Every place stripped `body` passes `name` whole as a call argument other
+/// than `.merge(<name>)`, with the text just before it for the message.
+fn router_passed_elsewhere<'a>(body: &'a str, name: &str) -> Vec<&'a str> {
+    let mut places = Vec::new();
+    for (found, _) in body.match_indices(name) {
+        let before = body[..found].trim_end_matches("mut").trim_end_matches('&');
+        let after = &body[found + name.len()..];
+        let is_argument = (before.ends_with('(') || before.ends_with(','))
+            && (after.starts_with(')') || after.starts_with(','));
+        if is_argument && !(body[..found].ends_with(".merge(") && after.starts_with(')')) {
+            let context = before.len().saturating_sub(40);
+            let context = (context..=before.len())
+                .find(|index| body.is_char_boundary(*index))
+                .unwrap_or(before.len());
+            places.push(&body[context..found + name.len()]);
+        }
+    }
+    places
+}
+
+#[test]
+fn admin_openapi_ledger_names_every_inline_admin_route() {
+    let stripped = strip_comments_and_whitespace(include_str!("routing.rs"));
+    let bodies = [
+        function_body(&stripped, "add_admin_api_routes"),
+        function_body(&stripped, "admin_auth_router"),
+    ];
+    let (not_api, api) = classified_admin_route_fields();
+    let api_fields: BTreeSet<&str> = api.iter().map(|(field, _)| *field).collect();
+    let not_api_fields: BTreeSet<&str> = not_api.iter().map(|(field, _)| *field).collect();
+
+    let mut mounted_fields: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut mounted_inline: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut unmatched = Vec::new();
+    for body in bodies {
+        for argument in first_arguments(body, ".route(") {
+            if let Some(rest) = argument.strip_prefix("routes.admin.") {
+                let field_end = rest
+                    .find(|character: char| {
+                        !(character.is_ascii_alphanumeric() || character == '_')
+                    })
+                    .unwrap_or(rest.len());
+                let (field, tail) = rest.split_at(field_end);
+                if api_fields.contains(field) && (tail.is_empty() || tail == ".as_str()") {
+                    *mounted_fields.entry(field).or_default() += 1;
+                    continue;
+                }
+                assert!(
+                    !not_api_fields.contains(field),
+                    "the admin API mounts the non-API field {field}: {argument}"
+                );
+            } else if let Some((_, expression)) = INLINE_ADMIN_ROUTES
+                .iter()
+                .find(|(_, expression)| *expression == argument)
+            {
+                *mounted_inline.entry(expression).or_default() += 1;
+                continue;
+            }
+            unmatched.push(argument.to_owned());
+        }
+
+        for forbidden in [".fallback(", ".fallback_service("] {
+            assert!(
+                !body.contains(forbidden),
+                "the admin API mounts with {forbidden}, which bypasses the route ledger"
+            );
+        }
+        for argument in first_arguments(body, ".merge(") {
+            assert!(
+                argument.starts_with("Router::new()") || argument == "api" || argument == "auth",
+                "the admin API merges a router the route ledger cannot see: {argument}"
+            );
+        }
+        for name in ["api", "auth", "router"] {
+            for rhs in router_bindings(body, name) {
+                assert!(
+                    ADMIN_ROUTER_BINDINGS
+                        .iter()
+                        .any(|allowed| rhs.starts_with(allowed)),
+                    "the admin router {name} is bound from something the route ledger cannot see: {rhs:.80}"
+                );
+            }
+            let handed_on = router_passed_elsewhere(body, name);
+            assert!(
+                handed_on.is_empty(),
+                "the admin router {name} is handed to a call that could add routes the ledger cannot see: {handed_on:?}"
+            );
+        }
+    }
+
+    // The rest of routing.rs mounts no admin API path, and nothing in the
+    // file mounts by a mechanism the scan does not read.
+    let mut rest = stripped.clone();
+    for body in bodies {
+        rest = rest.replacen(body, "", 1);
+    }
+    let elsewhere: Vec<&str> = first_arguments(&rest, ".route(")
+        .into_iter()
+        .filter(|argument| !NON_ADMIN_API_ROUTE_EXPRESSIONS.contains(argument))
+        .collect();
+    assert!(
+        elsewhere.is_empty(),
+        "routing.rs mounts routes outside the admin route functions that are not on the reviewed non-admin list: {elsewhere:?}"
+    );
+    for forbidden in [".route_service(", ".nest(", ".nest_service(", ".merge("] {
+        let found = if forbidden == ".merge(" {
+            rest.contains(forbidden)
+        } else {
+            stripped.contains(forbidden)
+        };
+        assert!(
+            !found,
+            "routing.rs mounts with {forbidden} where the route ledger cannot see it"
+        );
+    }
+    assert!(
+        unmatched.is_empty(),
+        ".route( calls that name neither an AdminRoutes field nor a reviewed inline expression: {unmatched:?}"
+    );
+
+    for field in &api_fields {
+        assert_eq!(
+            mounted_fields.get(field).copied().unwrap_or(0),
+            1,
+            "the admin route field {field} should be the first argument of exactly one .route( call"
+        );
+    }
+    for (path, expression) in INLINE_ADMIN_ROUTES {
+        assert_eq!(
+            mounted_inline.get(expression).copied().unwrap_or(0),
+            1,
+            "the inline admin route {path} should be mounted exactly once as {expression}"
+        );
+        assert!(
+            ADMIN_ROUTE_LEDGER.iter().any(|(ledger, _)| ledger == path),
+            "the inline admin route {path} has no ledger entry"
+        );
+    }
+}
+
+#[test]
+fn admin_openapi_documented_paths_match_the_ledger() {
+    let admin = document_paths(&admin_openapi_document());
+    assert_eq!(
+        admin,
+        ledger_paths_with(Documented),
+        "the admin OpenAPI document's paths and the ledger's Documented entries differ"
+    );
+
+    let mut published_files = BTreeSet::new();
+    for (_, coverage) in ADMIN_ROUTE_LEDGER {
+        if let PublishedIn(file) = coverage {
+            published_files.insert(*file);
+        }
+    }
+    assert_eq!(
+        published_files,
+        BTreeSet::from([CONNECTIONS_DOCUMENT, MCP_CLIENTS_DOCUMENT]),
+        "the ledger should name exactly the two existing published documents"
+    );
+    for file in published_files {
+        let published = document_paths(&openapi_document(file));
+        assert_eq!(
+            published,
+            ledger_paths_with(PublishedIn(file)),
+            "{file}'s paths and the ledger's PublishedIn({file}) entries differ"
+        );
+        let overlap: Vec<_> = admin.intersection(&published).collect();
+        assert!(
+            overlap.is_empty(),
+            "{ADMIN_DOCUMENT} repeats paths {file} already publishes: {overlap:?}"
+        );
+    }
+}
+
+const HTTP_METHODS: [&str; 8] = [
+    "get", "put", "post", "delete", "options", "head", "patch", "trace",
+];
+
+fn collect_references<'a>(value: &'a Value, references: &mut Vec<&'a str>) {
+    match value {
+        Value::Object(object) => {
+            for (key, child) in object {
+                if key == "$ref" {
+                    if let Some(reference) = child.as_str() {
+                        references.push(reference);
+                    }
+                } else if key != "example" && key != "examples" {
+                    collect_references(child, references);
+                }
+            }
+        }
+        Value::Array(array) => {
+            for child in array {
+                collect_references(child, references);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every object schema reachable in `value` (examples aside) rejects
+/// undeclared fields and requires every field it declares, so a body that
+/// omits a field fails as surely as one that adds a field.
+fn assert_object_schemas_are_closed(value: &Value, at: &str) {
+    match value {
+        Value::Object(object) => {
+            let is_object_type = match object.get("type") {
+                Some(Value::String(kind)) => kind == "object",
+                Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind == "object"),
+                _ => false,
+            };
+            if is_object_type || object.get("properties").is_some_and(Value::is_object) {
+                assert_eq!(
+                    object.get("additionalProperties"),
+                    Some(&Value::Bool(false)),
+                    "the object schema at {at} must set additionalProperties: false"
+                );
+                let properties: BTreeSet<&str> = object
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .into_iter()
+                    .flat_map(|properties| properties.keys().map(String::as_str))
+                    .collect();
+                let required: BTreeSet<&str> = object
+                    .get("required")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(|name| {
+                        name.as_str()
+                            .unwrap_or_else(|| panic!("{at}: a required name is not a string"))
+                    })
+                    .collect();
+                assert_eq!(
+                    required, properties,
+                    "the object schema at {at} must require exactly the properties it declares"
+                );
+            }
+            for (key, child) in object {
+                if key != "example" && key != "examples" {
+                    assert_object_schemas_are_closed(child, &format!("{at}/{key}"));
+                }
+            }
+        }
+        Value::Array(array) => {
+            for (index, child) in array.iter().enumerate() {
+                assert_object_schemas_are_closed(child, &format!("{at}/{index}"));
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn admin_openapi_document_is_well_formed() {
+    let document = admin_openapi_document();
+    assert_eq!(document["openapi"], json!("3.1.0"));
+
+    let mut references = Vec::new();
+    collect_references(&document, &mut references);
+    assert!(!references.is_empty(), "the document should use $ref");
+    for reference in references {
+        let pointer = reference
+            .strip_prefix('#')
+            .filter(|pointer| pointer.starts_with('/'))
+            .unwrap_or_else(|| panic!("{reference:?} is not a local #/ reference"));
+        assert!(
+            document.pointer(pointer).is_some(),
+            "{reference:?} does not resolve"
+        );
+    }
+
+    let top_level_security = document
+        .get("security")
+        .expect("the document declares top-level security");
+    let mut operation_ids = BTreeSet::new();
+    for (path, item) in document["paths"].as_object().expect("paths") {
+        let item = item.as_object().expect("a path item is an object");
+        for (method, operation) in item {
+            assert!(
+                HTTP_METHODS.contains(&method.as_str()),
+                "{path} has an unexpected key {method}"
+            );
+            let operation_id = operation["operationId"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{method} {path} has no operationId"));
+            assert!(
+                operation_ids.insert(operation_id.to_owned()),
+                "operationId {operation_id} is not unique"
+            );
+            let permission = operation["x-greengateway-permission"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{method} {path} has no x-greengateway-permission"));
+            let description = operation["description"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{method} {path} has no description"));
+            assert!(
+                description.starts_with(&format!("Requires {permission}.")),
+                "{method} {path}'s description should start with \"Requires {permission}.\""
+            );
+            if let Some(security) = operation.get("security") {
+                assert_eq!(
+                    security, top_level_security,
+                    "{method} {path} overrides the document's security"
+                );
+            }
+
+            // The examples are the document's own claims about a body, so
+            // they must validate too.
+            for (status, response) in operation["responses"].as_object().expect("responses") {
+                let response = match response["$ref"].as_str() {
+                    Some(reference) => document
+                        .pointer(reference.trim_start_matches('#'))
+                        .expect("response $ref resolves"),
+                    None => response,
+                };
+                let Some(media) = response["content"]["application/json"].as_object() else {
+                    continue;
+                };
+                let Some(example) = media.get("example") else {
+                    continue;
+                };
+                let schema_name = media["schema"]["$ref"]
+                    .as_str()
+                    .and_then(|reference| reference.strip_prefix("#/components/schemas/"))
+                    .unwrap_or_else(|| {
+                        panic!("{method} {path} {status} should reference a component schema")
+                    });
+                let validator = admin_openapi_validator(&document, schema_name);
+                let errors: Vec<String> = validator
+                    .iter_errors(example)
+                    .map(|error| error.to_string())
+                    .collect();
+                assert!(
+                    errors.is_empty(),
+                    "the {method} {path} {status} example does not match {schema_name}: {errors:?}"
+                );
+            }
+        }
+    }
+    assert!(!operation_ids.is_empty(), "the document has no operations");
+
+    assert_object_schemas_are_closed(&document, "#");
+}

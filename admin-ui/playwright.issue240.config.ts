@@ -19,6 +19,14 @@ const policyStudioServer = path.join(
   'fixtures',
   'policy-studio-live-server.mjs',
 );
+// Two real cluster-mode gateways sharing one PostgreSQL database in a
+// throwaway Docker container, for the cluster Studio spec (#243 item 22).
+const policyStudioClusterServer = path.join(
+  adminUiRoot,
+  'tests',
+  'fixtures',
+  'policy-studio-cluster-live-server.mjs',
+);
 // Real HTTPS gateways with admin sessions behind a disposable OIDC provider.
 const adminSessionServer = path.join(
   adminUiRoot,
@@ -37,6 +45,7 @@ export default defineConfig({
     'issue-240-live.spec.ts',
     'admin-session-live.spec.ts',
     'policy-studio-live.spec.ts',
+    'policy-studio-cluster-live.spec.ts',
   ],
   fullyParallel: false,
   workers: 1,
@@ -81,6 +90,21 @@ export default defineConfig({
       url: 'http://127.0.0.1:43222/readyz',
       // SIGTERM lets the fixture stop its gateway and delete the run's
       // state; Playwright would otherwise SIGKILL it. Ignored on Windows.
+      gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },
+      reuseExistingServer: false,
+      timeout: 300_000,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+    {
+      name: 'policy-studio-cluster-gateways',
+      command: `"${process.execPath}" "${policyStudioClusterServer}"`,
+      cwd: adminUiRoot,
+      // Ready once both replicas answer /readyz.
+      url: 'http://127.0.0.1:43231/__fixture/ready',
+      // SIGTERM lets the fixture stop its replicas, remove the database
+      // container and delete the run's state; Playwright would otherwise
+      // SIGKILL it. Ignored on Windows.
       gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },
       reuseExistingServer: false,
       timeout: 300_000,
