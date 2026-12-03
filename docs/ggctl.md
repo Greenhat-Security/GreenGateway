@@ -330,6 +330,8 @@ Exit codes: `0` when both were compared, `4` with `--check` when they differ, `3
 
 #### Review a bundle change in CI
 
+[Keeping a configuration bundle in Git](gitops.md) walks through the whole offline workflow, from `ggctl init` to a pull-request gate and a separate drift check.
+
 Have CI check out the exact deployed revision under `deployed/` and the proposed revision under `candidate/`. Both directories below hold the bundle from their respective checkout. Use the same release of `ggctl` for both. Keep generated reports outside the bundle directories so strict validation can flag unexpected input files.
 
 ```sh

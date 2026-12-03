@@ -15,7 +15,8 @@ exactly when the deployment enables standalone stores. With those stores
 enabled, it locks the existing state directory and compiles their fixed
 filenames. This may create its empty lock file. Bundle and ledger activation
 remain unavailable, so native startup releases the lock before exiting and
-opens no database or listener.
+opens no database or listener. [Keeping a configuration bundle in Git](gitops.md)
+shows how to keep a bundle in a repository and check each change offline in CI.
 
 The design this follows is
 [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md) (setup, operator
