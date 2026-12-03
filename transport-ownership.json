@@ -62,14 +62,6 @@
         "dependencies": []
       },
       {
-        "package": "android_system_properties@0.1.6|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "ae221649c9976a6f6c56ae1facf410f3ddb33cc661c4b7b61020a912d4237fbc",
-        "features": [],
-        "dependencies": [
-          "libc@0.2.191|registry+https://github.com/rust-lang/crates.io-index"
-        ]
-      },
-      {
         "package": "arc-swap@1.9.2|registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "c049c0be4daef0b145cb3555416b3b8ef5b7888a38aea1a3a155801fe7b0810b",
         "features": [],
@@ -217,7 +209,7 @@
           "http-body@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
           "http@1.5.0|registry+https://github.com/rust-lang/crates.io-index",
           "hyper-util@0.1.21|registry+https://github.com/rust-lang/crates.io-index",
-          "hyper@1.12.0|registry+https://github.com/rust-lang/crates.io-index",
+          "hyper@1.13.0|registry+https://github.com/rust-lang/crates.io-index",
           "itoa@1.0.18|registry+https://github.com/rust-lang/crates.io-index",
           "matchit@0.8.4|registry+https://github.com/rust-lang/crates.io-index",
           "memchr@2.8.3|registry+https://github.com/rust-lang/crates.io-index",
@@ -514,27 +506,6 @@
           "cipher@0.5.2|registry+https://github.com/rust-lang/crates.io-index",
           "poly1305@0.9.1|registry+https://github.com/rust-lang/crates.io-index",
           "zeroize@1.9.2|registry+https://github.com/rust-lang/crates.io-index"
-        ]
-      },
-      {
-        "package": "chrono@0.4.45|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327",
-        "features": [
-          "alloc",
-          "clock",
-          "iana-time-zone",
-          "now",
-          "oldtime",
-          "serde",
-          "std",
-          "winapi",
-          "windows-link"
-        ],
-        "dependencies": [
-          "iana-time-zone@0.1.65|registry+https://github.com/rust-lang/crates.io-index",
-          "num-traits@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
-          "serde@1.0.229|registry+https://github.com/rust-lang/crates.io-index",
-          "windows-link@0.2.1|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
@@ -1170,7 +1141,7 @@
           "time@0.3.55|registry+https://github.com/rust-lang/crates.io-index",
           "tracing@0.1.44|registry+https://github.com/rust-lang/crates.io-index",
           "url@2.5.9|registry+https://github.com/rust-lang/crates.io-index",
-          "uuid@1.29.2|registry+https://github.com/rust-lang/crates.io-index"
+          "uuid@1.29.3|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
@@ -1198,7 +1169,7 @@
           "hmac@0.13.0|registry+https://github.com/rust-lang/crates.io-index",
           "http@1.5.0|registry+https://github.com/rust-lang/crates.io-index",
           "hyper-util@0.1.21|registry+https://github.com/rust-lang/crates.io-index",
-          "hyper@1.12.0|registry+https://github.com/rust-lang/crates.io-index",
+          "hyper@1.13.0|registry+https://github.com/rust-lang/crates.io-index",
           "ipnet@2.12.2|registry+https://github.com/rust-lang/crates.io-index",
           "jsonschema@0.60.2|registry+https://github.com/rust-lang/crates.io-index",
           "jsonwebtoken@12.0.0|registry+https://github.com/rust-lang/crates.io-index",
@@ -1214,7 +1185,7 @@
           "quote@1.0.47|registry+https://github.com/rust-lang/crates.io-index",
           "rcgen@0.14.10|registry+https://github.com/rust-lang/crates.io-index",
           "reqwest@0.13.5|registry+https://github.com/rust-lang/crates.io-index",
-          "rmcp@3.9.0|registry+https://github.com/rust-lang/crates.io-index",
+          "rmcp@3.12.0|registry+https://github.com/rust-lang/crates.io-index",
           "rusqlite@0.43.0|registry+https://github.com/rust-lang/crates.io-index",
           "rust-embed@8.14.0|registry+https://github.com/rust-lang/crates.io-index",
           "rustix@1.1.6|registry+https://github.com/rust-lang/crates.io-index",
@@ -1238,7 +1209,7 @@
           "tracing@0.1.44|registry+https://github.com/rust-lang/crates.io-index",
           "tungstenite@0.29.0|registry+https://github.com/rust-lang/crates.io-index",
           "url@2.5.9|registry+https://github.com/rust-lang/crates.io-index",
-          "uuid@1.29.2|registry+https://github.com/rust-lang/crates.io-index",
+          "uuid@1.29.3|registry+https://github.com/rust-lang/crates.io-index",
           "windows-sys@0.61.2|registry+https://github.com/rust-lang/crates.io-index",
           "yaml_serde@0.10.7|registry+https://github.com/rust-lang/crates.io-index",
           "zeroize@1.9.2|registry+https://github.com/rust-lang/crates.io-index"
@@ -1490,7 +1461,7 @@
         "dependencies": [
           "http@1.5.0|registry+https://github.com/rust-lang/crates.io-index",
           "hyper-util@0.1.21|registry+https://github.com/rust-lang/crates.io-index",
-          "hyper@1.12.0|registry+https://github.com/rust-lang/crates.io-index",
+          "hyper@1.13.0|registry+https://github.com/rust-lang/crates.io-index",
           "rustls@0.23.46|registry+https://github.com/rust-lang/crates.io-index",
           "tokio-rustls@0.26.6|registry+https://github.com/rust-lang/crates.io-index",
           "tokio@1.54.1|registry+https://github.com/rust-lang/crates.io-index",
@@ -1518,7 +1489,7 @@
           "http-body@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
           "http@1.5.0|registry+https://github.com/rust-lang/crates.io-index",
           "httparse@1.10.1|registry+https://github.com/rust-lang/crates.io-index",
-          "hyper@1.12.0|registry+https://github.com/rust-lang/crates.io-index",
+          "hyper@1.13.0|registry+https://github.com/rust-lang/crates.io-index",
           "ipnet@2.12.2|registry+https://github.com/rust-lang/crates.io-index",
           "libc@0.2.191|registry+https://github.com/rust-lang/crates.io-index",
           "percent-encoding@2.3.2|registry+https://github.com/rust-lang/crates.io-index",
@@ -1530,8 +1501,8 @@
         ]
       },
       {
-        "package": "hyper@1.12.0|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "2c3e324da4c95177d6291d4c8730197c0d1822f8a9766814a4a44fa5ab797c9c",
+        "package": "hyper@1.13.0|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "229c6ff5584df4c6becbfe00567128bac768c8cd32ebc8a8366bd81ed072e8f3",
         "features": [
           "client",
           "default",
@@ -1554,30 +1525,6 @@
           "smallvec@1.16.1|registry+https://github.com/rust-lang/crates.io-index",
           "tokio@1.54.1|registry+https://github.com/rust-lang/crates.io-index",
           "want@0.3.2|registry+https://github.com/rust-lang/crates.io-index"
-        ]
-      },
-      {
-        "package": "iana-time-zone-haiku@0.1.2|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f",
-        "features": [],
-        "dependencies": [
-          "cc@1.4.6|registry+https://github.com/rust-lang/crates.io-index"
-        ]
-      },
-      {
-        "package": "iana-time-zone@0.1.65|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470",
-        "features": [
-          "fallback"
-        ],
-        "dependencies": [
-          "android_system_properties@0.1.6|registry+https://github.com/rust-lang/crates.io-index",
-          "core-foundation-sys@0.8.7|registry+https://github.com/rust-lang/crates.io-index",
-          "iana-time-zone-haiku@0.1.2|registry+https://github.com/rust-lang/crates.io-index",
-          "js-sys@0.3.105|registry+https://github.com/rust-lang/crates.io-index",
-          "log@0.4.34|registry+https://github.com/rust-lang/crates.io-index",
-          "wasm-bindgen@0.2.128|registry+https://github.com/rust-lang/crates.io-index",
-          "windows-core@0.62.2|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
@@ -1772,6 +1719,48 @@
         "checksum": "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682",
         "features": [],
         "dependencies": []
+      },
+      {
+        "package": "jiff-core@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "0df46fc314b4f458aee614afcd8676ed6cb3637413aa359d47d2646cbc038b79",
+        "features": [
+          "alloc",
+          "default",
+          "std",
+          "tz-fat"
+        ],
+        "dependencies": [
+          "log@0.4.34|registry+https://github.com/rust-lang/crates.io-index"
+        ]
+      },
+      {
+        "package": "jiff-static@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3",
+        "features": [
+          "default"
+        ],
+        "dependencies": [
+          "jiff-core@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
+          "proc-macro2@1.0.107|registry+https://github.com/rust-lang/crates.io-index",
+          "quote@1.0.47|registry+https://github.com/rust-lang/crates.io-index",
+          "syn@3.0.10|registry+https://github.com/rust-lang/crates.io-index"
+        ]
+      },
+      {
+        "package": "jiff@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92",
+        "features": [
+          "alloc",
+          "std"
+        ],
+        "dependencies": [
+          "jiff-core@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
+          "jiff-static@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
+          "log@0.4.34|registry+https://github.com/rust-lang/crates.io-index",
+          "portable-atomic-util@0.2.8|registry+https://github.com/rust-lang/crates.io-index",
+          "portable-atomic@1.15.0|registry+https://github.com/rust-lang/crates.io-index",
+          "serde_core@1.0.229|registry+https://github.com/rust-lang/crates.io-index"
+        ]
       },
       {
         "package": "jni-macros@0.22.4|registry+https://github.com/rust-lang/crates.io-index",
@@ -2578,10 +2567,21 @@
         ]
       },
       {
+        "package": "portable-atomic-util@0.2.8|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715",
+        "features": [
+          "alloc"
+        ],
+        "dependencies": [
+          "portable-atomic@1.15.0|registry+https://github.com/rust-lang/crates.io-index"
+        ]
+      },
+      {
         "package": "portable-atomic@1.15.0|registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85",
         "features": [
-          "fallback"
+          "fallback",
+          "require-cas"
         ],
         "dependencies": []
       },
@@ -3075,7 +3075,7 @@
           "http@1.5.0|registry+https://github.com/rust-lang/crates.io-index",
           "hyper-rustls@0.27.9|registry+https://github.com/rust-lang/crates.io-index",
           "hyper-util@0.1.21|registry+https://github.com/rust-lang/crates.io-index",
-          "hyper@1.12.0|registry+https://github.com/rust-lang/crates.io-index",
+          "hyper@1.13.0|registry+https://github.com/rust-lang/crates.io-index",
           "js-sys@0.3.105|registry+https://github.com/rust-lang/crates.io-index",
           "log@0.4.34|registry+https://github.com/rust-lang/crates.io-index",
           "percent-encoding@2.3.2|registry+https://github.com/rust-lang/crates.io-index",
@@ -3119,8 +3119,8 @@
         ]
       },
       {
-        "package": "rmcp@3.9.0|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "d24a7e92f4bcaa36b97fa93c4fa7ca8f3e669eced949345b3462dba333c7f909",
+        "package": "rmcp@3.12.0|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "fc4fa9a7558c480e1817c0f02e9a73782001ac1f47fb9d26cc073915963282ea",
         "features": [
           "__reqwest",
           "base64",
@@ -3142,14 +3142,15 @@
           "async-trait@0.1.92|registry+https://github.com/rust-lang/crates.io-index",
           "base64@0.23.1|registry+https://github.com/rust-lang/crates.io-index",
           "bytes@1.12.2|registry+https://github.com/rust-lang/crates.io-index",
-          "chrono@0.4.45|registry+https://github.com/rust-lang/crates.io-index",
           "futures@0.3.34|registry+https://github.com/rust-lang/crates.io-index",
           "http-body-util@0.1.5|registry+https://github.com/rust-lang/crates.io-index",
           "http-body@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
           "http@1.5.0|registry+https://github.com/rust-lang/crates.io-index",
           "indexmap@2.14.2|registry+https://github.com/rust-lang/crates.io-index",
+          "jiff@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
           "libc@0.2.191|registry+https://github.com/rust-lang/crates.io-index",
           "pastey@0.2.3|registry+https://github.com/rust-lang/crates.io-index",
+          "percent-encoding@2.3.2|registry+https://github.com/rust-lang/crates.io-index",
           "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "rand@0.10.2|registry+https://github.com/rust-lang/crates.io-index",
           "reqwest@0.13.5|registry+https://github.com/rust-lang/crates.io-index",
@@ -3164,7 +3165,9 @@
           "tokio@1.54.1|registry+https://github.com/rust-lang/crates.io-index",
           "tower-service@0.3.3|registry+https://github.com/rust-lang/crates.io-index",
           "tracing@0.1.44|registry+https://github.com/rust-lang/crates.io-index",
-          "uuid@1.29.2|registry+https://github.com/rust-lang/crates.io-index"
+          "unicode-general-category@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
+          "unicode-normalization@0.1.25|registry+https://github.com/rust-lang/crates.io-index",
+          "uuid@1.29.3|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
@@ -3419,14 +3422,12 @@
         "package": "schemars@1.2.2|registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "687274d293b6cdc6e73e0fee520bf2049650090d7164f87672d212a3c530cf4a",
         "features": [
-          "chrono04",
           "default",
           "derive",
           "schemars_derive",
           "std"
         ],
         "dependencies": [
-          "chrono@0.4.45|registry+https://github.com/rust-lang/crates.io-index",
           "dyn-clone@1.0.20|registry+https://github.com/rust-lang/crates.io-index",
           "ref-cast@1.0.27|registry+https://github.com/rust-lang/crates.io-index",
           "schemars_derive@1.2.2|registry+https://github.com/rust-lang/crates.io-index",
@@ -4261,7 +4262,7 @@
           "tower-layer@0.3.3|registry+https://github.com/rust-lang/crates.io-index",
           "tower-service@0.3.3|registry+https://github.com/rust-lang/crates.io-index",
           "tracing@0.1.44|registry+https://github.com/rust-lang/crates.io-index",
-          "uuid@1.29.2|registry+https://github.com/rust-lang/crates.io-index"
+          "uuid@1.29.3|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
@@ -4555,8 +4556,8 @@
         ]
       },
       {
-        "package": "uuid@1.29.2|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "bed99139f7dac9b5cfe5f17be4d66dc7079a34dee1d74bcc77217119240e267c",
+        "package": "uuid@1.29.3|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64",
         "features": [
           "default",
           "rng",
@@ -4848,41 +4849,6 @@
         ]
       },
       {
-        "package": "windows-core@0.62.2|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb",
-        "features": [
-          "default",
-          "std"
-        ],
-        "dependencies": [
-          "windows-implement@0.60.2|registry+https://github.com/rust-lang/crates.io-index",
-          "windows-interface@0.59.3|registry+https://github.com/rust-lang/crates.io-index",
-          "windows-link@0.2.1|registry+https://github.com/rust-lang/crates.io-index",
-          "windows-result@0.4.1|registry+https://github.com/rust-lang/crates.io-index",
-          "windows-strings@0.5.1|registry+https://github.com/rust-lang/crates.io-index"
-        ]
-      },
-      {
-        "package": "windows-implement@0.60.2|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf",
-        "features": [],
-        "dependencies": [
-          "proc-macro2@1.0.107|registry+https://github.com/rust-lang/crates.io-index",
-          "quote@1.0.47|registry+https://github.com/rust-lang/crates.io-index",
-          "syn@2.0.119|registry+https://github.com/rust-lang/crates.io-index"
-        ]
-      },
-      {
-        "package": "windows-interface@0.59.3|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "3f316c4a2570ba26bbec722032c4099d8c8bc095efccdc15688708623367e358",
-        "features": [],
-        "dependencies": [
-          "proc-macro2@1.0.107|registry+https://github.com/rust-lang/crates.io-index",
-          "quote@1.0.47|registry+https://github.com/rust-lang/crates.io-index",
-          "syn@2.0.119|registry+https://github.com/rust-lang/crates.io-index"
-        ]
-      },
-      {
         "package": "windows-link@0.2.1|registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5",
         "features": [],
@@ -4893,16 +4859,6 @@
         "checksum": "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5",
         "features": [
           "default",
-          "std"
-        ],
-        "dependencies": [
-          "windows-link@0.2.1|registry+https://github.com/rust-lang/crates.io-index"
-        ]
-      },
-      {
-        "package": "windows-strings@0.5.1|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091",
-        "features": [
           "std"
         ],
         "dependencies": [

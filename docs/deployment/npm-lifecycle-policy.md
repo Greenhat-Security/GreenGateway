@@ -16,7 +16,7 @@ integrity and read without extracting or executing their contents.
 | Package | Projects | Published lifecycle behavior | Decision |
 | --- | --- | --- | --- |
 | esbuild 0.28.2 | root | `postinstall: node install.js`; selects a platform binary, may rewrite its launcher, validates the version, and can invoke npm or fetch a fallback binary | Deny; use the locked platform optional dependency |
-| workerd 1.20261119.1 | root | `postinstall: node install.js`; selects and validates the native binary, optimizes its launcher, and can fetch a fallback binary | Deny; use the locked platform optional dependency |
+| workerd 1.20261127.1 | root | `postinstall: node install.js`; selects and validates the native binary, optimizes its launcher, and can fetch a fallback binary | Deny; use the locked platform optional dependency |
 | fsevents 2.3.3 | root, admin-ui | Lockfile flags install scripts, but the published archive has no install hook or `binding.gyp`; explicit build/prepublish scripts compile the Darwin addon | Deny conservatively; optional Darwin-only watcher |
 
 Esbuild is locked only by the root package since Vite 8 replaced it with
@@ -106,7 +106,7 @@ is `7.30.0` or older; Miniflare `5.20261023.0-beta` pins undici `7.30.1`, past
 the October undici advisories (GHSA-4qv8-2p9j-2685, GHSA-f72v-6w45-q472,
 GHSA-xjj6-f33q-929c, GHSA-4w7w-5xrc-9h26, GHSA-2m5v-pch6-74hx,
 GHSA-qrxm-fqhp-jwvm, GHSA-9fm3-97px-rjf6, GHSA-55wc-3pg8-jfw6), so no undici
-override is needed either. Both lockfiles select source-map-js `1.2.2`,
+override is needed either. Both lockfiles select source-map-js `1.2.4`,
 past [GHSA-68fv-2mgg-jv7q](https://github.com/advisories/GHSA-68fv-2mgg-jv7q),
 and both npm projects use Vitest `5.0.3` or later, past the fix for
 [GHSA-82fw-gwwq-j7x9](https://github.com/advisories/GHSA-82fw-gwwq-j7x9),
@@ -116,7 +116,7 @@ and Vite `8.3.4` or later, past the dev-server fixes for
 [GHSA-9jrq-w75r-8gcw](https://github.com/advisories/GHSA-9jrq-w75r-8gcw).
 These updates do not require dependency install hooks.
 
-The root package overrides `miniflare@5.20261119.0-beta`'s pinned ws
+The root package overrides `miniflare@5.20261127.0-beta`'s pinned ws
 dependency to `8.23.1`, past `8.23.0`, the first patched 8.x release for
 [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
 (unbounded automatic pong responses). Miniflare pins ws `8.21.0` exactly, and
