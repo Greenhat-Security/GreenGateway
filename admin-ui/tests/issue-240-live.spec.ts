@@ -3,6 +3,7 @@ import {
   test,
   type APIRequestContext,
   type Page,
+  type Request as PlaywrightRequest,
   type Response as PlaywrightResponse,
 } from '@playwright/test';
 
@@ -11,6 +12,7 @@ const GATEWAY_ORIGIN = 'http://127.0.0.1:43202';
 const FIXTURE_ORIGIN = 'http://127.0.0.1:43201';
 const CONNECTIONS_API = `${GATEWAY_ORIGIN}/v1/admin/connections`;
 const SECRETS_API = `${GATEWAY_ORIGIN}/v1/admin/connection-secrets`;
+const CALLER_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 type BearerTokens = {
   capabilitiesReader: string;
@@ -387,6 +389,17 @@ test.describe.serial('Issue #240 live admin acceptance', () => {
     request,
   }) => {
     expect(managedConnectionId).toBeTruthy();
+    // Only the UI's own requests: the external writes below go through
+    // Playwright's request context, which this listener does not see.
+    const uiSecretWrites: PlaywrightRequest[] = [];
+    page.on('request', (uiRequest) => {
+      if (
+        uiRequest.method() !== 'GET' &&
+        new URL(uiRequest.url()).pathname.startsWith('/v1/admin/connection-secrets')
+      ) {
+        uiSecretWrites.push(uiRequest);
+      }
+    });
     await saveBearerToken(page, tokens.superadmin);
 
     await page.getByRole('link', { name: 'Connections', exact: true }).click();
@@ -433,6 +446,9 @@ test.describe.serial('Issue #240 live admin acceptance', () => {
         .click(),
     ]);
     expect(staleSave.status()).toBe(412);
+    expect(await staleSave.request().headerValue('idempotency-key')).toMatch(
+      CALLER_KEY,
+    );
     await expect(
       page.getByRole('heading', {
         level: 3,
@@ -527,6 +543,22 @@ test.describe.serial('Issue #240 live admin acceptance', () => {
     ]);
     expect(staleRotation.status()).toBe(412);
     expect(await staleRotation.text()).not.toContain(rejectedCanary);
+    const secretWrites = await Promise.all(
+      uiSecretWrites.map(async (uiRequest) => ({
+        method: uiRequest.method(),
+        status: (await uiRequest.response())?.status(),
+        key: await uiRequest.headerValue('idempotency-key'),
+      })),
+    );
+    expect(
+      secretWrites.map(({ method, status }) => ({ method, status })),
+    ).toEqual([
+      { method: 'POST', status: 201 },
+      { method: 'PUT', status: 412 },
+    ]);
+    expect(secretWrites[0].key).toMatch(CALLER_KEY);
+    expect(secretWrites[1].key).toMatch(CALLER_KEY);
+    expect(secretWrites[1].key).not.toBe(secretWrites[0].key);
     await expect(
       page.getByRole('heading', {
         level: 3,

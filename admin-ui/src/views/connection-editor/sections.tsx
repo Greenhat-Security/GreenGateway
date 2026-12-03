@@ -4,6 +4,8 @@ import {
   useState
 } from 'react';
 
+import { CallerOperationIntent } from '../../lib/api';
+
 import {
   MAX_PUBLISHED_ASSERTION_KEYS,
   type CallerAssertionAlgorithm,
@@ -1832,6 +1834,8 @@ export function LocalSecretManager({
   const [plaintext, setPlaintext] = useState('');
   const plaintextRef = useRef('');
   const operationController = useRef<AbortController | null>(null);
+  const createIntent = useRef(new CallerOperationIntent());
+  const rotateIntent = useRef(new CallerOperationIntent());
   const [isMutating, setIsMutating] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const deleteButton = useRef<HTMLButtonElement | null>(null);
@@ -2010,6 +2014,7 @@ export function LocalSecretManager({
           value: submittedPlaintext,
         },
         inventory.collectionEtag,
+        createIntent.current,
         controller.signal,
       );
       if (controller.signal.aborted) {
@@ -2108,6 +2113,7 @@ export function LocalSecretManager({
         selectedSecret.etag,
         inventory.collectionEtag,
         previousVersion,
+        rotateIntent.current,
         controller.signal,
       );
       if (controller.signal.aborted) {

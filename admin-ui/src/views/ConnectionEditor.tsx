@@ -7,7 +7,7 @@ import {
 } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 
-import { AdminApiError } from '../lib/api';
+import { AdminApiError, CallerOperationIntent } from '../lib/api';
 import {
   ConnectionContractError,
   createConnection,
@@ -86,6 +86,8 @@ export function ConnectionEditor() {
     useState<SecretInventoryState>({ kind: 'idle' });
   const loadGeneration = useRef(0);
   const saveController = useRef<AbortController | null>(null);
+  // Create and replace share one intent: their fingerprints differ.
+  const saveIntent = useRef(new CallerOperationIntent());
   const saveAlert = useRef<HTMLDivElement | null>(null);
   const conflictAction = useRef<HTMLButtonElement | null>(null);
   const clearSecretDraft = useRef<(() => void) | null>(null);
@@ -394,6 +396,7 @@ export function ConnectionEditor() {
               collectionEtag,
               'Connection collection ETag is unavailable. Reload and retry.',
             ),
+            saveIntent.current,
             controller.signal,
           )
           : await updateConnection(
@@ -403,6 +406,7 @@ export function ConnectionEditor() {
               etag,
               'Connection ETag is unavailable. Reload and retry.',
             ),
+            saveIntent.current,
             controller.signal,
           );
       if (controller.signal.aborted) {
