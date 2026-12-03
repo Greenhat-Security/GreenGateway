@@ -3,7 +3,7 @@
   "info": {
     "title": "GreenGateway Admin API",
     "version": "0.1.0",
-    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes and the status and capabilities routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
+    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, and the audit query and event stream routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
   },
   "servers": [
     {
@@ -25,6 +25,9 @@
     },
     {
       "name": "Status"
+    },
+    {
+      "name": "Audit"
     }
   ],
   "paths": {
@@ -347,6 +350,226 @@
           }
         }
       }
+    },
+    "/v1/admin/audit": {
+      "get": {
+        "operationId": "queryAuditEvents",
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Query retained audit events",
+        "description": "Requires admin:audit:read. Returns the retained audit events that match every given filter, newest first, a page at a time. The store is SQLite (AUDIT_SQLITE_PATH) in standalone mode and PostgreSQL in cluster mode; the body has the same shape in both. Read-only. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check.",
+        "x-greengateway-permission": "admin:audit:read",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Only events at or after this RFC 3339 timestamp (inclusive).",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Only events at or before this RFC 3339 timestamp (inclusive).",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "event_type",
+            "in": "query",
+            "description": "Only events whose event_type is exactly this.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "description": "Only events whose actor's user_id is exactly this.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "Only events whose payload's path is exactly this.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "description": "Only events whose top-level string payload.reason or payload.failure_reason is exactly this. 1 to 64 characters, each a-z, 0-9 or _.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]{1,64}$"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Any 64-bit integer; matches the payload's status.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The most events to return. Defaults to 50; values above 500 are treated as 500.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 50
+            }
+          },
+          {
+            "name": "before_id",
+            "in": "query",
+            "description": "Only events whose id is strictly below this. Pass a response's next_cursor here, with the same filters, for the next page.",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of audit events, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "events",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "events": {
+                      "type": "array",
+                      "description": "The page's events, newest first.",
+                      "items": {
+                        "description": "One audit event envelope as stored. Events written by this release match the published [audit_event.v0](../schemas/audit_event.v0.schema.json) schema (schema_version 0.2.0); rows retained from v0.6.0 and earlier are returned as stored, with schema_version \"0.1.0\"."
+                      }
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "description": "When more events match, the id of this page's oldest event: pass it as before_id with the same filters for the next page. Null when no more events match."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AuditQueryBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/AuditRbacNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/AuditQueryFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuditQueryUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/events/stream": {
+      "get": {
+        "operationId": "streamAuditEvents",
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Stream audit events",
+        "description": "Requires admin:audit:stream. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check. The filters event_type and path match exactly; path matches only an event whose payload.path is a string. In standalone mode the stream is a live tail of this replica's events: it ignores Last-Event-ID and skips events it falls behind on. In cluster mode it streams the committed events of every replica; each audit frame carries id: (its stream position), and a Last-Event-ID header resumes after that position (400 if it is not an integer, 410 if it is older than the retained events, 503 if the store cannot be reached). Each audit frame's event: is the event's event_type and its data: is one audit event envelope as compact JSON: events written by this release match the published [audit_event.v0](../schemas/audit_event.v0.schema.json) schema, whose payload differs by event type and is left open, and a cluster replay of a row retained from v0.6.0 or earlier is sent as stored. The gateway's own end of a stream is one stream.closed frame whose data is #/components/schemas/AuditStreamClosed, with no id:, sent whatever the filters. While idle the stream sends a comment line (:) at most 15 s apart. The stream re-checks the caller every 15 s and ends after 30 min ([configuration](../configuration.md)). A stream can also end without a closing frame: a durable store failure, the event source closing, or the gateway shutting down. OpenAPI 3.1 cannot attach a schema to each frame or state frame order; this document does not enumerate event names because the published audit_event.v0 schema leaves event_type open and releases add new types.",
+        "x-greengateway-permission": "admin:audit:stream",
+        "parameters": [
+          {
+            "name": "event_type",
+            "in": "query",
+            "description": "Only events whose event_type is exactly this.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "Only events whose payload.path is a string equal to this.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "Cluster mode only: resume after this stream position (an earlier frame's id:). Standalone mode ignores it.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A server-sent event stream of audit events, ending with a stream.closed frame when the gateway ends it.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoCache"
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "event: authz.denied\ndata: {\"event_id\":\"00000000-0000-4000-8000-000000000001\",\"event_type\":\"authz.denied\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"schema_version\":\"0.2.0\",\"request_id\":\"00000000-0000-4000-8000-000000000002\",\"source_ip\":\"127.0.0.1\",\"actor\":null,\"payload\":{\"authorization_layer\":\"admin_endpoint\",\"method\":\"GET\",\"path\":\"/v1/admin/audit\",\"permission\":\"admin:audit:read\",\"reason\":\"missing_permission\"}}\n\n:\n\nevent: stream.closed\ndata: {\"reason\":\"lifetime_elapsed\"}\n\n"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AuditStreamBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/AuditRbacNotConfigured"
+          },
+          "410": {
+            "$ref": "#/components/responses/AuditStreamCursorExpired"
+          },
+          "500": {
+            "$ref": "#/components/responses/AuditStreamCannotRecheck"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuditStreamUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -369,6 +592,13 @@
         "schema": {
           "type": "string",
           "const": "no-store"
+        }
+      },
+      "NoCache": {
+        "description": "The stream is not cached.",
+        "schema": {
+          "type": "string",
+          "const": "no-cache"
         }
       }
     },
@@ -469,6 +699,120 @@
             },
             "example": {
               "error": "policy state unavailable"
+            }
+          }
+        }
+      },
+      "AuditRbacNotConfigured": {
+        "description": "RBAC is not configured: no POLICY_FILE is set.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "audit API requires POLICY_FILE to be configured"
+            }
+          }
+        }
+      },
+      "AuditQueryBadRequest": {
+        "description": "A query parameter is invalid; the JSON body names it. A query string the framework cannot read (for example a repeated parameter) is refused before the handler with a text/plain body (`Failed to deserialize query string: ...`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "invalid query parameter: limit"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "AuditQueryFailed": {
+        "description": "The audit store failed to answer the query.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "audit query failed"
+            }
+          }
+        }
+      },
+      "AuditQueryUnavailable": {
+        "description": "No audit store is configured to query: in standalone mode AUDIT_SQLITE_PATH is unset. The admin API also answers 503 when it could not prove a current policy revision (cluster mode's revision gate, body `{\"error\":\"policy state unavailable\"}`), and the request pipeline does when it could not verify the credential or reach its rate limiter.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "audit query store not configured"
+            }
+          }
+        }
+      },
+      "AuditStreamBadRequest": {
+        "description": "Cluster mode only: the Last-Event-ID header is not a stream position (an integer). A query string the framework cannot read (for example a repeated parameter) is refused before the handler with a text/plain body (`Failed to deserialize query string: ...`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "Last-Event-ID must be a stream position (an integer)"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "AuditStreamCursorExpired": {
+        "description": "Cluster mode only: the Last-Event-ID position is older than the earliest retained event. Reconnect without Last-Event-ID, or read the retained window with the audit query operation.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "audit stream cursor 0 is older than the earliest retained event (2); reconnect without Last-Event-ID to stream new events, or use the audit query API to read the retained window"
+            }
+          }
+        }
+      },
+      "AuditStreamCannotRecheck": {
+        "description": "A wiring fault: the principal arrived without the credential the stream re-checks. The authentication middleware always supplies it, so a correctly built gateway does not answer this.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "audit event stream cannot re-check the caller"
+            }
+          }
+        }
+      },
+      "AuditStreamUnavailable": {
+        "description": "Cluster mode only: the durable audit stream's store could not be reached when the stream started. The admin API also answers 503 when it could not prove a current policy revision (cluster mode's revision gate, body `{\"error\":\"policy state unavailable\"}`), and the request pipeline does when it could not verify the credential or reach its rate limiter.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "the durable audit stream is unavailable; retry"
             }
           }
         }
@@ -1648,6 +1992,25 @@
             "description": "The evaluation worker's budget in milliseconds.",
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "AuditStreamClosed": {
+        "description": "The data of the stream.closed frame that ends an audit event stream the gateway closes itself. OpenAPI 3.1 cannot attach a schema to one event of a stream, so the event stream operation names this schema in prose.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "session_ended",
+              "session_unverifiable",
+              "permission_revoked",
+              "lifetime_elapsed"
+            ]
           }
         }
       }
