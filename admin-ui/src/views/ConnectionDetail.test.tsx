@@ -160,6 +160,60 @@ describe('ConnectionDetail', () => {
     expect(request?.[1]?.body).toBeUndefined();
   });
 
+  it('a catalog refresh resubmitted after a network error sends the same key', async () => {
+    const detailMock = detailFetchMock({
+      detail: connectionDetail({
+        id: 'mcp-tools',
+        display_name: 'MCP tools',
+        kind: 'mcp_streamable_http',
+        actions: {
+          can_update: true,
+          can_bind_secret: false,
+          can_manage_secrets: false,
+          can_test: true,
+          can_refresh: true,
+          can_delete: true,
+        },
+      }),
+      refresh: {
+        connection_id: 'mcp-tools',
+        catalog_revision: 9,
+        status: { state: 'healthy', reason: 'catalog_refreshed' },
+        total_count: 20,
+        added_count: 0,
+        changed_count: 0,
+        removed_count: 0,
+      },
+    });
+    const refreshKeys: Array<string | null> = [];
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/refresh') && init?.method === 'POST') {
+        refreshKeys.push(new Headers(init.headers).get('Idempotency-Key'));
+        if (refreshKeys.length === 1) {
+          return Promise.reject(new TypeError('Failed to fetch'));
+        }
+      }
+      return detailMock(input, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderDetail('/connections/mcp-tools');
+    expect(await screen.findByText('MCP tools')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh inventory' }));
+    await waitFor(() => expect(refreshKeys).toHaveLength(1));
+    const refresh = screen.getByRole('button', { name: 'Refresh inventory' }) as HTMLButtonElement;
+    await waitFor(() => expect(refresh.disabled).toBe(false));
+    fireEvent.click(refresh);
+
+    expect(await screen.findByText('Capability inventory refreshed')).toBeTruthy();
+    expect(refreshKeys).toHaveLength(2);
+    expect(refreshKeys[0]).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(refreshKeys[1]).toBe(refreshKeys[0]);
+  });
+
   it('renders legacy connections as read-only and trusts every server action boolean', async () => {
     vi.stubGlobal(
       'fetch',
@@ -1179,6 +1233,8 @@ describe('ConnectionDetail', () => {
     expect(new Headers(request?.[1]?.headers).get('If-Match')).toBe(
       '"connection-v1"',
     );
+    // A withdrawal stays unkeyed.
+    expect(new Headers(request?.[1]?.headers).get('Idempotency-Key')).toBeNull();
   });
 
   it('moves focus into delete confirmation and restores it on Escape or Cancel', async () => {

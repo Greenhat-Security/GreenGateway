@@ -158,6 +158,94 @@ describe('TokensView', () => {
     expect(screen.queryByDisplayValue('ggw_plaintext_created')).toBeNull();
   });
 
+  it('a token issue resubmitted after a 503 reuses its key, and a 409 capability_not_advertised is shown and not retried', async () => {
+    const fetcher = tokensFetchMock({
+      page: tokenPage({ tokens: [] }),
+      createAnswers: [
+        { status: 503, body: { error: 'The gateway is unavailable.' } },
+        {
+          status: 409,
+          body: {
+            error: 'This gateway does not advertise caller operation keys.',
+            code: 'capability_not_advertised',
+          },
+        },
+      ],
+    });
+    vi.stubGlobal('fetch', fetcher.fetch);
+    renderTokensView();
+
+    await submitTokenIssue('admin:tokens:read');
+    expect(await screen.findByText('The gateway is unavailable.')).toBeTruthy();
+    await submitTokenIssue('admin:tokens:read');
+    expect(
+      await screen.findByText('This gateway does not advertise caller operation keys.'),
+    ).toBeTruthy();
+
+    expect(fetcher.createKeys).toHaveLength(2);
+    expect(fetcher.createKeys[0]).toMatch(CALLER_KEY);
+    expect(fetcher.createKeys[1]).toBe(fetcher.createKeys[0]);
+    expect(screen.queryByDisplayValue('ggw_plaintext_created')).toBeNull();
+  });
+
+  it('a 409 roster_missing_this_replica is shown, not resent, and the next submission gets a new key', async () => {
+    const fetcher = tokensFetchMock({
+      page: tokenPage({ tokens: [] }),
+      createAnswers: [
+        {
+          status: 409,
+          body: {
+            error: 'This replica is missing from the roster.',
+            code: 'roster_missing_this_replica',
+          },
+        },
+      ],
+      createResponse: createdToken({ plaintext_token: 'ggw_plaintext_keyed' }),
+    });
+    vi.stubGlobal('fetch', fetcher.fetch);
+    renderTokensView();
+
+    await submitTokenIssue('admin:tokens:read');
+    expect(await screen.findByText('This replica is missing from the roster.')).toBeTruthy();
+    expect(fetcher.createKeys).toHaveLength(1);
+
+    await submitTokenIssue('admin:tokens:read');
+    expect(await screen.findByDisplayValue('ggw_plaintext_keyed')).toBeTruthy();
+    expect(fetcher.createKeys).toHaveLength(2);
+    expect(fetcher.createKeys[0]).toMatch(CALLER_KEY);
+    expect(fetcher.createKeys[1]).toMatch(CALLER_KEY);
+    expect(fetcher.createKeys[1]).not.toBe(fetcher.createKeys[0]);
+  });
+
+  it('a 400 idempotency_key_unsupported is shown and never resent without the key', async () => {
+    const fetcher = tokensFetchMock({
+      page: tokenPage({ tokens: [] }),
+      createAnswers: [
+        {
+          status: 400,
+          body: {
+            error: 'Idempotency-Key is not supported on this route.',
+            code: 'idempotency_key_unsupported',
+          },
+        },
+      ],
+    });
+    vi.stubGlobal('fetch', fetcher.fetch);
+    renderTokensView();
+
+    await submitTokenIssue('admin:tokens:read');
+    expect(
+      await screen.findByText('Idempotency-Key is not supported on this route.'),
+    ).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(fetcher.createKeys).toHaveLength(1);
+    expect(fetcher.createKeys[0]).toMatch(CALLER_KEY);
+    expect(
+      fetcher.fetch.mock.calls.filter(([, init]) => init?.method === 'POST'),
+    ).toHaveLength(1);
+  });
+
   it('selects the one-time token for a manual copy and never touches the clipboard', async () => {
     const writeText = vi.fn(() => Promise.resolve());
     const readText = vi.fn(() => Promise.resolve(''));
@@ -337,6 +425,17 @@ describe('TokensView', () => {
   });
 });
 
+const CALLER_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+async function submitTokenIssue(scopes: string) {
+  fireEvent.change(await screen.findByLabelText('Scopes'), {
+    target: { value: scopes },
+  });
+  const create = screen.getByRole('button', { name: 'Create token' }) as HTMLButtonElement;
+  await waitFor(() => expect(create.disabled).toBe(false));
+  fireEvent.click(create);
+}
+
 function renderTokensView({
   token = jwtWithRoles(['token-admin']),
 }: {
@@ -365,6 +464,7 @@ function tokensFetchMock({
     token: tokenRecord({ token_prefix: 'ggw_rotated' }),
   }),
   listStatus = 200,
+  createAnswers = [],
 }: {
   policy?: PolicyDocument;
   page?: TokenPage;
@@ -373,9 +473,11 @@ function tokensFetchMock({
   revokeResponse?: TokenRecord;
   rotateResponse?: CreatedToken;
   listStatus?: number;
+  createAnswers?: Array<{ status: number; body: unknown }>;
 } = {}) {
   const listQueries: Array<{ cursor: string | null; limit: string | null }> = [];
   const createBodies: unknown[] = [];
+  const createKeys: Array<string | null> = [];
   const revokeIds: string[] = [];
   const rotateIds: string[] = [];
   const fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -400,6 +502,11 @@ function tokensFetchMock({
 
     if (url.pathname === '/v1/admin/tokens' && init?.method === 'POST') {
       createBodies.push(JSON.parse(String(init.body)));
+      createKeys.push(new Headers(init.headers).get('Idempotency-Key'));
+      const answer = createAnswers.shift();
+      if (answer) {
+        return Promise.resolve(jsonResponse(answer.status, answer.body));
+      }
       return Promise.resolve(jsonResponse(201, createResponse));
     }
 
@@ -434,7 +541,7 @@ function tokensFetchMock({
     return Promise.reject(new Error(`unexpected fetch: ${url.pathname}`));
   });
 
-  return { fetch, listQueries, createBodies, revokeIds, rotateIds };
+  return { fetch, listQueries, createBodies, createKeys, revokeIds, rotateIds };
 }
 
 function tokenPage(overrides: Partial<TokenPage> = {}): TokenPage {
