@@ -578,7 +578,9 @@ runs, so a section that does not parse is refused first. If a candidate's
 section still could not be layered, the candidate's egress cases are
 `incomplete` with `missing_egress_controls`, never decided another way, and
 the result still carries `candidate_egress` (with no
-`candidate_egress_controls_digest`). The `policy.simulation_run` audit event
+`candidate_egress_controls_digest`). `ggctl policy explain` ends its human
+result with a note line when the result carries `candidate_egress` (see
+[ggctl](ggctl.md#policy-explain)). The `policy.simulation_run` audit event
 records neither member.
 
 The running section these answers compare against is this replica's. In

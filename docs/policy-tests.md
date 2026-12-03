@@ -565,9 +565,10 @@ Diagnostic codes: `invalid_type`, `missing_field`, `unknown_field`,
   policy under test's own section when it differs from the running one. A
   `candidate` binding adds `candidate_egress: "egress_change_requires_restart"`:
   the run's egress verdicts need a restart with that policy and are not what
-  the running gateway enforces. Only the JSON report carries `egress_section`
-  and `candidate_egress`: the [SARIF](#sarif) and [JUnit](#junit) reports and
-  the `policy.tests_run` audit event do not. A candidate is validated like a
+  the running gateway enforces. The [SARIF](#sarif) and [JUnit](#junit)
+  reports carry both under the same names, and `ggctl policy test` prints a
+  note in its human result (see [ggctl](ggctl.md#policy-test)); the
+  `policy.tests_run` audit event carries neither. A candidate is validated like a
   policy write before any case runs, so a section that does not parse is
   refused first; if a candidate's section still could not be layered, the
   run has no egress controls (`egress_controls_digest` is `null` and
@@ -628,10 +629,13 @@ digest, the policy source and ETag (with `policy_draft_id` and
 summary and `not_evaluated`, so an all-passing file is distinguishable from an
 empty one. They also carry `resource_snapshot_complete` (a boolean),
 `resource_snapshot_digest` when the snapshot has one, and
-`resource_freshness_status` (`current` or `stale`). They do not carry the
-egress members of `synthetic_resources`, so a candidate whose own `egress`
-section decided its egress cases is marked restart-required only in the JSON
-report.
+`resource_freshness_status` (`current` or `stale`). After those they carry
+`egress_section` and `candidate_egress` (a string each) whenever the JSON
+report's `synthetic_resources` does, with the same values, so a candidate
+whose own `egress` section decided its egress cases is marked
+restart-required (`candidate_egress: "egress_change_requires_restart"`) here
+too. Both are absent, and the properties are what they were, for a report
+without them.
 
 ### JUnit
 
@@ -642,10 +646,11 @@ one an `error`; nothing is ever `skipped`. The suite `properties` carry the run
 status, suite digest, policy source and ETag, the evaluator versions, the
 cluster `security_revision`, then `resource_snapshot_complete` (`true` or
 `false`), `resource_snapshot_digest` when the snapshot has one and
-`resource_freshness_status` (`current` or `stale`), and last, for a stored
-candidate, `policy_draft_id` and `policy_draft_revision` or
-`policy_version`. Like SARIF, they do not carry `egress_section` or
-`candidate_egress`; only the JSON report does.
+`resource_freshness_status` (`current` or `stale`), then `egress_section`
+and `candidate_egress` whenever the JSON report's `synthetic_resources`
+carries them, with the same values (`candidate_egress` is
+`egress_change_requires_restart`), and last, for a stored candidate,
+`policy_draft_id` and `policy_draft_revision` or `policy_version`.
 
 ### In a pipeline
 
