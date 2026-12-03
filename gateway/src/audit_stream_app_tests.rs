@@ -191,7 +191,7 @@ impl OpenStream {
 
 /// The stream's last frame, which must be its closing frame, and its
 /// reason.
-fn closing_reason(body: &str) -> String {
+pub(super) fn closing_reason(body: &str) -> String {
     let last = body
         .rsplit("\n\n")
         .find(|frame| !frame.trim().is_empty())

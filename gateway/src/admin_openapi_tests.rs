@@ -38,8 +38,8 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     ("/v1{ADMIN_PREFIX}/config/capabilities", Documented),
     ("/v1{ADMIN_PREFIX}/capabilities", Documented),
     // Audit.
-    ("/v1{ADMIN_PREFIX}/audit", Pending("audit")),
-    ("/v1{ADMIN_PREFIX}/events/stream", Pending("audit")),
+    ("/v1{ADMIN_PREFIX}/audit", Documented),
+    ("/v1{ADMIN_PREFIX}/events/stream", Documented),
     // Service tokens.
     ("/v1{ADMIN_PREFIX}/tokens", Pending("service tokens")),
     ("/v1{ADMIN_PREFIX}/tokens/{id}", Pending("service tokens")),
@@ -312,8 +312,7 @@ const ADMIN_ROUTER_BINDINGS: &[&str] = &[
 
 /// The route families later pull requests document, one at a time
 /// (spec s19, section 10).
-const PENDING_FAMILIES: [&str; 6] = [
-    "audit",
+const PENDING_FAMILIES: [&str; 5] = [
     "service tokens",
     "observability",
     "admin sign-in",
