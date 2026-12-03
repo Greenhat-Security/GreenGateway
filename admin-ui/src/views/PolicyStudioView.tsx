@@ -104,6 +104,7 @@ import {
 import { StudioAlertPanel, type StudioAlert } from './policy-studio/StudioAlert';
 import {
   AUDIT_READ_PERMISSION,
+  formatDuration,
   POLICY_SIMULATE_PERMISSION,
   type WorkbenchCandidate,
 } from './policy-studio/workbench/common';
@@ -220,6 +221,10 @@ export function PolicyStudioView() {
   const canReplay = canSimulate && hasAdminPermission(capabilities, AUDIT_READ_PERMISSION);
   const canAnalyze = canRead && hasAdminPermission(capabilities, POLICY_ANALYZE_PERMISSION);
   const canReadEvidence = canRead && hasAdminPermission(capabilities, POLICY_EVIDENCE_READ);
+  // A stored-evidence 403 reloads the capabilities, which remounts the
+  // Evidence panel; this keeps the refusal so the remount does not repeat
+  // the request. Like writeRejected, it lives as long as the view.
+  const [evidenceRejected, setEvidenceRejected] = useState<'list' | 'fetch' | null>(null);
   const canReadSuggestions = hasAdminPermission(capabilities, SUGGESTIONS_READ_PERMISSION);
   const [suggestionWriteRejected, setSuggestionWriteRejected] = useState(false);
   const canWriteSuggestions =
@@ -2505,6 +2510,8 @@ export function PolicyStudioView() {
                   canSimulate={canSimulate}
                   canAnalyze={canAnalyze}
                   canReplay={canReplay}
+                  evidenceRejected={evidenceRejected}
+                  onEvidenceRejected={setEvidenceRejected}
                 />
               ) : <p role="note">Generating evidence requires {POLICY_EVIDENCE_READ}.</p>)}
             </div>
@@ -3558,18 +3565,6 @@ function formatBytes(bytes: number): string {
     return `${(bytes / 1024).toFixed(bytes % 1024 === 0 ? 0 : 1)} KiB`;
   }
   return `${bytes} bytes`;
-}
-
-function formatDuration(seconds: number): string {
-  if (seconds % 3600 === 0) {
-    const hours = seconds / 3600;
-    return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
-  }
-  if (seconds % 60 === 0) {
-    const minutes = seconds / 60;
-    return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
-  }
-  return `${seconds} seconds`;
 }
 
 // Leaving with unsaved edits asks first: closing or reloading the page, and

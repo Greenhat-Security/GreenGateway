@@ -1,5 +1,5 @@
-//! `ggctl doctor --state-dir DIR`: the offline checks on a standalone state
-//! directory (ADR-0008, "Doctor").
+//! `ggctl doctor [BUNDLE] --state-dir DIR`: the offline checks on a
+//! standalone state directory (ADR-0008, "Doctor").
 //!
 //! The doctor takes the directory's exclusive lock without waiting, as the
 //! `ledger` and `backup` commands do, so it never runs beside another
@@ -26,13 +26,27 @@
 //!   holds an interrupted transaction, which a read-only connection cannot
 //!   roll back, cannot be checked, so it fails; one whose write-ahead log
 //!   holds transactions not yet checkpointed passes with a `warning`.
+//! - `state_dir.free_space`: advice, `warning` with `doctor.free_space_low`
+//!   when the directory's filesystem has fewer bytes available than the
+//!   stores present and their `-wal` files take, the space a restore stages
+//!   beside the directory. The sizes come from the files' metadata, nothing
+//!   is opened, and the check is `skipped` where the platform cannot tell
+//!   the available space (Windows).
+//! - `state_dir.ledger_drift`: advice, `warning` with `doctor.ledger_drift`
+//!   when a `BUNDLE` given beside `--state-dir` is not the one the ledger's
+//!   desired revision recorded (their source digests differ). The ledger
+//!   state comes from the read `store.config_ledger` already made, so the
+//!   ledger is not read twice. Drift never fails the doctor, and the active
+//!   revision is not compared.
 //!
 //! Nothing in a store is written and nothing is copied; the lock file is
 //! created if it is missing, and SQLite may create a write-ahead store's
 //! `-wal` and `-shm` files to read it, as any reader does. No check makes a
-//! network request or reads an environment variable, and no path is echoed.
+//! network request or reads an environment variable, and no path, byte
+//! count, digest or revision is echoed.
 
 use std::{
+    fs, io,
     path::Path,
     time::{Duration, Instant},
 };
@@ -51,7 +65,8 @@ use crate::{
 };
 
 /// The checks of a state directory, in the order they are reported: the
-/// directory's three, then one per store in [`StateFile::ALL`] order.
+/// directory's three, one per store in [`StateFile::ALL`] order, then the
+/// directory's two pieces of advice, which depend on the stores.
 pub(crate) const CHECKS: &[&str] = &[
     "state_dir.lock",
     "state_dir.filesystem",
@@ -63,7 +78,47 @@ pub(crate) const CHECKS: &[&str] = &[
     "store.service_tokens",
     "store.policy_history",
     "store.config_ledger",
+    "state_dir.free_space",
+    "state_dir.ledger_drift",
 ];
+
+/// Whether the check `id` is required (`error` severity) rather than advice
+/// (`warning`).
+fn is_required(id: &str) -> bool {
+    ![CHECKS[1], CHECKS[10], CHECKS[11]].contains(&id)
+}
+
+/// The bundle a state directory's ledger is compared with.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Compared<'a> {
+    /// No `BUNDLE` was given.
+    NotSupplied,
+    /// A `BUNDLE` the reader did not accept.
+    NotAccepted,
+    /// The source digest of the `BUNDLE` the reader accepted.
+    Accepted(&'a str),
+}
+
+/// What the store checks found that the directory's advice depends on.
+struct Found {
+    /// The directory holds at least one store.
+    present: bool,
+    /// The combined size of the stores present and their write-ahead logs,
+    /// or `None` once a size could not be read.
+    required: Option<u64>,
+    /// The ledger, as its check found it.
+    ledger: Ledger,
+}
+
+/// The ledger, as `store.config_ledger` found it.
+enum Ledger {
+    /// The directory does not hold one.
+    Absent,
+    /// It failed its check.
+    Failed,
+    /// It verified: the source digest of its desired revision's bundle.
+    Desired(String),
+}
 
 /// The check of `store`: `store.` and the store's stable identifier.
 fn store_check_id(store: StateFile) -> &'static str {
@@ -80,8 +135,13 @@ fn store_check_id(store: StateFile) -> &'static str {
 
 /// Every check of the state directory at `path`, in [`CHECKS`] order, and
 /// the diagnostics they found. `argument` is the position of `--state-dir`,
-/// which locates a diagnostic about the directory or one of its stores.
-pub(crate) fn checks(path: &Path, argument: usize) -> (Vec<CheckRecord>, Vec<ReportDiagnostic>) {
+/// which locates a diagnostic about the directory or one of its stores;
+/// `compared` is the bundle the ledger is compared with.
+pub(crate) fn checks(
+    path: &Path,
+    argument: usize,
+    compared: Compared<'_>,
+) -> (Vec<CheckRecord>, Vec<ReportDiagnostic>) {
     let started = Instant::now();
     let held = match StateDirectory::acquire(path) {
         Ok(held) => held,
@@ -97,7 +157,7 @@ pub(crate) fn checks(path: &Path, argument: usize) -> (Vec<CheckRecord>, Vec<Rep
             checks.extend(CHECKS[1..].iter().map(|&id| {
                 CheckRecord::new(
                     id,
-                    id != CHECKS[1],
+                    is_required(id),
                     Status::Skipped,
                     Reason::Incomplete,
                     Duration::ZERO,
@@ -149,14 +209,18 @@ pub(crate) fn checks(path: &Path, argument: usize) -> (Vec<CheckRecord>, Vec<Rep
     });
 
     let started = Instant::now();
-    let mut present = false;
+    let mut found = Found {
+        present: false,
+        required: Some(0),
+        ledger: Ledger::Absent,
+    };
     let stores: Vec<_> = StateFile::ALL
         .into_iter()
-        .map(|store| store_check(&held, store, argument, &mut present, &mut diagnostics))
+        .map(|store| store_check(&held, store, argument, &mut found, &mut diagnostics))
         .collect();
     // An admissible directory that holds no store at all is most likely the
     // wrong one: nothing was checked, which never counts as a pass.
-    checks.push(if present {
+    checks.push(if found.present {
         CheckRecord::new(
             CHECKS[2],
             true,
@@ -174,16 +238,91 @@ pub(crate) fn checks(path: &Path, argument: usize) -> (Vec<CheckRecord>, Vec<Rep
         )
     });
     checks.extend(stores);
+
+    let started = Instant::now();
+    let (status, reason) = free_space_check(found.present, found.required, held.available_space());
+    checks.push(CheckRecord::new(
+        CHECKS[10],
+        false,
+        status,
+        reason,
+        started.elapsed(),
+    ));
+
+    let started = Instant::now();
+    let (status, reason) = ledger_drift(compared, &found.ledger);
+    checks.push(CheckRecord::new(
+        CHECKS[11],
+        false,
+        status,
+        reason,
+        started.elapsed(),
+    ));
     (checks, diagnostics)
 }
 
-/// The check of one store, adding the diagnostic of a failure and setting
-/// `present` when the directory holds the store.
+/// `state_dir.free_space` for a directory that holds a store (`present`)
+/// whose stores take `required` bytes, `None` when a size could not be read.
+/// With no store, or a size that could not be read, there is nothing to judge
+/// the free space against, so the check is incomplete and never passes.
+fn free_space_check(
+    present: bool,
+    required: Option<u64>,
+    available: Option<u64>,
+) -> (Status, Reason) {
+    match required {
+        Some(required) if present => free_space(available, required),
+        _ => (Status::Skipped, Reason::Incomplete),
+    }
+}
+
+/// `state_dir.free_space`: whether `available` bytes, if the platform could
+/// tell, hold `required`, the combined size of the stores and their
+/// write-ahead logs -- what a restore stages beside the directory.
+fn free_space(available: Option<u64>, required: u64) -> (Status, Reason) {
+    match available {
+        None => (Status::Skipped, Reason::FreeSpaceUnchecked),
+        Some(available) if available >= required => (Status::Pass, Reason::Passed),
+        Some(_) => (Status::Warning, Reason::FreeSpaceLow),
+    }
+}
+
+/// `state_dir.ledger_drift`: whether the ledger's desired revision recorded
+/// the bundle `compared` names. Drift is advice, never a failure.
+fn ledger_drift(compared: Compared<'_>, ledger: &Ledger) -> (Status, Reason) {
+    let digest = match compared {
+        Compared::NotSupplied => return (Status::Skipped, Reason::BundleNotSupplied),
+        Compared::NotAccepted => return (Status::Skipped, Reason::Incomplete),
+        Compared::Accepted(digest) => digest,
+    };
+    match ledger {
+        Ledger::Absent => (Status::Skipped, Reason::NotPresent),
+        Ledger::Failed => (Status::Skipped, Reason::Incomplete),
+        Ledger::Desired(desired) if desired == digest => (Status::Pass, Reason::Passed),
+        Ledger::Desired(_) => (Status::Warning, Reason::LedgerDrift),
+    }
+}
+
+/// The size of `store` and of the `-wal` beside it, read without following
+/// a link and without opening either; `None` when a size could not be read.
+fn store_size(held: &StateDirectory, store: StateFile) -> Option<u64> {
+    let main = fs::symlink_metadata(held.file(store)).ok()?.len();
+    let wal = match fs::symlink_metadata(held.path().join(format!("{}-wal", store.file_name()))) {
+        Ok(metadata) => metadata.len(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+        Err(_) => return None,
+    };
+    main.checked_add(wal)
+}
+
+/// The check of one store, adding the diagnostic of a failure and recording
+/// in `seen` what the directory's advice needs: whether the directory holds
+/// the store, its size, and for the ledger what it found.
 fn store_check(
     held: &StateDirectory,
     store: StateFile,
     argument: usize,
-    present: &mut bool,
+    seen: &mut Found,
     diagnostics: &mut Vec<ReportDiagnostic>,
 ) -> CheckRecord {
     let started = Instant::now();
@@ -197,7 +336,15 @@ fn store_check(
     };
     let checked = backup::check_store(held, store);
     if !matches!(checked, Ok(StoreCheck::Absent)) {
-        *present = true;
+        seen.present = true;
+        seen.required = seen
+            .required
+            .zip(store_size(held, store))
+            .and_then(|(sum, size)| sum.checked_add(size));
+        if store == StateFile::ConfigLedger {
+            // Until it verifies below.
+            seen.ledger = Ledger::Failed;
+        }
     }
     let wal_pending = match checked {
         Ok(StoreCheck::Absent) => return found(Status::Skipped, Reason::NotPresent),
@@ -211,8 +358,11 @@ fn store_check(
         Err(error) => return failed(crate::backup::diagnostic(&error, Some(argument))),
     };
     if store == StateFile::ConfigLedger {
-        if let Err(error) = RevisionLedger::inspect(held) {
-            return failed(Diagnostic::at(ledger_code(&error), argument).into());
+        match RevisionLedger::inspect(held) {
+            Ok(state) => {
+                seen.ledger = Ledger::Desired(state.desired.bundle.source_digest);
+            }
+            Err(error) => return failed(Diagnostic::at(ledger_code(&error), argument).into()),
         }
     }
     if wal_pending {

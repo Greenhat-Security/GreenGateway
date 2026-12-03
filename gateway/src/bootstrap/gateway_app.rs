@@ -316,6 +316,25 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
             .map(storage::SqlitePolicyDraftStore::open)
             .transpose()?
             .map(|store| Arc::new(store) as Arc<dyn storage::PolicyDraftStore>);
+    // Stored policy evidence runs (issue #243, item 20) live beside the
+    // drafts the same way: migration 38's table in cluster mode, and a
+    // `policy_evidence_runs` table in the history database standalone,
+    // created here. A database that cannot be opened fails startup.
+    #[cfg(feature = "postgres")]
+    let policy_evidence_run_store: Option<Arc<dyn storage::PolicyEvidenceRunStore>> =
+        match build_overrides.pg_policy.as_ref() {
+            Some(seed) => Some(Arc::new(seed.store.evidence_run_store())),
+            None => policy_history_sqlite_path(&config)
+                .map(storage::SqlitePolicyEvidenceRunStore::open)
+                .transpose()?
+                .map(|store| Arc::new(store) as Arc<dyn storage::PolicyEvidenceRunStore>),
+        };
+    #[cfg(not(feature = "postgres"))]
+    let policy_evidence_run_store: Option<Arc<dyn storage::PolicyEvidenceRunStore>> =
+        policy_history_sqlite_path(&config)
+            .map(storage::SqlitePolicyEvidenceRunStore::open)
+            .transpose()?
+            .map(|store| Arc::new(store) as Arc<dyn storage::PolicyEvidenceRunStore>);
     // The stored policy test suite (issue #243) lives beside the policy
     // history the same way: migration 29's tables in cluster mode, and a
     // `policy_test_suite_versions` table in the history database standalone.
@@ -1102,8 +1121,14 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
         execution_leases,
     );
     openapi_catalog_service.set_source_authorizer(Arc::new(tool_runtime.clone()));
-    if let Some(enum_runtime) = enum_source_runtime.as_ref() {
-        enum_runtime.spawn_refresher(&lifecycle, Arc::new(tool_runtime.clone()));
+    #[cfg(test)]
+    let spawn_enum_source_refresher = !build_overrides.disable_enum_source_refresher;
+    #[cfg(not(test))]
+    let spawn_enum_source_refresher = true;
+    if spawn_enum_source_refresher {
+        if let Some(enum_runtime) = enum_source_runtime.as_ref() {
+            enum_runtime.spawn_refresher(&lifecycle, Arc::new(tool_runtime.clone()));
+        }
     }
     let tool_connection_runtimes = tools::executor::ToolConnectionRuntimes {
         http: Some(connection_http_runtime.clone()),
@@ -1220,6 +1245,7 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
         rbac_state: rbac_state.clone(),
         history_store: policy_history_store,
         draft_store: policy_draft_store,
+        evidence_run_store: policy_evidence_run_store,
         test_suite_store: policy_test_suite_store,
         analysis_suppression_store,
         policy_tests_required: config.policy_tests_required,
@@ -1236,6 +1262,11 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
         client_ip_policy: client_ip_policy.clone(),
         max_body_size: config.max_body_size,
     };
+    // Every replica, and a standalone gateway, deletes expired evidence runs
+    // in bounded batches. Readiness never waits for it.
+    if let Some(store) = policy_admin_state.evidence_run_store.as_ref() {
+        spawn_policy_evidence_run_sweeper(store, &lifecycle);
+    }
     let token_admin_state = TokenAdminState {
         store: service_token_store,
         validator: service_token_validator,

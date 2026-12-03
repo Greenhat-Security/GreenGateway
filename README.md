@@ -661,10 +661,11 @@ Common configuration areas include:
 | Egress | `EGRESS_ALLOWED_HOSTS`, `EGRESS_DENY_PRIVATE_IPS` |
 | Security | CORS, CSRF, rate limits, body validation, security headers |
 
-See the full configuration reference:
+See the full configuration reference, and the catalog page generated from the field catalog with each setting's reload class, bundle or ledger source, conflict rule and Cloudflare forwarding:
 
 ```text
 docs/configuration.md
+docs/configuration-catalog.md
 ```
 
 Provider-specific auth recipes for Keycloak, Auth0, Microsoft Entra ID, and Okta live in:

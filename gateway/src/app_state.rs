@@ -49,6 +49,9 @@ pub(super) const POLICY_REPLAY_ADMIN_ROUTE: &str = "/v1/admin/policy/replays/{id
 /// Assemble a canonical evidence package for one policy publication
 /// (issue #243, slice 20).
 pub(super) const POLICY_EVIDENCE_ADMIN_ROUTE: &str = "/v1/admin/policy/evidence";
+/// Fetch one stored policy evidence run again by its id (issue #243,
+/// item 20).
+pub(super) const POLICY_EVIDENCE_RUN_ADMIN_ROUTE: &str = "/v1/admin/policy/evidence/{id}";
 /// Analyze the structure of the active policy or a candidate (issue #243,
 /// slice 15).
 pub(super) const POLICY_ANALYSES_ADMIN_ROUTE: &str = "/v1/admin/policy/analyses";
@@ -299,6 +302,7 @@ pub(super) struct AdminRoutes {
     pub(super) policy_analysis_suppression_route: String,
     pub(super) policy_replay_route: String,
     pub(super) policy_evidence_route: String,
+    pub(super) policy_evidence_run_route: String,
     pub(super) policy_rules_route: String,
     pub(super) policy_rule_route: String,
     pub(super) policy_rules_order_route: String,
@@ -428,6 +432,7 @@ impl AdminRoutes {
             ),
             policy_replay_route: format!("{api_prefix}/policy/replays/{{id}}"),
             policy_evidence_route: format!("{api_prefix}/policy/evidence"),
+            policy_evidence_run_route: format!("{api_prefix}/policy/evidence/{{id}}"),
             policy_rules_route: format!("{api_prefix}/policy/rules"),
             policy_rule_route: format!("{api_prefix}/policy/rules/{{id}}"),
             policy_rules_order_route: format!("{api_prefix}/policy/rules/order"),
@@ -561,6 +566,11 @@ pub(super) struct PolicyAdminState {
     /// the policy history database standalone, migration 22's table in
     /// cluster mode. `None` leaves the draft routes answering `503`.
     pub(super) draft_store: Option<Arc<dyn storage::PolicyDraftStore>>,
+    /// Stored policy evidence runs (issue #243, item 20): the SQLite table in
+    /// the policy history database standalone, migration 38's table in
+    /// cluster mode. `None` leaves `POST .../policy/evidence` answering
+    /// `503`, because no package is released without its run.
+    pub(super) evidence_run_store: Option<Arc<dyn storage::PolicyEvidenceRunStore>>,
     /// The stored policy test suite (issue #243): a table in the policy
     /// history database standalone, migration 29's tables in cluster mode.
     /// `None` leaves the suite routes, and every run or evidence package

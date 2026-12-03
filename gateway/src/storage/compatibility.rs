@@ -575,7 +575,7 @@ mod gate {
     /// capability and do not ask.
     ///
     /// From schema 36, builds of different changes of issue #425 that serve
-    /// the same schema (37 since migration 37, issue #243) can share one
+    /// the same schema (38 since migration 38, issue #243) can share one
     /// database. A build that
     /// predates the capability would ignore the key -- applying a keyed retry
     /// a second time -- and, holding the dispatcher's lease, would deliver a

@@ -61,9 +61,11 @@ The Markdown rendering repeats the statement of its report verbatim.
 Every result in a package is computed by the server. A request names the
 candidate and supplies inputs (a suite, cases, a replay job id, whether to
 analyze); it cannot supply a digest, a result or a document. Generating a
-package writes nothing: it is not stored, does not activate or change any
-policy, does not touch or extend a draft, and leaves one
-`policy.evidence_exported` audit event.
+package stores the package as a run owned by the caller for one hour, and
+changes no policy or draft: it does not activate or change any policy, does
+not touch or extend a draft, and leaves one `policy.evidence_exported` audit
+event. The owner can fetch the same bytes again by the run's id within that
+hour ([below](#fetching-a-stored-run)).
 
 Packages are **unsigned**. Signing them with protected keys and verifying a
 signature against an out-of-band trust root is a later slice (#243 slice 21),
@@ -86,6 +88,20 @@ Choose **Generate evidence package** to read its trust statement, limitations,
 report digest and Markdown report. **Download canonical JSON** saves the
 original gateway response for offline verification. Changing the inputs or
 leaving the Evidence tab discards the in-page download.
+
+The result also names the stored run, "Stored on the gateway as `evr_...`
+until" its expiry, or says that the package was not reported as stored.
+Below it, **Stored packages** lists your unexpired runs newest first
+([Listing your stored runs](#listing-your-stored-runs)), with how many of
+your slots they use, each run's candidate, completeness, included sections,
+size, creation and expiry times, report digest and policy ETag.
+**Fetch package** downloads a run's exact bytes again through the same
+**Download canonical JSON** link. It is disabled, with the reason, when a
+section the run holds needs a permission you lack. The list loads when the
+Evidence tab opens, after each new package, and after a fetch finds the run
+gone. Nothing retries a request on its own: a list refused with `403` is not
+requested again until you choose **Try again** or generate a package, and a
+list that then loads clears the refusal.
 
 To request the same format from the API:
 
@@ -179,8 +195,18 @@ not exist. A replay job is likewise served only to the principal that started
 it, as on the replay routes. The admin capabilities endpoint lists
 `admin:policy:evidence:read` when it is held. The route-level RBAC rule for
 `POST /v1/admin/policy/evidence` should grant `admin:policy:evidence:read`
-ahead of the catch-all `admin:policy:write` rule for unsafe policy methods,
-because generating a package writes nothing; see `dev/policy.json`.
+ahead of the catch-all `admin:policy:write` rule for unsafe policy methods:
+the request that stores a run stays under `admin:policy:evidence:read`, as
+the owner ruled for #243 item 20; see `dev/policy.json`.
+
+Fetching a stored run (`GET /v1/admin/policy/evidence/{id}`) needs the same
+two permissions, and then the permissions of each section the stored package
+holds, read from the run's stored section flags with the table above: a
+package with tests, cases or a replay needs `admin:policy:simulate`, one with
+a replay also `admin:audit:read`, and one with an analysis
+`admin:policy:analyze`. A missing one is `403` naming it, before any byte is
+served. Route-level RBAC covers the fetch under the `admin:policy:read` rule
+for safe policy methods.
 
 ## The package
 
@@ -194,7 +220,12 @@ headers repeat what a pipeline usually gates on:
 `X-GreenGateway-Policy-Evidence-Digest` (the report digest) and
 `X-GreenGateway-Policy-Evidence-Candidate-Kind` (`publication` or `draft`). A
 gate that admits a publication should check the candidate kind as well as the
-completeness: a draft's package can be complete. The package schema is
+completeness: a draft's package can be complete. Two more headers follow them
+and name the stored run the package is:
+`X-GreenGateway-Policy-Evidence-Run-Id` (`evr_` and 32 lowercase hexadecimal
+characters) and `X-GreenGateway-Policy-Evidence-Run-Expires-At`, when the run
+stops being served (RFC 3339 in UTC, on the gateway's store clock). Neither is
+part of the package bytes, which carry no expiry. The package schema is
 published as
 [`docs/schemas/policy-evidence.v1.schema.json`](schemas/policy-evidence.v1.schema.json).
 
@@ -251,10 +282,11 @@ The package is deterministic: the same candidate, suite, cases, replay job
 and, with the analysis, suppression records, judged by the same gateway build
 under the same deployment checks, produce a byte-identical report, analysis
 and Markdown, and so identical digests, on any platform and however many
-packages are assembled at once. Two exports of the same inputs differ only in
-`generated_at`. (Whether a suppression has ended is the store's judgement when
-the package is assembled, so the same records can read differently once one
-expires.)
+packages are assembled at once. A test pins the digests of a package assembled
+from fixed inputs, and it runs on Linux and on Windows. Two exports of the same
+inputs differ only in `generated_at`. (Whether a suppression has ended is the
+store's judgement when the package is assembled, so the same records can read
+differently once one expires.)
 
 ### The report
 
@@ -277,11 +309,14 @@ expires.)
 
 **Document digests.** The history and the drafts store keep the normalized
 document, not the bytes it was submitted as, so a package carries no source
-digest. A policy v1 document's semantic digest is the one
-`POST /policy/validate` reports for the same document. A 0.x document has no
-normative normalization, so it has no semantic digest; it is bound by its
-policy ETag alone, which is a compatibility mechanism, and the report says so
-with `policy_semantic_digest_unavailable`.
+digest.
+[ADR-0004](adr/0004-policy-studio-authority-and-evidence.md#exact-versions-stable-identity-and-resource-snapshots)
+records this as the exception to its rule of keeping both digests. A policy v1
+document's semantic digest is the one `POST /policy/validate` reports for the
+same document. A 0.x document has no normative normalization, so it has no
+semantic digest; it is bound by its policy ETag alone, which is a
+compatibility mechanism, and the report says so with
+`policy_semantic_digest_unavailable`.
 
 **The predecessor.** `predecessor` is the history version immediately before
 the publication: what it replaced, as far as the history knows. When the
@@ -530,6 +565,108 @@ RFC 8785, so treat a mismatch from this sketch as a reason to check with a
 conforming encoder. A matching digest shows that an artifact is the one the
 manifest names. Without a signature it does not show who produced it.
 
+## Listing your stored runs
+
+`GET /v1/admin/policy/evidence` lists the caller's own unexpired runs as JSON
+metadata. It never carries a package:
+
+```sh
+curl --fail-with-body -sS "$GATEWAY/v1/admin/policy/evidence" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{"runs":[{"run_id":"evr_0123456789abcdef0123456789abcdef","candidate_kind":"publication",
+  "publication_version":7,"policy_etag":"\"sha256:...\"","report_digest":"sha256:...",
+  "completeness":"complete",
+  "sections":{"tests":false,"simulation":false,"analysis":false,"replay":false},
+  "package_bytes":1234,"created_at":"2026-12-01T10:00:00Z","expires_at":"2026-12-01T11:00:00Z"}],
+ "limits":{"ttl_seconds":3600,"max_evidence_runs_per_owner":8,"max_evidence_runs":32}}
+```
+
+- Each run has `run_id`, `candidate_kind`, then `publication_version` (a
+  publication) or `draft_id` and `draft_revision` (a draft); the members of
+  the other kind are absent, never `null`. Then `policy_etag`,
+  `report_digest`, `completeness` (`complete` or `incomplete`), `sections`
+  (whether the package holds `tests`, `simulation`, `analysis` and `replay`),
+  `package_bytes`, and `created_at` and `expires_at` in RFC 3339 UTC. The
+  names are those of the `policy.evidence_retrieved` event ([Audit](#audit)).
+- `limits` states the caps: `ttl_seconds`, `max_evidence_runs_per_owner` and
+  `max_evidence_runs`. How many runs other callers hold is not sent, as the
+  deployment `429` does not say either.
+- The list never sends the package, the request or package digest, the
+  idempotency key, the package schema version or the owner.
+- Runs come newest first by `created_at`, in the store's order. Runs created
+  in the same second come in an order that depends on the backend (SQLite or
+  PostgreSQL); the route does not re-sort them.
+- Only runs whose issuer and subject are exactly the caller's and whose
+  expiry is still ahead on the store's own clock are listed, so the sweeper's
+  timing never matters. Because the caps count unexpired runs, the list holds
+  at most `max_evidence_runs_per_owner` runs.
+- It checks, in this order: authentication (`401`), then `admin:policy:read`
+  and `admin:policy:evidence:read` (`403` naming the missing one). No run
+  store configured, or a store that cannot be read:
+  `503 policy_evidence_runs_unavailable`. A caller whose subject the store
+  could never hold as an owner gets `200` with an empty `runs` and the same
+  `limits`, without the store being read, as its fetch finds nothing (`404`)
+  and its `POST` is `503`. A time that cannot be rendered is `500`.
+- The permissions of each run's sections are not checked: the list carries
+  only metadata the owner's own `POST` already received, never section
+  content. Fetching the run checks them.
+- Every answer from the handler (`200`, `403`, `500` and `503`) is
+  `Cache-Control: no-store`; the `401`, and a refusal made before the route's
+  handler runs, carry no cache header.
+- Listing is not audited, as listing drafts or suppressions is not; each
+  fetch is.
+- No JSON schema is published for this response, as none is for the other
+  list responses; this section documents it.
+
+## Fetching a stored run
+
+Every package the gateway serves is stored as a frozen run owned by the
+caller: their canonical issuer and subject, as a draft's owner is. The run is
+kept for one hour, and within that hour its owner can fetch the exact same
+bytes again:
+
+```sh
+curl --fail-with-body -sS "$GATEWAY/v1/admin/policy/evidence/$RUN_ID" \
+  -H "Authorization: Bearer $TOKEN" \
+  -D headers.txt -o policy-evidence.json
+```
+
+The answer is the stored package with the same eight headers the request that
+stored it was answered with, the run id and expiry included. Every answer
+after authentication (`200`, `403`, `404`, `410` and `503`), refusals
+included, is `Cache-Control: no-store`; the `401`, and a refusal made before
+the route's handler runs, carry no cache header. It checks, in this order:
+
+1. Authentication (`401`), then `admin:policy:read` and
+   `admin:policy:evidence:read` (`403` naming the missing one).
+2. No run store configured: `503 policy_evidence_runs_unavailable`.
+3. A malformed id, or a caller whose subject the store could never hold as
+   an owner (one containing a NUL character), is `404` without the store
+   being read.
+4. A run the caller does not own is `404`, exactly as one that does not
+   exist: the same status, headers and body,
+   `{"error":"policy evidence run was not found","reason":"policy_evidence_run_not_found"}`,
+   whether that run has expired or not. A store that cannot be read is
+   `503 policy_evidence_runs_unavailable`.
+5. The caller's own run past its expiry is `410 policy_evidence_run_expired`
+   and is never served, whether or not it has been deleted yet; once it is
+   deleted, it is `404`.
+6. The permissions of each section the stored package holds
+   ([Permissions](#permissions)), `403` naming the missing one.
+7. A `policy.evidence_retrieved` audit event ([Audit](#audit)). The package
+   is released only once the event is accepted; otherwise the answer is
+   `503 policy_evidence_audit_unavailable`.
+
+Nothing counts fetches: each successful fetch is one audit event. Nothing
+frees a run early in this release; there is no delete route. A run whose
+`POST` response was lost still holds its slot until it expires; its id is in
+the owner's list and in the `policy.evidence_exported` event. A retried `POST` stores a new run:
+the `Idempotency-Key` header is refused with `400 idempotency_key_unsupported`
+as before, and no retry key is offered.
+
 ## Status codes
 
 | Status | Reason | When |
@@ -555,11 +692,35 @@ manifest names. Without a signature it does not show who produced it.
 | `422` | `policy_evidence_case_refused` | The evaluator refused a simulated case |
 | `422` | `policy_evidence_too_large` | The package, every artifact included, would exceed 4 MiB; it is refused whole, never cut short |
 | `429` | `policy_evidence_busy` | Four packages are being assembled on this replica, or one of yours is |
+| `429` | `policy_evidence_run_owner_quota_exceeded` | You already hold the per-owner maximum of stored runs (8); `max_evidence_runs_per_owner` names it. No package was released |
+| `429` | `policy_evidence_run_deployment_quota_exceeded` | The deployment already holds its maximum of stored runs (32); `max_evidence_runs` names it. No package was released |
 | `503` | `policy_evidence_history_unavailable` | The history could not be read |
 | `503` | `policy_drafts_unavailable` | No drafts store is configured, or it could not be read |
 | `503` | `policy_evidence_deadline_exceeded` | The suite and cases were not decided within five seconds |
 | `503` | `policy_evidence_audit_unavailable` | The export could not be recorded; no package was released |
 | `503` | `policy_replay_store_unavailable` | Cluster mode: the replay job store could not be read |
+| `503` | `policy_evidence_runs_unavailable` | No run store is configured, no run id could be generated, your identity cannot be stored, or the run could not be stored; no package was released |
+
+`GET /v1/admin/policy/evidence/{id}` answers:
+
+| Status | Reason | When |
+| --- | --- | --- |
+| `200` | | The stored package |
+| `401` / `403` | | Not authenticated, or a permission the fetch or a stored section needs is missing |
+| `404` | `policy_evidence_run_not_found` | The id is malformed, or you own no run with that id |
+| `410` | `policy_evidence_run_expired` | Your run has expired and is not yet deleted |
+| `503` | `policy_evidence_runs_unavailable` | No run store is configured, or it could not be read |
+| `503` | `policy_evidence_audit_unavailable` | The retrieval could not be recorded; no package was released |
+
+`GET /v1/admin/policy/evidence` answers:
+
+| Status | Reason | When |
+| --- | --- | --- |
+| `200` | | Your unexpired runs and the caps; an empty list for an identity the store cannot hold |
+| `401` | | Not authenticated |
+| `403` | | `admin:policy:read` or `admin:policy:evidence:read` is missing; the answer names which |
+| `500` | | A run's time could not be rendered |
+| `503` | `policy_evidence_runs_unavailable` | No run store is configured, or it could not be read |
 
 ## Privacy
 
@@ -576,7 +737,9 @@ simulation and analysis sections are the same value-free results their own
 endpoints return: an analysis names elements by section, JSON Pointer,
 position, stable id and, for a role, its name, as `POST /policy/analyses`
 does, and its texts are the analyzer's fixed rationales and remediations. The
-Markdown rendering carries no more than the report.
+Markdown rendering carries no more than the report. The evidence routes write
+no file other than their stores, and tests keep planted secrets and personal
+values out of the logs and the metrics.
 
 A package is not self-contained: it does not embed the suite, the cases, the
 policy documents or the replayed records, so it cannot be replayed without the
@@ -586,17 +749,31 @@ not show an authorized reader.
 ## Audit
 
 A package is released only once its `policy.evidence_exported` audit event is
-accepted by the audit authority; under `AUDIT_DURABILITY=required` an event
-that cannot be recorded withholds the package (`503
-policy_evidence_audit_unavailable`). The event carries the acting principal and
-the request envelope, `candidate_kind`, `publication_version` (a publication)
+accepted by the audit authority and its run is stored; under
+`AUDIT_DURABILITY=required` an event that cannot be recorded withholds the
+package (`503 policy_evidence_audit_unavailable`) and stores no run. The event
+carries the acting principal and the request envelope, `run_id`,
+`candidate_kind`, `publication_version` (a publication)
 or `draft_id` and `draft_revision` (a draft), `policy_etag`,
 `policy_semantic_digest`, `request_digest`, `report_digest`,
 `analysis_digest`, `markdown_digest`, `completeness`, `limitations`, whether
 tests, cases and the analysis were included, the suite status, the replay
 `result_digest` and the package size. It never carries a case, a fixture
 value, a finding, a suppression reason, policy content or the package itself.
-Refused requests are not recorded as exports.
+Requests refused before the event are not recorded. A request whose run could
+not be stored after its event was accepted (`429` at a cap, or `503
+policy_evidence_runs_unavailable`) leaves a `policy.evidence_exported` event
+whose `run_id` names no run, and no package was released for it.
+
+`policy.evidence_retrieved` is the record that a stored run was read again.
+It carries the acting principal and the request envelope, `run_id`,
+`candidate_kind`, `publication_version` or `draft_id` and `draft_revision`,
+`policy_etag`, `request_digest`, `report_digest`, `package_digest`,
+`completeness`, whether tests, cases, the analysis and a replay were
+included, `package_bytes`, and the run's `created_at` and `expires_at` (RFC
+3339). It never carries the package. Refused fetches are not recorded.
+
+Listing your stored runs (`GET /v1/admin/policy/evidence`) is not audited.
 
 ## Limits and what comes later
 
@@ -621,9 +798,40 @@ job in standalone or PostgreSQL mode. The cluster gate starts a replay on one
 replica and exports it from the other. An empty retained window must keep its
 incomplete status and its result digest in the evidence package.
 
+A stored run is kept for one hour. The store holds at most 8 unexpired runs
+per owner and 32 per deployment, and a new run at a cap is refused, never
+evicted: the request is answered `429` and no package is released. This
+changes the endpoint for existing callers, which was unlimited: each
+successful request now holds one of your 8 slots and one of the deployment's
+32 for an hour, including one whose response was lost or aborted by the
+client, and over a cap you get `429` until a run expires. A run that cannot
+be stored withholds its package (`503`). The caps are checked before any
+evaluation and again, under the store's lock, when the run is inserted after
+its audit event.
+
+The per-deployment cap is shared by every caller.
+`429 policy_evidence_run_deployment_quota_exceeded` tells a caller only that
+the deployment holds its maximum of unexpired runs, never whose runs they are
+or which. A few principals at their own caps (four, at the default caps) can
+hold every other caller at that `429` until their runs expire: nothing frees
+a slot early in this release. This release has no delete route; a run frees
+its slot when it expires.
+
+Expired runs are never served, and a sweeper on every gateway deletes up to
+64 of them a minute (each insert also deletes expired rows); readiness never
+depends on it. Runs live in the policy history database's
+`policy_evidence_runs` table in standalone mode and in migration 38's table in
+cluster mode, so a run stored on one replica is fetched on any other. The
+two-replica release gate stores a run on one replica, fetches the same
+package, digest and expiry on the other as its owner, and checks that another
+owner gets the same `404` as for an id nobody holds. In standalone mode the
+history database can grow by up to about 128 MiB at the caps (32 runs of up to
+4 MiB) and does not shrink without `VACUUM`; an older build run against the
+same database leaves expired rows in place.
+
 Not part of this work, and not to be inferred from it:
 
 - Signing (DSSE envelopes, in-toto statements, protected signer references,
   key rotation) and verifying a signature against a trust root (slice 21,
   #240, #242). `ggctl evidence verify` checks integrity only.
-- Packages about an inline candidate and server-side storage for later download.
+- Packages about an inline candidate.

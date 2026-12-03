@@ -427,6 +427,13 @@ static MANIFEST: LazyLock<Vec<Migration>> = LazyLock::new(|| {
         )
         .finalize()
         .with_pinned_checksum("be12cdb646c63275cdc768c0d3d44aed97c7859e58dde406b1ab3ed51d8d5c90"),
+        Migration::new(
+            38,
+            "policy_evidence_runs",
+            include_str!("migrations/0038_policy_evidence_runs.sql"),
+        )
+        .finalize()
+        .with_pinned_checksum("87529c2816ce9f46dd1434388d537293de75f267a5be207e5fe03400fa0b7e85"),
     ]
 });
 
@@ -459,7 +466,16 @@ impl SchemaCompatibility {
     }
 }
 
-// This build serves exactly schema 37. The move from 36 to 37 (discovery
+// This build serves exactly schema 38. The move from 37 to 38 (stored,
+// owner-scoped policy evidence runs, #243 item 20, and nullable
+// resource-snapshot pin columns on drafts and replay jobs, #243 items 8 and
+// 9) is coordinated: no release approved migration 38's checksum before a
+// build applied it, so no schema-37 build has an overlap window across it.
+// Nothing writes the new table or columns yet, but a schema-37 binary left
+// serving after migration 38 would keep serving a schema its contract no
+// longer names, and the release that stores runs carries no schema step of
+// its own.
+// The move from 36 to 37 (discovery
 // suggestions bound to the policy and resources they were generated from,
 // #243 item 19) is coordinated: no release approved migration 37's checksum
 // before a build applied it, so no schema-36 build has an overlap window
@@ -522,7 +538,7 @@ impl SchemaCompatibility {
 // the same explicit column list (`connections::pg_store::
 // record_catalog_change_evidence`). This build is not that successor: it
 // carries migration 25 byte for byte, so its migrator records the approved
-// checksum, but it serves only schema 37, so from a prepared fleet it is a
+// checksum, but it serves only schema 38, so from a prepared fleet it is a
 // coordinated drain/migrate/restart like every other step.
 // That shared column list left out the three columns; this build's catalog
 // writer records all three.
@@ -542,7 +558,7 @@ impl SchemaCompatibility {
 // in the authority-event journal, with capacity held for every session's
 // withdrawal, #425), from 26 to 27 (service-token issue evidence, #425),
 // from 27 to 28, from 28 to 29, from 29 to 30, from 30 to 31, from 31 to
-// 32 and from 36 to 37. A schema-26 binary left serving after migration 27 would issue tokens
+// 32, from 36 to 37 and from 37 to 38. A schema-26 binary left serving after migration 27 would issue tokens
 // without their evidence, and a schema-25 binary left serving after
 // migration 26 would grant and withdraw admin sessions without journaling
 // their evidence. A schema-23 binary must not keep writing evidence after
@@ -553,8 +569,8 @@ impl SchemaCompatibility {
 // covering every binary that can serve this database: none that predates it
 // accepts this ledger either.
 const BINARY_SCHEMA_COMPATIBILITY: SchemaCompatibility = SchemaCompatibility {
-    read: (37, 37),
-    write: (37, 37),
+    read: (38, 38),
+    write: (38, 38),
     approved_extensions: &[],
 };
 
@@ -589,7 +605,7 @@ const APPROVED_EXTENSION_SOURCES: &[ExtensionSource] = &[];
 /// The intersection of the explicit read/write contracts, advertised to the
 /// roster. This is a summary, not proof of ledger integrity, permission to
 /// write a gated operation (`storage/compatibility.rs`), or permission to
-/// contract the schema. The shipped contract accepts only schema 37.
+/// contract the schema. The shipped contract accepts only schema 38.
 pub(crate) fn schema_version_range() -> (i32, i32) {
     BINARY_SCHEMA_COMPATIBILITY.serving_range()
 }
@@ -1509,18 +1525,18 @@ mod tests {
     fn the_shipped_contract_has_no_unproved_overlap() {
         assert_eq!(
             MANIFEST.len(),
-            37,
+            38,
             "review the compatibility contract when adding SQL"
         );
-        assert_eq!(BINARY_SCHEMA_COMPATIBILITY.read, (37, 37));
-        assert_eq!(BINARY_SCHEMA_COMPATIBILITY.write, (37, 37));
-        assert_eq!(schema_version_range(), (37, 37));
+        assert_eq!(BINARY_SCHEMA_COMPATIBILITY.read, (38, 38));
+        assert_eq!(BINARY_SCHEMA_COMPATIBILITY.write, (38, 38));
+        assert_eq!(schema_version_range(), (38, 38));
         assert!(
             BINARY_SCHEMA_COMPATIBILITY.approved_extensions.is_empty(),
             "this build approves no migration above its manifest"
         );
         // Readiness samples the manifest and one row more.
-        assert_eq!(runtime_ledger_row_limit(), 38);
+        assert_eq!(runtime_ledger_row_limit(), 39);
         assert_eq!(
             validate_runtime_ledger(&ledger_for(&MANIFEST, MANIFEST.len(), "")),
             Ok(SchemaStatus::Current)
@@ -1528,7 +1544,7 @@ mod tests {
         // The next migration is refused whatever it is: nothing prepared this
         // build for one.
         let mut beyond = ledger_for(&MANIFEST, MANIFEST.len(), "");
-        beyond.push((38, hex_checksum("-- migration 38")));
+        beyond.push((39, hex_checksum("-- migration 39")));
         assert_eq!(
             validate_runtime_ledger(&beyond),
             Err(LedgerProblem::UnknownVersion)
@@ -2712,6 +2728,7 @@ mod tests {
                  DROP TABLE greengateway.mutation_approval_prepare_evidence; \
                  DROP TABLE greengateway.authority_caller_operation_ids; \
                  DROP TABLE greengateway.connection_mutation_approvals; \
+                 DROP TABLE greengateway.policy_evidence_runs; \
                  ALTER TABLE greengateway.discovery_rule_suggestions \
                      DROP COLUMN generator_version, DROP COLUMN evidence_schema_version, \
                      DROP COLUMN evidence_cutoff, DROP COLUMN evidence_digest, \
@@ -5114,6 +5131,467 @@ mod tests {
         clean_database(foundation.pool()).await;
     }
 
+    /// Migration 38 adds the stored policy evidence run table and its two
+    /// indexes to a schema-37 database, empty: nothing is backfilled, and the
+    /// package is the last column, so no summary statement reads past it.
+    /// The resource-snapshot pin columns are proved by
+    /// `migration_thirty_eight_adds_unpinned_resource_snapshot_columns_and_backfills_nothing`.
+    #[tokio::test]
+    async fn migration_thirty_eight_adds_an_empty_evidence_run_table() {
+        let Some(dsn) = real_dsn() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let _guard = REAL_DATABASE.lock().await;
+        let dsn_file = write_dsn_file(&dsn);
+        let config = migration_config(&dsn_file);
+        let foundation = establish(&config).await;
+        clean_database(foundation.pool()).await;
+        let client = foundation.pool().get().await.expect("checkout");
+        bootstrap_ledger(&client).await.expect("ledger");
+        for migration in MANIFEST.iter().take_while(|m| m.version <= 37) {
+            apply_one(&client, migration, &test_settings())
+                .await
+                .expect("apply schema 37");
+        }
+        let before: Option<String> = client
+            .query_one(
+                "SELECT to_regclass('greengateway.policy_evidence_runs')::text",
+                &[],
+            )
+            .await
+            .expect("table lookup")
+            .get(0);
+        assert_eq!(before, None, "schema 37 has no evidence run table");
+
+        apply_one(&client, &MANIFEST[37], &test_settings())
+            .await
+            .expect("apply schema 38");
+
+        let columns: Vec<String> = client
+            .query(
+                "SELECT column_name::text FROM information_schema.columns \
+                 WHERE table_schema = 'greengateway' AND table_name = 'policy_evidence_runs' \
+                 ORDER BY ordinal_position",
+                &[],
+            )
+            .await
+            .expect("columns")
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert_eq!(
+            columns,
+            [
+                "run_id",
+                "owner_issuer",
+                "owner_subject",
+                "idempotency_key",
+                "candidate_kind",
+                "publication_version",
+                "draft_id",
+                "draft_revision",
+                "policy_etag",
+                "request_digest",
+                "report_digest",
+                "complete",
+                "tests_included",
+                "simulation_included",
+                "analysis_included",
+                "replay_included",
+                "package_schema_version",
+                "package_digest",
+                "resource_snapshot_digest",
+                "resource_snapshot_complete",
+                "created_at",
+                "expires_at",
+                "package",
+            ],
+            "the package is the last column"
+        );
+        let indexes: Vec<String> = client
+            .query(
+                "SELECT indexname::text FROM pg_indexes \
+                 WHERE schemaname = 'greengateway' AND tablename = 'policy_evidence_runs' \
+                   AND indexname LIKE 'idx_%' \
+                 ORDER BY indexname",
+                &[],
+            )
+            .await
+            .expect("indexes")
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert_eq!(
+            indexes,
+            [
+                "idx_ggw_policy_evidence_runs_created_at",
+                "idx_ggw_policy_evidence_runs_expires_at",
+            ]
+        );
+        let snapshot_check: Vec<(String, bool)> = client
+            .query(
+                "SELECT conname::text, convalidated FROM pg_constraint \
+                 WHERE conrelid = 'greengateway.policy_evidence_runs'::regclass \
+                   AND conname = 'policy_evidence_runs_resource_snapshot_check'",
+                &[],
+            )
+            .await
+            .expect("snapshot constraint")
+            .iter()
+            .map(|row| (row.get(0), row.get(1)))
+            .collect();
+        assert_eq!(
+            snapshot_check,
+            [(
+                "policy_evidence_runs_resource_snapshot_check".to_owned(),
+                true
+            )],
+            "the snapshot pair is coupled by a validated table CHECK"
+        );
+        let rows: i64 = client
+            .query_one(
+                "SELECT count(*)::bigint FROM greengateway.policy_evidence_runs",
+                &[],
+            )
+            .await
+            .expect("row count")
+            .get(0);
+        assert_eq!(rows, 0, "nothing is backfilled");
+        drop(client);
+        clean_database(foundation.pool()).await;
+    }
+
+    /// Migration 38 also adds resource-snapshot pin columns (issue #243,
+    /// items 8 and 9) to populated schema-37 draft and replay job tables:
+    /// every existing row is kept exactly as it was and gains no pin, every
+    /// new column is nullable with no default, and the pin constraints are
+    /// `NOT VALID` CHECKs enforced on every new write. A partial or malformed
+    /// pin is refused, a full pin and its removal are accepted, and a row
+    /// written by a build that names only the pre-38 columns is unpinned.
+    #[tokio::test]
+    async fn migration_thirty_eight_adds_unpinned_resource_snapshot_columns_and_backfills_nothing()
+    {
+        type Pin<'a> = (Option<&'a str>, Option<bool>, Option<&'a str>, Option<i64>);
+        async fn set_pin(
+            client: &tokio_postgres::Client,
+            table: &str,
+            id: &str,
+            (digest, complete, json, revision): Pin<'_>,
+        ) -> Result<u64, tokio_postgres::Error> {
+            if table == "policy_drafts" {
+                client
+                    .execute(
+                        "UPDATE greengateway.policy_drafts SET \
+                         resource_snapshot_digest = $2, resource_snapshot_complete = $3, \
+                         resource_snapshot_json = $4, resource_snapshot_revision = $5 \
+                         WHERE draft_id = $1",
+                        &[&id, &digest, &complete, &json, &revision],
+                    )
+                    .await
+            } else {
+                client
+                    .execute(
+                        "UPDATE greengateway.policy_replay_jobs SET \
+                         resource_snapshot_digest = $2, resource_snapshot_complete = $3, \
+                         resource_snapshot_json = $4 WHERE job_id = $1",
+                        &[&id, &digest, &complete, &json],
+                    )
+                    .await
+            }
+        }
+
+        let Some(dsn) = real_dsn() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let _guard = REAL_DATABASE.lock().await;
+        let dsn_file = write_dsn_file(&dsn);
+        let config = migration_config(&dsn_file);
+        let foundation = establish(&config).await;
+        clean_database(foundation.pool()).await;
+        let client = foundation.pool().get().await.expect("checkout");
+        bootstrap_ledger(&client).await.expect("ledger");
+        for migration in MANIFEST.iter().take_while(|m| m.version <= 37) {
+            apply_one(&client, migration, &test_settings())
+                .await
+                .expect("apply schema 37");
+        }
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let etag = format!("\"sha256:{}\"", "b".repeat(64));
+        // Both inserts name only the columns a schema-37 build writes; the
+        // job copies the replay store's admission column list.
+        let insert_draft = |draft_id: String| {
+            format!(
+                "INSERT INTO greengateway.policy_drafts \
+                 (draft_id, owner_issuer, owner_subject, revision, base_etag, candidate_json, \
+                  candidate_etag, published_etag, created_at, updated_at, expires_at) \
+                 VALUES ('{draft_id}', '', 'operator', 3, '{etag}', '{{}}', '{etag}', NULL, \
+                         '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z', \
+                         '2026-11-30T00:00:00Z')"
+            )
+        };
+        let insert_job = |job_id: String| {
+            format!(
+                "INSERT INTO greengateway.policy_replay_jobs \
+                 (job_id, owner_issuer, owner_subject, idempotency_key, request_digest, \
+                  actor_json, request_id, source_ip, base_etag, base_json, candidate_source, \
+                  candidate_etag, candidate_json, edit_count, projections, engine_version, \
+                  window_from, window_to, from_epoch_us, to_epoch_us, high_water, \
+                  selected_records, first_position, last_position, max_records, \
+                  candidate_draft_id, candidate_draft_revision, candidate_version, state, \
+                  created_at) \
+                 VALUES ('{job_id}', '', 'operator', NULL, '{digest}', '{{}}', 'req-1', \
+                         '127.0.0.1', '{etag}', '{{}}', 'active', '{etag}', NULL, 0, \
+                         'as_authored', 'engine-1', '2026-11-28T00:00:00Z', \
+                         '2026-11-29T00:00:00Z', 1, 2, 0, 0, NULL, NULL, 1, NULL, NULL, NULL, \
+                         'queued', '2026-11-29T00:00:00Z')"
+            )
+        };
+        let draft = format!("pd_{}", "1".repeat(32));
+        let job = format!("rpl_{}", "1".repeat(32));
+        client
+            .batch_execute(&insert_draft(draft.clone()))
+            .await
+            .expect("populate schema-37 drafts");
+        client
+            .batch_execute(&insert_job(job.clone()))
+            .await
+            .expect("populate schema-37 replay jobs");
+        // Each row as a document without the new columns: before migration
+        // 38 removing them is a no-op, after it the rest must be unchanged.
+        const ROWS: &str = "SELECT (to_jsonb(t) - ARRAY['resource_snapshot_digest', \
+             'resource_snapshot_complete', 'resource_snapshot_json', \
+             'resource_snapshot_revision'])::text \
+             FROM (SELECT * FROM greengateway.policy_drafts \
+                   ORDER BY draft_id) t \
+             UNION ALL \
+             SELECT (to_jsonb(t) - ARRAY['resource_snapshot_digest', \
+             'resource_snapshot_complete', 'resource_snapshot_json'])::text \
+             FROM (SELECT * FROM greengateway.policy_replay_jobs \
+                   ORDER BY job_id) t";
+        let read = |rows: Vec<tokio_postgres::Row>| {
+            rows.iter()
+                .map(|row| row.get::<_, String>(0))
+                .collect::<Vec<_>>()
+        };
+        let before = read(client.query(ROWS, &[]).await.expect("schema-37 rows"));
+        assert_eq!(before.len(), 2);
+
+        apply_one(&client, &MANIFEST[37], &test_settings())
+            .await
+            .expect("apply schema 38");
+
+        let after = read(client.query(ROWS, &[]).await.expect("schema-38 rows"));
+        assert_eq!(after, before, "existing rows are kept as they were");
+        const PINNED: &str = "SELECT \
+             (SELECT count(*) FROM greengateway.policy_drafts \
+              WHERE resource_snapshot_digest IS NOT NULL \
+                 OR resource_snapshot_complete IS NOT NULL \
+                 OR resource_snapshot_json IS NOT NULL \
+                 OR resource_snapshot_revision IS NOT NULL) \
+             + (SELECT count(*) FROM greengateway.policy_replay_jobs \
+              WHERE resource_snapshot_digest IS NOT NULL \
+                 OR resource_snapshot_complete IS NOT NULL \
+                 OR resource_snapshot_json IS NOT NULL)";
+        let pinned: i64 = client
+            .query_one(PINNED, &[])
+            .await
+            .expect("pin count")
+            .get(0);
+        assert_eq!(pinned, 0, "nothing is backfilled");
+
+        let columns: Vec<(String, String, String, String, bool)> = client
+            .query(
+                "SELECT table_name::text, column_name::text, is_nullable::text, \
+                        data_type::text, column_default IS NULL \
+                 FROM information_schema.columns \
+                 WHERE table_schema = 'greengateway' \
+                   AND table_name IN ('policy_drafts', 'policy_replay_jobs', \
+                                      'policy_evidence_runs') \
+                   AND column_name LIKE 'resource\\_snapshot\\_%' \
+                 ORDER BY table_name, ordinal_position",
+                &[],
+            )
+            .await
+            .expect("columns")
+            .iter()
+            .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3), row.get(4)))
+            .collect();
+        let expected: Vec<(String, String, String, String, bool)> = [
+            ("policy_drafts", "resource_snapshot_digest", "text"),
+            ("policy_drafts", "resource_snapshot_complete", "boolean"),
+            ("policy_drafts", "resource_snapshot_json", "text"),
+            ("policy_drafts", "resource_snapshot_revision", "bigint"),
+            ("policy_evidence_runs", "resource_snapshot_digest", "text"),
+            (
+                "policy_evidence_runs",
+                "resource_snapshot_complete",
+                "boolean",
+            ),
+            ("policy_replay_jobs", "resource_snapshot_digest", "text"),
+            (
+                "policy_replay_jobs",
+                "resource_snapshot_complete",
+                "boolean",
+            ),
+            ("policy_replay_jobs", "resource_snapshot_json", "text"),
+        ]
+        .into_iter()
+        .map(|(table, column, data_type)| {
+            (
+                table.to_owned(),
+                column.to_owned(),
+                "YES".to_owned(),
+                data_type.to_owned(),
+                true,
+            )
+        })
+        .collect();
+        assert_eq!(
+            columns, expected,
+            "every pin column is nullable with no default"
+        );
+
+        let mut constraints: Vec<(String, bool)> = client
+            .query(
+                "SELECT conname::text, convalidated FROM pg_constraint \
+                 WHERE conrelid IN ('greengateway.policy_drafts'::regclass, \
+                                    'greengateway.policy_replay_jobs'::regclass) \
+                   AND conname::text LIKE '%resource\\_snapshot%'",
+                &[],
+            )
+            .await
+            .expect("constraints")
+            .iter()
+            .map(|row| (row.get(0), row.get(1)))
+            .collect();
+        constraints.sort();
+        assert_eq!(
+            constraints,
+            [
+                "policy_drafts_resource_snapshot_check",
+                "policy_drafts_resource_snapshot_digest_check",
+                "policy_drafts_resource_snapshot_json_check",
+                "policy_drafts_resource_snapshot_revision_check",
+                "policy_replay_jobs_resource_snapshot_check",
+                "policy_replay_jobs_resource_snapshot_digest_check",
+                "policy_replay_jobs_resource_snapshot_json_check",
+            ]
+            .map(|name| (name.to_owned(), false)),
+            "seven NOT VALID constraints"
+        );
+
+        let document = r#"{"schema_version":"resource-snapshot.v1"}"#;
+        let oversized = "x".repeat(16_385);
+        let full: Pin<'_> = (Some(&*digest), Some(true), Some(document), Some(3));
+        let mut refused_pins: Vec<(&str, &str, Pin<'_>)> = Vec::new();
+        for table in ["policy_drafts", "policy_replay_jobs"] {
+            refused_pins.extend([
+                (
+                    table,
+                    "a digest without a document",
+                    (Some(&*digest), None, None, None),
+                ),
+                (
+                    table,
+                    "a document without completeness",
+                    (None, None, Some(document), Some(3)),
+                ),
+                (
+                    table,
+                    "completeness without a digest",
+                    (None, Some(true), Some(document), Some(3)),
+                ),
+                (
+                    table,
+                    "a malformed digest",
+                    (Some("sha256:XYZ"), Some(true), Some(document), Some(3)),
+                ),
+                (
+                    table,
+                    "a 16385-byte document",
+                    (Some(&*digest), Some(true), Some(&*oversized), Some(3)),
+                ),
+                (
+                    table,
+                    "a 1-byte document",
+                    (Some(&*digest), Some(true), Some("x"), Some(3)),
+                ),
+            ]);
+        }
+        refused_pins.extend([
+            (
+                "policy_drafts",
+                "a document without a revision",
+                (Some(&*digest), Some(true), Some(document), None),
+            ),
+            (
+                "policy_drafts",
+                "a revision without a document",
+                (None, None, None, Some(3)),
+            ),
+            (
+                "policy_drafts",
+                "revision 0",
+                (Some(&*digest), Some(true), Some(document), Some(0)),
+            ),
+        ]);
+        for (table, case, pin) in refused_pins {
+            let id = if table == "policy_drafts" {
+                &draft
+            } else {
+                &job
+            };
+            let refused = set_pin(&client, table, id, pin)
+                .await
+                .expect_err("a partial or malformed pin is refused");
+            assert_eq!(
+                refused.code(),
+                Some(&tokio_postgres::error::SqlState::CHECK_VIOLATION),
+                "{table}: {case}"
+            );
+        }
+        for (table, id) in [("policy_drafts", &draft), ("policy_replay_jobs", &job)] {
+            for (case, pin) in [
+                ("a full pin", full),
+                (
+                    "an incomplete pin without a digest",
+                    (None, Some(false), Some(document), Some(3)),
+                ),
+                ("no pin", (None, None, None, None)),
+            ] {
+                assert_eq!(
+                    set_pin(&client, table, id, pin)
+                        .await
+                        .unwrap_or_else(|error| panic!("{table}: {case} is accepted: {error}")),
+                    1,
+                    "{table}: {case}"
+                );
+            }
+        }
+
+        client
+            .batch_execute(&insert_draft(format!("pd_{}", "2".repeat(32))))
+            .await
+            .expect("a pre-38 draft insert still works");
+        client
+            .batch_execute(&insert_job(format!("rpl_{}", "2".repeat(32))))
+            .await
+            .expect("a pre-38 job insert still works");
+        let pinned: i64 = client
+            .query_one(PINNED, &[])
+            .await
+            .expect("pin count")
+            .get(0);
+        assert_eq!(
+            pinned, 0,
+            "a row that names only pre-38 columns is unpinned"
+        );
+        drop(client);
+        clean_database(foundation.pool()).await;
+    }
+
     /// Migration 36 upgrades a populated schema-35 reservation table: the
     /// keyed revoke and keyed prepare reservations stay exactly as they were,
     /// with no binding digest. The widened action CHECK, the digest's shape
@@ -5716,7 +6194,7 @@ mod tests {
     /// refuses naming the missing migrations and readiness reports the schema
     /// incompatible, so a replica of it started before the migration stalls
     /// the rollout rather than serving. Its `migrate check` reports exactly
-    /// migrations 25 through 37 unapplied, and its `migrate up` applies them
+    /// migrations 25 through 38 unapplied, and its `migrate up` applies them
     /// and nothing else, recording for migration 25 exactly the checksum the
     /// prepared release approved. From then on it serves, with and without
     /// development auto-migration, and its migrator has nothing left to do.
@@ -5773,7 +6251,7 @@ mod tests {
 
         // The prepared release's schema: not served here.
         let missing = MANIFEST.len() - through_v24;
-        assert_eq!(missing, 13, "migrations 25 through 37");
+        assert_eq!(missing, 14, "migrations 25 through 38");
         let authority = PostgresReadinessAuthority::new(pool.clone());
         assert_eq!(
             read_and_validate_runtime(pool).await,
@@ -5806,7 +6284,7 @@ mod tests {
             })
         );
 
-        // The migration role's `migrate up`: migrations 25 through 37 and
+        // The migration role's `migrate up`: migrations 25 through 38 and
         // nothing else, migration 25 under the approved checksum.
         assert_eq!(
             execute(&strict, false).await,
@@ -5836,7 +6314,7 @@ mod tests {
         }
         assert_eq!(
             authority.observe().await,
-            AuthorityObservation::Writable { schema_version: 37 }
+            AuthorityObservation::Writable { schema_version: 38 }
         );
         assert_eq!(
             execute(&strict, true).await,
@@ -5876,7 +6354,7 @@ mod tests {
         }
         assert_eq!(
             authority.observe().await,
-            AuthorityObservation::IncompatibleSchema { schema_version: 37 }
+            AuthorityObservation::IncompatibleSchema { schema_version: 38 }
         );
         drop(client);
         clean_database(pool).await;

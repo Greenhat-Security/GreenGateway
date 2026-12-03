@@ -36,11 +36,14 @@
 //!   supply a result or a digest. A pinned `publication.etag` that is not the
 //!   stored document's is `409`, and so is a replay job whose candidate is
 //!   not the packaged document.
-//! - **Writes nothing.** A package is generated, served and forgotten: it is
-//!   not stored, so there is nothing to expire or to fetch twice, and a draft
-//!   is neither touched nor extended. The only record it leaves is its
-//!   `policy.evidence_exported` audit event, and the package is released
-//!   only once the audit authority accepts that event.
+//! - **Stores one run.** Every package is stored as a frozen run owned by
+//!   the caller for one hour, within the run store's per-owner and
+//!   per-deployment caps (a new run at a cap is refused, `429`), and its
+//!   owner fetches the same bytes again at
+//!   `GET /v1{ADMIN_PREFIX}/policy/evidence/{id}`. No policy or draft is
+//!   touched or extended. The package is released only once its
+//!   `policy.evidence_exported` audit event is accepted and its run is
+//!   stored; a run that cannot be stored withholds it.
 //! - **Bounded.** The body is read under a size bound and a deadline, the
 //!   work under a per-replica and per-actor concurrency bound, a deadline on
 //!   the suite and cases and the analyzer's own deadline, and a package over
@@ -68,6 +71,11 @@ use policy_evidence::{
 use policy_simulation::{
     request::StoredCandidate,
     run::{compile_pairs, simulate, SimulationError},
+};
+use storage::policy_evidence_runs::{
+    is_policy_evidence_run_owner, new_policy_evidence_run_id, EvidenceRunAtCap,
+    EvidenceRunCandidate, EvidenceRunSections, NewPolicyEvidenceRun, PolicyEvidenceRunInserted,
+    PolicyEvidenceRunSummary,
 };
 
 /// Most packages being assembled at once across this replica. Assembly is
@@ -97,13 +105,20 @@ pub(super) const POLICY_EVIDENCE_DIGEST_HEADER: &str = "x-greengateway-policy-ev
 /// reads only headers never takes a draft's package for a publication's.
 pub(super) const POLICY_EVIDENCE_CANDIDATE_KIND_HEADER: &str =
     "x-greengateway-policy-evidence-candidate-kind";
+/// The stored run a package is (`evr_` and 32 lowercase hexadecimal
+/// characters), which its owner fetches the same bytes again by.
+pub(super) const POLICY_EVIDENCE_RUN_ID_HEADER: &str = "x-greengateway-policy-evidence-run-id";
+/// When the stored run stops being served, RFC 3339 in UTC on the store's
+/// clock. The frozen package cannot carry it.
+pub(super) const POLICY_EVIDENCE_RUN_EXPIRES_AT_HEADER: &str =
+    "x-greengateway-policy-evidence-run-expires-at";
 /// The one file name a publication's package is offered for download under.
 const POLICY_EVIDENCE_CONTENT_DISPOSITION: &str = "attachment; filename=\"policy-evidence.json\"";
 /// The one file name a draft's package is offered for download under.
 const POLICY_DRAFT_EVIDENCE_CONTENT_DISPOSITION: &str =
     "attachment; filename=\"policy-draft-evidence.json\"";
 
-fn evidence_refusal(status: StatusCode, error: &str, reason: &'static str) -> Response {
+pub(super) fn evidence_refusal(status: StatusCode, error: &str, reason: &'static str) -> Response {
     (
         status,
         Json(json!({
@@ -810,6 +825,36 @@ pub(super) async fn policy_evidence_endpoint(
         },
     };
 
+    // The run this package will be stored as, and whether there is room for
+    // it, are settled before any evaluation: a package that cannot be stored
+    // is never released, so it is not worth assembling. The insert after the
+    // audit event re-checks the caps under the store's own lock.
+    let Some(run_store) = state.evidence_run_store.clone() else {
+        return policy_evidence_runs_unavailable();
+    };
+    let Some(run_id) = new_policy_evidence_run_id() else {
+        tracing::error!("the operating system could not supply a policy evidence run identifier");
+        return policy_evidence_runs_unavailable();
+    };
+    let run_owner = policy_evidence_run_owner(&principal);
+    if !is_policy_evidence_run_owner(&run_owner) {
+        return policy_evidence_runs_unavailable();
+    }
+    let run_limits = run_store.limits();
+    match run_store.counts(&run_owner).await {
+        Ok(counts) if counts.owner >= run_limits.max_per_owner as u64 => {
+            return policy_evidence_run_owner_quota_exceeded(run_limits);
+        }
+        Ok(counts) if counts.deployment >= run_limits.max_total as u64 => {
+            return policy_evidence_run_deployment_quota_exceeded(run_limits);
+        }
+        Ok(_) => {}
+        Err(error) => {
+            tracing::error!(error = %error, "policy evidence run counts could not be read");
+            return policy_evidence_runs_unavailable();
+        }
+    }
+
     // Revalidated as `POST .../policy/validate` would judge the document now.
     // The history and the drafts store keep the normalized document, not the
     // bytes it was submitted as, so this inspects that document's
@@ -995,15 +1040,20 @@ pub(super) async fn policy_evidence_endpoint(
         .and_then(|replay| replay.view.get("result_digest").cloned());
     let candidate_kind = record.kind();
     let mut candidate_members = serde_json::Map::new();
-    match &record {
+    // The candidate the run records, kept because `record` moves into the
+    // package: a publication's version, or a draft's revision and id.
+    let run_candidate = match &record {
         CandidateRecord::Publication { record, .. } => {
             candidate_members.insert("publication_version".to_owned(), json!(record.version));
+            (record.version, None)
         }
         CandidateRecord::Draft(draft) => {
             candidate_members.insert("draft_id".to_owned(), json!(draft.draft_id));
             candidate_members.insert("draft_revision".to_owned(), json!(draft.revision));
+            (draft.revision, Some(draft.draft_id.clone()))
         }
-    }
+    };
+    let replay_included = replay.is_some();
     let package = match assemble(
         EvidenceInputs {
             request_digest: evidence_request.digest.clone(),
@@ -1034,6 +1084,7 @@ pub(super) async fn policy_evidence_endpoint(
     // event the authority refused never happened as far as the caller knows.
     // Identifiers, digests, codes and counts only.
     let mut payload = json!({
+        "run_id": run_id,
         "candidate_kind": candidate_kind,
         "policy_etag": candidate_identity.etag,
         "policy_semantic_digest": candidate_identity.semantic_digest,
@@ -1064,13 +1115,81 @@ pub(super) async fn policy_evidence_endpoint(
         );
     }
 
-    let Ok(digest_header) = HeaderValue::from_str(&package.report_digest) else {
-        return internal_server_error("policy evidence could not be assembled");
+    // Stored only once the export is on the record, so a fetchable run
+    // never exists without its event. A run that cannot be stored withholds
+    // the package; the accepted event then names a run that does not exist.
+    let inserted = run_store
+        .insert(
+            NewPolicyEvidenceRun {
+                run_id: &run_id,
+                owner: &run_owner,
+                idempotency_key: None,
+                candidate: match &run_candidate {
+                    (version, None) => EvidenceRunCandidate::Publication { version: *version },
+                    (revision, Some(draft_id)) => EvidenceRunCandidate::Draft {
+                        draft_id,
+                        revision: *revision,
+                    },
+                },
+                policy_etag: &candidate_identity.etag,
+                request_digest: &evidence_request.digest,
+                report_digest: &package.report_digest,
+                complete: package.complete,
+                sections: EvidenceRunSections {
+                    tests: tests_included,
+                    simulation: simulation_included,
+                    analysis: analysis_included,
+                    replay: replay_included,
+                },
+                package_schema_version: policy_evidence::PACKAGE_SCHEMA_VERSION,
+                package: &package.bytes,
+            },
+            EvidenceRunAtCap::Refuse,
+        )
+        .await;
+    let summary = match inserted {
+        Ok(PolicyEvidenceRunInserted::Inserted { summary, .. }) => summary,
+        Ok(PolicyEvidenceRunInserted::OwnerCapReached) => {
+            return policy_evidence_run_owner_quota_exceeded(run_store.limits());
+        }
+        Ok(PolicyEvidenceRunInserted::DeploymentCapReached) => {
+            return policy_evidence_run_deployment_quota_exceeded(run_store.limits());
+        }
+        // No key is passed, so the store has no reason to report one.
+        Ok(PolicyEvidenceRunInserted::KeyExists { .. }) | Err(_) => {
+            tracing::error!(run_id = %run_id, "a policy evidence run was not stored; the package is withheld");
+            return evidence_refusal(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the evidence run could not be stored; no package was released",
+                "policy_evidence_runs_unavailable",
+            );
+        }
     };
-    let content_disposition = if candidate_kind == "draft" {
-        POLICY_DRAFT_EVIDENCE_CONTENT_DISPOSITION
-    } else {
-        POLICY_EVIDENCE_CONTENT_DISPOSITION
+    evidence_package_response(&summary, package.bytes)
+}
+
+/// A stored run's package as `200`: the package media type, `no-store`, the
+/// download name and the three summary headers today's callers read, then
+/// the run's id and expiry. The export answers with it, and so does a fetch
+/// of the run, so the two never differ.
+pub(super) fn evidence_package_response(
+    summary: &PolicyEvidenceRunSummary,
+    package: Vec<u8>,
+) -> Response {
+    let (content_disposition, candidate_kind) = match summary.candidate_kind.as_str() {
+        "draft" => (POLICY_DRAFT_EVIDENCE_CONTENT_DISPOSITION, "draft"),
+        "publication" => (POLICY_EVIDENCE_CONTENT_DISPOSITION, "publication"),
+        _ => return internal_server_error("policy evidence could not be assembled"),
+    };
+    let (Ok(digest_header), Ok(run_id_header), Some(expires_at_header)) = (
+        HeaderValue::from_str(&summary.report_digest),
+        HeaderValue::from_str(&summary.run_id),
+        OffsetDateTime::from_unix_timestamp(summary.expires_at)
+            .ok()
+            .and_then(|expires_at| expires_at.format(&Rfc3339).ok())
+            .and_then(|expires_at| HeaderValue::from_str(&expires_at).ok()),
+    ) else {
+        return internal_server_error("policy evidence could not be assembled");
     };
     (
         StatusCode::OK,
@@ -1086,7 +1205,7 @@ pub(super) async fn policy_evidence_endpoint(
             ),
             (
                 HeaderName::from_static(POLICY_EVIDENCE_COMPLETENESS_HEADER),
-                HeaderValue::from_static(if package.complete {
+                HeaderValue::from_static(if summary.complete {
                     "complete"
                 } else {
                     "incomplete"
@@ -1100,8 +1219,16 @@ pub(super) async fn policy_evidence_endpoint(
                 HeaderName::from_static(POLICY_EVIDENCE_CANDIDATE_KIND_HEADER),
                 HeaderValue::from_static(candidate_kind),
             ),
+            (
+                HeaderName::from_static(POLICY_EVIDENCE_RUN_ID_HEADER),
+                run_id_header,
+            ),
+            (
+                HeaderName::from_static(POLICY_EVIDENCE_RUN_EXPIRES_AT_HEADER),
+                expires_at_header,
+            ),
         ],
-        package.bytes,
+        package,
     )
         .into_response()
 }

@@ -358,6 +358,13 @@ impl StateDirectory {
     pub fn filesystem(&self) -> FilesystemKind {
         filesystem_kind(&self.held.path)
     }
+
+    /// The bytes still available on the directory's filesystem, for
+    /// `ggctl doctor`'s free-space warning: `None` where the platform cannot
+    /// tell or the directory cannot be examined. Best effort; never fails.
+    pub fn available_space(&self) -> Option<u64> {
+        filesystem::available_bytes(&self.held.path)
+    }
 }
 
 /// Checks the entry at `path`, without following a link at it, against the

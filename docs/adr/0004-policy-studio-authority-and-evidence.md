@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. Amended by issue #243 to record that a stored policy document carries no source-document digest (owner ruling of 2026-12-02); the rest of the decision is unchanged.
 
 ## Context
 
@@ -81,6 +81,8 @@ Policy and analysis resources use exact schema dispatch. A parser accepts only v
 Validation produces structured diagnostics with a stable code, severity, JSON Pointer, stable element identifier when applicable, safe message and remediation, and explicit flags for whether the diagnostic blocks simulation, tests, publication, or complete evidence.
 
 An immutable `ResourceSnapshot` binds the exact versions and digests relevant to a decision: policy, routing, tools, Connections, configuration, authentication mappings, egress, policy tests, cluster revision, evaluator semantics, and gateway build. When normalization can erase source representation, GreenGateway retains both the original source-document digest and the normalized semantic digest. A result that lacks a required version or digest is incomplete or unsupported; it is not reusable under a guessed current value.
+
+A policy document held by the policy history or by the drafts store is the exception. Both keep the normalized document and not the bytes it was submitted as, so a stored policy version or draft has a semantic digest, where its schema version defines one, and no source-document digest, and an evidence package about one carries none. Through the policy administration API, a policy's source-document digest is reported only where the submitted bytes are in hand: by policy validation and by conversion; a policy document carried in a configuration bundle keeps its file pin, and the bundle its source digest, under [ADR-0008](0008-setup-cli-and-configuration-bundles.md). The digest of a stored document's serialization is never presented as a source digest, because nobody submitted those bytes.
 
 ### Canonical digest contract
 

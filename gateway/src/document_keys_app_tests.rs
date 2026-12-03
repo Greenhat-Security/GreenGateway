@@ -667,35 +667,67 @@ mod cluster_document_keys {
         let replacement = replacement.to_string();
         let etag = policy_etag(&router, &admin).await;
         let evidence = document_evidence_count(pool).await;
-        let key = caller_key(90);
-        let put = || {
+        let put = |key: &str| {
             Request::builder()
                 .method(Method::PUT)
                 .uri(POLICY_ADMIN_ROUTE)
                 .header(header::AUTHORIZATION, format!("Bearer {admin}"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::IF_MATCH, etag.as_str())
-                .header("idempotency-key", key.as_str())
+                .header("idempotency-key", key)
                 .body(Body::from(replacement.clone()))
                 .unwrap()
         };
-        let reserved = || {
+        let reserved = |key: &str| {
             tokio::task::block_in_place(|| {
                 tokio::runtime::Handle::current().block_on(document_reservations(pool))
             })
-            .contains(&(key.clone(), "policy.publish".to_owned()))
+            .contains(&(key.to_owned(), "policy.publish".to_owned()))
         };
         // The request is dropped unanswered, or this test proves nothing
-        // about a client that goes away.
-        assert!(
-            super::super::authority_evidence_app_tests::abandon_once_committed(
-                &router,
-                put(),
-                reserved,
-            )
-            .await,
-            "the change was answered before its commit was observed, so nothing was abandoned"
-        );
+        // about a client that goes away. While the helper holds it, an
+        // admitted change's successful answer is held back, so an answer is
+        // a refusal. The one expected comes from before the handler: the
+        // admin revision gate refuses with `503` when its 250 ms budget runs
+        // out, which a loaded host can cause. Such an attempt admitted
+        // nothing, which is checked, and is made again with a fresh key;
+        // any other answer fails the test.
+        const ATTEMPTS: u8 = 5;
+        let mut refusals = Vec::new();
+        let key = loop {
+            let key = caller_key(90 + refusals.len() as u8);
+            let Err((status, body)) =
+                super::super::authority_evidence_app_tests::abandon_once_committed(
+                    &router,
+                    put(&key),
+                    || reserved(&key),
+                )
+                .await
+            else {
+                break key;
+            };
+            assert!(
+                status == StatusCode::SERVICE_UNAVAILABLE
+                    && body.contains("policy state unavailable"),
+                "attempt {} of {ATTEMPTS}: the change was answered before its commit was observed, so nothing was abandoned: {status} {body}; earlier refusals: {refusals:?}",
+                refusals.len() + 1
+            );
+            assert!(!reserved(&key), "a refused attempt reserved its key");
+            assert_eq!(
+                document_evidence_count(pool).await,
+                evidence,
+                "a refused attempt recorded evidence"
+            );
+            eprintln!(
+                "attempt {} was refused before its handler and is made again: {status} {body}",
+                refusals.len() + 1
+            );
+            refusals.push(body);
+            assert!(
+                refusals.len() < usize::from(ATTEMPTS),
+                "none of {ATTEMPTS} attempts abandoned a committed change; each was refused before its handler: {refusals:?}"
+            );
+        };
 
         // The replica installs what committed, and audits it once.
         assert_eventually(Duration::from_secs(5), || {

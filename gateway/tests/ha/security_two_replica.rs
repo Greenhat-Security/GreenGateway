@@ -1094,6 +1094,70 @@ async fn draft_evidence_is_owner_and_revision_bound_across_replicas() {
     );
 }
 
+/// A stored evidence run is one row both replicas read: its owner fetches on
+/// one replica the package the other stored, and nobody else can tell it
+/// from a run that does not exist.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn evidence_runs_are_stored_on_one_replica_and_fetched_by_their_owner_on_the_other() {
+    let Some(cluster) = start_secure_cluster(ClusterOptions::default()).await else {
+        return skipped();
+    };
+    let owner = admin_token(&cluster.oidc, "evidence-owner@ha.test");
+    let other = admin_token(&cluster.oidc, "other-admin@ha.test");
+    let history = format!("{POLICY_ROUTE}/history");
+    let (status, _, versions) = send_settled(|| cluster.get("a", &history).bearer(&owner)).await;
+    assert_eq!(status, 200, "{versions}");
+    let version = versions["versions"][0]["version"]
+        .as_i64()
+        .expect("the newest history version");
+
+    let evidence = format!("{POLICY_ROUTE}/evidence");
+    let request = json!({
+        "schema_version": "policy-evidence-request.v1",
+        "publication": {"version": version}
+    });
+    let (status, exported_headers, exported) =
+        send_settled(|| cluster.post("a", &evidence).bearer(&owner).json(&request)).await;
+    assert_eq!(status, 200, "{exported}");
+    let header = |headers: &reqwest::header::HeaderMap, name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_else(|| panic!("the package should carry {name}"))
+            .to_owned()
+    };
+    let run_id = header(&exported_headers, "x-greengateway-policy-evidence-run-id");
+    assert!(run_id.starts_with("evr_"), "{run_id}");
+
+    let run = format!("{evidence}/{run_id}");
+    let (status, fetched_headers, fetched) =
+        send_settled(|| cluster.get("b", &run).bearer(&owner)).await;
+    assert_eq!(status, 200, "{fetched}");
+    assert_eq!(
+        fetched, exported,
+        "the other replica serves the stored package"
+    );
+    for name in [
+        "x-greengateway-policy-evidence-digest",
+        "x-greengateway-policy-evidence-run-id",
+        "x-greengateway-policy-evidence-run-expires-at",
+    ] {
+        assert_eq!(
+            header(&fetched_headers, name),
+            header(&exported_headers, name),
+            "{name}"
+        );
+    }
+
+    let (status, _, refused) = send_settled(|| cluster.get("b", &run).bearer(&other)).await;
+    assert_eq!(status, 404, "{refused}");
+    assert_eq!(refused["reason"], "policy_evidence_run_not_found");
+    let unheld = format!("{evidence}/evr_{}", uuid::Uuid::new_v4().simple());
+    let (status, _, missing) = send_settled(|| cluster.get("b", &unheld).bearer(&other)).await;
+    assert_eq!(status, 404, "{missing}");
+    assert_eq!(missing, refused, "another owner's run is one nobody holds");
+}
+
 /// A window before this disposable database existed has no records. Export
 /// its completed job on the other replica and retain that limitation.
 async fn assert_empty_replay_remains_incomplete(

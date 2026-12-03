@@ -2556,7 +2556,8 @@ async fn an_admitted_token_rotation_finishes_after_its_client_goes_away() {
                 .any(|(_, action, _)| action == "service_token.rotate")
         },
     )
-    .await;
+    .await
+    .expect("the change was answered before its commit was observed, so nothing was abandoned");
 
     let started = Instant::now();
     loop {

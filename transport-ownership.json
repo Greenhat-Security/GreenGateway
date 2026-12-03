@@ -184,7 +184,7 @@
           "http-body@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
           "http@1.5.0|registry+https://github.com/rust-lang/crates.io-index",
           "mime@0.3.17|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "sync_wrapper@1.0.2|registry+https://github.com/rust-lang/crates.io-index",
           "tower-layer@0.3.3|registry+https://github.com/rust-lang/crates.io-index",
           "tower-service@0.3.3|registry+https://github.com/rust-lang/crates.io-index",
@@ -223,7 +223,7 @@
           "memchr@2.8.3|registry+https://github.com/rust-lang/crates.io-index",
           "mime@0.3.17|registry+https://github.com/rust-lang/crates.io-index",
           "percent-encoding@2.3.2|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "serde_core@1.0.229|registry+https://github.com/rust-lang/crates.io-index",
           "serde_json@1.0.154|registry+https://github.com/rust-lang/crates.io-index",
           "serde_path_to_error@0.1.20|registry+https://github.com/rust-lang/crates.io-index",
@@ -1124,7 +1124,7 @@
           "futures-sink@0.3.34|registry+https://github.com/rust-lang/crates.io-index",
           "futures-task@0.3.34|registry+https://github.com/rust-lang/crates.io-index",
           "memchr@2.8.3|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "slab@0.4.12|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
@@ -1432,7 +1432,7 @@
           "futures-core@0.3.34|registry+https://github.com/rust-lang/crates.io-index",
           "http-body@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
           "http@1.5.0|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index"
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
@@ -1522,7 +1522,7 @@
           "ipnet@2.12.2|registry+https://github.com/rust-lang/crates.io-index",
           "libc@0.2.191|registry+https://github.com/rust-lang/crates.io-index",
           "percent-encoding@2.3.2|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "socket2@0.6.5|registry+https://github.com/rust-lang/crates.io-index",
           "tokio@1.54.1|registry+https://github.com/rust-lang/crates.io-index",
           "tower-service@0.3.3|registry+https://github.com/rust-lang/crates.io-index",
@@ -1550,7 +1550,7 @@
           "httparse@1.10.1|registry+https://github.com/rust-lang/crates.io-index",
           "httpdate@1.0.3|registry+https://github.com/rust-lang/crates.io-index",
           "itoa@1.0.18|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "smallvec@1.16.1|registry+https://github.com/rust-lang/crates.io-index",
           "tokio@1.54.1|registry+https://github.com/rust-lang/crates.io-index",
           "want@0.3.2|registry+https://github.com/rust-lang/crates.io-index"
@@ -2557,8 +2557,8 @@
         ]
       },
       {
-        "package": "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd",
+        "package": "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe",
         "features": [],
         "dependencies": []
       },
@@ -2769,7 +2769,7 @@
         "dependencies": [
           "bytes@1.12.2|registry+https://github.com/rust-lang/crates.io-index",
           "cfg_aliases@0.2.2|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "quinn-proto@0.11.19|registry+https://github.com/rust-lang/crates.io-index",
           "quinn-udp@0.5.16|registry+https://github.com/rust-lang/crates.io-index",
           "rustc-hash@2.1.3|registry+https://github.com/rust-lang/crates.io-index",
@@ -3079,7 +3079,7 @@
           "js-sys@0.3.105|registry+https://github.com/rust-lang/crates.io-index",
           "log@0.4.34|registry+https://github.com/rust-lang/crates.io-index",
           "percent-encoding@2.3.2|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "quinn@0.11.12|registry+https://github.com/rust-lang/crates.io-index",
           "rustls-pki-types@1.15.1|registry+https://github.com/rust-lang/crates.io-index",
           "rustls-platform-verifier@0.7.1|registry+https://github.com/rust-lang/crates.io-index",
@@ -3150,7 +3150,7 @@
           "indexmap@2.14.2|registry+https://github.com/rust-lang/crates.io-index",
           "libc@0.2.191|registry+https://github.com/rust-lang/crates.io-index",
           "pastey@0.2.3|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "rand@0.10.2|registry+https://github.com/rust-lang/crates.io-index",
           "reqwest@0.13.5|registry+https://github.com/rust-lang/crates.io-index",
           "schemars@1.2.2|registry+https://github.com/rust-lang/crates.io-index",
@@ -3772,7 +3772,7 @@
           "futures-util@0.3.34|registry+https://github.com/rust-lang/crates.io-index",
           "http-body-util@0.1.5|registry+https://github.com/rust-lang/crates.io-index",
           "http-body@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index"
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
@@ -4058,7 +4058,7 @@
           "parking_lot@0.12.5|registry+https://github.com/rust-lang/crates.io-index",
           "percent-encoding@2.3.2|registry+https://github.com/rust-lang/crates.io-index",
           "phf@0.13.1|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "postgres-protocol@0.6.12|registry+https://github.com/rust-lang/crates.io-index",
           "postgres-types@0.2.14|registry+https://github.com/rust-lang/crates.io-index",
           "rand@0.10.2|registry+https://github.com/rust-lang/crates.io-index",
@@ -4091,7 +4091,7 @@
         ],
         "dependencies": [
           "futures-core@0.3.34|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "tokio@1.54.1|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
@@ -4144,7 +4144,7 @@
           "futures-sink@0.3.34|registry+https://github.com/rust-lang/crates.io-index",
           "futures-util@0.3.34|registry+https://github.com/rust-lang/crates.io-index",
           "libc@0.2.191|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "tokio@1.54.1|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
@@ -4175,7 +4175,7 @@
           "bytes@1.12.2|registry+https://github.com/rust-lang/crates.io-index",
           "libc@0.2.191|registry+https://github.com/rust-lang/crates.io-index",
           "mio@1.2.3|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "signal-hook-registry@1.4.8|registry+https://github.com/rust-lang/crates.io-index",
           "socket2@0.6.5|registry+https://github.com/rust-lang/crates.io-index",
           "tokio-macros@2.7.2|registry+https://github.com/rust-lang/crates.io-index",
@@ -4233,7 +4233,7 @@
           "futures-util@0.3.34|registry+https://github.com/rust-lang/crates.io-index",
           "http-body@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
           "http@1.5.0|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "tower-layer@0.3.3|registry+https://github.com/rust-lang/crates.io-index",
           "tower-service@0.3.3|registry+https://github.com/rust-lang/crates.io-index",
           "tower@0.5.3|registry+https://github.com/rust-lang/crates.io-index",
@@ -4257,7 +4257,7 @@
           "http-body@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
           "http@1.5.0|registry+https://github.com/rust-lang/crates.io-index",
           "percent-encoding@2.3.2|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "tower-layer@0.3.3|registry+https://github.com/rust-lang/crates.io-index",
           "tower-service@0.3.3|registry+https://github.com/rust-lang/crates.io-index",
           "tracing@0.1.44|registry+https://github.com/rust-lang/crates.io-index",
@@ -4295,7 +4295,7 @@
         "dependencies": [
           "futures-core@0.3.34|registry+https://github.com/rust-lang/crates.io-index",
           "futures-util@0.3.34|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "sync_wrapper@1.0.2|registry+https://github.com/rust-lang/crates.io-index",
           "tokio@1.54.1|registry+https://github.com/rust-lang/crates.io-index",
           "tower-layer@0.3.3|registry+https://github.com/rust-lang/crates.io-index",
@@ -4384,7 +4384,7 @@
         ],
         "dependencies": [
           "log@0.4.34|registry+https://github.com/rust-lang/crates.io-index",
-          "pin-project-lite@0.2.17|registry+https://github.com/rust-lang/crates.io-index",
+          "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "tracing-attributes@0.1.31|registry+https://github.com/rust-lang/crates.io-index",
           "tracing-core@0.1.36|registry+https://github.com/rust-lang/crates.io-index"
         ]
@@ -6920,7 +6920,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::routing::add_admin_api_routes#1",
-      "sha256": "69dfb334854a3807d5be07fa3c975e216356ca95b161d1817151fef6b3d0a633",
+      "sha256": "183e1fadfa98138e440e84ad309899e630cd0d64a946b2415224c0e7c283ce8f",
       "owner": "GreenGateway maintainers",
       "purpose": "Registers authenticated approval, keyed preparation and token revocation routes alongside the owner-scoped policy replay registry."
     },
@@ -7040,9 +7040,9 @@
         "capability-import-or-glob"
       ],
       "scope": "gateway::admin_connections::connection_change_to_completion#1",
-      "sha256": "d777c424899e6f0e2091dd43cdf24e0b0c9d6d685202afd09ae85666a249aa72",
+      "sha256": "a2f4744d6cffef421536cf8b8e3c9649e8315fac780fefb097207bbb19b95be2",
       "owner": "GreenGateway authority evidence maintainers",
-      "purpose": "Runs an admitted Connection create, replace or delete on its own Tokio task so a client disconnect cannot separate the store commit from its runtime publication, catalog reconcile and audit event (issue #425); re-enters the request pins and span. No outbound transport authority."
+      "purpose": "Runs an admitted Connection create, replace or delete on its own Tokio task so a client disconnect cannot separate the store commit from its runtime publication, catalog reconcile and audit event (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, which holds back a successful answer from a request an abandoned-client test runs, so the test can drop it after its commit; release builds compile no such await."
     },
     {
       "file": "gateway/src/main.rs",
@@ -7080,9 +7080,9 @@
         "capability-import-or-glob"
       ],
       "scope": "gateway::admin_policy::document_change_to_completion#1",
-      "sha256": "14f5426a5ea590467dbc41345214c7d4250f23a62332ed52e870af2417bf8075",
+      "sha256": "7b56d1b47ad6264eba80b3182e440b2e33cdde377c508ca699289cdabf3f5d13",
       "owner": "GreenGateway authority evidence maintainers",
-      "purpose": "Runs an admitted policy, tools or policy test change on its own Tokio task so a client disconnect cannot separate the store commit from its policy install, tools reconcile and audit event (issue #425); re-enters the request pins and span. No outbound transport authority."
+      "purpose": "Runs an admitted policy, tools or policy test change on its own Tokio task so a client disconnect cannot separate the store commit from its policy install, tools reconcile and audit event (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, which holds back a successful answer from a request an abandoned-client test runs, so the test can drop it after its commit; release builds compile no such await."
     },
     {
       "file": "gateway/src/main.rs",
@@ -7130,9 +7130,9 @@
         "capability-import-or-glob"
       ],
       "scope": "gateway::admin_tokens::token_change_to_completion#1",
-      "sha256": "eb23f4f3c72ceb4e75beac5bba93d8a99c12f64b85fb4a298a6d16e8cdb4d0e9",
+      "sha256": "af00846ffa19d78a50f6a4834338d7cc8e9e7bff9b1be1225c0aadfc787834cd",
       "owner": "GreenGateway authority evidence maintainers",
-      "purpose": "Runs a service-token issue or rotation on its own Tokio task so a client disconnect cannot separate the store commit from its audit event and validator-cache invalidation (issue #425); re-enters the request pins and span. No outbound transport authority."
+      "purpose": "Runs a service-token issue or rotation on its own Tokio task so a client disconnect cannot separate the store commit from its audit event and validator-cache invalidation (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, which holds back a successful answer from a request an abandoned-client test runs, so the test can drop it after its commit; release builds compile no such await."
     },
     {
       "file": "gateway/src/main.rs",
@@ -7603,6 +7603,36 @@
       "sha256": "2cddd23240b381eb60012c19c2f251286a733a37f48c4f422a20844b151c6d7c",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/admin_policy_evidence_runs.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::admin_policy_evidence_runs::use super :: *#1",
+      "sha256": "5d9f812e6d6973f484fcf6f9205e773ecbb4503112229f85e702d7904367395b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Admin policy evidence run helpers use the crate-root application prelude, like the other admin policy modules; the glob grants no new transport or process capability."
+    },
+    {
+      "file": "gateway/src/admin_policy_evidence_runs.rs",
+      "reasons": [
+        "capability-in-macro-input"
+      ],
+      "scope": "gateway::admin_policy_evidence_runs::spawn_policy_evidence_run_sweeper_every#1",
+      "sha256": "6920aac05de304a77e3e59fa8e031835e88337481ddb1991bc942c4602983f45",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 expiry sweeper: a lifecycle-registered Tokio task that selects on background cancellation and an interval sleep, then deletes a bounded batch of expired policy evidence runs through the run store; no network, process or HTTP authority."
+    },
+    {
+      "file": "gateway/src/main.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::use admin_policy_evidence_runs :: *#1",
+      "sha256": "47da8b57d13077fad46d2604b4f58643a648e1bc8f540e303969d74a6040a81a",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Crate root re-exports the admin policy evidence run helpers (owner, refusals, expiry sweeper) for the evidence route and the app builder; no transport or process capability."
     },
     {
       "file": "gateway/src/admin_policy_analyses.rs",
@@ -9836,6 +9866,16 @@
       "sha256": "ec54e5b48289695a478243eae1cdd78740cebffd8c269a6c323445a25500c7cc",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed for #242 (standalone state directory, macOS): calls rustix::fs::statfs on the state directory path and compares f_fstypename with network-filesystem type names for doctor's best-effort warning. The guard flags rustix as a raw crate; statfs reads filesystem metadata only and adds no network or process capability."
+    },
+    {
+      "file": "gateway-config/src/state_dir/filesystem.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway_config::state_dir::filesystem::platform_available#1",
+      "sha256": "f4f3c7aca039ca84bc735ad48a09344989e24b1f884618644699a1eedc789804",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed for #242 (ggctl doctor free space, Linux and macOS): calls rustix::fs::statvfs on the state directory path and multiplies f_bavail by f_frsize for doctor's state_dir.free_space warning. The guard flags rustix as a raw crate; statvfs reads filesystem metadata only and adds no network or process capability."
     },
     {
       "file": "gateway-config/src/ledger/store.rs",
@@ -12770,6 +12810,116 @@
       "purpose": "Decodes one standalone policy draft SQLite row; no network, process or HTTP authority."
     },
     {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::OPERATION_FIND#1",
+      "sha256": "88a763650b8530d6f466c58a5ffb091788cc0c0f695f7ee815602e4d6a66beb7",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the idempotency-key lookup operation label, which only the #876 store contract tests use; no retry key is offered or planned, and it is kept as part of the store contract. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::OPERATION_OLDEST#1",
+      "sha256": "61489e8f2c621d861714214cb9aa3566a6345adebb06ffe2d14f5a1c5b7efe54",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the oldest-run operation label, which only the #876 store contract tests use; no planned change uses it, and it is kept as part of the store contract. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::OPERATION_DELETE#1",
+      "sha256": "e1074122145c102099727d6ff0230e24cd6cae621a3a76edb2548853fae88d1f",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the delete operation label, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::EvidenceRunAtCap#1",
+      "sha256": "1c45d426f4e90e1a90bf2be3414d0f573dca19cb19d55fdab7cdc5d5d3b941e4",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the EvictOldest variant (plan D3: a new run is refused at a cap), which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::PolicyEvidenceRunStore#1",
+      "sha256": "07ff2d0f473e740e29202ece559a0acdcf8220335c16220c3817ff979af82ddf",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the idempotency-key lookup, oldest and delete trait methods, which no route uses outside tests (no retry key is offered, and there is no delete route). Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-macro"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::impl  SqlitePolicyEvidenceRunStore::connection_guard#1",
+      "sha256": "7350fca55cf7a403e463e2879ded3d2b1326f9b607a9676c7dc85cc28dfed7aa",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Lock-poison recovery counter for the standalone policy evidence run SQLite connection; metrics instrumentation only, no network, process or HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::impl  SqlitePolicyEvidenceRunStore::find_blocking#1",
+      "sha256": "62111ba17e471642e00e4c94ab469e1497bdfcd005b033e481ad2466b794da2e",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the standalone idempotency-key lookup, which only the #876 store contract tests use; no retry key is offered or planned, and it is kept as part of the store contract. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::impl  SqlitePolicyEvidenceRunStore::oldest_blocking#1",
+      "sha256": "797e65197cdc29b078b65abd612f639d0140915ed9f385859f7ed1c5850043da",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the standalone oldest-run read, which only the #876 store contract tests use; no planned change uses it, and it is kept as part of the store contract. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::impl  SqlitePolicyEvidenceRunStore::delete_blocking#1",
+      "sha256": "752f8135d60faa95585b35a4adf2598903dac7a7941ec4ebffa4b32996ad236e",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Issue #243 item 20 evidence run store: item-level cfg_attr(not(test), allow(dead_code)) on the standalone delete, which no route uses outside tests yet. Dead-code gating only; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::evict_oldest#1",
+      "sha256": "dc7721fa6982bab5f3be45a75683bbb2cfca63d87a8050b608a06a8ab3512459",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Selects and deletes the oldest standalone policy evidence run rows at a cap, inside the inserting SQLite transaction; no network, process or HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::policy_evidence_runs::summary_from_row#1",
+      "sha256": "300d271565193ac8d603e2206079eb2aa6b70bcfbeaa07d1149b093f14f78876",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Decodes one standalone policy evidence run SQLite row; no network, process or HTTP authority."
+    },
+    {
       "file": "gateway/src/storage/analysis_suppressions.rs",
       "reasons": [
         "unexpanded-macro"
@@ -14598,6 +14748,86 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_policy_drafts::classify_query#1",
+      "sha256": "b9618bf4127da4a3c48146f04769b3bf1026ac7481910dafc4f502dbfdacaf3b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::PostgresPolicyEvidenceRunStore#1",
+      "sha256": "a29a123c6508af16dac5b1f31d577408088c0b18b7f3dd464070ade06f2b0490",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::impl  PostgresPolicyEvidenceRunStore::new#1",
+      "sha256": "e9a3b06749a8b6221a55a7cb947a12cc560a155795e673b669c94721c24027b0",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::impl  PostgresPolicyEvidenceRunStore::insert_locked#1",
+      "sha256": "41ca8d9837a1f7a1d62dd8ff7604aa5c2f1cb77a4e4f46ccdd1d28461f6ae2f3",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::read_counts#1",
+      "sha256": "44d8a671a9e0aee49aa16314523762470a369f3cebade5939ccdb8e008a96168",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::read_by_key#1",
+      "sha256": "cc31433c5c1916b5e03a1c3bc8666c1374eede0a54cb6a68975ddce0de17d948",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::evict_oldest#1",
+      "sha256": "59a450eab77b9a71fdd6e50277d1346ffa2832a3706b6a969507006c5907600b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::summary_from_row#1",
+      "sha256": "4f33d06e0eeb6f9f89f5a2e7a6343230ffb24867970c599c351def810a6cbccb",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_evidence_runs.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_evidence_runs::classify_query#1",
       "sha256": "b9618bf4127da4a3c48146f04769b3bf1026ac7481910dafc4f502dbfdacaf3b",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
