@@ -41,16 +41,10 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     ("/v1{ADMIN_PREFIX}/audit", Documented),
     ("/v1{ADMIN_PREFIX}/events/stream", Documented),
     // Service tokens.
-    ("/v1{ADMIN_PREFIX}/tokens", Pending("service tokens")),
-    ("/v1{ADMIN_PREFIX}/tokens/{id}", Pending("service tokens")),
-    (
-        "/v1{ADMIN_PREFIX}/tokens/{id}/revoke",
-        Pending("service tokens"),
-    ),
-    (
-        "/v1{ADMIN_PREFIX}/tokens/{id}/rotate",
-        Pending("service tokens"),
-    ),
+    ("/v1{ADMIN_PREFIX}/tokens", Documented),
+    ("/v1{ADMIN_PREFIX}/tokens/{id}", Documented),
+    ("/v1{ADMIN_PREFIX}/tokens/{id}/revoke", Documented),
+    ("/v1{ADMIN_PREFIX}/tokens/{id}/rotate", Documented),
     // Observability: schema, signals, traffic and principals.
     (
         "/v1{ADMIN_PREFIX}/schema/coverage",
@@ -312,8 +306,7 @@ const ADMIN_ROUTER_BINDINGS: &[&str] = &[
 
 /// The route families later pull requests document, one at a time
 /// (spec s19, section 10).
-const PENDING_FAMILIES: [&str; 5] = [
-    "service tokens",
+const PENDING_FAMILIES: [&str; 4] = [
     "observability",
     "admin sign-in",
     "legacy tool registration",
@@ -1141,10 +1134,72 @@ fn check_operation_permission(operation: &Value, at: &str) -> Result<(), String>
     Ok(())
 }
 
+/// The `security` every mutation tagged `MUTATION_SECURITY_TAG` must set,
+/// exactly as admin-connections.v1 sets it on its mutations: a bearer
+/// credential, or the session cookie with the double-submit CSRF cookie and
+/// header (spec s19d, owner decision 1).
+const MUTATION_SECURITY: &str =
+    r#"[{"bearerAuth":[]},{"cookieAuth":[],"csrfCookie":[],"csrfHeader":[]}]"#;
+
+/// The tag whose mutations must set `MUTATION_SECURITY`. Every other
+/// operation inherits the document's security. A later family with
+/// mutations adds its own narrow exception.
+const MUTATION_SECURITY_TAG: &str = "Tokens";
+
+/// The methods that change state, and so need the CSRF schemes when a
+/// session cookie authenticates them.
+const MUTATION_METHODS: [&str; 4] = ["post", "put", "patch", "delete"];
+
+/// `MUTATION_SECURITY` as JSON.
+fn mutation_security() -> Value {
+    serde_json::from_str(MUTATION_SECURITY).expect("MUTATION_SECURITY is JSON")
+}
+
+/// Checks an operation's `security`: a mutation tagged
+/// `MUTATION_SECURITY_TAG` must set exactly `MUTATION_SECURITY`, so none of
+/// them omits CSRF; any other operation must leave it out or repeat the
+/// document's.
+fn check_operation_security(
+    method: &str,
+    operation: &Value,
+    top_level_security: &Value,
+    at: &str,
+) -> Result<(), String> {
+    let tagged = operation["tags"]
+        .as_array()
+        .is_some_and(|tags| tags.iter().any(|tag| tag == MUTATION_SECURITY_TAG));
+    if tagged && MUTATION_METHODS.contains(&method) {
+        if operation.get("security") != Some(&mutation_security()) {
+            return Err(format!(
+                "{at} is a {MUTATION_SECURITY_TAG} mutation and must set security to {MUTATION_SECURITY}"
+            ));
+        }
+    } else if let Some(security) = operation.get("security") {
+        if security != top_level_security {
+            return Err(format!("{at} overrides the document's security"));
+        }
+    }
+    Ok(())
+}
+
+/// The object members a schema declares but does not require, by the JSON
+/// pointer (`#/...`) of the schema: the code omits each of them when unset,
+/// never sending null (spec s19d, owner decision 2).
+const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
+    ("#/components/schemas/ServiceTokenRecord", "expires_at"),
+    ("#/components/schemas/ServiceTokenRecord", "last_used_at"),
+    ("#/components/schemas/ServiceTokenRecord", "revoked_at"),
+    (
+        "#/components/schemas/CreateServiceTokenRequest",
+        "expires_at",
+    ),
+];
+
 /// Every object schema reachable in `value` (examples aside) rejects
 /// undeclared fields and requires every field it declares, so a body that
-/// omits a field fails as surely as one that adds a field.
-fn assert_object_schemas_are_closed(value: &Value, at: &str) {
+/// omits a field fails as surely as one that adds a field. The only
+/// exceptions are the `OPTIONAL_MEMBERS` at their own schema.
+fn check_object_schemas_are_closed(value: &Value, at: &str) -> Result<(), String> {
     match value {
         Value::Object(object) => {
             let is_object_type = match object.get("type") {
@@ -1153,45 +1208,55 @@ fn assert_object_schemas_are_closed(value: &Value, at: &str) {
                 _ => false,
             };
             if is_object_type || object.get("properties").is_some_and(Value::is_object) {
-                assert_eq!(
-                    object.get("additionalProperties"),
-                    Some(&Value::Bool(false)),
-                    "the object schema at {at} must set additionalProperties: false"
-                );
+                if object.get("additionalProperties") != Some(&Value::Bool(false)) {
+                    return Err(format!(
+                        "the object schema at {at} must set additionalProperties: false"
+                    ));
+                }
+                let optional: BTreeSet<&str> = OPTIONAL_MEMBERS
+                    .iter()
+                    .filter(|(pointer, _)| *pointer == at)
+                    .map(|(_, member)| *member)
+                    .collect();
                 let properties: BTreeSet<&str> = object
                     .get("properties")
                     .and_then(Value::as_object)
                     .into_iter()
                     .flat_map(|properties| properties.keys().map(String::as_str))
                     .collect();
-                let required: BTreeSet<&str> = object
+                let mut required = BTreeSet::new();
+                for name in object
                     .get("required")
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
-                    .map(|name| {
-                        name.as_str()
-                            .unwrap_or_else(|| panic!("{at}: a required name is not a string"))
-                    })
-                    .collect();
-                assert_eq!(
-                    required, properties,
-                    "the object schema at {at} must require exactly the properties it declares"
-                );
+                {
+                    let name = name
+                        .as_str()
+                        .ok_or_else(|| format!("{at}: a required name is not a string"))?;
+                    required.insert(name);
+                }
+                let expected: BTreeSet<&str> = properties.difference(&optional).copied().collect();
+                if required != expected {
+                    return Err(format!(
+                        "the object schema at {at} must require exactly the properties it declares, less its OPTIONAL_MEMBERS: it requires {required:?}, not {expected:?}"
+                    ));
+                }
             }
             for (key, child) in object {
                 if key != "example" && key != "examples" {
-                    assert_object_schemas_are_closed(child, &format!("{at}/{key}"));
+                    check_object_schemas_are_closed(child, &format!("{at}/{key}"))?;
                 }
             }
         }
         Value::Array(array) => {
             for (index, child) in array.iter().enumerate() {
-                assert_object_schemas_are_closed(child, &format!("{at}/{index}"));
+                check_object_schemas_are_closed(child, &format!("{at}/{index}"))?;
             }
         }
         _ => {}
     }
+    Ok(())
 }
 
 #[test]
@@ -1225,11 +1290,13 @@ fn admin_openapi_document_is_well_formed() {
             {
                 panic!("{problem}");
             }
-            if let Some(security) = operation.get("security") {
-                assert_eq!(
-                    security, top_level_security,
-                    "{method} {path} overrides the document's security"
-                );
+            if let Err(problem) = check_operation_security(
+                method,
+                operation,
+                top_level_security,
+                &format!("{method} {path}"),
+            ) {
+                panic!("{problem}");
             }
 
             // The examples are the document's own claims about a body, so
@@ -1267,7 +1334,9 @@ fn admin_openapi_document_is_well_formed() {
     }
     assert!(!operation_ids.is_empty(), "the document has no operations");
 
-    assert_object_schemas_are_closed(&document, "#");
+    if let Err(problem) = check_object_schemas_are_closed(&document, "#") {
+        panic!("{problem}");
+    }
 
     // The two allow-lists admit exactly what they name, where they name it.
     let published = PUBLISHED_SCHEMA_REFERENCES[0];
@@ -1312,4 +1381,99 @@ fn admin_openapi_document_is_well_formed() {
     let mut misdescribed = capabilities.clone();
     misdescribed["description"] = json!("Requires admin:status:read.");
     assert!(check_operation_permission(&misdescribed, "capabilities").is_err());
+
+    // Mutation security is required on, and only on, the mutations tagged
+    // `Tokens`, and it is the value admin-connections.v1 sets.
+    let connections = openapi_document(CONNECTIONS_DOCUMENT);
+    assert_eq!(
+        connections["paths"]["/v1/admin/connections"]["post"]["security"],
+        mutation_security(),
+        "MUTATION_SECURITY is admin-connections.v1's mutation security"
+    );
+    let tokens = &document["paths"]["/v1/admin/tokens"];
+    let token_get = &tokens["get"];
+    let token_post = &tokens["post"];
+    assert!(check_operation_security("get", token_get, top_level_security, "get").is_ok());
+    assert!(check_operation_security("post", token_post, top_level_security, "post").is_ok());
+    let mut secured_get = token_get.clone();
+    secured_get["security"] = mutation_security();
+    assert!(
+        check_operation_security("get", &secured_get, top_level_security, "get").is_err(),
+        "a Tokens get with MUTATION_SECURITY is refused"
+    );
+    let mut unsecured_post = token_post.clone();
+    unsecured_post
+        .as_object_mut()
+        .expect("operation")
+        .remove("security");
+    assert!(
+        check_operation_security("post", &unsecured_post, top_level_security, "post").is_err(),
+        "a Tokens post without MUTATION_SECURITY is refused"
+    );
+    let mut top_level_post = token_post.clone();
+    top_level_post["security"] = top_level_security.clone();
+    assert!(
+        check_operation_security("post", &top_level_post, top_level_security, "post").is_err(),
+        "a Tokens post with only the document's security is refused"
+    );
+    let mut cookie_only_csrf = token_post.clone();
+    cookie_only_csrf["security"] =
+        json!([{"bearerAuth": []}, {"cookieAuth": [], "csrfCookie": []}]);
+    assert!(
+        check_operation_security("post", &cookie_only_csrf, top_level_security, "post").is_err(),
+        "a Tokens post with only csrfCookie is refused"
+    );
+    let mut untagged = token_post.clone();
+    untagged.as_object_mut().expect("operation").remove("tags");
+    assert!(
+        check_operation_security("post", &untagged, top_level_security, "post").is_err(),
+        "an untagged post with MUTATION_SECURITY is refused"
+    );
+
+    // Each optional member is declared at its schema, and only the listed
+    // members may go unrequired there.
+    for (pointer, member) in OPTIONAL_MEMBERS {
+        let schema = document
+            .pointer(pointer.trim_start_matches('#'))
+            .unwrap_or_else(|| panic!("{pointer} does not resolve"));
+        assert!(
+            schema["properties"].get(*member).is_some(),
+            "{pointer} does not declare {member}"
+        );
+        assert!(
+            !schema["required"]
+                .as_array()
+                .expect("required")
+                .contains(&json!(member)),
+            "{pointer} requires {member}"
+        );
+    }
+    let record = "/components/schemas/ServiceTokenRecord";
+    let mut required_optional = document.clone();
+    required_optional
+        .pointer_mut(&format!("{record}/required"))
+        .and_then(Value::as_array_mut)
+        .expect("required")
+        .push(json!("expires_at"));
+    assert!(
+        check_object_schemas_are_closed(&required_optional, "#").is_err(),
+        "requiring a listed optional member is refused"
+    );
+    let mut omitted_unlisted = document.clone();
+    omitted_unlisted
+        .pointer_mut(&format!("{record}/required"))
+        .and_then(Value::as_array_mut)
+        .expect("required")
+        .retain(|name| name != "created_at");
+    assert!(
+        check_object_schemas_are_closed(&omitted_unlisted, "#").is_err(),
+        "omitting an unlisted member from required is refused"
+    );
+    let mut elsewhere = document.clone();
+    elsewhere["components"]["schemas"]["CopiedRecord"] =
+        document["components"]["schemas"]["ServiceTokenRecord"].clone();
+    assert!(
+        check_object_schemas_are_closed(&elsewhere, "#").is_err(),
+        "a member listed for one schema is not optional at another"
+    );
 }

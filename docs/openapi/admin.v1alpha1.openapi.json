@@ -3,7 +3,7 @@
   "info": {
     "title": "GreenGateway Admin API",
     "version": "0.1.0",
-    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, and the audit query and event stream routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
+    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the audit query and event stream routes, and the service-token routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
   },
   "servers": [
     {
@@ -28,6 +28,9 @@
     },
     {
       "name": "Audit"
+    },
+    {
+      "name": "Tokens"
     }
   ],
   "paths": {
@@ -570,6 +573,534 @@
           }
         }
       }
+    },
+    "/v1/admin/tokens": {
+      "get": {
+        "operationId": "listServiceTokens",
+        "tags": [
+          "Tokens"
+        ],
+        "summary": "List service tokens",
+        "description": "Requires admin:tokens:read. Returns the service-token records, newest first, a page at a time; revoked and expired tokens are included and no record carries a secret. Read-only; an Idempotency-Key header is ignored. Cluster mode serves the same bodies from the PostgreSQL authority. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check.",
+        "x-greengateway-permission": "admin:tokens:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TokenListLimit"
+          },
+          {
+            "$ref": "#/components/parameters/TokenListCursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of service-token records.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceTokenPage"
+                },
+                "example": {
+                  "tokens": [
+                    {
+                      "id": "token_00000000-0000-4000-8000-000000000001",
+                      "token_prefix": "ggw_0000000000",
+                      "scopes": [
+                        "tokens-reader"
+                      ],
+                      "created_by": "operator",
+                      "created_at": "2026-01-01T00:00:00Z"
+                    }
+                  ],
+                  "next_cursor": null
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A query parameter is invalid; the JSON body names it (`invalid query parameter: limit` or `invalid query parameter: cursor`). A query string the framework cannot read (for example a repeated parameter) is refused before the handler with a text/plain body (`Failed to deserialize query string: ...`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                "example": {
+                  "error": "invalid query parameter: limit"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/TokenNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/TokenStoreFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/TokenStoreUnavailable"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createServiceToken",
+        "tags": [
+          "Tokens"
+        ],
+        "summary": "Issue a service token",
+        "description": "Requires admin:tokens:write. Issues a service token carrying the requested scopes. Issuing is a separate admin:tokens:write action with delegation checks: every requested scope must be a role the caller may delegate, else 403. The 201 is the only answer that carries the secret. With an Idempotency-Key, an exact retry answers 200 with the first request's receipt and issues nothing again. Cluster mode serves the same bodies from the PostgreSQL authority. Without a POLICY_FILE it answers 404. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "x-greengateway-permission": "admin:tokens:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TokenIdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateServiceTokenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "An exact retry under the same Idempotency-Key: nothing was issued again, no audit event, and never the secret; a caller who lost the first response revokes resource_id and issues again with a new key.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceTokenOperationReceipt"
+                },
+                "example": {
+                  "operation_id": "00000000-0000-7000-8000-000000000001",
+                  "operation": "service_token.issue",
+                  "resource_id": "token_00000000-0000-4000-8000-000000000001",
+                  "revision": null,
+                  "committed_at": "2026-01-01T00:00:00Z",
+                  "secret_returned": false
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Issued: the only answer that carries the secret; this response sets no Cache-Control header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedServiceToken"
+                },
+                "example": {
+                  "plaintext_token": "ggw_0000000000000000000000000000000000000000000000000000000000000000",
+                  "plaintext_token_notice": "Save this token now; the plaintext will not be shown again.",
+                  "token": {
+                    "id": "token_00000000-0000-4000-8000-000000000001",
+                    "token_prefix": "ggw_0000000000",
+                    "scopes": [
+                      "tokens-reader"
+                    ],
+                    "created_by": "operator",
+                    "created_at": "2026-01-01T00:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed; nothing was changed. The body says how: `invalid token create JSON: ...` (not JSON, a member of the wrong type, a missing `scopes` or an unknown member), `service-token scopes exceed the maximum serialized size`, `service-token scopes out of bounds: ...`, `invalid service-token expires_at timestamp`, `principal identifier exceeds the service-token record bound`, `Idempotency-Key must be one canonical lowercase UUIDv7` or `Idempotency-Key must occur exactly once`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                "example": {
+                  "error": "invalid service-token expires_at timestamp"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden",
+            "description": "The request is forbidden: the principal does not hold admin:tokens:write (`forbidden`), or a scope is not one the caller may delegate (`requested scopes exceed creator authority: <sorted list>`), or an Idempotency-Key was sent by a caller that cannot own one: a provider-authenticated principal without a canonical issuer, or an actor that cannot be recorded (`forbidden`; a gateway service token can own a key), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`)."
+          },
+          "404": {
+            "$ref": "#/components/responses/TokenNotFound"
+          },
+          "409": {
+            "description": "Nothing was issued: the Idempotency-Key is bound to a different request (`reason` `caller_operation_conflict`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the issue (`reason` `authority_evidence_unsupported`, with `operation`); or, for a keyed request in cluster mode, the operation gate found a live member that does not advertise what the change needs (`{error, reason}`, for example reason `capability_not_advertised`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AdminReasonedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AuthorityEvidenceUnsupported"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds MAX_BODY_SIZE; nothing was read further.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLarge"
+                },
+                "example": {
+                  "error": "payload too large",
+                  "max_body_size": 1048576
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/TokenStoreFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/TokenChangeUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/tokens/{id}": {
+      "get": {
+        "operationId": "getServiceToken",
+        "tags": [
+          "Tokens"
+        ],
+        "summary": "Read a service token",
+        "description": "Requires admin:tokens:read. Returns one service token's record, which never carries the secret. Read-only; an Idempotency-Key header is ignored. Cluster mode serves the same bodies from the PostgreSQL authority. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
+        "x-greengateway-permission": "admin:tokens:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TokenId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The token's record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceTokenRecord"
+                },
+                "example": {
+                  "id": "token_00000000-0000-4000-8000-000000000001",
+                  "token_prefix": "ggw_0000000000",
+                  "scopes": [
+                    "tokens-reader"
+                  ],
+                  "created_by": "operator",
+                  "created_at": "2026-01-01T00:00:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/TokenPathBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/TokenNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/TokenStoreFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/TokenStoreUnavailable"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "revokeServiceToken",
+        "tags": [
+          "Tokens"
+        ],
+        "summary": "Revoke a service token",
+        "description": "Requires admin:tokens:write. Revokes the token. Repeating the request answers the same record. This route refuses an Idempotency-Key (400); POST /tokens/{id}/revoke is the retry-safe keyed form. Cluster mode serves the same bodies from the PostgreSQL authority. Without a POLICY_FILE it answers 404. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
+        "x-greengateway-permission": "admin:tokens:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TokenId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoked; repeating it answers the same record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceTokenRecord"
+                },
+                "example": {
+                  "id": "token_00000000-0000-4000-8000-000000000001",
+                  "token_prefix": "ggw_0000000000",
+                  "scopes": [
+                    "tokens-reader"
+                  ],
+                  "created_by": "operator",
+                  "created_at": "2026-01-01T00:00:00Z",
+                  "revoked_at": "2026-01-01T00:00:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/TokenDeleteBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden",
+            "description": "The request is forbidden: the principal does not hold admin:tokens:write (`forbidden`), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`)."
+          },
+          "404": {
+            "$ref": "#/components/responses/TokenNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/TokenStoreFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/TokenStoreUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/tokens/{id}/revoke": {
+      "post": {
+        "operationId": "revokeServiceTokenWithKey",
+        "tags": [
+          "Tokens"
+        ],
+        "summary": "Revoke a service token under an Idempotency-Key",
+        "description": "Requires admin:tokens:write. Revokes the token under a required Idempotency-Key, so a retry is safe. The body must be empty, and a query string or any If-* header is refused (400 `keyed service-token revocation accepts no query or conditional headers` or `keyed service-token revocation requires an empty body`). A caller that cannot own a key (a provider-authenticated principal without a canonical issuer, or an actor that cannot be recorded) is refused with 403 before the key is read; a gateway service token can own one. No cluster operation gate and no evidence-durability gate applies: a withdrawal is admitted in every form. Cluster mode serves the same bodies from the PostgreSQL authority. Without a POLICY_FILE it answers 404. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
+        "x-greengateway-permission": "admin:tokens:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TokenId"
+          },
+          {
+            "$ref": "#/components/parameters/TokenRevokeIdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The same answer for the first request and for every retry with the same key, token and caller; nothing marks a retry, and each retry emits the request audit event again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceTokenRevocationReceipt"
+                },
+                "example": {
+                  "operation_id": "00000000-0000-7000-8000-000000000001",
+                  "token_id": "token_00000000-0000-4000-8000-000000000001",
+                  "revoked_at": "2026-01-01T00:00:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/TokenBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden",
+            "description": "The request is forbidden: the principal does not hold admin:tokens:write (`forbidden`), or the caller cannot own a key, being a provider-authenticated principal without a canonical issuer or an actor that cannot be recorded (`forbidden`, before the key is read; a gateway service token can own one), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`)."
+          },
+          "404": {
+            "$ref": "#/components/responses/TokenNotFound"
+          },
+          "408": {
+            "description": "The request body did not finish arriving within 5 seconds; nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                "example": {
+                  "error": "revocation request timed out"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing was changed: the key is bound to another token or caller, the key was already used by another keyed change (an issue, a rotation or a Connection change in the same store), or a new key names an already revoked token. No cluster gate answers here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                "example": {
+                  "error": "revocation conflicts with an already committed operation"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/TokenStoreFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/TokenStoreUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/tokens/{id}/rotate": {
+      "post": {
+        "operationId": "rotateServiceToken",
+        "tags": [
+          "Tokens"
+        ],
+        "summary": "Rotate a service token",
+        "description": "Requires admin:tokens:write. Replaces the token's secret, keeping its ID and scopes. Rotating needs the same delegation authority over the token's scopes as issuing it (else 403). Any request body or query string is not read. Only a committed rotation carries the new secret; with an Idempotency-Key, an exact retry answers the first request's receipt whatever the token's state since. Cluster mode serves the same bodies from the PostgreSQL authority. Without a POLICY_FILE it answers 404. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
+        "x-greengateway-permission": "admin:tokens:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TokenId"
+          },
+          {
+            "$ref": "#/components/parameters/TokenIdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rotated (`CreatedServiceToken`, the only answer that carries the new secret, with no Cache-Control header), or an exact retry under the same Idempotency-Key (`ServiceTokenOperationReceipt`, never the secret, with Cache-Control: no-store).",
+            "headers": {
+              "Cache-Control": {
+                "description": "Sent with the retry receipt only.",
+                "required": false,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CreatedServiceToken"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServiceTokenOperationReceipt"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/TokenBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden",
+            "description": "The request is forbidden: the principal does not hold admin:tokens:write (`forbidden`), or a scope is not one the caller may delegate (`requested scopes exceed creator authority: <sorted list>`), or an Idempotency-Key was sent by a caller that cannot own one: a provider-authenticated principal without a canonical issuer, or an actor that cannot be recorded (`forbidden`; a gateway service token can own a key), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`)."
+          },
+          "404": {
+            "$ref": "#/components/responses/TokenNotFound"
+          },
+          "409": {
+            "description": "Nothing was rotated: the token is revoked (`cannot rotate revoked service token`); its stored scopes are out of bounds (`cannot rotate service token whose scopes are out of bounds: ...; revoke it and create a new token`); the Idempotency-Key is bound to a different request (`reason` `caller_operation_conflict`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the rotation (`reason` `authority_evidence_unsupported`, with `operation`); or, for a keyed request in cluster mode, the operation gate found a live member that does not advertise what the change needs (`{error, reason}`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AdminError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AdminReasonedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AuthorityEvidenceUnsupported"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/TokenStoreFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/TokenChangeUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -577,13 +1108,75 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "A validated bearer JWT or ggw_ service token."
+        "description": "A validated bearer JWT or ggw_ service token. A bearer-authenticated mutation is exempt from the cookie double-submit CSRF check."
       },
       "cookieAuth": {
         "type": "apiKey",
         "in": "cookie",
         "name": "session",
-        "description": "The default session cookie. AUTH_COOKIE_NAME changes this name. The routes in this document are reads, so no CSRF token is needed."
+        "description": "The default session cookie. AUTH_COOKIE_NAME changes this name. When CSRF_ENABLED is true (the default), every cookie-authenticated POST, PUT, PATCH or DELETE also requires the double-submit CSRF_COOKIE_NAME cookie and a matching CSRF_HEADER_NAME header (defaults csrf_token and x-csrf-token); a request carrying a bearer credential is exempt."
+      },
+      "csrfCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "csrf_token",
+        "description": "The default double-submit CSRF cookie for cookie-authenticated mutations. CSRF_COOKIE_NAME changes this name; CSRF_ENABLED defaults to true."
+      },
+      "csrfHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-csrf-token",
+        "description": "The default double-submit CSRF header. CSRF_HEADER_NAME changes this name, and its value must exactly match the configured CSRF cookie."
+      }
+    },
+    "parameters": {
+      "TokenId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The service token's ID, as `id` in its record.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "TokenIdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "description": "Optional caller key (issue #425): one canonical lowercase UUIDv7, bound to the action, the caller (subject, issuer, kind and authentication method), the token ID for a rotation, and for an issue `scopes` and `expires_at` as given. A malformed or repeated key is 400; a provider-authenticated principal without a canonical issuer, or an actor that cannot be recorded, cannot own one (403). A gateway service token can own one, except under AUTHORITY_EVIDENCE_DURABILITY=required, where its keyed issue or rotation is 409 `authority_evidence_unsupported`. In cluster mode a key is honoured only once every live replica advertises caller_operation_keys. Without a key the change goes ahead unkeyed.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        }
+      },
+      "TokenRevokeIdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Required caller key: one canonical lowercase UUIDv7, bound to the token ID and the caller (subject, issuer, kind and authentication method). A missing, malformed or repeated key is 400 (`Idempotency-Key must be one canonical lowercase UUIDv7` or `Idempotency-Key must occur exactly once`); a provider-authenticated principal without a canonical issuer, or an actor that cannot be recorded, is 403 before the key is read, while a gateway service token can own a key. No cluster capability gate and no evidence-durability gate applies, so the key is honoured in cluster mode whatever the roster advertises.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        }
+      },
+      "TokenListLimit": {
+        "name": "limit",
+        "in": "query",
+        "description": "The most tokens to return; values above 500 are treated as 500. 0 or a value that is not an integer is 400 `invalid query parameter: limit`.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 50
+        }
+      },
+      "TokenListCursor": {
+        "name": "cursor",
+        "in": "query",
+        "description": "An opaque value: pass the previous page's `next_cursor` unchanged. A value that is not a cursor the gateway encoded is 400 `invalid query parameter: cursor` in both modes; a decodable cursor with an unparsable timestamp is 400 in cluster mode but returns an empty page in standalone mode.",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "headers": {
@@ -813,6 +1406,109 @@
             },
             "example": {
               "error": "the durable audit stream is unavailable; retry"
+            }
+          }
+        }
+      },
+      "TokenNotFound": {
+        "description": "The token API is not configured, or the token does not exist: without a POLICY_FILE, `token API requires POLICY_FILE to be configured`; in standalone mode without SERVICE_TOKEN_SQLITE_PATH, `token API requires SERVICE_TOKEN_SQLITE_PATH to be configured`; on the /tokens/{id} routes, an unknown token, `service token was not found`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "token API requires POLICY_FILE to be configured"
+            }
+          }
+        }
+      },
+      "TokenStoreUnavailable": {
+        "description": "The service-token store is unavailable (`service-token store is unavailable`), the admin API could not prove a current policy revision (cluster mode's revision gate, `policy state unavailable`), or the request pipeline could not verify the credential or reach its rate limiter.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "service-token store is unavailable"
+            }
+          }
+        }
+      },
+      "TokenChangeUnavailable": {
+        "description": "The service-token store is unavailable (`service-token store is unavailable`), the admin API could not prove a current policy revision (cluster mode's revision gate, `policy state unavailable`), or the request pipeline could not verify the credential or reach its rate limiter; or the change could not be completed now: the caller operation could not be read (`the caller operation could not be read`), the change task was cancelled (`service-token state is unavailable`), or, for a keyed request in cluster mode, the operation gate could not decide or this replica cannot perform the write now (`{error, reason}`, for example reason `migration_in_progress` or `contract_fenced`). Nothing was changed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                {
+                  "$ref": "#/components/schemas/AdminReasonedError"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "TokenStoreFailed": {
+        "description": "The service-token store failed (`service-token store operation failed`). The handler defects `the caller operation could not be bound` and `the keyed change could not be admitted` also answer 500.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "service-token store operation failed"
+            }
+          }
+        }
+      },
+      "TokenPathBadRequest": {
+        "description": "The framework could not decode the {id} path segment (for example a percent-escape that is not UTF-8) and refused the request before the handler with a text/plain body. This answer is reachable only without a POLICY_FILE: with a policy loaded, the policy stage refuses every path that contains a percent-encoding first, with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
+        "content": {
+          "text/plain": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TokenBadRequest": {
+        "description": "The request is malformed; the JSON body says how (for example `Idempotency-Key must be one canonical lowercase UUIDv7` or `Idempotency-Key must occur exactly once`). The framework could not decode the {id} path segment (for example a percent-escape that is not UTF-8) and refused the request before the handler with a text/plain body. This answer is reachable only without a POLICY_FILE: with a policy loaded, the policy stage refuses every path that contains a percent-encoding first, with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "Idempotency-Key must be one canonical lowercase UUIDv7"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TokenDeleteBadRequest": {
+        "description": "This route does not honour an Idempotency-Key: a request carrying one is refused by the router before the handler, and nothing was changed (`reason` `idempotency_key_unsupported`). POST /tokens/{id}/revoke is the retry-safe form. The framework could not decode the {id} path segment (for example a percent-escape that is not UTF-8) and refused the request before the handler with a text/plain body. This answer is reachable only without a POLICY_FILE: with a policy loaded, the policy stage refuses every path that contains a percent-encoding first, with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminReasonedError"
+            },
+            "example": {
+              "error": "this route does not honour an Idempotency-Key; nothing was changed",
+              "reason": "idempotency_key_unsupported"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "type": "string"
             }
           }
         }
@@ -2011,6 +2707,262 @@
               "permission_revoked",
               "lifetime_elapsed"
             ]
+          }
+        }
+      },
+      "ServiceTokenRecord": {
+        "type": "object",
+        "description": "A service token's record. It never carries the token's secret or its hash. `expires_at`, `last_used_at` and `revoked_at` are omitted, never null, while unset.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "token_prefix",
+          "scopes",
+          "created_by",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The token's ID, used in the /tokens/{id} routes."
+          },
+          "token_prefix": {
+            "type": "string",
+            "description": "The start of the token, shown to recognise it; it does not authenticate."
+          },
+          "scopes": {
+            "type": "array",
+            "description": "The roles the token carries when it authenticates.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "created_by": {
+            "type": "string",
+            "description": "The user ID of the principal that issued the token."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "When the token was issued, an RFC 3339 timestamp."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the token expires, an RFC 3339 timestamp. Omitted, never null, when the token does not expire."
+          },
+          "last_used_at": {
+            "type": "string",
+            "description": "When the token last authenticated a request, an RFC 3339 timestamp. Omitted, never null, until it is first used."
+          },
+          "revoked_at": {
+            "type": "string",
+            "description": "When the token was revoked, an RFC 3339 timestamp. Omitted, never null, while the token is live."
+          }
+        }
+      },
+      "CreateServiceTokenRequest": {
+        "type": "object",
+        "description": "The token to issue. Unknown members are refused (400 `invalid token create JSON: ...`).",
+        "additionalProperties": false,
+        "required": [
+          "scopes"
+        ],
+        "properties": {
+          "scopes": {
+            "type": "array",
+            "description": "The roles the token will carry: at most 256, each non-empty and at most 256 bytes in UTF-8, and the list at most 65,536 bytes serialized as JSON (else 400 `service-token scopes out of bounds: ...` or `service-token scopes exceed the maximum serialized size`). Each scope must be a role the caller may delegate, else 403 `requested scopes exceed creator authority: <sorted list>`. An empty list is accepted.",
+            "maxItems": 256,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the token expires: an RFC 3339 timestamp. Omitted or null means the token does not expire. A past instant is accepted; any other string is 400 `invalid service-token expires_at timestamp`."
+          }
+        }
+      },
+      "CreatedServiceToken": {
+        "type": "object",
+        "description": "A token just issued or rotated, with its secret.",
+        "additionalProperties": false,
+        "required": [
+          "plaintext_token",
+          "plaintext_token_notice",
+          "token"
+        ],
+        "properties": {
+          "plaintext_token": {
+            "type": "string",
+            "pattern": "^ggw_",
+            "description": "The token's secret. It is shown once, in this response; it is not stored, and no other response, retry receipt included, carries it."
+          },
+          "plaintext_token_notice": {
+            "type": "string",
+            "description": "A reminder that the secret is shown only once."
+          },
+          "token": {
+            "$ref": "#/components/schemas/ServiceTokenRecord"
+          }
+        }
+      },
+      "ServiceTokenPage": {
+        "type": "object",
+        "description": "A page of service-token records, newest first.",
+        "additionalProperties": false,
+        "required": [
+          "tokens",
+          "next_cursor"
+        ],
+        "properties": {
+          "tokens": {
+            "type": "array",
+            "description": "The page's tokens, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ServiceTokenRecord"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When more tokens follow, the cursor to pass unchanged as `cursor` for the next page. Null on the last page."
+          }
+        }
+      },
+      "ServiceTokenOperationReceipt": {
+        "type": "object",
+        "description": "The receipt an exact retry of a keyed issue or rotation gets: what the first request committed, read from its evidence. It never carries the secret.",
+        "additionalProperties": false,
+        "required": [
+          "operation_id",
+          "operation",
+          "resource_id",
+          "revision",
+          "committed_at",
+          "secret_returned"
+        ],
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "The Idempotency-Key the change was committed under."
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "service_token.issue",
+              "service_token.rotate"
+            ],
+            "description": "The committed operation."
+          },
+          "resource_id": {
+            "type": "string",
+            "description": "The token's ID."
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The token's revision after the change, when the store records one."
+          },
+          "committed_at": {
+            "type": "string",
+            "description": "When the change was committed, an RFC 3339 timestamp."
+          },
+          "secret_returned": {
+            "const": false,
+            "description": "Always false: only the first response carried the secret."
+          }
+        }
+      },
+      "ServiceTokenRevocationReceipt": {
+        "type": "object",
+        "description": "A keyed revocation's answer, the same for the first request and every exact retry.",
+        "additionalProperties": false,
+        "required": [
+          "operation_id",
+          "token_id",
+          "revoked_at"
+        ],
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "The Idempotency-Key the revocation was committed under."
+          },
+          "token_id": {
+            "type": "string",
+            "description": "The revoked token's ID."
+          },
+          "revoked_at": {
+            "type": "string",
+            "description": "When the token was revoked, an RFC 3339 timestamp."
+          }
+        }
+      },
+      "AdminReasonedError": {
+        "type": "object",
+        "description": "An error with a stable machine-readable reason.",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "reason"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "AuthorityEvidenceUnsupported": {
+        "type": "object",
+        "description": "A change AUTHORITY_EVIDENCE_DURABILITY=required refused because this deployment records no evidence of this form of it. Nothing was changed.",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "reason",
+          "operation"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "const": "authority_evidence_unsupported"
+          },
+          "operation": {
+            "type": "string",
+            "description": "The refused operation's code."
+          }
+        }
+      },
+      "PayloadTooLarge": {
+        "type": "object",
+        "description": "The request body exceeds MAX_BODY_SIZE.",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "max_body_size"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "max_body_size": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The configured limit in bytes."
           }
         }
       }
