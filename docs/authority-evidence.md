@@ -787,9 +787,11 @@ The first operation family on the contract above (issue #425). Rows
   only the keyed request of an issuer-bound principal with `qualified_v1`, the file
   sink and a Unix build is admitted, and every other form, service-token callers
   included, is `409 authority_evidence_unsupported` before anything is read or
-  written. Deletion is admitted in every form. The admin UI sends no key, so under
-  `required` it can delete a Connection but not create or replace one (#242 tracks
-  adding keys to it).
+  written. Deletion is admitted in every form. The admin UI sends a caller key on
+  create and replace, and the same key again when the same user resubmits the same
+  request after a network error or a 5xx. It keeps a delete unkeyed: a delete is a
+  withdrawal, admitted in every form and safe to repeat, and a keyed delete in a
+  cluster would be refused whenever the operation gate refuses.
 
 Tests. The store contract is written once in
 `gateway/src/connections/caller_operation_contract.rs` and run against both stores
@@ -908,9 +910,10 @@ qualifications.
   the keyed request of an issuer-bound principal with `qualified_v1`, the file sink
   and a Unix build is admitted, and every other form, service-token callers
   included, is `409 authority_evidence_unsupported` before anything is written.
-  Revocation is a withdrawal and stays admitted in every form. The admin UI sends no
-  key, so under `required` it can revoke a token but not issue or rotate one (#242
-  tracks adding keys to it).
+  Revocation is a withdrawal and stays admitted in every form. The admin UI sends a
+  caller key on issue and rotation and keeps revocation the unkeyed `DELETE`. When a
+  resubmitted issue or rotation is answered with the receipt, the UI says that the
+  secret cannot be shown again and names the token to revoke or rotate.
 
 Tests. The store contract is written once in `gateway/src/storage/contract_tests.rs`
 and run against both stores (`sqlite_*` there, `postgres_*` in
@@ -1032,8 +1035,8 @@ keyed form, like the others.
   only the keyed request of an issuer-bound principal with `qualified_v1`, the file
   sink and a Unix build is admitted, and every other form, service-token callers
   included, is `409 authority_evidence_unsupported` before anything is read or
-  written. The admin UI sends no key, so under `required` it cannot refresh,
-  register or change an overlay (#242 tracks adding keys to it).
+  written. The admin UI sends a caller key on refresh and registration. It has no
+  overlay client, so it sends no overlay change at all.
 
 Tests. The store contract is written once in
 `gateway/src/connections/catalog_operation_contract.rs` and run against both stores
@@ -1149,9 +1152,10 @@ no caller key.
   Unix build is admitted, and every other form, service-token callers included,
   is `409 authority_evidence_unsupported` before anything is written or a key
   is read (a rotation has read the stored secret's metadata by then).
-  Deletion is admitted in every form. The admin UI sends no key, so under
-  `required` it can delete a local secret but not create or rotate one (#242
-  tracks adding keys to it).
+  Deletion is admitted in every form. The admin UI sends a caller key on create
+  and rotation and keeps a delete unkeyed, as for Connections. The value is not
+  bound, so the UI leaves it out when it decides whether a resubmission is the same
+  request.
 
 Tests. The store contract is in
 `gateway/src/connections/local_secret_operation_tests.rs`
@@ -2343,9 +2347,10 @@ These hold when issue #425 closes:
 
 The family changes recorded these further limits:
 
-- Connections: under required mode the admin UI, which sends no `Idempotency-Key`,
-  cannot create or replace a Connection (or issue or rotate a token, or publish).
-  Keys in the admin UI are handed to #242.
+- Connections: the admin UI sends an `Idempotency-Key` on token issue and
+  rotation, Connection create and replace, catalog refresh and registration, and
+  local-secret create and rotation, and none on a withdrawal. It sends none on the
+  policy family, so under required mode it still cannot publish (#242).
 - Catalogs: a keyed refresh or OpenAPI registration retried after its Connection
   was deleted answers `404`, not the receipt.
 - Local secrets exist only in standalone mode. On a replayed create or rotation the
@@ -2707,9 +2712,11 @@ its caller-bound form. Item 5 is what stays open, handed to #242. The limits tha
       change that makes a mode start.
    5. Every qualified row is proven by tests that build the application directly;
       no deployment has run them in required mode.
-   6. The admin UI sends no `Idempotency-Key`, so in required mode it can revoke and
-      delete but cannot issue, rotate, create, replace or publish; it needs to send a
-      UUIDv7 key on those mutations before required mode is offered to operators.
+   6. The admin UI sends no `Idempotency-Key` on the policy family (policy changes,
+      rule changes, suggestion acceptance, draft publication, tool registration and
+      policy test suites), so in required mode it cannot make those changes. A
+      standalone gateway refuses a key on those routes, so keying them waits on the
+      decision about that refusal.
 
 The inventory's source anchors can become stale as code changes; update the
 classification, proofs and reviewed revision in the same pull request.
