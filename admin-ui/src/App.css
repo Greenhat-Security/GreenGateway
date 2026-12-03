@@ -2965,6 +2965,8 @@ textarea:focus-visible {
 
 .studio-choice .rule-hint {
   grid-column: 2;
+  /* A long draft id wraps inside its card at 200% zoom instead of running past it. */
+  overflow-wrap: anywhere;
 }
 
 .studio-choice.is-selected {
@@ -3178,6 +3180,12 @@ textarea:focus-visible {
 .workbench-decision p,
 .workbench-replay-result p {
   margin: 0;
+}
+
+/* One column no wider than the result, so a wide outcome table scrolls in its
+   own wrapper instead of pushing the page past the viewport at 200% zoom. */
+.workbench-replay-result {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .workbench-decision-title {

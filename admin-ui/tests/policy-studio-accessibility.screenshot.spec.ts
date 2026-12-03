@@ -1,7 +1,11 @@
+import { readdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { STUDIO_SECTIONS } from '../src/views/policy-studio/model';
 import {
+  collectOverflowTargets,
   expectNoClippedContent,
   expectNoPageHorizontalScroll,
   expectStudioAccessible,
@@ -282,24 +286,95 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
     expect(new Set(scans).size, 'scan names are unique').toBe(scans.length);
   });
 
+  // A stale entry is reported only when its scan runs, so each known scan must
+  // still be called by a spec: by the check its entries use, with the scan
+  // name as a literal (the editor sections are scanned in a loop over
+  // STUDIO_SECTIONS).
+  test('every accessibility scan and allowlist entry is still checked by a spec', async () => {
+    const testDir = path.dirname(test.info().file);
+    const files = (await readdir(testDir)).filter((file) => /\.spec\.ts$/.test(file));
+    const sources = (await Promise.all(files.map((file) => readFile(path.join(testDir, file), 'utf8')))).join('\n');
+    const helper = {
+      axe: 'expectStudioAccessible',
+      'axe-incomplete': 'expectStudioAccessible',
+      reflow: 'expectNoPageHorizontalScroll',
+      clip: 'expectNoClippedContent',
+    } as const;
+    const sectionIds: readonly string[] = STUDIO_SECTIONS.map((section) => section.id);
+    // Built from parts so that this test's own source does not match them.
+    const sectionLoop = ['for (const section of ', 'STUDIO_SECTIONS)'].join('');
+    const sectionScan = ['expectStudioAccessible(page, `edit-', '${section.id}`)'].join('');
+    const called = (fn: string, scan: string) =>
+      sources.includes(`${fn}(page, '${scan}')`) ||
+      (fn === 'expectStudioAccessible' &&
+        scan.startsWith('edit-') &&
+        sectionIds.includes(scan.slice('edit-'.length)) &&
+        sources.includes(sectionLoop) &&
+        sources.includes(sectionScan));
+    for (const scan of STUDIO_ACCESSIBILITY_SCANS) {
+      expect(called('expectStudioAccessible', scan), `scan "${scan}" is run by expectStudioAccessible in a spec`).toBe(true);
+    }
+    for (const entry of STUDIO_ACCESSIBILITY_ALLOWLIST) {
+      expect(called(helper[entry.check], entry.scan), `${entry.check} entry for scan "${entry.scan}" is checked by ${helper[entry.check]} in a spec`).toBe(true);
+    }
+  });
+
   test('focus-visible self-test', async ({ page }) => {
     await page.setContent(`
       <style>
         #hidden:focus { outline: 2px solid transparent; box-shadow: none; }
         #shown:focus { outline: 2px solid #000; }
+        #none:focus { outline: none; box-shadow: 0 0 0 2px blue; }
       </style>
       <label>Hidden focus <input id="hidden"></label>
       <label>Shown focus <input id="shown"></label>
+      <label>Shadow focus <input id="none"></label>
     `);
     await page.keyboard.press('Tab');
     await expect(page.locator('#hidden')).toBeFocused();
     await expect(expectVisibleFocus(page, { forcedColors: false })).rejects.toThrow(/no visible focus indicator/);
     await expect(page.locator('#hidden')).toBeFocused();
+    // The forced-colours check refuses to run without forced colours emulated.
+    await expect(expectVisibleFocus(page, { forcedColors: true })).rejects.toThrow(/forced colours are emulated/);
     // Under forced colours a transparent outline is painted in a system colour.
+    await page.emulateMedia({ forcedColors: 'active' });
     await expectVisibleFocus(page, { forcedColors: true });
+    await page.emulateMedia({ forcedColors: 'none' });
 
     await page.keyboard.press('Tab');
     await expect(page.locator('#shown')).toBeFocused();
     await expectVisibleFocus(page, { forcedColors: false });
+
+    // `outline: none` with a box-shadow ring is visible in normal colours but
+    // not under forced colours, which do not paint box-shadow (item 8).
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#none')).toBeFocused();
+    await expectVisibleFocus(page, { forcedColors: false });
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expect(expectVisibleFocus(page, { forcedColors: true })).rejects.toThrow(/no visible focus indicator under forced colours/);
+  });
+
+  test('overflow self-test names each overflowing element uniquely', async ({ page }) => {
+    await page.setViewportSize({ width: 640, height: 360 });
+    await page.setContent(`
+      <style>body { margin: 0; } .wide { width: 900px; } .clip { overflow-x: hidden; width: 100px; }</style>
+      <main class="policy-studio-page">
+        <section><p class="wide">One</p></section>
+        <section><p class="wide">Two</p><p class="wide">Three</p></section>
+        <div class="clip"><p class="wide">Clipped</p></div>
+        <div class="clip"><p class="wide">Clipped too</p></div>
+      </main>
+    `);
+    const reflow = await collectOverflowTargets(page, 'reflow');
+    expect(reflow.targets).toEqual([
+      'main.policy-studio-page > section:nth-of-type(1) > p.wide',
+      'main.policy-studio-page > section:nth-of-type(2) > p.wide:nth-of-type(1)',
+      'main.policy-studio-page > section:nth-of-type(2) > p.wide:nth-of-type(2)',
+    ]);
+    const clip = await collectOverflowTargets(page, 'clip');
+    expect(clip.targets).toEqual([
+      'main.policy-studio-page > div.clip:nth-of-type(1)',
+      'main.policy-studio-page > div.clip:nth-of-type(2)',
+    ]);
   });
 });

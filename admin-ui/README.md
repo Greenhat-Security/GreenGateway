@@ -45,11 +45,11 @@ The Policy Studio's Playwright tests gate its accessibility. They run in the req
 - has an axe violation of WCAG 2.0 or 2.1 level A or AA inside `main.policy-studio-page`, in light or dark theme, or an incomplete axe text-contrast result;
 - scrolls the page horizontally or clips content at 200% zoom (a 640x360 viewport, half the suite's 1280x720);
 - loses the visible focus outline of a focused control, or the cue of the selected view or section tab, under forced colours;
-- can no longer be driven by keyboard alone through editing and saving a draft, switching views, running a simulation, publishing with confirmation and cancel, running the stored suite, and generating and downloading an evidence package.
+- can no longer be driven by keyboard alone through editing and saving a draft, switching views, running a simulation, publishing with confirmation and cancel, running the stored suite, and generating an evidence package and reaching its download link.
 
 Not gated: non-text contrast (WCAG 1.4.11) and focus-appearance contrast (2.4.11 and 2.4.13), which axe does not test; screen-reader output; reduced motion. Each scan writes `axe-<scan>.json` under `test-results/`, which CI uploads as the `admin-ui-test-diagnostics` artifact.
 
-Known violations that cannot be fixed small are listed, each with a reason, in `STUDIO_ACCESSIBILITY_ALLOWLIST` in `tests/fixtures/accessibility.ts`. An entry is fixed or removed, never widened, and an entry whose violation no longer occurs fails the test as stale. The allowlist is triaged from the Linux CI output only: the system font stack gives different text metrics on other platforms, so a local Windows or macOS run may disagree with it.
+Known violations that cannot be fixed small are listed, each with a reason, in `STUDIO_ACCESSIBILITY_ALLOWLIST` in `tests/fixtures/accessibility.ts`. An entry is fixed or removed, never widened, and an entry whose violation no longer occurs fails the test as stale. Axe scans run from the top of the page, so the sticky top bar does not leave contrast results undecided, and reflow and clipping findings name each element by a path unique to it. The allowlist is triaged from the Linux CI output only: the system font stack gives different text metrics on other platforms, so a local Windows or macOS run may disagree with it.
 
 ## Connections, Inventory, and Playground
 
