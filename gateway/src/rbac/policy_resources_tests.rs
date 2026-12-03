@@ -1003,6 +1003,120 @@ fn a_cluster_snapshot_records_its_security_revision_in_decimal() {
 }
 
 #[test]
+fn freshness_is_current_for_the_same_resources_read_twice() {
+    let first = PolicyResourceSnapshot::of(&complete_view());
+    let second = PolicyResourceSnapshot::of(&complete_view());
+
+    let freshness = first.freshness_against(&second);
+
+    assert_eq!(freshness.status, FreshnessStatus::Current);
+    assert!(freshness.reasons.is_empty());
+    assert_eq!(
+        serde_json::to_value(&freshness).expect("serialize"),
+        json!({ "status": "current", "reasons": [] })
+    );
+    assert_eq!(first.freshness_against(&first), freshness);
+}
+
+#[test]
+fn freshness_names_each_changed_component_and_ignores_the_security_revision() {
+    let base = PolicyResourceSnapshot::of(&complete_view());
+    let reasons = |view: &PolicyResourceView| {
+        let freshness = base.freshness_against(&PolicyResourceSnapshot::of(view));
+        let expected = if freshness.reasons.is_empty() {
+            FreshnessStatus::Current
+        } else {
+            FreshnessStatus::Stale
+        };
+        assert_eq!(freshness.status, expected);
+        freshness.reasons
+    };
+    let change_configuration = |view: &mut PolicyResourceView| {
+        view.configuration = Some(format!("sha256:{}", "d".repeat(64)));
+    };
+    let change_egress = |view: &mut PolicyResourceView| {
+        view.egress = Some(egress(&["api.example.test", "more.example.test"], &[]));
+    };
+    let change_tools = |view: &mut PolicyResourceView| {
+        if let Some(tools) = view.tools.as_mut() {
+            tools.digest = format!("sha256:{}", "u".repeat(64));
+        }
+    };
+    let change_connections = |view: &mut PolicyResourceView| {
+        if let Some(connections) = view.connections.as_mut() {
+            connections.etag = "\"connections:sha256:1\"".to_owned();
+        }
+    };
+
+    for (change, reason) in [
+        (
+            &change_configuration as &dyn Fn(&mut PolicyResourceView),
+            "configuration_changed",
+        ),
+        (&change_egress, "egress_changed"),
+        (&change_tools, "tools_changed"),
+        (&change_connections, "connections_changed"),
+    ] {
+        let mut view = complete_view();
+        change(&mut view);
+        assert_eq!(reasons(&view), vec![reason]);
+    }
+
+    let mut view = complete_view();
+    change_connections(&mut view);
+    change_tools(&mut view);
+    change_egress(&mut view);
+    change_configuration(&mut view);
+    assert_eq!(
+        reasons(&view),
+        vec![
+            "configuration_changed",
+            "egress_changed",
+            "tools_changed",
+            "connections_changed"
+        ]
+    );
+    let compared: Vec<&str> = COMPARED_COMPONENTS
+        .iter()
+        .map(|(_, reason)| *reason)
+        .filter(|reason| reasons(&view).contains(reason))
+        .collect();
+    assert_eq!(compared, reasons(&view), "reported in the shared order");
+
+    // A security revision alone changes the digest, never the freshness.
+    let mut view = complete_view();
+    view.security_revision = Some(7);
+    let revisioned = PolicyResourceSnapshot::of(&view);
+    assert_ne!(revisioned.digest(), base.digest());
+    assert!(reasons(&view).is_empty());
+    assert_eq!(
+        revisioned.freshness_against(&base).status,
+        FreshnessStatus::Current
+    );
+}
+
+#[test]
+fn freshness_of_an_incomplete_snapshot_is_stale() {
+    let complete = PolicyResourceSnapshot::of(&complete_view());
+    let empty = PolicyResourceSnapshot::of(&PolicyResourceView::default());
+
+    for freshness in [
+        complete.freshness_against(&empty),
+        empty.freshness_against(&complete),
+    ] {
+        assert_eq!(freshness.status, FreshnessStatus::Stale);
+        assert_eq!(
+            freshness.reasons.last(),
+            Some(&"resource_snapshot_incomplete")
+        );
+    }
+
+    let freshness = empty.freshness_against(&empty);
+    assert_eq!(freshness.status, FreshnessStatus::Stale);
+    assert_eq!(freshness.reasons, vec!["resource_snapshot_incomplete"]);
+}
+
+#[test]
 fn an_empty_view_reads_nothing_and_says_so() {
     let live = policy(administered(json!({})));
 

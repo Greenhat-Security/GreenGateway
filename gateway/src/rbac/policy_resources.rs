@@ -102,6 +102,7 @@ use crate::{
     canonical_json,
     config::{AuthProviderConfig, AuthProviderType},
     connections::control_plane::ConnectionControlPlane,
+    discovery::suggestion_binding::{FreshnessStatus, COMPARED_COMPONENTS},
     policy_eval::{
         egress::{
             CompiledEgressPolicy, EgressDestination, EgressEvaluationContext, EgressOutcome,
@@ -444,6 +445,47 @@ impl PolicyResourceSnapshot {
         }
         components
     }
+
+    /// Whether the policy resources changed between this read and `live`, a
+    /// later read for the same request. The rules are those of a discovery
+    /// suggestion's freshness (#835): each changed component in
+    /// `COMPARED_COMPONENTS` order, then `resource_snapshot_incomplete` when
+    /// either side is incomplete; `current` only when there is no reason.
+    /// The cluster security revision is never compared.
+    ///
+    /// It says only whether the resources changed during this request, or
+    /// that one of the two reads was incomplete.
+    /// Within one process only `tools` and `connections` can change, and
+    /// synthetic evaluation reads neither, so `stale` never means the outcome
+    /// differs. It is not staleness against a caller's pin (D6).
+    pub(crate) fn freshness_against(&self, live: &PolicyResourceSnapshot) -> ResourceFreshness {
+        let recorded = self.binding_components();
+        let current = live.binding_components();
+        let mut reasons = Vec::new();
+        for (component, reason) in COMPARED_COMPONENTS {
+            if recorded.get(component) != current.get(component) {
+                reasons.push(reason);
+            }
+        }
+        if !self.is_complete() || !live.is_complete() {
+            reasons.push("resource_snapshot_incomplete");
+        }
+        let status = if reasons.is_empty() {
+            FreshnessStatus::Current
+        } else {
+            FreshnessStatus::Stale
+        };
+        ResourceFreshness { status, reasons }
+    }
+}
+
+/// Whether the policy resources a simulation or test run was evaluated
+/// against changed while it ran: `current` or `stale`, with the reason codes
+/// behind it. See [`PolicyResourceSnapshot::freshness_against`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ResourceFreshness {
+    pub(crate) status: FreshnessStatus,
+    pub(crate) reasons: Vec<&'static str>,
 }
 
 fn snapshot_digest(components: &SnapshotComponents) -> Option<String> {
