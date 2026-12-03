@@ -210,8 +210,10 @@ pub(crate) fn to_json(report: &RunReport) -> Result<Value, serde_json::Error> {
 }
 
 /// The resource snapshot's completeness and digest and the freshness
-/// status, as flat members for SARIF and JUnit. Empty for a report without
-/// resources, such as an evidence package's.
+/// status, then the `egress_section` and `candidate_egress` members of
+/// `synthetic_resources`, as flat members for SARIF and JUnit. Each is
+/// present exactly when the JSON report carries it, with its value, so a
+/// report without any of them, such as an evidence package's, is empty.
 fn resource_members(report: &RunReport) -> Vec<(&'static str, Value)> {
     let mut members = Vec::new();
     if let Some(snapshot) = &report.resource_snapshot {
@@ -225,6 +227,15 @@ fn resource_members(report: &RunReport) -> Vec<(&'static str, Value)> {
                 json!(freshness_status(freshness.status)),
             ));
         }
+    }
+    // Independent of the snapshot: a candidate's own egress section and the
+    // restart its answers need.
+    let bound = &report.synthetic_resources;
+    if let Some(section) = bound.egress_section {
+        members.push(("egress_section", json!(section)));
+    }
+    if let Some(marker) = bound.candidate_egress {
+        members.push(("candidate_egress", json!(marker)));
     }
     members
 }

@@ -752,6 +752,115 @@ async fn an_inline_candidate_is_validated_like_a_policy_write_and_never_stored()
     assert_eq!(simulation_run_events(&harness).len(), 1);
 }
 
+/// An inline candidate whose `egress` section differs from the running one
+/// has its egress cases decided by this gateway's egress controls with the
+/// candidate's section layered on them, as a restart with it would build
+/// them. The base side keeps the running controls, the report marks the
+/// candidate's answers restart-required, and nothing is resolved.
+#[tokio::test]
+async fn an_inline_candidate_s_egress_section_decides_its_egress_cases() {
+    let resolver = Arc::new(CountingDnsResolver {
+        calls: AtomicUsize::new(0),
+        address_ip: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+    });
+    let mut config = test_config(Vec::new());
+    config.auth_enabled = false;
+    let harness = harness_with_resolver(
+        config,
+        Some(Arc::clone(&resolver) as Arc<dyn egress::DnsResolver>),
+    );
+    let etag = current_etag(&harness).await;
+    let resolutions_before = resolver.calls.load(Ordering::SeqCst);
+    let mut candidate = simulations_policy_document();
+    candidate["egress"] = json!({ "hosts": ["*.candidate.example.test"] });
+    let cases = || {
+        json!([{
+            "id": "candidate-host",
+            "kind": "egress",
+            "destination": { "scheme": "https", "host": "api.candidate.example.test", "port": 443 },
+            "resolution": { "hypothetical_addresses": ["93.184.216.34:443"] }
+        }])
+    };
+    let response = simulate_request(
+        &harness,
+        simulator(),
+        simulation(
+            &etag,
+            json!({ "source": "inline", "policy": candidate }),
+            cases(),
+        )
+        .to_string(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let report = json_body(response).await;
+
+    let by_id = cases_by_id(&report);
+    let results = by_id["candidate-host"]["results"]
+        .as_array()
+        .expect("results");
+    assert_eq!(results.len(), 2, "both projections");
+    for result in results {
+        assert_eq!(
+            result["base"]["reason"],
+            json!("host_not_allowed"),
+            "{result}"
+        );
+        assert_eq!(
+            result["base"]["egress_section"],
+            json!("active"),
+            "{result}"
+        );
+        assert_eq!(result["candidate"]["logical"], json!("allow"), "{result}");
+        assert_eq!(
+            result["candidate"]["egress_section"],
+            json!("candidate"),
+            "{result}"
+        );
+        assert_eq!(result["changed"], json!(true), "{result}");
+    }
+
+    let bound = &report["synthetic_resources"];
+    assert_eq!(bound["egress_section"], json!("active"), "{bound}");
+    assert_eq!(
+        bound["candidate_egress"],
+        json!("egress_change_requires_restart")
+    );
+    let active_digest = bound["egress_controls_digest"]
+        .as_str()
+        .expect("the running controls are bound");
+    let candidate_digest = bound["candidate_egress_controls_digest"]
+        .as_str()
+        .expect("the candidate's controls are bound");
+    assert!(candidate_digest.starts_with("sha256:"));
+    assert_ne!(candidate_digest, active_digest);
+    assert_eq!(
+        resolver.calls.load(Ordering::SeqCst),
+        resolutions_before,
+        "a simulation consulted the resolver"
+    );
+
+    // The same candidate with the running section changes no egress answer
+    // and carries no marker.
+    let response = simulate_request(
+        &harness,
+        simulator(),
+        simulation(
+            &etag,
+            json!({ "source": "inline", "policy": simulations_policy_document() }),
+            cases(),
+        )
+        .to_string(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let report = json_body(response).await;
+    let bound = &report["synthetic_resources"];
+    assert_eq!(bound["egress_section"], json!("active"), "{bound}");
+    assert!(bound.get("candidate_egress").is_none(), "{bound}");
+    assert!(bound.get("candidate_egress_controls_digest").is_none());
+}
+
 /// An inline candidate is read from its own bytes by the parser
 /// `PUT /policy` reads a body with. Through a `Value`, a v1 number spelled as
 /// serde_json's private tag reads as the number; read as bytes it is an
