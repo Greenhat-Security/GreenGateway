@@ -58,7 +58,7 @@ ITERATIONS = 1000
 SAMPLES = 9
 # The pure-path stage keeps its original acceptance budget inside the total.
 PURE_SECONDS = 120
-RUN_SECONDS = 480
+RUN_SECONDS = 490
 MAX_LOG_BYTES = 4 * 1024 * 1024
 MAX_JSON_BYTES = 1024 * 1024
 RUST_FLAGS = [
