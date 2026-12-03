@@ -16,7 +16,7 @@ integrity and read without extracting or executing their contents.
 | Package | Projects | Published lifecycle behavior | Decision |
 | --- | --- | --- | --- |
 | esbuild 0.28.2 | root | `postinstall: node install.js`; selects a platform binary, may rewrite its launcher, validates the version, and can invoke npm or fetch a fallback binary | Deny; use the locked platform optional dependency |
-| workerd 1.20261119.1 | root | `postinstall: node install.js`; selects and validates the native binary, optimizes its launcher, and can fetch a fallback binary | Deny; use the locked platform optional dependency |
+| workerd 1.20261127.1 | root | `postinstall: node install.js`; selects and validates the native binary, optimizes its launcher, and can fetch a fallback binary | Deny; use the locked platform optional dependency |
 | fsevents 2.3.3 | root, admin-ui | Lockfile flags install scripts, but the published archive has no install hook or `binding.gyp`; explicit build/prepublish scripts compile the Darwin addon | Deny conservatively; optional Darwin-only watcher |
 
 Esbuild is locked only by the root package since Vite 8 replaced it with
@@ -116,7 +116,7 @@ and Vite `8.3.4` or later, past the dev-server fixes for
 [GHSA-9jrq-w75r-8gcw](https://github.com/advisories/GHSA-9jrq-w75r-8gcw).
 These updates do not require dependency install hooks.
 
-The root package overrides `miniflare@5.20261119.0-beta`'s pinned ws
+The root package overrides `miniflare@5.20261127.0-beta`'s pinned ws
 dependency to `8.23.1`, past `8.23.0`, the first patched 8.x release for
 [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
 (unbounded automatic pong responses). Miniflare pins ws `8.21.0` exactly, and
