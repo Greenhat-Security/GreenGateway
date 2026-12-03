@@ -307,6 +307,10 @@ differently once one expires.)
 | `completeness`, `limitations` | `complete` exactly when `limitations` is empty |
 | `trust` | `signed` (`false`) and the fixed `statement` quoted above for the candidate kind |
 
+A package's `tests.results` and `simulation` carry no `resource_snapshot` or
+`resource_freshness`, unlike the answers of the test-run and simulation
+endpoints: the package's `validation.resource_snapshot` names the snapshot.
+
 **Document digests.** The history and the drafts store keep the normalized
 document, not the bytes it was submitted as, so a package carries no source
 digest.

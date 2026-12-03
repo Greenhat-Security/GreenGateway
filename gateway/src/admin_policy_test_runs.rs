@@ -501,6 +501,16 @@ fn emit_policy_tests_run(
         if let Some(revision) = report.policy.security_revision {
             payload.insert("security_revision".to_owned(), json!(revision));
         }
+        // The snapshot by completeness and digest only, as analyses do.
+        if let Some(snapshot) = &report.resource_snapshot {
+            payload.insert(
+                "resource_snapshot_complete".to_owned(),
+                json!(snapshot.is_complete()),
+            );
+            if let Some(digest) = snapshot.digest() {
+                payload.insert("resource_snapshot_digest".to_owned(), json!(digest));
+            }
+        }
         // Which draft or history version, never its content.
         if let Some(stored) = &report.policy.stored {
             stored.describe("policy_", payload);
@@ -651,6 +661,9 @@ pub(super) async fn policy_test_runs_endpoint(
     };
 
     let suite_digest = suite.digest.clone();
+    // The snapshot the report names is this read, taken before evaluation.
+    let resource_snapshot =
+        rbac::policy_resources::PolicyResourceSnapshot::of(&rbac_state.policy_resource_view());
     let resources = synthetic_resources(rbac_state);
     // The blocking thread owns the slot, so a request dropped mid-run keeps
     // its slot until the run it started has ended. The deadline starts
@@ -682,8 +695,14 @@ pub(super) async fn policy_test_runs_endpoint(
             return internal_server_error("policy test run failed");
         }
     };
+    // A second read, only to report whether the resources changed during the
+    // run. It never changes the run's status or the answer's status code.
+    let live_snapshot =
+        rbac::policy_resources::PolicyResourceSnapshot::of(&rbac_state.policy_resource_view());
+    let resource_freshness = resource_snapshot.freshness_against(&live_snapshot);
     let report = policy_testing::report::RunReport::new(suite_digest, binding, outcome)
-        .with_stored_suite(stored);
+        .with_stored_suite(stored)
+        .with_resources(resource_snapshot, resource_freshness);
     emit_policy_tests_run(&state, &parts, &principal, &report);
     policy_tests_response(&report, run_request.format)
 }
