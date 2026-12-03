@@ -31,10 +31,10 @@
 //!   whose workflow text names it.
 //! - Every repository path in backticks, and every relative link, exists.
 //!
-//! The ledger is the only document read today. The Policy Studio privacy,
-//! threat and migration documents are added to `DOCS` as they land, and
-//! then their backticked `path#name` tokens, ledger IDs, paths and links
-//! are held to the same rules.
+//! `DOCS` lists the ledger and the Policy Studio privacy and threat
+//! documents; the migration guide is added when it lands. Their backticked
+//! `path#name` tokens, ledger IDs, paths and links are held to the same
+//! rules.
 //!
 //! It needs no database: it reads files, so `cargo test --workspace` runs it
 //! on every pull request.
@@ -49,7 +49,11 @@ use std::{
 const LEDGER: &str = "docs/testing/issue-243-verification.md";
 
 /// Every document these checks read.
-const DOCS: &[&str] = &[LEDGER];
+const DOCS: &[&str] = &[
+    LEDGER,
+    "docs/policy-studio-privacy.md",
+    "docs/policy-studio-threats.md",
+];
 
 /// The workflow whose job keys the ledger's CI job column names.
 const CI_WORKFLOW: &str = ".github/workflows/ci.yml";
