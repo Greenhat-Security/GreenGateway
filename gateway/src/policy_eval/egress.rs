@@ -31,7 +31,9 @@ use serde::Serialize;
 use url::Url;
 
 use super::{framed_digest, EvaluationError, LogicalDecision, PolicyEffect, MAX_TRACE_BYTES};
+use crate::egress::{egress_policy_layer, EgressError};
 use crate::egress::{host_glob_matches, ip_matches_policy_cidr, is_non_global_ip};
+use crate::rbac::EgressPolicy;
 
 pub(crate) const EGRESS_CONTEXT_VERSION: u16 = 1;
 pub(crate) const EGRESS_SEMANTICS_VERSION: &str = "gg-static-egress-v1";
@@ -384,6 +386,25 @@ impl CompiledEgressPolicy {
 
     pub(crate) fn snapshot(&self) -> EgressSnapshot {
         self.snapshot
+    }
+
+    /// This lane with its policy layer replaced by `section`'s: the exact
+    /// hosts, non-global switch and NAT64 prefixes the environment gave it
+    /// stay, and the host patterns, private-address CIDRs and ports become the
+    /// section's, read as startup reads them. The result is the lane a startup
+    /// of this replica's environment with `section` would build, and its
+    /// snapshot names the new controls. A section startup would refuse builds
+    /// no lane.
+    pub(crate) fn with_policy_section(
+        &self,
+        section: &EgressPolicy,
+    ) -> Result<CompiledEgressPolicy, EgressError> {
+        let layer = egress_policy_layer(section)?;
+        let mut controls = self.controls.clone();
+        controls.allowed_host_globs = layer.host_globs;
+        controls.private_ip_allow_cidrs = layer.cidrs;
+        controls.allowed_ports = layer.ports;
+        Ok(Self::new(controls))
     }
 
     pub(crate) fn evaluate(
