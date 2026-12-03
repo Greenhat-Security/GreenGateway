@@ -103,8 +103,10 @@ an allocation regression.
 
 The pure-path stage must finish within 120 seconds of the controller's start,
 and the whole comparison, including the two gateway test-binary builds the
-kernel targets below need, within 480 seconds. Exceeding either budget fails
-the comparison. The controller checks the applicable budget before each child
+kernel targets below need, within 490 seconds. Exceeding either budget fails
+the comparison. The total was raised from 480 to 490 seconds on 2026-12-03
+(owner decision D17), the most the ten-minute job timeout allows with a
+15-second margin (see the [hosted CI record](#hosted-ci-record)). The controller checks the applicable budget before each child
 process and again at completion. Compiler processes have a 30-second limit,
 benchmark processes a 15-second limit, each gateway build 300 seconds, other
 Cargo and test-binary processes and Git archives 60 seconds, and Git lookups
@@ -236,6 +238,23 @@ in pull-request run 40746530358 for merge train #655 and in main-push run
 steps of 319 and 398 seconds. Their base, main
 `4d28b278304f5b367ba6836a786a15eda4d2e2a9` before #655, lacked the test, so it
 ran on the head only, as a pending target.
+
+The 124 `microbench` jobs of the pull-request and main-push CI runs created
+from 2026-11-29 14:52 to 2026-12-03 17:57 UTC, re-run copies of passing jobs
+and one cancelled and one running job excluded, show the two builds outgrowing
+the 480-second budget. The 90 passing comparison steps took 299 to 479
+seconds, median 405, and 13 of them finished in 470 to 479 seconds. Of the 34
+failures, 33 were timeouts and none failed a measurement. Nine stopped at 303
+or 304 seconds when the base build alone passed its 300-second bound. The
+other 24 reached the 480-second total, 20 of them while the head build ran
+and 4 after it had finished, in measurement processes that otherwise finish
+in under a second. The remaining failure was a compile error. The same
+commit, re-run on another runner, passed in 362 to 479 seconds after a
+timeout, so runner speed decided the outcome. The job spent at most 92
+seconds outside the comparison step, apart from one 175-second outlier, and
+the controller overran its deadline by at most 1 second. From these
+measurements the total budget was raised to 490 seconds on 2026-12-03: 600
+seconds less 92, 1 and a 15-second margin is 492, rounded down.
 
 These are durations on shared hosted runners, not a timing qualification. The
 evidence artifacts have 30-day retention, so this record keeps run and commit
@@ -631,9 +650,9 @@ retired. Against the issue's acceptance list, this record shows:
   the reserved `.test` suffix, addresses come from documentation and
   special-purpose blocks, there are no tokens, and nothing is resolved,
   connected or sent.
-- **Time budget.** Hosted comparisons have stayed inside the 480-second budget
-  ([hosted CI record](#hosted-ci-record)), with a margin as small as about 11
-  seconds. The nightly performance, HA, failover and release workflows are
+- **Time budget.** The budget is 490 seconds since 2026-12-03, after hosted
+  comparisons outgrew 480 seconds ([hosted CI record](#hosted-ci-record)).
+  The nightly performance, HA, failover and release workflows are
   unchanged.
 - **Promotion and evidence.** Image promotion depends on `microbench`, and the
   job uploads base, head, raw and summary evidence even when it fails. It is
