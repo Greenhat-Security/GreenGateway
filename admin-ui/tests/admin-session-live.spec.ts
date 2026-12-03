@@ -533,6 +533,10 @@ async function createServiceToken(page: Page, gateway: Gateway): Promise<Respons
     page.getByRole('button', { name: 'Create token' }).click(),
   ]);
   expect(created.status()).toBe(201);
+  // A UUIDv7 caller key, honoured under the default and a custom admin prefix.
+  expect(await created.request().headerValue('idempotency-key')).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
   await expect(page.getByRole('heading', { level: 3, name: 'Save this token now' })).toBeVisible();
   return created;
 }

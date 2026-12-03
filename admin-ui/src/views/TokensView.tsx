@@ -1,7 +1,7 @@
 import { FormEvent, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
-import { AdminApiError } from '../lib/api';
+import { AdminApiError, CallerOperationIntent } from '../lib/api';
 import { hasAdminPermission, useAdminCapabilities } from '../lib/adminCapabilities';
 import { AdminCapabilitiesNotice } from '../lib/AdminCapabilitiesNotice';
 import {
@@ -38,6 +38,8 @@ export function TokensView() {
   const [oneTimeToken, setOneTimeToken] = useState<CreatedToken | null>(null);
   const [selectionStatus, setSelectionStatus] = useState<string | null>(null);
   const plaintextTokenRef = useRef<HTMLInputElement | null>(null);
+  const createIntent = useRef(new CallerOperationIntent());
+  const rotateIntent = useRef(new CallerOperationIntent());
   const capabilities = useAdminCapabilities();
   const [writeRejected, setWriteRejected] = useState(false);
   const canWriteTokens = !writeRejected && hasAdminPermission(capabilities, TOKEN_WRITE_PERMISSION);
@@ -160,7 +162,7 @@ export function TokensView() {
     setSelectionStatus(null);
 
     try {
-      const created = await createToken(scopes, expiresAt);
+      const created = await createToken(scopes, expiresAt, createIntent.current);
       setOneTimeToken(created);
       setScopeDraft('');
       setExpiresDate('');
@@ -200,7 +202,7 @@ export function TokensView() {
     setSelectionStatus(null);
 
     try {
-      const rotated = await rotateToken(token.id);
+      const rotated = await rotateToken(token.id, rotateIntent.current);
       setOneTimeToken(rotated);
       setConfirmingRotateId(null);
     } catch (error) {
