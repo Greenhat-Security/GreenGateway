@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { STUDIO_SECTIONS } from '../src/views/policy-studio/model';
@@ -10,6 +11,7 @@ import {
   expectNoPageHorizontalScroll,
   expectStudioAccessible,
   expectVisibleFocus,
+  runStudioAxe,
   STUDIO_ACCESSIBILITY_ALLOWLIST,
   STUDIO_ACCESSIBILITY_SCANS,
   tabTo,
@@ -17,8 +19,10 @@ import {
 import { routeStudio, routeWorkbench, STUDIO_DRAFT_ID, WORKBENCH_DRAFT_ID } from './fixtures/policy-studio-mocks';
 
 // Accessibility gates for the Policy Studio (#243 item 22). Every scan runs
-// after a visibility assertion on the state it names; known violations live in
-// STUDIO_ACCESSIBILITY_ALLOWLIST (tests/fixtures/accessibility.ts).
+// after explicit assertions on the state it names, including the enabled state
+// of the controls that state enables (axe skips disabled controls), never
+// after a fixed wait; known violations live in STUDIO_ACCESSIBILITY_ALLOWLIST
+// (tests/fixtures/accessibility.ts).
 
 async function openWorkbenchDraft(page: Page, theme: 'light' | 'dark' = 'light') {
   if (theme === 'dark') {
@@ -30,6 +34,12 @@ async function openWorkbenchDraft(page: Page, theme: 'light' | 'dark' = 'light')
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
   await page.getByRole('button', { name: `Open draft ${WORKBENCH_DRAFT_ID}` }).click();
   await expect(page.getByText('Valid, with 1 risk.')).toBeVisible();
+}
+
+// The opened workbench draft is valid, so Publish draft is enabled once the
+// gateway's validation has arrived; the editor scans wait for that.
+async function expectPublishReady(page: Page) {
+  await expect(page.getByRole('button', { name: 'Publish draft', exact: true })).toBeEnabled();
 }
 
 async function openSection(page: Page, id: string, label: string) {
@@ -46,8 +56,11 @@ async function runSimulation(page: Page) {
   await simulate.getByRole('button', { name: 'Add case' }).click();
   await simulate.getByLabel('Request path').fill('/billing/exports/2026');
   await simulate.getByLabel('Caller roles').fill('support');
-  await simulate.getByRole('button', { name: 'Run simulation' }).click();
+  const run = simulate.getByRole('button', { name: 'Run simulation' });
+  await run.click();
   await expect(simulate.getByRole('heading', { name: 'Simulation result' })).toBeVisible();
+  // The button reads "Simulating" and is disabled until the run has ended.
+  await expect(run).toBeEnabled();
 }
 
 async function openOptimize(page: Page) {
@@ -156,6 +169,7 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
     await openWorkbenchDraft(page);
     for (const section of STUDIO_SECTIONS) {
       await openSection(page, section.id, section.label);
+      await expectPublishReady(page);
       await expectStudioAccessible(page, `edit-${section.id}`);
     }
   });
@@ -167,8 +181,10 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
 
     await page.getByRole('tab', { name: 'Impact' }).click();
     const impact = page.getByRole('tabpanel', { name: 'Impact' });
-    await impact.getByRole('button', { name: 'Start replay' }).click();
+    const replay = impact.getByRole('button', { name: 'Start replay' });
+    await replay.click();
     await expect(impact.getByText('✓ Completed').first()).toBeVisible({ timeout: 10_000 });
+    await expect(replay).toBeEnabled();
     await expectStudioAccessible(page, 'impact-replay');
 
     await openOptimize(page);
@@ -178,6 +194,7 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
   test('has no unlisted axe violations in dark theme', async ({ page }) => {
     await openWorkbenchDraft(page, 'dark');
     await openSection(page, 'rules', 'HTTP and MCP rules');
+    await expectPublishReady(page);
     await expectStudioAccessible(page, 'dark-edit-rules');
 
     await runSimulation(page);
@@ -230,6 +247,7 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
     test('reflows at 200% zoom without loss of content or function', async ({ page }) => {
       await openWorkbenchDraft(page);
       await openSection(page, 'rules', 'HTTP and MCP rules');
+      await expectPublishReady(page);
       await expectNoPageHorizontalScroll(page, 'zoom-edit-rules');
       await expectNoClippedContent(page, 'zoom-edit-rules');
       await expectStudioAccessible(page, 'zoom-edit-rules');
@@ -245,6 +263,7 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
       await primaryActionInViewport(run);
       await run.click();
       await expect(simulate.getByRole('heading', { name: 'Simulation result' })).toBeVisible();
+      await expect(run).toBeEnabled();
       await expectNoPageHorizontalScroll(page, 'zoom-simulate-result');
       await expectNoClippedContent(page, 'zoom-simulate-result');
       await expectStudioAccessible(page, 'zoom-simulate-result');
@@ -255,6 +274,7 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
       await primaryActionInViewport(replay);
       await replay.click();
       await expect(impact.getByText('✓ Completed').first()).toBeVisible({ timeout: 10_000 });
+      await expect(replay).toBeEnabled();
       await expectNoPageHorizontalScroll(page, 'zoom-impact-replay');
       await expectNoClippedContent(page, 'zoom-impact-replay');
       await expectStudioAccessible(page, 'zoom-impact-replay');
@@ -376,5 +396,53 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
       'main.policy-studio-page > div.clip:nth-of-type(1)',
       'main.policy-studio-page > div.clip:nth-of-type(2)',
     ]);
+  });
+
+  // The Studio scan must not depend on where it scrolled: text a sticky bar
+  // covers at the scan's scroll position is judged against its own
+  // background, here inside an inner scroller that scrolling the page to the
+  // top does not reset.
+  test('axe scan self-test judges text a sticky bar covers', async ({ page }) => {
+    await page.setContent(`
+      <style>
+        body { margin: 0; font: 16px sans-serif; color: #000; background: #fff; }
+        .scroller { height: 200px; overflow: auto; }
+        .bar { position: sticky; top: 0; height: 40px; background: #222; color: #fff; z-index: 1; }
+        .gap { height: 100px; }
+        #covered { margin: 0; }
+        .tall { height: 800px; }
+      </style>
+      <main class="policy-studio-page">
+        <section class="scroller" tabindex="0" aria-label="Scrolled region">
+          <div class="bar">Sticky bar</div>
+          <div class="gap"></div>
+          <p id="covered">Covered text</p>
+          <div class="tall"></div>
+        </section>
+      </main>
+    `);
+    const scroller = page.locator('.scroller');
+    await scroller.evaluate((node) => {
+      node.scrollTop = 130;
+    });
+    const contrastTargets = (nodes: ReadonlyArray<{ target: ReadonlyArray<unknown> }>) =>
+      nodes.map((node) => node.target.join(' '));
+    const contrast = (results: { id: string; nodes: ReadonlyArray<{ target: ReadonlyArray<unknown> }> }[]) =>
+      contrastTargets(results.find((result) => result.id === 'color-contrast')?.nodes ?? []);
+
+    // Scrolling the page to the top, as the scan did before, leaves the text
+    // under the bar undecided.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const plain = await new AxeBuilder({ page }).include('main.policy-studio-page').withRules(['color-contrast']).analyze();
+    expect(contrast(plain.incomplete), 'the bar covers the text without neutralising').toContain('#covered');
+
+    const { results, unstuck } = await runStudioAxe(page);
+    expect(unstuck, 'sticky elements neutralised for the scan').toBe(1);
+    expect(contrast(results.incomplete)).not.toContain('#covered');
+    expect(contrast(results.passes)).toContain('#covered');
+    // The bar is sticky again and nothing was scrolled.
+    await expect(page.locator('.bar')).toHaveCSS('position', 'sticky');
+    expect((await page.locator('.bar').getAttribute('style')) ?? '').toBe('');
+    expect(await scroller.evaluate((node) => node.scrollTop)).toBe(130);
   });
 });

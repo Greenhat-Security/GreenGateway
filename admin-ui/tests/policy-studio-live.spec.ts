@@ -97,6 +97,8 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
       await expect(tests.getByRole('heading', { name: 'Stored suite changed' })).toBeVisible();
       await expect(tests.getByRole('button', { name: /Edit case watched-observed/ })).toBeVisible();
       await expect(tests.getByRole('button', { name: /Edit case case-2/ })).toBeVisible();
+      // The save has ended: the button reads "Storing the suite" until then.
+      await expect(tests.getByRole('button', { name: 'Save as the stored suite' })).toBeVisible();
       await expectStudioAccessible(page, 'live-test-view');
       await expect(tests.getByRole('button', { name: /Edit case theirs-1/ })).toHaveCount(0);
       await expect(tests.getByText(`Stored suite: version ${theirs.version}`, { exact: false })).toBeVisible();
@@ -321,6 +323,8 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
       const result = panel.getByRole('region', { name: 'Evidence package' });
       const link = result.getByRole('link', { name: 'Download canonical JSON' });
       await expect(link).toBeVisible({ timeout: 20_000 });
+      // The button reads "Generating package…" and is disabled until then.
+      await expect(generate).toBeEnabled();
       await expectStudioAccessible(page, 'live-evidence-package');
       // Reachable by keyboard; the download itself is checked by request below.
       await tabTo(page, link, { forcedColors: false });

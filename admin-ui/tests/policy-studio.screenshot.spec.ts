@@ -49,8 +49,10 @@ test('captures the Policy Studio rule editor with live diagnostics', async ({ pa
   await page.getByRole('tab', { name: 'HTTP and MCP rules' }).click();
   await page.getByLabel('Path pattern').fill('billing/{id}');
   await expect(page.getByText('Invalid: 1 error.')).toBeVisible();
-  await expectStudioAccessible(page, 'edit-invalid-diagnostics');
+  // The state scanned: the edit can be saved but not published.
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Publish draft' })).toBeDisabled();
+  await expectStudioAccessible(page, 'edit-invalid-diagnostics');
 
   // Drafts and candidates never reach browser storage.
   expect(
@@ -95,6 +97,7 @@ test('edits identity mappings by keyboard on a narrow screen', async ({ page }) 
   await roles.fill('support');
   await roles.press('Enter');
   await expect(page.getByRole('button', { name: 'Remove support from Granted roles' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeEnabled();
   await expectStudioAccessible(page, 'identity-mappings-narrow');
   await page.screenshot({ path: path.join(screenshotDir, 'policy-identity-mappings-mobile.png'), fullPage: true });
 });

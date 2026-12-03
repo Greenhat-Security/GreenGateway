@@ -282,13 +282,104 @@ async function disableMotion(page: Page): Promise<void> {
   expect(applied, 'transitions are disabled before an accessibility check').toBe('none');
 }
 
+// Waits for the conditions every check shares: no motion, no hover, no
+// running animation and every font loaded (text metrics decide reflow, clipping
+// and which contrast threshold applies). The state a scan names is the
+// caller's to wait for, with an explicit assertion before the call.
 async function settle(page: Page): Promise<void> {
   await disableMotion(page);
   await page.mouse.move(0, 0);
-  await page.waitForFunction(() => document.getAnimations().length === 0);
+  await page.waitForFunction(() => document.getAnimations().length === 0 && document.fonts.status === 'loaded');
 }
 
-type AxeNode = { target: ReadonlyArray<string | ReadonlyArray<string>> };
+// The inline properties the axe scan overrides on a sticky element.
+const UNSTICK_PROPERTIES = ['position', 'top', 'right', 'bottom', 'left'] as const;
+
+// Gives every sticky element `position: relative` with no offset, through
+// its inline style (CSSOM, which the live gateway's style policy allows, and
+// an attribute axe never puts in a target), and returns how many it changed.
+// The saved inline values go on the window for unstickAfterScan to restore.
+async function unstickForScan(page: Page): Promise<number> {
+  return page.evaluate((properties) => {
+    const saved: Array<[HTMLElement, Array<[string, string, string]>]> = [];
+    for (const element of document.querySelectorAll<HTMLElement>('*')) {
+      if (getComputedStyle(element).position !== 'sticky') continue;
+      saved.push([
+        element,
+        properties.map((name) => [name, element.style.getPropertyValue(name), element.style.getPropertyPriority(name)]),
+      ]);
+      element.style.setProperty('position', 'relative', 'important');
+      element.style.setProperty('inset', 'auto', 'important');
+    }
+    (window as unknown as { __ggUnstuck?: typeof saved }).__ggUnstuck = saved;
+    const left = [...document.querySelectorAll('*')].filter((element) => getComputedStyle(element).position === 'sticky');
+    if (left.length > 0) throw new Error(`${left.length} element(s) still sticky before the axe scan`);
+    return saved.length;
+  }, UNSTICK_PROPERTIES);
+}
+
+async function restickAfterScan(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const marked = window as unknown as { __ggUnstuck?: Array<[HTMLElement, Array<[string, string, string]>]> };
+    for (const [element, properties] of marked.__ggUnstuck ?? []) {
+      element.style.removeProperty('inset');
+      for (const [name, value, priority] of properties) {
+        if (value === '') element.style.removeProperty(name);
+        else element.style.setProperty(name, value, priority);
+      }
+    }
+    delete marked.__ggUnstuck;
+  });
+}
+
+/**
+ * Runs axe (WCAG 2.0/2.1 A and AA) over the Policy Studio as it is now, with
+ * sticky positioning neutralised for the length of the scan, and returns the
+ * results and how many sticky elements it neutralised. Exported for the
+ * self-test; the gate is expectStudioAccessible.
+ *
+ * Why: axe reads the page at one scroll position. Wherever that is, a sticky
+ * element (the app's top bar, the Studio's aside) is painted over whatever
+ * content scrolled under it, and axe then leaves that content's contrast
+ * undecided (bgOverlap) or judges it against the bar. The result would depend
+ * on where the test happened to scroll, not on the product. So the scan first
+ * scrolls the page to the top and then turns every sticky element into
+ * `position: relative` with no offset, which is exactly how a sticky element
+ * lays out while it is not stuck: nothing moves, but nothing can cover other
+ * content at any scroll position (the page's or an inner scroller's). A user
+ * scrolls every piece of text clear of the bars to read it, so text against
+ * its own background, which is what axe now judges, is what a user sees. The
+ * sticky elements are themselves still scanned, at their own place. Inline
+ * styles are restored after the scan.
+ */
+export async function runStudioAxe(page: Page): Promise<{ results: AxeResults; unstuck: number }> {
+  await settle(page);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  expect(await page.evaluate(() => window.scrollY), 'the page is scrolled to the top before an axe scan').toBe(0);
+  const unstuck = await unstickForScan(page);
+  try {
+    const results = await new AxeBuilder({ page }).include(STUDIO_ROOT).withTags(AXE_TAGS).analyze();
+    return { results, unstuck };
+  } finally {
+    await restickAfterScan(page);
+  }
+}
+
+type AxeNode = {
+  target: ReadonlyArray<string | ReadonlyArray<string>>;
+  any?: ReadonlyArray<{ data?: unknown }>;
+};
+type AxeResults = Awaited<ReturnType<AxeBuilder['analyze']>>;
+
+// Why axe left a result undecided (for example `shortTextContent` or
+// `bgOverlap`), for the failure message; empty for a decided violation.
+function axeCause(node: AxeNode): string {
+  for (const check of node.any ?? []) {
+    const key = (check.data as { messageKey?: unknown } | null | undefined)?.messageKey;
+    if (typeof key === 'string') return ` (${key})`;
+  }
+  return '';
+}
 
 function axeTarget(node: AxeNode): string {
   return node.target.map((part) => (typeof part === 'string' ? part : part.join(' '))).join(' ');
@@ -297,27 +388,22 @@ function axeTarget(node: AxeNode): string {
 /**
  * Runs axe (WCAG 2.0/2.1 A and AA) over the Policy Studio and fails for every
  * violation, and every incomplete colour-contrast result, without an exact
- * allowlist entry for `scan`. Call it after a visibility assertion on the
- * state `scan` names. The results are written to `axe-<scan>.json` in the
- * test's output directory (uploaded with the admin-ui diagnostics).
+ * allowlist entry for `scan`. Call it after explicit assertions on the state
+ * `scan` names, including the enabled state of every control that state
+ * enables (axe does not judge the contrast of a disabled control). The
+ * results are written to `axe-<scan>.json` in the test's output directory
+ * (uploaded with the admin-ui diagnostics).
  */
 export async function expectStudioAccessible(page: Page, scan: string): Promise<void> {
   assertKnownScan(scan);
-  await settle(page);
-  // Scan from the top of the page. Once a click has scrolled it, the app's
-  // sticky top bar and the Studio's sticky aside cover other content, and axe
-  // then leaves that content's contrast undecided (bgOverlap) instead of
-  // checking it.
-  await page.evaluate(() => window.scrollTo(0, 0));
-  expect(await page.evaluate(() => window.scrollY), 'the page is scrolled to the top before an axe scan').toBe(0);
-  const results = await new AxeBuilder({ page }).include(STUDIO_ROOT).withTags(AXE_TAGS).analyze();
+  const { results, unstuck } = await runStudioAxe(page);
 
   const testInfo = test.info();
   const file = testInfo.outputPath(`axe-${scan}.json`);
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(
     file,
-    `${JSON.stringify({ scan, url: results.url, violations: results.violations, incomplete: results.incomplete }, null, 2)}\n`,
+    `${JSON.stringify({ scan, url: results.url, unstuck, violations: results.violations, incomplete: results.incomplete }, null, 2)}\n`,
   );
   await testInfo.attach(`axe-${scan}.json`, { path: file, contentType: 'application/json' });
 
@@ -329,7 +415,8 @@ export async function expectStudioAccessible(page: Page, scan: string): Promise<
       const entry = allowlisted(scan, kind).find((candidate) => candidate.rule === rule && candidate.target === target);
       if (entry && used.has(entry)) problems.push(`allowlist entry ${kind} ${rule} at ${target} matches more than one element`);
       else if (entry) used.add(entry);
-      else problems.push(`${kind === 'axe' ? 'violation' : 'incomplete'} ${rule} at ${target}: ${help}`);
+      else if (kind === 'axe') problems.push(`violation ${rule} at ${target}: ${help}`);
+      else problems.push(`incomplete${axeCause(node)} ${rule} at ${target}: ${help}`);
     }
   };
   for (const violation of results.violations) check('axe', violation.id, violation.help, violation.nodes);
