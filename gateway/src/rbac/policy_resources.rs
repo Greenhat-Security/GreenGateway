@@ -71,18 +71,23 @@
 //! Warnings block nothing; each is a reference another resource contradicts:
 //! a role that no `roles` entry defines, a route permission no role grants, a
 //! tool rule the tool lane can never reach, a tool name the registry does not
-//! hold, a Connection endpoint the egress controls refuse, and two role or two
-//! tool names that differ only in case. Risks block nothing either; they name
-//! an exposure the publisher should know about -- a permissive default, global
+//! hold, a Connection endpoint the egress controls refuse, two role or two
+//! tool names that differ only in case, an issuer no authentication source of
+//! this gateway puts on a principal (`issuer_not_configured`, against
+//! [`PrincipalIssuers`]: each JWT and cookie-session provider, and the
+//! client-certificate label when client certificates are enabled; reported
+//! once per entry and issuer), and a role's `admin:` grant that neither an
+//! admin API route (`ADMIN_PERMISSIONS`) nor a route of the policy checks
+//! (`admin_permission_unknown`). Risks block nothing either; they name an
+//! exposure the publisher should know about -- a permissive default, global
 //! shadow enforcement, a wildcard grant -- and a publication records them.
 //!
 //! ## What is not checked
 //!
-//! Issuer and provider names, admin permission spellings and secret
-//! references are not checked. Each needs a registry this gateway does not yet
-//! keep in one place, and a check against a partial one would warn about
-//! valid values. Startup and `POLICY_FILE` reloads are not checked either:
-//! editing the file is how an operator recovers from a lockout.
+//! Secret references are not judged: a policy holds none. A Connection's
+//! secret references are checked when the Connection is enabled. Startup and
+//! `POLICY_FILE` reloads are not checked either: editing the file is how an
+//! operator recovers from a lockout.
 //!
 //! Every check is pure. It reads the views it is handed and the candidate, and
 //! performs no DNS, HTTP, store or provider work: a Connection endpoint is
