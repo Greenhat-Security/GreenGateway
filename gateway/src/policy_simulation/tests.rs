@@ -19,7 +19,7 @@ use crate::{
     policy_eval::PolicyAuthority,
     policy_testing::{
         suite::Diagnostics,
-        synthetic::{test_resources, SyntheticResources},
+        synthetic::{active_test_resources, test_resources, SyntheticResources},
     },
     rbac::{EnforcementMode, Policy, RuleAction},
 };
@@ -1690,7 +1690,8 @@ fn egress_cases_are_decided_over_hypothetical_addresses_only() {
             "reason": "allowed",
             "complete": true,
             "pinned_address": 0,
-            "resolution": "hypothetical"
+            "resolution": "hypothetical",
+            "egress_section": "process"
         })
     );
     assert_eq!(
@@ -1703,7 +1704,8 @@ fn egress_cases_are_decided_over_hypothetical_addresses_only() {
             "reason": "incomplete",
             "complete": false,
             "limitation": "missing_resolution_evidence",
-            "resolution": "none"
+            "resolution": "none",
+            "egress_section": "process"
         })
     );
     assert_eq!(
@@ -1750,6 +1752,113 @@ fn egress_cases_are_decided_over_hypothetical_addresses_only() {
         assert_eq!(candidate["logical"], json!("indeterminate"));
         assert_eq!(candidate["limitation"], json!("missing_egress_controls"));
     }
+}
+
+/// The resources an admin run of a process started with `base()` decides
+/// by: `test_resources()`'s environment controls with the base's own (empty)
+/// `egress` section layered, recorded as the active section.
+fn active_resources() -> SyntheticResources {
+    active_test_resources(&base().egress)
+}
+
+/// A candidate whose `egress` section differs from the active one decides
+/// its own side's egress cases by that section; the base side keeps the
+/// process lane. Both views say which section decided, and the outcome
+/// names the candidate's controls and marks them restart-required.
+#[test]
+fn a_candidate_egress_section_decides_the_candidate_side_only() {
+    let resources = active_resources();
+    let mut candidate = base_document();
+    candidate["egress"] = json!({ "hosts": ["*.other.example.test"], "ports": [8443] });
+    let outcome = run_with(
+        &with_cases(
+            json!({ "source": "inline", "policy": candidate }),
+            "matched",
+            json!(["as_authored", "enforce_all_shadow"]),
+            egress_cases(),
+        ),
+        &resources,
+    );
+    for projection in ["as_authored", "enforce_all_shadow"] {
+        let public = result(case(&outcome, "public-answer"), projection);
+        assert_eq!(public["base"]["reason"], json!("allowed"), "{projection}");
+        assert_eq!(public["base"]["egress_section"], json!("active"));
+        assert_eq!(public["candidate"]["reason"], json!("port_not_allowed"));
+        assert_eq!(public["candidate"]["egress_section"], json!("candidate"));
+        assert_eq!(public["changed"], json!(true), "{projection}");
+        let private = result(case(&outcome, "private-answer"), projection);
+        assert_eq!(private["base"]["reason"], json!("non_global_address"));
+        assert_eq!(private["candidate"]["reason"], json!("port_not_allowed"));
+        assert_eq!(private["changed"], json!(true), "{projection}");
+        let unlisted = result(case(&outcome, "unlisted-host"), projection);
+        assert_eq!(unlisted["changed"], json!(false), "{projection}");
+        assert_eq!(unlisted["base"]["egress_section"], json!("active"));
+        assert_eq!(unlisted["candidate"]["egress_section"], json!("candidate"));
+        assert_eq!(
+            outcome.summary["projections"][projection]["changed_from_base"],
+            json!(2),
+            "{projection}"
+        );
+    }
+    let digest = outcome
+        .candidate_egress_controls_digest
+        .as_deref()
+        .expect("the candidate's controls are named");
+    assert!(digest.starts_with("sha256:") && digest.len() == 71);
+    assert_ne!(
+        Some(digest.to_owned()),
+        resources.binding().egress_controls_digest
+    );
+    assert_eq!(
+        outcome.candidate_egress,
+        Some("egress_change_requires_restart")
+    );
+    let rendered = serde_json::to_string(&outcome.cases).expect("serializes");
+    assert!(!rendered.contains("other.example.test"));
+}
+
+/// A candidate that keeps the active `egress` section -- an edits-only one
+/// always does -- meets the process lane on both sides, and so does the
+/// active policy simulated alone.
+#[test]
+fn a_candidate_with_the_active_egress_section_changes_no_egress_answer() {
+    let resources = active_resources();
+    let outcome = run_with(
+        &with_cases(
+            json!({ "source": "edits", "edits": [{ "op": "set", "field": "default_action", "value": "allow" }] }),
+            "matched",
+            json!(["as_authored", "enforce_all_shadow"]),
+            egress_cases(),
+        ),
+        &resources,
+    );
+    for entry in &outcome.cases {
+        for result in entry["results"].as_array().expect("results") {
+            assert_eq!(result["changed"], json!(false));
+            assert_eq!(result["base"], result["candidate"]);
+            assert_eq!(result["candidate"]["egress_section"], json!("active"));
+        }
+    }
+    assert_eq!(outcome.candidate_egress_controls_digest, None);
+    assert_eq!(outcome.candidate_egress, None);
+
+    let active = run_with(
+        &with_cases(
+            json!({ "source": "active" }),
+            "terminal",
+            json!(["as_authored"]),
+            egress_cases(),
+        ),
+        &resources,
+    );
+    for entry in &active.cases {
+        assert_eq!(
+            entry["results"][0]["candidate"]["egress_section"],
+            json!("active")
+        );
+    }
+    assert_eq!(active.candidate_egress_controls_digest, None);
+    assert_eq!(active.candidate_egress, None);
 }
 
 /// An isolated sequence runs on a fresh bucket for the selected lane and

@@ -31,6 +31,7 @@ use http::Method;
 use super::suite::{EgressCase, RateSequence, StepOutcome};
 use crate::{
     middleware::rate_limit::{GlobalRateLanes, IsolatedBucket, Lane, LaneLimit},
+    policy_analysis::FindingCode,
     policy_eval::{
         egress::{
             CompiledEgressPolicy, EgressDenial, EgressEvaluation, EgressEvaluationContext,
@@ -38,6 +39,7 @@ use crate::{
         },
         EvaluationError, RateLaneOutcome,
     },
+    rbac::EgressPolicy,
 };
 
 /// The stable limitation of a sequence whose lane is a global one when the
@@ -49,13 +51,43 @@ pub(crate) const MISSING_EGRESS_CONTROLS: &str = "missing_egress_controls";
 
 /// What a synthetic run may read besides the policy. Configuration only:
 /// nothing here holds or reaches a bucket, permit, resolver or connection.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct SyntheticResources {
     /// The global rate lanes' configured limits, for a sequence no override
     /// governs.
     pub(crate) global_rate_lanes: Option<GlobalRateLanes>,
     /// The static egress lane egress cases are decided by.
     pub(crate) egress: Option<Arc<CompiledEgressPolicy>>,
+    /// Which policy `egress` section that lane layered.
+    pub(crate) egress_section: EgressSection,
+}
+
+/// No configuration, and no section known.
+impl Default for SyntheticResources {
+    fn default() -> Self {
+        Self {
+            global_rate_lanes: None,
+            egress: None,
+            egress_section: EgressSection::Unknown,
+        }
+    }
+}
+
+/// Which policy `egress` section a run's egress lane layered over the
+/// environment's controls. The default, in [`SyntheticResources::none`] and
+/// for hand-built resources, is `Unknown`.
+#[derive(Clone, Debug)]
+pub(crate) enum EgressSection {
+    /// Not known: a lane built by hand, or no lane at all. Such a lane is
+    /// never rebuilt for a policy's section.
+    Unknown,
+    /// The section this process layered at startup, which every live
+    /// destination is decided by.
+    Active(Arc<EgressPolicy>),
+    /// The lane was rebuilt for a section that differs from the active one:
+    /// what a restart with it would enforce, not what the running gateway
+    /// does.
+    Candidate,
 }
 
 impl SyntheticResources {
@@ -63,6 +95,39 @@ impl SyntheticResources {
     /// global lane is incomplete.
     pub(crate) fn none() -> Self {
         Self::default()
+    }
+
+    /// The resources a policy whose `egress` section is `section` is judged
+    /// by.
+    ///
+    /// When this run's lane layered the active section and `section` differs
+    /// from it, egress cases are decided by this replica's environment
+    /// controls with `section` layered instead, exactly as a startup with it
+    /// would build them, and the result is marked as a candidate's. A section
+    /// startup would refuse leaves no lane, so its egress cases are
+    /// incomplete, never decided another way. Otherwise these resources are
+    /// returned unchanged, sharing the same lane.
+    pub(crate) fn for_section(&self, section: &EgressPolicy) -> SyntheticResources {
+        match (&self.egress_section, &self.egress) {
+            (EgressSection::Active(active), Some(lane)) if **active != *section => Self {
+                global_rate_lanes: self.global_rate_lanes,
+                egress: lane.with_policy_section(section).ok().map(Arc::new),
+                egress_section: EgressSection::Candidate,
+            },
+            _ => self.clone(),
+        }
+    }
+
+    /// How a report names the section this run's lane layered: absent without
+    /// a lane; `active`, `candidate`, or `process` for a lane whose section is
+    /// not known.
+    pub(crate) fn egress_section_label(&self) -> Option<&'static str> {
+        self.egress.as_ref()?;
+        Some(match self.egress_section {
+            EgressSection::Unknown => "process",
+            EgressSection::Active(_) => "active",
+            EgressSection::Candidate => "candidate",
+        })
     }
 
     /// The identity of what this run decides by, for its report.
@@ -74,6 +139,9 @@ impl SyntheticResources {
                     hex::encode(egress.snapshot().controls_digest())
                 )
             }),
+            egress_section: self.egress_section_label(),
+            candidate_egress: (self.egress_section_label() == Some("candidate"))
+                .then(|| FindingCode::EgressChangeRequiresRestart.as_str()),
             global_rate_lanes: if self.global_rate_lanes.is_some() {
                 "configured"
             } else {
@@ -90,6 +158,16 @@ pub(crate) struct ResourceBinding {
     /// `sha256:<hex>` of the egress controls, or `null` when the run had
     /// none and every egress case is incomplete.
     pub(crate) egress_controls_digest: Option<String>,
+    /// Which section the egress controls layered (`active`, `candidate` or
+    /// `process`); omitted when the run had no egress controls.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) egress_section: Option<&'static str>,
+    /// `egress_change_requires_restart` when the egress controls are a
+    /// candidate section's: its egress answers are what a restart with it
+    /// would enforce, never what the running gateway enforces. Omitted
+    /// otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) candidate_egress: Option<&'static str>,
     /// `configured` or `unavailable`.
     pub(crate) global_rate_lanes: &'static str,
 }
@@ -279,6 +357,40 @@ pub(crate) fn test_resources() -> SyntheticResources {
             nat64_prefixes: Vec::new(),
             private_ip_allow_cidrs: Vec::new(),
         }))),
+        egress_section: EgressSection::Unknown,
+    }
+}
+
+/// The section `test_resources()`'s lane layers over its one exact host: the
+/// pattern `*.svc.example.test` and port 443.
+#[cfg(test)]
+pub(crate) fn test_active_section() -> EgressPolicy {
+    EgressPolicy {
+        hosts: vec!["*.svc.example.test".to_owned()],
+        cidrs: Vec::new(),
+        ports: vec![443],
+    }
+}
+
+/// `test_resources()` as an admin run builds them for a process that layered
+/// `active` at startup: the same exact host, non-global switch and rate
+/// lanes, with `active` as the policy layer and recorded as the active
+/// section. With [`test_active_section`] the lane is `test_resources()`'s.
+#[cfg(test)]
+pub(crate) fn active_test_resources(active: &EgressPolicy) -> SyntheticResources {
+    let resources = test_resources();
+    let lane = resources
+        .egress
+        .as_deref()
+        .map(|lane| {
+            lane.with_policy_section(active)
+                .expect("the active section builds")
+        })
+        .map(Arc::new);
+    SyntheticResources {
+        egress: lane,
+        egress_section: EgressSection::Active(Arc::new(active.clone())),
+        ..resources
     }
 }
 
@@ -390,5 +502,146 @@ mod tests {
             ),
             SequenceRun::Undecided
         ));
+    }
+
+    /// The reason the lane of `resources` gives `url` when it resolves to
+    /// `address` on the URL's own port.
+    fn reason(resources: &SyntheticResources, url: &str, address: &str) -> &'static str {
+        let url = url::Url::parse(url).expect("the URL parses");
+        let port = url.port_or_known_default().expect("the URL has a port");
+        let case = EgressCase {
+            destination: crate::policy_eval::egress::EgressDestination::from_url(&url),
+            hypothetical_addresses: Some(vec![std::net::SocketAddr::new(
+                address.parse().expect("the address parses"),
+                port,
+            )]),
+        };
+        match evaluate_egress(&case, resources).expect("the lane answers") {
+            EgressAnswer::Decided(evaluation) => egress_reason(evaluation.outcome()),
+            EgressAnswer::ControlsUnavailable => MISSING_EGRESS_CONTROLS,
+        }
+    }
+
+    fn same_lane(left: &SyntheticResources, right: &SyntheticResources) -> bool {
+        match (&left.egress, &right.egress) {
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    /// A policy whose section is the active one meets the process lane
+    /// itself, and its report says so without the restart marker.
+    #[test]
+    fn a_policy_with_the_active_egress_section_is_judged_by_the_process_lane() {
+        let resources = active_test_resources(&test_active_section());
+        let judged = resources.for_section(&test_active_section());
+        assert!(judged.egress.is_some());
+        assert!(same_lane(&resources, &judged));
+        let binding = judged.binding();
+        assert_eq!(binding.egress_section, Some("active"));
+        assert_eq!(binding.candidate_egress, None);
+        assert_eq!(
+            binding.egress_controls_digest,
+            test_resources().binding().egress_controls_digest
+        );
+        let value = serde_json::to_value(&binding).expect("the binding serializes");
+        assert_eq!(value["egress_section"], serde_json::json!("active"));
+        assert!(value.get("candidate_egress").is_none());
+    }
+
+    /// A candidate's section replaces the policy layer and nothing else: the
+    /// environment's exact host and non-global switch still decide, the
+    /// active section's pattern and port no longer do.
+    #[test]
+    fn a_candidate_egress_section_replaces_only_the_policy_layer() {
+        let resources = active_test_resources(&test_active_section());
+        let candidate = EgressPolicy {
+            hosts: vec!["*.other.example.test".to_owned()],
+            cidrs: Vec::new(),
+            ports: vec![8443],
+        };
+        let judged = resources.for_section(&candidate);
+        let public = "93.184.216.34";
+        assert_eq!(
+            reason(&resources, "https://api.example.test:8443/", public),
+            "port_not_allowed"
+        );
+        for (url, address, expected) in [
+            ("https://api.example.test:8443/", public, "allowed"),
+            ("https://api.example.test:443/", public, "port_not_allowed"),
+            (
+                "https://x.svc.example.test:8443/",
+                public,
+                "host_not_allowed",
+            ),
+            ("https://x.other.example.test:8443/", public, "allowed"),
+            (
+                "https://x.other.example.test:8443/",
+                "10.1.2.3",
+                "non_global_address",
+            ),
+        ] {
+            assert_eq!(reason(&judged, url, address), expected, "{url} {address}");
+        }
+        let binding = judged.binding();
+        assert_eq!(binding.egress_section, Some("candidate"));
+        assert_eq!(
+            binding.candidate_egress,
+            Some("egress_change_requires_restart")
+        );
+        assert!(binding.egress_controls_digest.is_some());
+        assert_ne!(
+            binding.egress_controls_digest,
+            resources.binding().egress_controls_digest
+        );
+
+        // A section startup would refuse leaves no lane: its egress cases
+        // are incomplete, never decided by another lane.
+        let invalid = judged.for_section(&EgressPolicy {
+            cidrs: vec!["not-a-cidr".to_owned()],
+            ..EgressPolicy::default()
+        });
+        let refused = resources.for_section(&EgressPolicy {
+            cidrs: vec!["not-a-cidr".to_owned()],
+            ..EgressPolicy::default()
+        });
+        assert!(same_lane(&judged, &invalid));
+        assert!(refused.egress.is_none());
+        assert!(refused.global_rate_lanes.is_some());
+        assert_eq!(
+            reason(&refused, "https://api.example.test:443/", public),
+            MISSING_EGRESS_CONTROLS
+        );
+        let binding = refused.binding();
+        assert_eq!(binding.egress_controls_digest, None);
+        assert_eq!(binding.egress_section, None);
+        assert_eq!(binding.candidate_egress, None);
+    }
+
+    /// A lane whose section is not known is never rebuilt: hand-built test
+    /// resources keep their lane and are reported as the process's, and no
+    /// lane serializes as before.
+    #[test]
+    fn an_unknown_egress_section_keeps_the_process_lane() {
+        let candidate = EgressPolicy {
+            hosts: vec!["*.other.example.test".to_owned()],
+            cidrs: Vec::new(),
+            ports: vec![8443],
+        };
+        let resources = test_resources();
+        let judged = resources.for_section(&candidate);
+        assert!(judged.egress.is_some());
+        assert!(same_lane(&resources, &judged));
+        assert_eq!(judged.binding(), resources.binding());
+        assert_eq!(judged.binding().egress_section, Some("process"));
+        assert_eq!(judged.binding().candidate_egress, None);
+
+        let none = SyntheticResources::none().for_section(&candidate);
+        assert!(none.egress.is_none());
+        assert_eq!(
+            serde_json::to_value(none.binding()).expect("the binding serializes"),
+            serde_json::json!({ "egress_controls_digest": null, "global_rate_lanes": "unavailable" })
+        );
     }
 }

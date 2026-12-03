@@ -182,6 +182,13 @@ pub(crate) struct SimulationOutcome {
     pub(crate) cases: Vec<Value>,
     pub(crate) summary: Value,
     pub(crate) stages_truncated: bool,
+    /// `sha256:<hex>` of the egress controls the candidate side's egress
+    /// cases were decided by, when the candidate's own `egress` section
+    /// decided them; `None` when both sides meet the same lane.
+    pub(crate) candidate_egress_controls_digest: Option<String>,
+    /// `egress_change_requires_restart` when the candidate's own `egress`
+    /// section decided its egress cases, as the report binding says it.
+    pub(crate) candidate_egress: Option<&'static str>,
 }
 
 /// A decision in the result's vocabulary.
@@ -290,6 +297,12 @@ impl Counts {
 ///
 /// Pure: reads the compiled policies, the cases and the synthetic
 /// resources, and returns values.
+///
+/// When the candidate differs from the base, its side decides egress cases
+/// by its own `egress` section ([`SyntheticResources::for_section`]); the
+/// base side, and a candidate that is the base, by `resources` unchanged.
+/// No projection or edit changes the section, so the first pair's candidate
+/// names it for every pair.
 pub(crate) fn simulate(
     pairs: &[ProjectedPair],
     cases: &[SyntheticCase],
@@ -297,6 +310,18 @@ pub(crate) fn simulate(
     resources: &SyntheticResources,
     deadline: Instant,
 ) -> Result<SimulationOutcome, SimulationError> {
+    let candidate_resources = match pairs.first() {
+        Some(pair) if pair.base.is_some() => {
+            resources.for_section(&pair.candidate.compiled.engine().policy().egress)
+        }
+        _ => resources.clone(),
+    };
+    let candidate_binding = candidate_resources.binding();
+    let (candidate_egress_controls_digest, candidate_egress) =
+        match candidate_binding.candidate_egress {
+            Some(marker) => (candidate_binding.egress_controls_digest, Some(marker)),
+            None => (None, None),
+        };
     let mut budget = StageBudget {
         remaining: MAX_TRACE_STAGES,
         truncated: false,
@@ -313,7 +338,13 @@ pub(crate) fn simulate(
         let mut results = Vec::with_capacity(pairs.len());
         let mut candidate_keys = Vec::with_capacity(pairs.len());
         for (pair, counts) in pairs.iter().zip(counts.iter_mut()) {
-            let candidate = evaluate_case(&pair.candidate, case, trace, resources, &mut budget)?;
+            let candidate = evaluate_case(
+                &pair.candidate,
+                case,
+                trace,
+                &candidate_resources,
+                &mut budget,
+            )?;
             counts.add(&candidate.key);
             candidate_keys.push(candidate.key);
             let mut result = Map::new();
@@ -379,6 +410,8 @@ pub(crate) fn simulate(
         cases: rendered,
         summary: Value::Object(summary),
         stages_truncated: budget.truncated,
+        candidate_egress_controls_digest,
+        candidate_egress,
     })
 }
 
@@ -578,7 +611,12 @@ fn evaluate_case(
         }
         CaseContext::Egress { egress } => {
             let answer = evaluate_egress(egress, resources).map_err(refused)?;
-            Ok(egress_evaluated(answer, egress, trace))
+            Ok(egress_evaluated(
+                answer,
+                egress,
+                resources.egress_section_label(),
+                trace,
+            ))
         }
     }
 }
@@ -639,8 +677,14 @@ fn tool_evaluated(
 
 /// An egress case's result. The lane names no policy element, so a
 /// `matched` trace adds only the ordinal of the hypothetical address that
-/// decided -- never the address.
-fn egress_evaluated(answer: EgressAnswer, egress: &EgressCase, trace: TraceLevel) -> Evaluated {
+/// decided -- never the address. `egress_section` names the section the
+/// lane that decided layered, as the report binding names it.
+fn egress_evaluated(
+    answer: EgressAnswer,
+    egress: &EgressCase,
+    egress_section: Option<&'static str>,
+    trace: TraceLevel,
+) -> Evaluated {
     let (outcome, mut view) = match answer {
         EgressAnswer::ControlsUnavailable => {
             let outcome = decision_outcome(
@@ -694,6 +738,9 @@ fn egress_evaluated(answer: EgressAnswer, egress: &EgressCase, trace: TraceLevel
             "none"
         }),
     );
+    if let Some(section) = egress_section {
+        view.insert("egress_section".to_owned(), json!(section));
+    }
     Evaluated {
         view: Value::Object(view),
         key: Key::Egress(outcome),

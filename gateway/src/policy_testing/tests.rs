@@ -7,7 +7,7 @@ use super::{
     run_against_policy,
     runner::{CaseStatus, RunStatus, Summary},
     suite::{parse_suite, Diagnostics, MAX_CASES, SUITE_SCHEMA_VERSION},
-    synthetic::{test_resources, SyntheticResources},
+    synthetic::{active_test_resources, test_active_section, test_resources, SyntheticResources},
     RunError,
 };
 use crate::{
@@ -2188,6 +2188,74 @@ fn synthetic_cases_without_their_configuration_are_incomplete() {
     assert!(configured["synthetic_resources"]["egress_controls_digest"]
         .as_str()
         .is_some_and(|digest| digest.starts_with("sha256:") && digest.len() == 71));
+}
+
+/// A test run judges egress cases by the `egress` section of the policy
+/// under test: the same suite passes against the active section and fails
+/// against one that narrows the ports, and the report's binding follows the
+/// policy, marking the candidate's answers restart-required.
+#[test]
+fn a_test_run_judges_a_candidate_by_its_own_egress_section() {
+    let section_a = test_active_section();
+    let section_b = crate::rbac::EgressPolicy {
+        ports: vec![8443],
+        ..section_a.clone()
+    };
+    let resources = active_test_resources(&section_a);
+    let document = suite(vec![egress_case(
+        json!({ "scheme": "https", "host": "api.example.test", "port": 443 }),
+        Some(json!({ "hypothetical_addresses": ["93.184.216.34:443"] })),
+        json!({ "logical": "allow", "reason": "allowed" }),
+    )]);
+    let parsed = parse_suite(&document).expect("the suite is valid");
+    let run_under = |section: &crate::rbac::EgressPolicy| {
+        let mut under_test = policy();
+        under_test.egress = section.clone();
+        let outcome = run_against_policy(
+            under_test,
+            PolicyAuthority::Standalone,
+            &parsed,
+            &resources,
+            far_deadline(),
+        )
+        .expect("policy compiles and the run finishes");
+        let report = RunReport::new(parsed.digest.clone(), binding(), outcome);
+        let value = report::to_json(&report).expect("json");
+        (report, value)
+    };
+
+    let (report, value) = run_under(&section_a);
+    assert_eq!(report.cases[0].status, CaseStatus::Passed);
+    assert_eq!(report.status, RunStatus::Passed);
+    let bound = &value["synthetic_resources"];
+    assert_eq!(bound["egress_section"], json!("active"));
+    assert!(bound.get("candidate_egress").is_none());
+    assert_eq!(
+        bound["egress_controls_digest"].as_str(),
+        resources.binding().egress_controls_digest.as_deref()
+    );
+
+    let (report, value) = run_under(&section_b);
+    assert_eq!(report.cases[0].status, CaseStatus::Failed);
+    let actual = report.cases[0]
+        .actual
+        .as_ref()
+        .expect("a failure reports why");
+    assert_eq!(actual.reason, Some("port_not_allowed"));
+    let bound = &value["synthetic_resources"];
+    assert_eq!(bound["egress_section"], json!("candidate"));
+    assert_eq!(
+        bound["candidate_egress"],
+        json!("egress_change_requires_restart")
+    );
+    let digest = bound["egress_controls_digest"]
+        .as_str()
+        .expect("the candidate's controls are named");
+    assert!(digest.starts_with("sha256:") && digest.len() == 71);
+    assert_ne!(
+        Some(digest),
+        resources.binding().egress_controls_digest.as_deref()
+    );
 }
 
 /// A step outcome that does not hold fails the case, and the report names

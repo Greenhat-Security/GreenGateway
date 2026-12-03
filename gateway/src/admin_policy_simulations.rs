@@ -556,16 +556,22 @@ async fn simulation_candidate(
 /// destination by, and the global rate lanes' configured limits. Shared with
 /// policy test runs.
 ///
-/// An egress case is judged by this process's egress controls, never a
-/// candidate's `egress` section: a policy write cannot change egress without a
-/// restart (`egress_change_requires_restart`), so these are the controls any
-/// published candidate would meet.
+/// The egress lane is recorded with the active policy's `egress` section, the
+/// one this process layered. A policy judged with these resources whose
+/// section is the same meets this lane; one whose section differs meets this
+/// replica's environment controls with its own section layered, as a restart
+/// with it would build them, and its answers are marked
+/// `egress_change_requires_restart`: a policy write cannot change egress
+/// without a restart, so they are never what the running gateway enforces.
 pub(super) fn synthetic_resources(
     rbac_state: &middleware::rbac::RbacState,
 ) -> policy_testing::synthetic::SyntheticResources {
     policy_testing::synthetic::SyntheticResources {
         global_rate_lanes: rbac_state.global_rate_lanes(),
         egress: rbac_state.static_egress_policy(),
+        egress_section: policy_testing::synthetic::EgressSection::Active(Arc::new(
+            rbac_state.current_egress_policy(),
+        )),
     }
 }
 
@@ -596,6 +602,18 @@ fn simulation_report(
         binding.edit_count,
         binding.stored.as_ref(),
     );
+    // The base side's binding, with what decided the candidate side's egress
+    // cases when its own section did.
+    let mut synthetic_resources = json!(resources);
+    if let Some(synthetic_resources) = synthetic_resources.as_object_mut() {
+        if let Some(digest) = &outcome.candidate_egress_controls_digest {
+            synthetic_resources
+                .insert("candidate_egress_controls_digest".to_owned(), json!(digest));
+        }
+        if let Some(marker) = outcome.candidate_egress {
+            synthetic_resources.insert("candidate_egress".to_owned(), json!(marker));
+        }
+    }
     json!({
         "schema_version": RESULT_SCHEMA_VERSION,
         "mode": "synthetic",
@@ -609,7 +627,7 @@ fn simulation_report(
             "egress_context_version": policy_eval::egress::EGRESS_CONTEXT_VERSION,
             "gateway_version": env!("CARGO_PKG_VERSION"),
         },
-        "synthetic_resources": resources,
+        "synthetic_resources": synthetic_resources,
         "resource_snapshot": resource_snapshot,
         "resource_freshness": resource_freshness,
         "base": base,
