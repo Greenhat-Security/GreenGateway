@@ -1295,6 +1295,7 @@ fn complete_resource_view(connections_etag: &str) -> PolicyResourceView {
         }),
         security_revision: None,
         verified_claims: ClaimAllowlists::default(),
+        principal_issuers: None,
     }
 }
 
