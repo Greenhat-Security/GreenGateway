@@ -1,4 +1,8 @@
-import { adminFetchResource, type AdminResource } from './api';
+import {
+  adminFetchResource,
+  type AdminResource,
+  type CallerOperationIntent,
+} from './api';
 import { adminApiUrl } from './config';
 
 // `assertion_signing_key` and `token_exchange_client_secret` are listed as
@@ -121,31 +125,46 @@ export async function listConnectionSecrets(
 export async function createConnectionSecret(
   input: CreateConnectionSecretInput,
   collectionEtag: string,
+  intent: CallerOperationIntent,
   signal?: AbortSignal,
 ): Promise<AdminResource<ConnectionSecretMetadata>> {
   const normalizedInput = {
     ...input,
     label: input.label.trim(),
   };
-  const resource = await adminFetchResource<unknown>(
-    adminApiUrl('/connection-secrets'),
-    {
+  const url = adminApiUrl('/connection-secrets');
+  try {
+    const resource = await adminFetchResource<unknown>(url, {
       method: 'POST',
       signal,
       headers: jsonMutationHeaders(collectionEtag),
       body: JSON.stringify(normalizedInput),
-    },
-  );
-  return projectSecretMutationResource(
-    resource,
-    'create',
-    collectionEtag,
-    collectionEtag,
-    undefined,
-    normalizedInput.purpose,
-    normalizedInput.label,
-    undefined,
-  );
+      // The gateway does not bind the secret value, so neither does the key.
+      idempotencyKey: intent.keyFor(
+        JSON.stringify([
+          'POST',
+          url,
+          collectionEtag,
+          { ...normalizedInput, value: undefined },
+        ]),
+      ),
+    });
+    const created = projectSecretMutationResource(
+      resource,
+      'create',
+      collectionEtag,
+      collectionEtag,
+      undefined,
+      normalizedInput.purpose,
+      normalizedInput.label,
+      undefined,
+    );
+    intent.settle();
+    return created;
+  } catch (error) {
+    intent.settle(error);
+    throw error;
+  }
 }
 
 export async function rotateConnectionSecret(
@@ -154,6 +173,7 @@ export async function rotateConnectionSecret(
   etag: string,
   collectionEtag: string,
   previousVersion: number,
+  intent: CallerOperationIntent,
   signal?: AbortSignal,
 ): Promise<AdminResource<ConnectionSecretMetadata>> {
   if (
@@ -162,22 +182,34 @@ export async function rotateConnectionSecret(
   ) {
     throw ambiguousMutationResponse('rotate precondition');
   }
-  const resource = await adminFetchResource<unknown>(secretUrl(id), {
-    method: 'PUT',
-    signal,
-    headers: jsonMutationHeaders(etag),
-    body: JSON.stringify(input),
-  });
-  return projectSecretMutationResource(
-    resource,
-    'rotate',
-    etag,
-    collectionEtag,
-    id,
-    input.purpose,
-    undefined,
-    previousVersion,
-  );
+  const url = secretUrl(id);
+  try {
+    const resource = await adminFetchResource<unknown>(url, {
+      method: 'PUT',
+      signal,
+      headers: jsonMutationHeaders(etag),
+      body: JSON.stringify(input),
+      // The gateway does not bind the secret value, so neither does the key.
+      idempotencyKey: intent.keyFor(
+        JSON.stringify(['PUT', url, etag, { ...input, value: undefined }]),
+      ),
+    });
+    const rotated = projectSecretMutationResource(
+      resource,
+      'rotate',
+      etag,
+      collectionEtag,
+      id,
+      input.purpose,
+      undefined,
+      previousVersion,
+    );
+    intent.settle();
+    return rotated;
+  } catch (error) {
+    intent.settle(error);
+    throw error;
+  }
 }
 
 export async function deleteConnectionSecret(

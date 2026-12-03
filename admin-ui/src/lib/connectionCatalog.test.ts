@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AdminApiError } from './api';
+import { AdminApiError, CallerOperationIntent } from './api';
 import { clearMemoryToken } from './auth';
 import {
   catalogRegisterRequest,
@@ -519,6 +519,7 @@ describe('connection catalog registration', () => {
       CONNECTION_ID,
       request,
       CONNECTION_ETAG,
+      new CallerOperationIntent(),
     );
 
     const [input, init] = fetchMock.mock.calls[0];
@@ -596,7 +597,7 @@ describe('connection catalog registration', () => {
     };
 
     await expect(
-      registerConnectionCatalog(CONNECTION_ID, request, CONNECTION_ETAG),
+      registerConnectionCatalog(CONNECTION_ID, request, CONNECTION_ETAG, new CallerOperationIntent()),
     ).rejects.toBeInstanceOf(ConnectionContractError);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -619,11 +620,54 @@ describe('connection catalog registration', () => {
     ]);
 
     await expect(
-      registerConnectionCatalog(CONNECTION_ID, request, CONNECTION_ETAG),
+      registerConnectionCatalog(CONNECTION_ID, request, CONNECTION_ETAG, new CallerOperationIntent()),
     ).rejects.toMatchObject({
       name: ConnectionContractError.name,
       requiresReload: true,
     });
+  });
+
+  it('sends a caller key on catalog registration and none on preview', async () => {
+    const calls: Array<{ path: string; key: string | null }> = [];
+    let registerStatus = 503;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), 'http://localhost').pathname;
+        calls.push({ path, key: new Headers(init?.headers).get('Idempotency-Key') });
+        if (path.endsWith('/openapi/register')) {
+          return Promise.resolve(
+            registerStatus === 503
+              ? jsonResponse(503, { error: { code: 'unavailable', message: 'Try again.' } })
+              : jsonResponse(201, publishBody(), { ETag: CONNECTION_ETAG }),
+          );
+        }
+        return Promise.resolve(
+          jsonResponse(200, previewBody(), { ETag: CONNECTION_ETAG }),
+        );
+      }),
+    );
+
+    const preview = (await previewConnectionCatalog(CONNECTION_ID, SPEC)).value;
+    const request = catalogRegisterRequest(preview, SPEC, ['gmail.users.messages.list']);
+    const register = new CallerOperationIntent();
+    await expect(
+      registerConnectionCatalog(CONNECTION_ID, request, CONNECTION_ETAG, register),
+    ).rejects.toMatchObject({ status: 503 });
+    registerStatus = 201;
+    await registerConnectionCatalog(CONNECTION_ID, request, CONNECTION_ETAG, register);
+
+    expect(calls.map((call) => call.path)).toEqual([
+      '/v1/admin/connections/mail-api/openapi/preview',
+      '/v1/admin/connections/mail-api/openapi/register',
+      '/v1/admin/connections/mail-api/openapi/register',
+    ]);
+    expect(calls[0].key).toBeNull();
+    expect(calls[1].key).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    // The identical registration resubmitted after the 503 reuses its key.
+    expect(calls[2].key).toBe(calls[1].key);
   });
 
   it('surfaces a stale ETag as a 412 with no outcome to reconcile', async () => {
@@ -647,6 +691,7 @@ describe('connection catalog registration', () => {
       CONNECTION_ID,
       request,
       CONNECTION_ETAG,
+      new CallerOperationIntent(),
     ).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(AdminApiError);
     expect(failure).toMatchObject({
