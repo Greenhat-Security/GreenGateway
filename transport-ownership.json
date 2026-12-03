@@ -6111,6 +6111,13 @@
             "file": "gateway/tests/issue_240_process.rs"
           },
           {
+            "name": "issue_243_verification",
+            "kind": [
+              "test"
+            ],
+            "file": "gateway/tests/issue_243_verification.rs"
+          },
+          {
             "name": "lifecycle_shutdown",
             "kind": [
               "test"
