@@ -234,7 +234,9 @@ export const STUDIO_ACCESSIBILITY_ALLOWLIST: ReadonlyArray<StudioAccessibilityAl
   // suggestions-list (CI run 47081376249)
   { scan: 'suggestions-list', check: 'axe', rule: 'color-contrast', target: 'li[aria-labelledby="_r_l_-title"] > .form-actions > .primary-button', reason: R_PRIMARY_LIGHT },
   { scan: 'suggestions-list', check: 'axe', rule: 'color-contrast', target: 'li[aria-labelledby="_r_m_-title"] > .form-actions > .primary-button', reason: R_PRIMARY_LIGHT },
-  // suggestions-review (CI run 47081376249)
+  // suggestions-review (CI runs 47081376249 and 47088730185; scanned from the
+  // top, the Publish draft button is decided rather than overlapped)
+  { scan: 'suggestions-review', check: 'axe', rule: 'color-contrast', target: '.primary-button:nth-child(4)', reason: R_PRIMARY_LIGHT },
   { scan: 'suggestions-review', check: 'axe', rule: 'label-content-name-mismatch', target: '.is-open > .secondary-button', reason: R_OPEN_DRAFT_NAME },
 ];
 
