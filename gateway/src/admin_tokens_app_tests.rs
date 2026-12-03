@@ -1638,25 +1638,25 @@ async fn wait_for_bearer_audit_event(
 // --- keyed service-token issue and rotation (issue #425, plan P5) ----------
 
 /// A provider-authenticated principal with a canonical issuer and `roles`.
-fn keyed_token_admin(roles: &[&str]) -> auth::Principal {
+pub(super) fn keyed_token_admin(roles: &[&str]) -> auth::Principal {
     let mut principal = test_principal(roles);
     principal.issuer = Some("https://issuer.example.test".to_owned());
     principal
 }
 
 /// A gateway service token holding `roles`.
-fn service_token_caller(roles: &[&str]) -> auth::Principal {
+pub(super) fn service_token_caller(roles: &[&str]) -> auth::Principal {
     let mut principal = test_principal(roles);
     principal.auth_method = auth::AuthMethod::ServiceToken;
     principal
 }
 
-fn token_key(seed: u8) -> String {
+pub(super) fn token_key(seed: u8) -> String {
     crate::authority_events::caller_operation::test_caller_key(seed).to_string()
 }
 
 /// A token admin request carrying `key` as its `Idempotency-Key`.
-fn keyed_token_admin_request(
+pub(super) fn keyed_token_admin_request(
     method: Method,
     uri: &str,
     principal: auth::Principal,
@@ -1673,7 +1673,7 @@ fn keyed_token_admin_request(
 }
 
 /// The status, `Cache-Control` and JSON body of one request.
-async fn token_exchange(
+pub(super) async fn token_exchange(
     router: &Router,
     request: Request<Body>,
 ) -> (StatusCode, Option<String>, Value) {
@@ -1692,7 +1692,7 @@ async fn token_exchange(
 }
 
 /// A standalone token router over `token_db`, with the token admin policy.
-fn keyed_token_router(
+pub(super) fn keyed_token_router(
     token_db: &TempDb,
     policy: &TempPolicyFile,
     audit_log: audit::AuditLog,
@@ -1717,7 +1717,7 @@ fn keyed_token_router(
 
 /// Required mode with every delivery criterion a keyed change needs: the
 /// negotiated format and the file sink at `events`.
-fn keyed_token_required(config: &mut config::Config, events: &TempDb) {
+pub(super) fn keyed_token_required(config: &mut config::Config, events: &TempDb) {
     config.authority_events.durability = config::AuthorityEvidenceDurability::Required;
     config.authority_events.format = config::AuthorityEventFormat::QualifiedV1;
     config.authority_events.sink =
