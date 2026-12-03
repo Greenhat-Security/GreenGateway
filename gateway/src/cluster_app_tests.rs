@@ -177,20 +177,28 @@ fn cluster_status_app(
     source: Option<Arc<dyn cluster_status::ClusterStatusSource>>,
     identity: ha::InstanceIdentity,
 ) -> axum::Router {
+    cluster_status_app_at(config::DEFAULT_ADMIN_PREFIX, policy, source, identity)
+}
+
+/// [`cluster_status_app`] under any `ADMIN_PREFIX`.
+fn cluster_status_app_at(
+    admin_prefix: &str,
+    policy: Option<&TempPolicyFile>,
+    source: Option<Arc<dyn cluster_status::ClusterStatusSource>>,
+    identity: ha::InstanceIdentity,
+) -> axum::Router {
+    let routes = AdminRoutes::from_prefix(admin_prefix);
     let mut config = test_config(Vec::new());
     config.auth_enabled = false;
+    config.admin_prefix = admin_prefix.to_owned();
     if let Some(policy) = policy {
         config.policy_file = Some(policy.path.to_string_lossy().into_owned());
         // The handler's own permission check is what these tests are
         // about, so the routes bypass the RBAC layer and the injected
         // principal reaches the handler, exactly as the audit and
         // status admin tests do it.
-        config
-            .rbac_exempt_paths
-            .push(CLUSTER_ADMIN_ROUTE.to_owned());
-        config
-            .rbac_exempt_paths
-            .push(CLUSTER_REPLICAS_ADMIN_ROUTE.to_owned());
+        config.rbac_exempt_paths.push(routes.cluster_route);
+        config.rbac_exempt_paths.push(routes.cluster_replicas_route);
     }
     // A serving replica: the lifecycle is what `/readyz` (and so this
     // view's `state`) reads first, and an unmarked one is `starting`.
@@ -1417,5 +1425,504 @@ fn the_pool_acquisition_series_are_bounded_by_two_fixed_vocabularies() {
         series.len(),
         classes.len() * outcomes.len(),
         "every class under every outcome, and not one series more:\n{rendered}"
+    );
+}
+
+// The admin OpenAPI document's cluster operations (issue #242, PR 12).
+// `docs/openapi/admin.v1alpha1.openapi.json` describes these two routes;
+// the ledger and the document's own shape are held in
+// `admin_openapi_tests.rs`, and the tests below hold the document to what
+// the router actually serves. They stay together at the end of this file.
+
+/// The cluster operations the admin OpenAPI document lists, as
+/// `(path, method, operation)`.
+fn documented_cluster_operations(document: &Value) -> Vec<(String, Method, Value)> {
+    let mut operations = Vec::new();
+    for (path, item) in document["paths"]
+        .as_object()
+        .expect("the admin OpenAPI document has paths")
+    {
+        for (method, operation) in item.as_object().expect("a path item is an object") {
+            let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes())
+                .unwrap_or_else(|_| panic!("{path}: {method} is not an HTTP method"));
+            operations.push((path.clone(), method, operation.clone()));
+        }
+    }
+    operations
+}
+
+/// A request to a cluster route with any method, the principal injected as
+/// the audit tests inject it, and no `Idempotency-Key`. A method other than
+/// `GET` and `HEAD` carries a JSON content type and a bearer header (the
+/// app runs with authentication off, so the header only satisfies the CSRF
+/// layer), so it reaches the router rather than the request validator's
+/// `415`, the CSRF layer's `403` or the key guard's `400`.
+fn cluster_request(method: Method, uri: &str, principal: Option<auth::Principal>) -> Request<Body> {
+    let mut builder = Request::builder().method(method.clone()).uri(uri);
+    if method != Method::GET && method != Method::HEAD {
+        builder = builder
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-token");
+    }
+    let mut request = builder.body(Body::empty()).expect("request should build");
+    if let Some(principal) = principal {
+        request.extensions_mut().insert(principal);
+    }
+    request
+}
+
+async fn send_cluster_request(
+    router: &axum::Router,
+    method: Method,
+    uri: &str,
+    principal: Option<auth::Principal>,
+) -> Response {
+    router
+        .clone()
+        .oneshot(cluster_request(method, uri, principal))
+        .await
+        .expect("cluster request should complete")
+}
+
+/// Follows a local `$ref` (`#/a/b`) to the value it names.
+fn resolve_local_ref<'a>(document: &'a Value, value: &'a Value) -> &'a Value {
+    match value.get("$ref").and_then(Value::as_str) {
+        Some(reference) => {
+            let pointer = reference
+                .strip_prefix('#')
+                .unwrap_or_else(|| panic!("{reference} is not a local reference"));
+            document
+                .pointer(pointer)
+                .unwrap_or_else(|| panic!("{reference} does not resolve"))
+        }
+        None => value,
+    }
+}
+
+/// The component schema an operation's response with `status` gives its
+/// JSON body.
+fn response_schema_name(document: &Value, operation: &Value, status: &str) -> String {
+    let response = resolve_local_ref(document, &operation["responses"][status]);
+    let reference = response["content"]["application/json"]["schema"]["$ref"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the {status} response should reference a schema"));
+    reference
+        .strip_prefix("#/components/schemas/")
+        .unwrap_or_else(|| panic!("{reference} is not a component schema"))
+        .to_owned()
+}
+
+fn assert_valid(validator: &jsonschema::Validator, body: &Value, what: &str) {
+    let errors: Vec<String> = validator
+        .iter_errors(body)
+        .map(|error| format!("{} at {}", error, error.instance_path()))
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "{what} does not match the document: {errors:?}\n{body}"
+    );
+}
+
+/// The document's paths are spelled with `ADMIN_PREFIX=/admin`. Under
+/// another prefix the same paths, with `/v1/admin` replaced, serve the same
+/// operations, and the default spelling serves nothing.
+#[tokio::test]
+async fn admin_openapi_paths_follow_a_custom_admin_prefix() {
+    let document = super::admin_openapi_tests::admin_openapi_document();
+    let operations = documented_cluster_operations(&document);
+    assert!(!operations.is_empty(), "the document lists no operation");
+    let policy = cluster_status_policy();
+    let router = cluster_status_app_at(
+        "/ops",
+        Some(&policy),
+        None,
+        ha::InstanceIdentity::generate(),
+    );
+
+    for (path, method, _) in operations {
+        let suffix = path
+            .strip_prefix("/v1/admin/")
+            .unwrap_or_else(|| panic!("{path} is not spelled with ADMIN_PREFIX=/admin"));
+        let custom = format!("/v1/ops/{suffix}");
+        let served = send_cluster_request(
+            &router,
+            method.clone(),
+            &custom,
+            Some(test_principal(&["cluster-reader"])),
+        )
+        .await;
+        assert_eq!(served.status(), StatusCode::OK, "{method} {custom}");
+
+        let default_spelling = send_cluster_request(
+            &router,
+            method.clone(),
+            &path,
+            Some(test_principal(&["cluster-reader"])),
+        )
+        .await;
+        assert_ne!(
+            default_spelling.status(),
+            StatusCode::OK,
+            "{method} {path} should not be served under ADMIN_PREFIX=/ops"
+        );
+    }
+}
+
+/// Every operation the document lists names the permission the handler
+/// enforces and exactly the statuses the router gives: `200` to a holder of
+/// `admin:cluster:read`, `401` with a Bearer challenge to no principal,
+/// `403` to another admin permission and `404` without RBAC. The `503`
+/// body is validated in the next test. Every method the document does not
+/// list answers `405`.
+#[tokio::test]
+async fn the_admin_openapi_cluster_operations_match_the_router() {
+    let document = super::admin_openapi_tests::admin_openapi_document();
+    let operations = documented_cluster_operations(&document);
+    let documented: BTreeSet<(&str, &str)> = operations
+        .iter()
+        .map(|(path, method, _)| (path.as_str(), method.as_str()))
+        .collect();
+    assert_eq!(
+        documented,
+        BTreeSet::from([
+            (CLUSTER_ADMIN_ROUTE, "GET"),
+            (CLUSTER_REPLICAS_ADMIN_ROUTE, "GET"),
+        ]),
+        "the document should list GET on both cluster routes and nothing else"
+    );
+
+    let policy = cluster_status_policy();
+    let router = cluster_status_app(Some(&policy), None, ha::InstanceIdentity::generate());
+    let unconfigured = cluster_status_app(None, None, ha::InstanceIdentity::generate());
+
+    for (path, method, operation) in &operations {
+        assert_eq!(
+            operation["x-greengateway-permission"],
+            json!(ADMIN_CLUSTER_READ_PERMISSION),
+            "{method} {path}"
+        );
+        let statuses: BTreeSet<&str> = operation["responses"]
+            .as_object()
+            .expect("an operation has responses")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            statuses,
+            BTreeSet::from(["200", "401", "403", "404", "503"]),
+            "{method} {path}"
+        );
+
+        let permitted = send_cluster_request(
+            &router,
+            method.clone(),
+            path,
+            Some(test_principal(&["cluster-reader"])),
+        )
+        .await;
+        let unauthenticated = send_cluster_request(&router, method.clone(), path, None).await;
+        let challenge = unauthenticated
+            .headers()
+            .get(header::WWW_AUTHENTICATE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        let forbidden = send_cluster_request(
+            &router,
+            method.clone(),
+            path,
+            Some(test_principal(&["status-reader"])),
+        )
+        .await;
+        let not_configured = send_cluster_request(
+            &unconfigured,
+            method.clone(),
+            path,
+            Some(test_principal(&["admin"])),
+        )
+        .await;
+        for (response, expected) in [
+            (&permitted, StatusCode::OK),
+            (&unauthenticated, StatusCode::UNAUTHORIZED),
+            (&forbidden, StatusCode::FORBIDDEN),
+            (&not_configured, StatusCode::NOT_FOUND),
+        ] {
+            assert_eq!(response.status(), expected, "{method} {path}");
+            assert!(
+                statuses.contains(response.status().as_str()),
+                "{method} {path}: {} is not documented",
+                response.status()
+            );
+        }
+        assert!(
+            challenge.starts_with("Bearer"),
+            "{method} {path}: the 401 challenge {challenge:?} is not a Bearer challenge"
+        );
+
+        for refused in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
+            assert!(
+                !documented.contains(&(path.as_str(), refused.as_str())),
+                "{refused} {path} is documented"
+            );
+            let response = send_cluster_request(
+                &router,
+                refused.clone(),
+                path,
+                Some(test_principal(&["cluster-reader"])),
+            )
+            .await;
+            assert_eq!(
+                response.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "{refused} {path}"
+            );
+        }
+    }
+}
+
+/// Every numeric field of the cluster DTOs in `cluster_status.rs`, by
+/// component schema, with its Rust type. jsonschema accepts `2.0` as an
+/// integer and the fixtures hold whole-number floats, so the bodies alone
+/// cannot tell an `f64` documented as `integer`; this table can.
+const CLUSTER_NUMERIC_FIELDS: &[(&str, &str, &str)] = &[
+    ("ClusterSchema", "current_version", "Option<i32>"),
+    ("ClusterSchema", "binary_min", "i32"),
+    ("ClusterSchema", "binary_max", "i32"),
+    ("ClusterReplicaCounts", "ready", "usize"),
+    ("ClusterReplicaCounts", "total", "usize"),
+    ("ClusterBinaryVersionCount", "count", "usize"),
+    ("ClusterLocal", "boot_age_secs", "u64"),
+    ("ClusterLocal", "compiled_security_revision", "i64"),
+    ("ClusterLocal", "observed_security_revision", "i64"),
+    ("ClusterLocal", "revision_lag", "i64"),
+    ("ClusterReconcile", "last_pass_age_secs", "Option<u64>"),
+    ("ClusterReconcile", "failures_total", "u64"),
+    ("ClusterProjector", "fence", "i64"),
+    ("ClusterProjector", "checkpoint_position", "i64"),
+    ("ClusterProjector", "stream_head", "Option<i64>"),
+    ("ClusterProjector", "lag_events", "Option<i64>"),
+    ("ClusterProjector", "last_flush_age_secs", "f64"),
+    ("ClusterLeaderTask", "fence", "i64"),
+    ("ClusterLeaderTask", "last_success_age_secs", "Option<f64>"),
+    ("ClusterAuditQueue", "queue_depth", "usize"),
+    ("ClusterAuditQueue", "queue_capacity", "usize"),
+    ("ClusterAuditQueue", "oldest_age_secs", "f64"),
+    ("ClusterAuditQueue", "dropped_total", "u64"),
+    ("ClusterPool", "size", "usize"),
+    ("ClusterPool", "available", "usize"),
+    ("ClusterPool", "waiting", "usize"),
+    ("ClusterPool", "timeouts_total", "u64"),
+    ("ClusterReplica", "schema_version_min", "i32"),
+    ("ClusterReplica", "schema_version_max", "i32"),
+    ("ClusterReplica", "document_version_min", "i32"),
+    ("ClusterReplica", "document_version_max", "i32"),
+    ("ClusterReplica", "heartbeat_age_secs", "Option<f64>"),
+    ("ClusterReplica", "compiled_security_revision", "i64"),
+    ("ClusterReplica", "observed_security_revision", "i64"),
+    ("ClusterReplica", "unrecognized_capabilities", "usize"),
+];
+
+/// A property's `type`, as a list.
+fn schema_types(property: &Value) -> Vec<&str> {
+    match &property["type"] {
+        Value::String(single) => vec![single.as_str()],
+        Value::Array(many) => many.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Every body the cluster routes send, success and error, validates
+/// against the schema the document names for it; the schemas are closed,
+/// so a field the DTOs gain fails here until the document gains it too.
+#[tokio::test]
+async fn the_admin_openapi_cluster_schemas_accept_every_body_the_routes_send() {
+    use cluster_status::test_support::{two_ready_members, ScriptedClusterStatusSource};
+
+    let document = super::admin_openapi_tests::admin_openapi_document();
+    let operations = documented_cluster_operations(&document);
+    let schemas = &document["components"]["schemas"];
+
+    let policy = cluster_status_policy();
+    let standalone = cluster_status_app(Some(&policy), None, ha::InstanceIdentity::generate());
+    let identity = ha::InstanceIdentity::generate();
+    let source = ScriptedClusterStatusSource::new(two_ready_members(
+        identity.instance_id(),
+        uuid::Uuid::new_v4(),
+    ));
+    let clustered = cluster_status_app(Some(&policy), Some(source), identity);
+    let unconfigured = cluster_status_app(None, None, ha::InstanceIdentity::generate());
+
+    // The success bodies of both modes, kept by schema for the checks below.
+    let mut success_bodies: Vec<(String, Value)> = Vec::new();
+    for (path, method, operation) in &operations {
+        let schema_name = response_schema_name(&document, operation, "200");
+        let validator =
+            super::admin_openapi_tests::admin_openapi_validator(&document, &schema_name);
+        for (mode, router) in [("standalone", &standalone), ("cluster", &clustered)] {
+            let response = send_cluster_request(
+                router,
+                method.clone(),
+                path,
+                Some(test_principal(&["cluster-reader"])),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK, "{mode} {method} {path}");
+            let body = json_body(response).await;
+            assert_valid(&validator, &body, &format!("{mode} {method} {path} 200"));
+            success_bodies.push((schema_name.clone(), body));
+        }
+
+        let errors = [
+            (
+                "401",
+                send_cluster_request(&standalone, method.clone(), path, None).await,
+            ),
+            (
+                "403",
+                send_cluster_request(
+                    &standalone,
+                    method.clone(),
+                    path,
+                    Some(test_principal(&["status-reader"])),
+                )
+                .await,
+            ),
+            (
+                "404",
+                send_cluster_request(
+                    &unconfigured,
+                    method.clone(),
+                    path,
+                    Some(test_principal(&["admin"])),
+                )
+                .await,
+            ),
+            // The revision gate's answer, built by the function the gate
+            // calls.
+            ("503", service_unavailable("policy state unavailable")),
+        ];
+        for (status, response) in errors {
+            assert_eq!(response.status().as_str(), status, "{method} {path}");
+            let schema_name = response_schema_name(&document, operation, status);
+            let validator =
+                super::admin_openapi_tests::admin_openapi_validator(&document, &schema_name);
+            let body = json_body(response).await;
+            assert_valid(&validator, &body, &format!("{method} {path} {status}"));
+        }
+    }
+
+    // Every nullable section was present at least once, so every nested
+    // schema was exercised and not only its `null` branch.
+    let bodies_of = |wanted: &str| -> Vec<&Value> {
+        success_bodies
+            .iter()
+            .filter(|(name, _)| name == wanted)
+            .map(|(_, body)| body)
+            .collect()
+    };
+    let status_bodies = bodies_of("ClusterStatus");
+    let replica_bodies = bodies_of("ClusterReplicas");
+    let non_empty = |value: &Value| value.as_array().is_some_and(|items| !items.is_empty());
+    let full_status = status_bodies
+        .iter()
+        .copied()
+        .find(|body| {
+            body["projector"].is_object()
+                && non_empty(&body["leader_tasks"])
+                && body["pools"]["database"].is_object()
+        })
+        .expect("a status body with a projector, a leader task and a pool");
+    let full_replicas = replica_bodies
+        .iter()
+        .copied()
+        .find(|body| non_empty(&body["replicas"]))
+        .expect("a non-empty replica list");
+
+    // Closed: one unexpected field, at the top or in a nested object, is
+    // refused.
+    for (schema_name, body, pointer) in [
+        ("ClusterStatus", full_status, ""),
+        ("ClusterStatus", full_status, "/schema"),
+        ("ClusterStatus", full_status, "/replicas"),
+        ("ClusterStatus", full_status, "/binary_versions/0"),
+        ("ClusterStatus", full_status, "/local"),
+        ("ClusterStatus", full_status, "/reconcile"),
+        ("ClusterStatus", full_status, "/projector"),
+        ("ClusterStatus", full_status, "/leader_tasks/0"),
+        ("ClusterStatus", full_status, "/audit"),
+        ("ClusterStatus", full_status, "/pools"),
+        ("ClusterStatus", full_status, "/pools/database"),
+        ("ClusterReplicas", full_replicas, ""),
+        ("ClusterReplicas", full_replicas, "/replicas/0"),
+    ] {
+        let validator = super::admin_openapi_tests::admin_openapi_validator(&document, schema_name);
+        assert!(validator.is_valid(body), "{schema_name} body is valid");
+        let mut widened = body.clone();
+        widened
+            .pointer_mut(pointer)
+            .and_then(Value::as_object_mut)
+            .unwrap_or_else(|| panic!("{schema_name}{pointer} should be an object"))
+            .insert("unexpected".to_owned(), json!(1));
+        assert!(
+            !validator.is_valid(&widened),
+            "{schema_name}{pointer} accepts an undocumented field"
+        );
+    }
+
+    // `f64` is `number`, every integer type is `integer` (unsigned ones
+    // with `minimum: 0`), and `Option` adds `null`; and the table names
+    // every numeric property the document has.
+    let mut numeric_properties = BTreeSet::new();
+    for (schema_name, schema) in schemas.as_object().expect("components.schemas") {
+        for (field, property) in schema["properties"].as_object().into_iter().flatten() {
+            if schema_types(property)
+                .iter()
+                .any(|kind| matches!(*kind, "integer" | "number"))
+            {
+                numeric_properties.insert((schema_name.as_str(), field.as_str()));
+            }
+        }
+    }
+    let listed: BTreeSet<(&str, &str)> = CLUSTER_NUMERIC_FIELDS
+        .iter()
+        .map(|(schema_name, field, _)| (*schema_name, *field))
+        .collect();
+    assert_eq!(numeric_properties, listed, "numeric properties");
+    for (schema_name, field, rust_type) in CLUSTER_NUMERIC_FIELDS {
+        let property = &schemas[schema_name]["properties"][field];
+        let (inner, nullable) = match rust_type
+            .strip_prefix("Option<")
+            .and_then(|rest| rest.strip_suffix('>'))
+        {
+            Some(inner) => (inner, true),
+            None => (*rust_type, false),
+        };
+        let kind = if inner == "f64" { "number" } else { "integer" };
+        let expected = if nullable {
+            vec![kind, "null"]
+        } else {
+            vec![kind]
+        };
+        assert_eq!(
+            schema_types(property),
+            expected,
+            "{schema_name}.{field} is {rust_type}"
+        );
+        if matches!(inner, "u64" | "usize") {
+            assert_eq!(
+                property["minimum"],
+                json!(0),
+                "{schema_name}.{field} is unsigned"
+            );
+        }
+    }
+
+    // The leader-task names are the known tasks plus the placeholder the
+    // view maps every other name to.
+    let mut task_names: Vec<&str> = cluster_status::KNOWN_LEADER_TASKS.to_vec();
+    task_names.push("unknown");
+    assert_eq!(
+        schemas["ClusterLeaderTask"]["properties"]["name"]["enum"],
+        json!(task_names)
     );
 }
