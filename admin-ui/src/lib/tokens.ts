@@ -1,4 +1,8 @@
-import { adminFetchJson } from './api';
+import {
+  adminFetchJson,
+  AdminOperationReplayedError,
+  type CallerOperationIntent,
+} from './api';
 import { adminApiUrl } from './config';
 
 export type TokenRecord = {
@@ -41,22 +45,39 @@ export function fetchTokens(
   );
 }
 
-export function createToken(
+export async function createToken(
   scopes: string[],
-  expiresAt?: string,
+  expiresAt: string | undefined,
+  intent: CallerOperationIntent,
 ): Promise<CreatedToken> {
   const body: { scopes: string[]; expires_at?: string } = { scopes };
   if (expiresAt) {
     body.expires_at = expiresAt;
   }
 
-  return adminFetchJson<CreatedToken>(adminApiUrl('/tokens'), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  });
+  const url = adminApiUrl('/tokens');
+  try {
+    const created = await adminFetchJson<CreatedToken>(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      idempotencyKey: intent.keyFor(JSON.stringify(['POST', url, '', body])),
+    });
+    intent.settle();
+    return created;
+  } catch (error) {
+    intent.settle(error);
+    // A receipt carries no secret, so the issued token cannot be used.
+    if (error instanceof AdminOperationReplayedError) {
+      throw new AdminOperationReplayedError(
+        error.receipt,
+        `The token was issued, but its secret cannot be shown again. Revoke token ${error.receipt.resourceId} and issue a new one.`,
+      );
+    }
+    throw error;
+  }
 }
 
 export function getToken(id: string): Promise<TokenRecord> {
@@ -74,11 +95,27 @@ export function revokeToken(id: string): Promise<TokenRecord> {
   );
 }
 
-export function rotateToken(id: string): Promise<CreatedToken> {
-  return adminFetchJson<CreatedToken>(
-    adminApiUrl(`/tokens/${encodeURIComponent(id)}/rotate`),
-    {
+export async function rotateToken(
+  id: string,
+  intent: CallerOperationIntent,
+): Promise<CreatedToken> {
+  const url = adminApiUrl(`/tokens/${encodeURIComponent(id)}/rotate`);
+  try {
+    const rotated = await adminFetchJson<CreatedToken>(url, {
       method: 'POST',
-    },
-  );
+      idempotencyKey: intent.keyFor(JSON.stringify(['POST', url, '', null])),
+    });
+    intent.settle();
+    return rotated;
+  } catch (error) {
+    intent.settle(error);
+    // A receipt carries no secret, so the rotated token cannot be used.
+    if (error instanceof AdminOperationReplayedError) {
+      throw new AdminOperationReplayedError(
+        error.receipt,
+        `The token was rotated, but its new secret cannot be shown again. Rotate token ${error.receipt.resourceId} again or revoke it.`,
+      );
+    }
+    throw error;
+  }
 }

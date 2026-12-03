@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 
-import { AdminApiError } from '../lib/api';
+import { AdminApiError, CallerOperationIntent } from '../lib/api';
 import {
   hasAdminPermission,
   useAdminCapabilities,
@@ -126,6 +126,7 @@ function CatalogImportWorkspace({
   );
   const [writeRejected, setWriteRejected] = useState(false);
   const controller = useRef<AbortController | null>(null);
+  const registerIntent = useRef(new CallerOperationIntent());
   const fileInput = useRef<HTMLInputElement | null>(null);
 
   const canRead = hasAdminPermission(capabilities, TOOLS_READ_PERMISSION);
@@ -280,6 +281,7 @@ function CatalogImportWorkspace({
         detail.id,
         request,
         preview.etag,
+        registerIntent.current,
         active.signal,
       );
       if (active.signal.aborted) {

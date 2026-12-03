@@ -133,6 +133,156 @@ export class AdminApiError extends Error {
   }
 }
 
+// What a keyed write's exact retry is answered with instead of the write's
+// own response: the operation the gateway had already committed under this
+// key (issue #425). It never carries a token secret or a resource body.
+export type CallerOperationReceipt = Readonly<{
+  operationId: string;
+  operation: string;
+  resourceId: string;
+  revision: number | null;
+  committedAt: string;
+  secretReturned: boolean | null;
+}>;
+
+// A keyed write the gateway had already applied under the same key. It is a
+// failure for the caller, because the answer is a receipt and not the
+// resource the caller asked for.
+export class AdminOperationReplayedError extends AdminApiError {
+  readonly receipt: CallerOperationReceipt;
+
+  constructor(receipt: CallerOperationReceipt, message?: string) {
+    super(
+      200,
+      message ??
+        `The gateway had already applied this request (${receipt.operation}, committed ${receipt.committedAt}); nothing was changed again. Reload to see the current state.`,
+      { code: 'caller_operation_replayed' },
+    );
+    this.name = 'AdminOperationReplayedError';
+    this.receipt = receipt;
+  }
+}
+
+export const ADMIN_IDENTITY_CHANGED_MESSAGE = 'Admin identity changed while the request was pending.';
+
+const CALLER_KEY_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+// A new caller operation key: an RFC 9562 UUIDv7 in canonical lowercase
+// form, the only form the gateway accepts as `Idempotency-Key`.
+export function newCallerOperationKey(): string {
+  const random = crypto.getRandomValues(new Uint8Array(10));
+  const bytes = new Uint8Array(16);
+  // Bytes 0-5: the Unix time in milliseconds, big-endian. Division keeps all
+  // 48 bits; a 32-bit shift would not.
+  let millis = Math.trunc(Date.now());
+  for (let index = 5; index >= 0; index -= 1) {
+    bytes[index] = millis % 256;
+    millis = Math.floor(millis / 256);
+  }
+  bytes.set(random, 6);
+  bytes[6] = 0x70 | (random[0] & 0x0f);
+  bytes[8] = 0x80 | (random[2] & 0x3f);
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export type CallerKeyedRoute = Readonly<{ method: string; route: string }>;
+
+// The admin routes this console sends a caller key on, relative to the admin
+// API base; `{id}` is one non-empty path segment. Each is a route the gateway
+// honours a key on in both standalone and cluster mode (`KEYED_ROUTES` in
+// gateway/src/routing.rs); the policy family, which standalone refuses a key
+// on, is left out. Withdrawals stay unkeyed: an unkeyed delete is admitted in
+// every form and is safe to repeat, and a keyed one would be refused while a
+// cluster's operation gate refuses.
+export const CALLER_KEYED_ROUTES: readonly CallerKeyedRoute[] = Object.freeze([
+  Object.freeze({ method: 'POST', route: '/tokens' }),
+  Object.freeze({ method: 'POST', route: '/tokens/{id}/rotate' }),
+  Object.freeze({ method: 'POST', route: '/connections' }),
+  Object.freeze({ method: 'PUT', route: '/connections/{id}' }),
+  Object.freeze({ method: 'POST', route: '/connections/{id}/refresh' }),
+  Object.freeze({ method: 'POST', route: '/connections/{id}/openapi/register' }),
+  Object.freeze({ method: 'POST', route: '/connection-secrets' }),
+  Object.freeze({ method: 'PUT', route: '/connection-secrets/{id}' }),
+]);
+
+function isCallerKeyedRoute(method: string, path: string): boolean {
+  const base = adminApiUrl('').replace(/\/$/, '');
+  if (!path.startsWith(`${base}/`)) {
+    return false;
+  }
+  const suffix = path.slice(base.length).split('/');
+  return CALLER_KEYED_ROUTES.some((keyed) => {
+    if (keyed.method !== method) {
+      return false;
+    }
+    const segments = keyed.route.split('/');
+    return (
+      segments.length === suffix.length &&
+      segments.every((segment, index) =>
+        segment === '{id}' ? suffix[index].length > 0 : segment === suffix[index],
+      )
+    );
+  });
+}
+
+// One user action's pending caller key. The same request resubmitted by the
+// same admin identity after an ambiguous failure (no answer, an abort or a
+// 5xx) goes out under the same key, so the gateway applies it at most once;
+// anything else gets a new key. It never resends by itself.
+export class CallerOperationIntent {
+  private held: string | null = null;
+  private key: string | null = null;
+
+  keyFor(fingerprint: string): string {
+    const held = JSON.stringify([getAdminIdentityVersion(), fingerprint]);
+    if (this.key !== null && this.held === held) {
+      return this.key;
+    }
+    this.held = held;
+    this.key = newCallerOperationKey();
+    return this.key;
+  }
+
+  settle(error?: unknown): void {
+    if (error !== undefined && isAmbiguousCallerOperationFailure(error)) {
+      return;
+    }
+    this.held = null;
+    this.key = null;
+  }
+}
+
+// Whether the request may have been applied without the caller learning so:
+// no answer (a network error, an abort, or a response this console could not
+// read) or a 5xx. Every other answer was the gateway's decision.
+function isAmbiguousCallerOperationFailure(error: unknown): boolean {
+  if (error instanceof AdminApiError) {
+    return error.status >= 500;
+  }
+  return !(error instanceof Error && error.message === ADMIN_IDENTITY_CHANGED_MESSAGE);
+}
+
+function callerOperationReceipt(body: unknown, key: string): CallerOperationReceipt | null {
+  if (
+    !isJsonObject(body) ||
+    body.operation_id !== key ||
+    typeof body.operation !== 'string' ||
+    typeof body.resource_id !== 'string' ||
+    typeof body.committed_at !== 'string'
+  ) {
+    return null;
+  }
+  return {
+    operationId: key,
+    operation: body.operation,
+    resourceId: body.resource_id,
+    revision: typeof body.revision === 'number' ? body.revision : null,
+    committedAt: body.committed_at,
+    secretReturned: typeof body.secret_returned === 'boolean' ? body.secret_returned : null,
+  };
+}
+
 export type AdminFetchOptions = Omit<RequestInit, 'headers'> & {
   headers?: HeadersInit;
   // Error statuses that are this endpoint's answer rather than a failure,
@@ -140,6 +290,9 @@ export type AdminFetchOptions = Omit<RequestInit, 'headers'> & {
   // Their body is returned like a success's, for the caller to project;
   // 401 and 403 always fail.
   answerStatuses?: readonly number[];
+  // A caller operation key, sent as `Idempotency-Key`. Only a route in
+  // `CALLER_KEYED_ROUTES` takes one; from `CallerOperationIntent.keyFor`.
+  idempotencyKey?: string;
 };
 
 export type AdminJsonResponse<T> = {
@@ -192,16 +345,31 @@ export async function adminFetchResponse<T>(
   readSuccess: (response: Response) => Promise<T>,
 ): Promise<AdminJsonResponse<T>> {
   assertAdminRequestOrigin(input);
-  const { answerStatuses = [], ...requestOptions } = options;
+  const { answerStatuses = [], idempotencyKey, ...requestOptions } = options;
+  const method = (requestOptions.method ?? 'GET').toUpperCase();
+  const callerHeaders = new Headers(requestOptions.headers);
+  if (
+    callerHeaders.has('idempotency-key') ||
+    (idempotencyKey !== undefined &&
+      (!CALLER_KEY_PATTERN.test(idempotencyKey) ||
+        !isCallerKeyedRoute(method, new URL(input, window.location.origin).pathname)))
+  ) {
+    throw new Error(
+      `Idempotency-Key is not sent on ${method} ${new URL(input, window.location.origin).pathname}`,
+    );
+  }
   const requestIdentity = getAdminIdentityVersion();
   const headers = new Headers({
     Accept: 'application/json',
     ...authHeaders(),
   });
-  new Headers(requestOptions.headers).forEach((value, name) => {
+  callerHeaders.forEach((value, name) => {
     headers.set(name, value);
   });
   addCsrfHeader(headers, requestOptions.method);
+  if (idempotencyKey !== undefined) {
+    headers.set('Idempotency-Key', idempotencyKey);
+  }
 
   const response = await fetch(input, {
     ...requestOptions,
@@ -219,13 +387,18 @@ export async function adminFetchResponse<T>(
     throw new DOMException('Admin request aborted.', 'AbortError');
   }
   if (requestIdentity !== getAdminIdentityVersion()) {
-    throw new Error('Admin identity changed while the request was pending.');
+    throw new Error(ADMIN_IDENTITY_CHANGED_MESSAGE);
   }
   if (failed) {
     adminAuthorizationFailed(response.status, requestIdentity, input === adminApiUrl('/capabilities'));
     throw adminApiError(body, response);
   }
-  const method = (requestOptions.method ?? 'GET').toUpperCase();
+  if (idempotencyKey !== undefined && response.status === 200) {
+    const receipt = callerOperationReceipt(body, idempotencyKey);
+    if (receipt !== null) {
+      throw new AdminOperationReplayedError(receipt);
+    }
+  }
   if (response.ok && !SAFE_METHODS.has(method)) {
     const path = new URL(input, window.location.origin).pathname;
     if (path === adminApiUrl('/auth/logout')) {
