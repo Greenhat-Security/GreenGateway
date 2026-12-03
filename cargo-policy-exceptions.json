@@ -9,7 +9,7 @@
       ],
       "owner": "GreenGateway maintainers",
       "expires": "2027-02-22",
-      "reason": "hyper-util 0.1.21, jsonwebtoken 12.0.0, reqwest 0.13.5, pem 4 (via rcgen 0.14.10), rmcp 3.9.0 and the gateway workspace pin use base64 0.23 while axum, metrics-exporter-prometheus and postgres-protocol still require 0.22.",
+      "reason": "hyper-util 0.1.21, jsonwebtoken 12.0.0, reqwest 0.13.5, pem 4 (via rcgen 0.14.10), rmcp 3.12.0 and the gateway workspace pin use base64 0.23 while axum, metrics-exporter-prometheus and postgres-protocol still require 0.22.",
       "remediation": "Re-evaluate when the listed 0.22 parent dependencies update; remove the exception once their version requirements converge on 0.23.",
       "parents": {
         "0.22.1": [
@@ -23,7 +23,7 @@
           "jsonwebtoken@12.0.0",
           "pem@4.0.0",
           "reqwest@0.13.5",
-          "rmcp@3.9.0"
+          "rmcp@3.12.0"
         ]
       }
     },
@@ -228,7 +228,7 @@
           "quinn-proto@0.11.19",
           "rand@0.10.2",
           "tempfile@3.27.0",
-          "uuid@1.29.2"
+          "uuid@1.29.3"
         ]
       }
     },
@@ -309,7 +309,7 @@
           "postgres-protocol@0.6.12",
           "proptest@1.12.0",
           "quinn-proto@0.11.19",
-          "rmcp@3.9.0",
+          "rmcp@3.12.0",
           "tokio-postgres@0.7.18",
           "tungstenite@0.30.0"
         ],
@@ -374,7 +374,7 @@
       ],
       "owner": "GreenGateway maintainers",
       "expires": "2027-02-22",
-      "reason": "serde_derive 1.0.229, the gateway transport guard example and the other current proc-macro crates require syn 3 while the remaining derive crates still use syn 2. jsonschema-macros-core is locked but never built: jsonschema's arbitrary-precision feature names it only through a weak optional-dependency feature.",
+      "reason": "serde_derive 1.0.229, the gateway transport guard example and the other current proc-macro crates require syn 3 while the remaining derive crates still use syn 2. jsonschema-macros-core is locked but never built: jsonschema's arbitrary-precision feature names it only through a weak optional-dependency feature. jiff-static is locked but never built: jiff declares it only under the never-true target cfg(any()).",
       "remediation": "Re-evaluate when the listed parent dependencies update; remove the exception once their version requirements converge.",
       "parents": {
         "2.0.119": [
@@ -389,8 +389,6 @@
           "synstructure@0.13.2",
           "tls_codec_derive@0.4.2",
           "tracing-attributes@0.1.31",
-          "windows-implement@0.60.2",
-          "windows-interface@0.59.3",
           "yoke-derive@0.8.2",
           "zerocopy-derive@0.8.57",
           "zerofrom-derive@0.1.7",
@@ -402,6 +400,7 @@
           "displaydoc@0.2.7",
           "futures-macro@0.3.34",
           "gateway@1.0.1",
+          "jiff-static@1.1.0",
           "ref-cast-impl@1.0.27",
           "schemars_derive@1.2.2",
           "serde_derive@1.0.229",
