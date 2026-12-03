@@ -23,7 +23,7 @@ ggctl validate deploy/bundle --strict
 
 No file `init` writes holds a secret or a credential. When a later edit adds a sensitive setting, write it as a `{ secret: <alias-id> }` reference ([secret references](configuration-bundles.md#the-deployment-document)), never as a value.
 
-`init` never overwrites: an `--output` directory that holds anything is refused with exit `5`. Its exit codes are `0` written, `3` invalid answers, `5` when the directory holds anything, `2` for an answers file that is not a regular file or that another account could change, and `1` when the bundle could not be written ([`init`](ggctl.md#init)).
+`init` never overwrites: an `--output` directory that holds anything is refused with exit `5`. Its exit codes are `0` written, `3` invalid answers (or an answers file over 64 KiB), `5` when the directory holds anything, `2` for an answers file that is not a regular file or that another account could change, and `1` when the answers could not be read or the bundle could not be written ([`init`](ggctl.md#init)).
 
 ## Change and pin
 
@@ -41,7 +41,7 @@ Pin when you author a change, never in CI: CI checks the pins you committed ([Re
 
 The steps below are generic `run:` steps in the style of the [`validate`](ggctl.md#validate) reference. Use them with any CI system.
 
-**Setup.** Install one pinned `ggctl` release: download the archive for the runner's platform and `SHA256SUMS` from a fixed release, never the newest one, and check both as [Verifying a release](ggctl.md#verifying-a-release) describes before putting `ggctl` on `PATH`. Use that one release for both checkouts. The job needs read-only access to the repository and no secrets, because every command here runs offline.
+**Setup.** Install one pinned `ggctl` release: download the archive for the runner's platform and `SHA256SUMS` from a fixed release, never the newest one, then check the archive's digest against `SHA256SUMS` and verify its build provenance with `gh attestation verify`, both as [Verifying a release](ggctl.md#verifying-a-release) describes, before putting `ggctl` on `PATH`. A matching checksum alone does not show who built the archive. Use that one release for both checkouts. The `ggctl` steps run offline and need read-only access to the repository and no secrets. `gh attestation verify` calls the GitHub API, so it needs the CI system's own read-only token, unless you pass the release's attestation bundle with `--bundle` as that section describes.
 
 ### Pull-request gate
 
@@ -54,7 +54,7 @@ On a pull request that changes the bundle, validate the candidate and compare it
   run: ggctl diff candidate/deploy/bundle --against deployed/deploy/bundle --strict --format sarif > change.sarif
 ```
 
-`validate` exits `0` for a valid bundle, `3` for an invalid one or any warning under `--warnings-as-errors`, and `1` when the bundle could not be read. `diff` exits `0` when both bundles were compared, whether or not they differ, so a valid change passes this step. Use `--format json > change.json` instead of SARIF when a later step decides on the change; [Review a bundle change in CI](ggctl.md#review-a-bundle-change-in-ci) shows a step that requires review of every change carrying a [risk code](semantic-diff.md#risk-codes).
+`validate` exits `0` for a valid bundle, `3` for an invalid one or any warning under `--warnings-as-errors`, and `1` when the bundle could not be read. `diff` exits `0` when both bundles were compared, whether or not they differ, so a valid change passes this step. Use `--format json > change.json` instead of SARIF when a later step decides on the change; [Review a bundle change in CI](ggctl.md#review-a-bundle-change-in-ci) shows a step that requires review of every change carrying a [risk code](semantic-diff.md#risk-codes) (its examples check the bundle out at `candidate/bundle`; in this layout use `candidate/deploy/bundle` and `deployed/deploy/bundle`).
 
 The offline [`doctor`](ggctl.md#doctor) can run beside them. It has no SARIF output, and exits `0` when no required check failed, `3` when one did and `1` when the bundle could not be read:
 
@@ -72,7 +72,7 @@ A separate job, run on a schedule or after each delivery, compares what is deplo
   run: ggctl diff candidate/deploy/bundle --against deployed/deploy/bundle --strict --check
 ```
 
-Exit `4` with `diff.drift_found` means the two differ ([`diff`](ggctl.md#diff)). Do not put `--check` on a pull request that is meant to change the bundle: it exits `4` on every intended change.
+Exit `4` with `diff.drift_found` means the two differ ([`diff`](ggctl.md#diff)). Both sides are Git revisions, so this does not inspect the files on the host. To check a host, run the same `diff --check` against the directory that was delivered there. Do not put `--check` on a pull request that is meant to change the bundle: it exits `4` on every intended change.
 
 ### Reports
 
@@ -108,13 +108,13 @@ Skip this section unless you are readying a standalone host for ledger mode, a l
 ggctl ledger seed deploy/bundle --state-dir /var/lib/greengateway
 ```
 
-The seed records one commit, and it cannot be redone or replaced: a second run exits `5` with `ledger.exists`. No command today records a later commit, so after each later commit `ggctl doctor deploy/bundle --state-dir /var/lib/greengateway` warns `state_dir.ledger_drift` until online apply exists ([`doctor`](ggctl.md#doctor)). Stop the gateway before you run `doctor --state-dir`, because its lock does not show that the gateway is stopped.
+The seed records one commit, and it cannot be redone or replaced: a second run exits `5` with `ledger.exists`. No command today records a later commit, so after each later change to the bundle `ggctl doctor deploy/bundle --state-dir /var/lib/greengateway` warns `state_dir.ledger_drift` until online apply exists ([`doctor`](ggctl.md#doctor)). Stop the gateway before you run `doctor --state-dir`, because its lock does not show that the gateway is stopped.
 
 The state directory is host state, not part of the bundle: keep it out of the repository.
 
 ## Recovery
 
-To undo a change, revert its commit and deliver the result again ([ADR-0008, "Recovery and lockout"](adr/0008-setup-cli-and-configuration-bundles.md#bootstrap-model)). On a host in ledger mode, roll the ledger back with [`ledger rollback`](ggctl.md#ledger-rollback) as documented there.
+To undo a change, revert its commit and deliver the result again ([ADR-0008, "Recovery and lockout"](adr/0008-setup-cli-and-configuration-bundles.md#bootstrap-model)). Once ledger mode exists (a later #242 slice), a host in ledger mode rolls back with [`ledger rollback`](ggctl.md#ledger-rollback) as documented there.
 
 ## Exit codes at a glance
 
@@ -122,7 +122,7 @@ To undo a change, revert its commit and deliver the result again ([ADR-0008, "Re
 
 | Command | Exit codes | Meaning |
 | --- | --- | --- |
-| `init` | `0`, `1`, `2`, `3`, `5` | `0` written; `3` invalid answers; `5` the output directory holds anything; `2` an unsafe answers file; `1` the bundle could not be written. |
+| `init` | `0`, `1`, `2`, `3`, `5` | `0` written; `3` invalid answers (or an answers file over 64 KiB); `5` the output directory holds anything; `2` an unsafe answers file; `1` the answers could not be read or the bundle could not be written. |
 | `validate` | `0`, `1`, `2`, `3` | `0` valid; `3` invalid, or any warning under `--warnings-as-errors`; `1` the input could not be read. |
 | `pin` | `0`, `1`, `2`, `3`, `5` | `0` pinned or already pinned; `3` invalid, or a pin that cannot be replaced in place; `5` `bundle.yaml` changed while pinning; `1` read or write failure. |
 | `diff` | `0`, `1`, `2`, `3` | `0` compared, whether or not they differ; `3` either is invalid or they cannot be compared; `1` either could not be read. |

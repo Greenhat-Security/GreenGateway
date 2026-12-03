@@ -734,12 +734,21 @@ fn every_ggctl_command_in_the_gitops_guide_parses() {
             fenced = !fenced;
             continue;
         }
-        let Some(command) = line
+        if !fenced {
+            continue;
+        }
+        let step = line.strip_prefix("- ").unwrap_or(line);
+        let Some(command) = step
             .strip_prefix("run: ")
-            .unwrap_or(line)
+            .unwrap_or(step)
             .strip_prefix("ggctl ")
-            .filter(|_| fenced)
         else {
+            // A fenced line that mentions ggctl in any other shape would
+            // escape this check.
+            assert!(
+                !line.contains("ggctl "),
+                "a fenced line runs ggctl in a shape this test does not read: {line}"
+            );
             continue;
         };
         let end = [" >", " |", " #", " &&"]
