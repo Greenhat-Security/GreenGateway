@@ -1096,7 +1096,32 @@ fn the_code_vocabulary_is_closed_unique_and_stable_text() {
         );
         assert!(!code.message().is_empty() && !code.message().contains('{'));
         assert!(code.remediation().ends_with('.'), "{name}");
+        // A string continuation that loses its trailing backslash keeps the next line's
+        // indentation inside the text.
+        assert!(
+            !code.message().contains("  ") && !code.remediation().contains("  "),
+            "{name} has a run of spaces in its text"
+        );
     }
+    assert_eq!(
+        IssueCode::IssuerNotConfigured.message(),
+        "no authentication provider of this gateway gives principals this issuer, so it matches \
+         none of them"
+    );
+    assert_eq!(
+        IssueCode::IssuerNotConfigured.remediation(),
+        "Correct the issuer, or configure its provider in AUTH_PROVIDERS and restart; a provider \
+         without an issuer is named provider:<name>."
+    );
+    assert_eq!(
+        IssueCode::AdminPermissionUnknown.message(),
+        "the permission is in the admin: namespace, but no admin API route checks it and no route \
+         in this policy requires it, so it grants nothing"
+    );
+    assert_eq!(
+        IssueCode::AdminPermissionUnknown.remediation(),
+        "Correct the spelling; admin permissions compare exactly, case included."
+    );
 }
 
 #[test]

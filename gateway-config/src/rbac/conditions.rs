@@ -361,6 +361,32 @@ impl Condition {
             | Self::TimeWindow(_) => {}
         }
     }
+
+    /// Visits the issuer of every organization, scope and claim leaf, in
+    /// document order, with the pointer of the leaf that binds it.
+    pub fn for_each_issuer(&self, pointer: &str, visit: &mut impl FnMut(&str, String)) {
+        match self {
+            Self::All(operands) | Self::Any(operands) => {
+                let operator = if matches!(self, Self::All(_)) {
+                    "all"
+                } else {
+                    "any"
+                };
+                for (index, operand) in operands.iter().enumerate() {
+                    operand.for_each_issuer(&format!("{pointer}/{operator}/{index}"), visit);
+                }
+            }
+            Self::Not(operand) => operand.for_each_issuer(&format!("{pointer}/not"), visit),
+            Self::Organization(leaf) => visit(&leaf.issuer, format!("{pointer}/organization")),
+            Self::Scope(leaf) => visit(&leaf.issuer, format!("{pointer}/scope")),
+            Self::Claim(leaf) => visit(&leaf.issuer, format!("{pointer}/claim")),
+            Self::SourceNetwork(_)
+            | Self::Header(_)
+            | Self::Query(_)
+            | Self::ToolArgument(_)
+            | Self::TimeWindow(_) => {}
+        }
+    }
 }
 
 /// Canonicalizes the issuers a condition binds, as role and rule issuers are.

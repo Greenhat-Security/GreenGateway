@@ -71,18 +71,23 @@
 //! Warnings block nothing; each is a reference another resource contradicts:
 //! a role that no `roles` entry defines, a route permission no role grants, a
 //! tool rule the tool lane can never reach, a tool name the registry does not
-//! hold, a Connection endpoint the egress controls refuse, and two role or two
-//! tool names that differ only in case. Risks block nothing either; they name
-//! an exposure the publisher should know about -- a permissive default, global
+//! hold, a Connection endpoint the egress controls refuse, two role or two
+//! tool names that differ only in case, an issuer no authentication source of
+//! this gateway puts on a principal (`issuer_not_configured`, against
+//! [`PrincipalIssuers`]: each JWT and cookie-session provider, and the
+//! client-certificate label when client certificates are enabled; reported
+//! once per entry and issuer), and a role's `admin:` grant that neither an
+//! admin API route (`ADMIN_PERMISSIONS`) nor a route of the policy checks
+//! (`admin_permission_unknown`). Risks block nothing either; they name an
+//! exposure the publisher should know about -- a permissive default, global
 //! shadow enforcement, a wildcard grant -- and a publication records them.
 //!
 //! ## What is not checked
 //!
-//! Issuer and provider names, admin permission spellings and secret
-//! references are not checked. Each needs a registry this gateway does not yet
-//! keep in one place, and a check against a partial one would warn about
-//! valid values. Startup and `POLICY_FILE` reloads are not checked either:
-//! editing the file is how an operator recovers from a lockout.
+//! Secret references are not judged: a policy holds none. A Connection's
+//! secret references are checked when the Connection is enabled. Startup and
+//! `POLICY_FILE` reloads are not checked either: editing the file is how an
+//! operator recovers from a lockout.
 //!
 //! Every check is pure. It reads the views it is handed and the candidate, and
 //! performs no DNS, HTTP, store or provider work: a Connection endpoint is
@@ -98,7 +103,12 @@ use serde::Serialize;
 use url::Url;
 
 use crate::{
-    auth::{principal::canonical_issuer, JwtValidator, Principal},
+    app_state::ADMIN_PERMISSIONS,
+    auth::{
+        client_certificate::CLIENT_CERTIFICATE_PROVIDER,
+        principal::{canonical_issuer, provider_issuer},
+        JwtValidator, Principal,
+    },
     canonical_json,
     config::{AuthProviderConfig, AuthProviderType},
     connections::control_plane::ConnectionControlPlane,
@@ -157,6 +167,9 @@ pub(crate) struct PolicyResourceSources {
     /// The claims each issuer's JWT validation captures, from this process's
     /// static configuration.
     pub(crate) verified_claims: ClaimAllowlists,
+    /// The issuers this process's authentication sources stamp on
+    /// principals, from its static configuration.
+    pub(crate) principal_issuers: PrincipalIssuers,
 }
 
 impl PolicyResourceSources {
@@ -180,6 +193,7 @@ impl PolicyResourceSources {
             }),
             security_revision,
             verified_claims: self.verified_claims.clone(),
+            principal_issuers: Some(self.principal_issuers.clone()),
         }
     }
 }
@@ -200,6 +214,10 @@ pub(crate) struct PolicyResourceView {
     /// configuration, never unavailable: a view without sources has none,
     /// so every `claim` condition is reported as never captured.
     pub(crate) verified_claims: ClaimAllowlists,
+    /// The issuers principals of this gateway can carry. Static
+    /// configuration; `None` only for a view without sources, where issuers
+    /// are not judged.
+    pub(crate) principal_issuers: Option<PrincipalIssuers>,
 }
 
 /// The claims each issuer's JWT validation captures as verified facts: its
@@ -222,11 +240,7 @@ impl ClaimAllowlists {
             .iter()
             .filter(|provider| provider.provider_type == AuthProviderType::Jwt)
         {
-            let issuer = match provider.issuer.as_deref() {
-                Some(issuer) => JwtValidator::issuer_boundary(issuer).ok(),
-                None => Some(crate::auth::principal::provider_issuer(&provider.name)),
-            };
-            let Some(issuer) = issuer.as_deref().and_then(canonical_issuer) else {
+            let Some(issuer) = jwt_principal_issuer(provider) else {
                 continue;
             };
             let names: BTreeSet<String> = provider.verified_claims.iter().cloned().collect();
@@ -243,6 +257,60 @@ impl ClaimAllowlists {
         self.0
             .get(issuer)
             .is_some_and(|names| names.contains(claim))
+    }
+}
+
+/// The canonical issuer a JWT provider's validator stamps on its principals
+/// ([`JwtValidator::provider_principal_issuer`]), or `None` when its
+/// configured issuer does not normalize.
+fn jwt_principal_issuer(provider: &AuthProviderConfig) -> Option<String> {
+    let issuer = match provider.issuer.as_deref() {
+        Some(issuer) => JwtValidator::issuer_boundary(issuer).ok(),
+        None => Some(provider_issuer(&provider.name)),
+    };
+    issuer.as_deref().and_then(canonical_issuer)
+}
+
+/// The canonical issuers this gateway's authentication sources put on
+/// principals: each JWT provider's, each cookie-session provider's
+/// `provider:<name>` label, and the client-certificate label when client
+/// certificate authentication is enabled. Service tokens carry no issuer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PrincipalIssuers(BTreeSet<String>);
+
+impl PrincipalIssuers {
+    pub(crate) fn from_config(
+        providers: &[AuthProviderConfig],
+        client_certificate_auth: bool,
+    ) -> Self {
+        let mut issuers = BTreeSet::new();
+        for provider in providers {
+            let issuer = match provider.provider_type {
+                AuthProviderType::Jwt => jwt_principal_issuer(provider),
+                AuthProviderType::CookieSession => {
+                    canonical_issuer(&provider_issuer(&provider.name))
+                }
+            };
+            issuers.extend(issuer);
+        }
+        if client_certificate_auth {
+            issuers.extend(canonical_issuer(&provider_issuer(
+                CLIENT_CERTIFICATE_PROVIDER,
+            )));
+        }
+        Self(issuers)
+    }
+
+    /// Exactly `issuers`, each canonicalized: what a test's static
+    /// validators stamp.
+    #[cfg(test)]
+    pub(crate) fn from_issuers<'a>(issuers: impl IntoIterator<Item = &'a str>) -> Self {
+        Self(issuers.into_iter().filter_map(canonical_issuer).collect())
+    }
+
+    /// Whether some principal can carry `issuer`, already canonical.
+    fn contains(&self, issuer: &str) -> bool {
+        self.0.contains(issuer)
     }
 }
 
@@ -610,6 +678,10 @@ pub(crate) fn validate_resources(
     }
     check_claims_captured(candidate, &view.verified_claims, &mut findings);
     check_name_collisions(candidate, &mut findings);
+    if let Some(issuers) = view.principal_issuers.as_ref() {
+        check_issuers(candidate, issuers, &mut findings);
+    }
+    check_admin_permissions(candidate, &mut findings);
 
     let snapshot = PolicyResourceSnapshot::of(view);
     if !snapshot.is_complete() {
@@ -1091,6 +1163,98 @@ fn check_name_collisions(candidate: &Policy, findings: &mut Findings) {
                 findings.note(
                     IssueCode::NameCaseCollision,
                     format!("/{section}/{}", pointer_token(name)),
+                    None,
+                );
+            }
+        }
+    }
+}
+
+/// An issuer no authentication source of this gateway stamps matches no
+/// principal. Each distinct issuer is reported once per entry, at its first
+/// pointer, so a policy shared across environments does not flood the
+/// diagnostics with one warning per leaf. Policy loading canonicalized every
+/// issuer already.
+fn check_issuers(candidate: &Policy, issuers: &PrincipalIssuers, findings: &mut Findings) {
+    let mut report =
+        |entry: &mut BTreeSet<String>, issuer: &str, pointer: String, id: Option<&str>| {
+            if !issuers.contains(issuer) && entry.insert(issuer.to_owned()) {
+                findings.note(IssueCode::IssuerNotConfigured, pointer, element_id(id));
+            }
+        };
+    for name in sorted_keys(&candidate.roles) {
+        let mut entry = BTreeSet::new();
+        for (index, issuer) in candidate.roles[name].issuers.iter().enumerate() {
+            let pointer = format!("/roles/{}/issuers/{index}", pointer_token(name));
+            report(&mut entry, issuer, pointer, None);
+        }
+    }
+    for (index, mapping) in candidate.identity_mappings.iter().flatten().enumerate() {
+        let pointer = format!("/identity_mappings/{index}/issuer");
+        report(
+            &mut BTreeSet::new(),
+            &mapping.issuer,
+            pointer,
+            Some(&mapping.id),
+        );
+    }
+    for (rule_index, rule) in candidate.rules.iter().enumerate() {
+        let mut entry = BTreeSet::new();
+        let id = rule.id.as_deref();
+        for (index, issuer) in rule.principal.issuers.iter().enumerate() {
+            let pointer = format!("/rules/{rule_index}/principal/issuers/{index}");
+            report(&mut entry, issuer, pointer, id);
+        }
+        if let Some(conditions) = rule.conditions.as_ref() {
+            conditions.for_each_issuer(
+                &format!("/rules/{rule_index}/conditions"),
+                &mut |issuer, pointer| {
+                    report(&mut entry, issuer, format!("{pointer}/issuer"), id);
+                },
+            );
+        }
+    }
+    for (limit_index, limit) in candidate.rate_limits.iter().enumerate() {
+        let mut entry = BTreeSet::new();
+        for (index, issuer) in limit.principal.issuers.iter().enumerate() {
+            let pointer = format!("/rate_limits/{limit_index}/principal/issuers/{index}");
+            report(&mut entry, issuer, pointer, limit.id.as_deref());
+        }
+    }
+    for name in sorted_keys(&candidate.tools) {
+        let mut entry = BTreeSet::new();
+        for (index, issuer) in candidate.tools[name].issuers.iter().enumerate() {
+            let pointer = format!("/tools/{}/issuers/{index}", pointer_token(name));
+            report(&mut entry, issuer, pointer, None);
+        }
+    }
+}
+
+/// A role grant in the `admin:` namespace that neither the gateway's admin
+/// API nor any route of the candidate checks grants nothing, and is almost
+/// always a misspelling. Names an operator routes themselves, such as
+/// `admin:mcp:use`, are checked by their route and never reported. Route
+/// permissions are `route_permission_ungranted`'s to judge.
+fn check_admin_permissions(candidate: &Policy, findings: &mut Findings) {
+    let checked = |permission: &str| {
+        ADMIN_PERMISSIONS.contains(&permission)
+            || candidate
+                .routes
+                .iter()
+                .any(|route| route.permission == permission)
+    };
+    // Not a `const`: the registry's source scan reads every `admin:` constant
+    // as a permission.
+    let namespace = "admin:";
+    for name in sorted_keys(&candidate.roles) {
+        for (index, permission) in candidate.roles[name].permissions.iter().enumerate() {
+            let in_namespace = permission
+                .get(..namespace.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(namespace));
+            if in_namespace && !checked(permission) {
+                findings.note(
+                    IssueCode::AdminPermissionUnknown,
+                    format!("/roles/{}/permissions/{index}", pointer_token(name)),
                     None,
                 );
             }
