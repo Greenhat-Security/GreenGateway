@@ -1,0 +1,845 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "GreenGateway Admin API",
+    "version": "0.1.0",
+    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "The active GreenGateway listener: the admin listener when ADMIN_LISTEN_ADDR is set, otherwise the data listener."
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    },
+    {
+      "cookieAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Cluster"
+    }
+  ],
+  "paths": {
+    "/v1/admin/cluster": {
+      "get": {
+        "operationId": "getClusterStatus",
+        "tags": [
+          "Cluster"
+        ],
+        "summary": "Get the deployment's cluster status",
+        "description": "Requires admin:cluster:read. Reports the deployment's state: mode, readiness state and reason, schema compatibility, replica and version counts, this replica's security revisions and their lag, the reconciler's health, the discovery projector's checkpoint and lag, the maintenance singleton's job ledger, the audit queue, and the database pool. Read-only. In standalone mode the sections that describe a cluster are null rather than invented; null always means not reported, never zero. No field ever carries a DSN, a database host, user or name, an IP address, policy, tool or secret content, query text, or a raw error string.",
+        "x-greengateway-permission": "admin:cluster:read",
+        "responses": {
+          "200": {
+            "description": "The cluster status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterStatus"
+                },
+                "example": {
+                  "mode": "cluster",
+                  "ready": true,
+                  "state": "ready",
+                  "reason": null,
+                  "schema": {
+                    "current_version": null,
+                    "binary_min": 10,
+                    "binary_max": 10,
+                    "compatible": true
+                  },
+                  "replicas": {
+                    "ready": 2,
+                    "total": 2
+                  },
+                  "binary_versions": [
+                    {
+                      "version": "1.0.1",
+                      "count": 2
+                    }
+                  ],
+                  "local": {
+                    "instance_id": "00000000-0000-4000-8000-000000000001",
+                    "boot_id": "00000000-0000-4000-8000-000000000011",
+                    "boot_age_secs": 5,
+                    "hostname": null,
+                    "instance_ready": true,
+                    "draining": false,
+                    "compiled_security_revision": 7,
+                    "observed_security_revision": 7,
+                    "revision_lag": 0
+                  },
+                  "reconcile": {
+                    "last_pass_age_secs": 1,
+                    "failures_total": 0
+                  },
+                  "projector": {
+                    "fence": 3,
+                    "checkpoint_position": 40,
+                    "stream_head": 42,
+                    "lag_events": 2,
+                    "leader_present": true,
+                    "last_flush_age_secs": 0.25
+                  },
+                  "leader_tasks": [
+                    {
+                      "name": "stale_member_sweep",
+                      "held_by_this_instance": false,
+                      "fence": 3,
+                      "last_success_age_secs": 2.0,
+                      "last_failure_code": null
+                    }
+                  ],
+                  "audit": {
+                    "queue_depth": 0,
+                    "queue_capacity": 1024,
+                    "oldest_age_secs": 0.0,
+                    "dropped_total": 0
+                  },
+                  "pools": {
+                    "database": {
+                      "size": 4,
+                      "available": 4,
+                      "waiting": 0,
+                      "timeouts_total": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/RbacNotConfigured"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/cluster/replicas": {
+      "get": {
+        "operationId": "listClusterReplicas",
+        "tags": [
+          "Cluster"
+        ],
+        "summary": "List the cluster membership roster",
+        "description": "Requires admin:cluster:read. Returns one entry per cluster_members row, live members first and, within each group, in the order the store returned them. Standalone mode returns this process alone. Read-only.",
+        "x-greengateway-permission": "admin:cluster:read",
+        "responses": {
+          "200": {
+            "description": "The membership roster.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterReplicas"
+                },
+                "example": {
+                  "replicas": [
+                    {
+                      "instance_id": "00000000-0000-4000-8000-000000000001",
+                      "boot_id": "00000000-0000-4000-8000-000000000011",
+                      "binary_version": "1.0.1",
+                      "schema_version_min": 10,
+                      "schema_version_max": 10,
+                      "document_version_min": 0,
+                      "document_version_max": 0,
+                      "fingerprint": "unknown",
+                      "started_at": "2026-09-01T10:00:00.000000Z",
+                      "last_heartbeat_at": "2026-09-01T10:00:05.000000Z",
+                      "heartbeat_age_secs": 1.0,
+                      "ready_at": "2026-09-01T10:00:01.000000Z",
+                      "draining_at": null,
+                      "compiled_security_revision": 7,
+                      "observed_security_revision": 7,
+                      "last_error_code": null,
+                      "capabilities": [
+                        "operation_requirements"
+                      ],
+                      "unrecognized_capabilities": 0,
+                      "live": true
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/RbacNotConfigured"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A validated bearer JWT or ggw_ service token."
+      },
+      "cookieAuth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "session",
+        "description": "The default session cookie. AUTH_COOKIE_NAME changes this name. The routes in this document are reads, so no CSRF token is needed."
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "No authenticated principal.",
+        "headers": {
+          "WWW-Authenticate": {
+            "description": "A Bearer challenge (`Bearer`, optionally with realm and resource_metadata parameters).",
+            "schema": {
+              "type": "string",
+              "pattern": "^Bearer"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "unauthorized"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The principal does not hold the operation's permission.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "forbidden"
+            }
+          }
+        }
+      },
+      "RbacNotConfigured": {
+        "description": "RBAC is not configured: no POLICY_FILE is set.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "cluster status API requires POLICY_FILE to be configured"
+            }
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "The admin API could not prove a current policy revision (cluster mode's revision gate, body `{\"error\":\"policy state unavailable\"}`) or the request pipeline could not verify the credential or reach its rate limiter.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "policy state unavailable"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "AdminError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "ClusterStatus": {
+        "description": "The deployment's state as this replica sees it.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "ready",
+          "state",
+          "reason",
+          "schema",
+          "replicas",
+          "binary_versions",
+          "local",
+          "reconcile",
+          "projector",
+          "leader_tasks",
+          "audit",
+          "pools"
+        ],
+        "properties": {
+          "mode": {
+            "description": "Whether the gateway runs as one process or as a cluster sharing a PostgreSQL authority.",
+            "type": "string",
+            "enum": [
+              "standalone",
+              "cluster"
+            ]
+          },
+          "ready": {
+            "description": "Whether /readyz would answer 200 right now.",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "The replica's readiness state.",
+            "type": "string",
+            "enum": [
+              "ready",
+              "degraded",
+              "draining",
+              "not_ready"
+            ]
+          },
+          "reason": {
+            "description": "null, or one string from a fixed vocabulary. not_ready and draining carry /readyz's own reason verbatim (starting, draining, contract_fenced, config_fingerprint_mismatch, storage_unavailable, schema_incompatible, instance_lease_invalid, security_revision_not_compiled, required_upstream_unavailable); degraded carries, worst first, replicas_unavailable, security_revision_lagging, maintenance_job_failing or member_error_reported. Not an enum because the not-ready reasons are /readyz's strings, passed through.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "schema": {
+            "$ref": "#/components/schemas/ClusterSchema"
+          },
+          "replicas": {
+            "$ref": "#/components/schemas/ClusterReplicaCounts"
+          },
+          "binary_versions": {
+            "description": "Live members grouped by binary version.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClusterBinaryVersionCount"
+            }
+          },
+          "local": {
+            "$ref": "#/components/schemas/ClusterLocal"
+          },
+          "reconcile": {
+            "$ref": "#/components/schemas/ClusterReconcile"
+          },
+          "projector": {
+            "description": "null in standalone mode, which has no projector, and when the projector row could not be read.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClusterProjector"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "leader_tasks": {
+            "description": "The maintenance singleton's job ledger. null in standalone mode, which has no singleton, and when the job ledger could not be read.",
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ClusterLeaderTask"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "audit": {
+            "$ref": "#/components/schemas/ClusterAuditQueue"
+          },
+          "pools": {
+            "$ref": "#/components/schemas/ClusterPools"
+          }
+        }
+      },
+      "ClusterSchema": {
+        "description": "Schema compatibility between this binary and the shared migration ledger.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "current_version",
+          "binary_min",
+          "binary_max",
+          "compatible"
+        ],
+        "properties": {
+          "current_version": {
+            "description": "How many migrations the authority's ledger carries. null in standalone mode, which has no shared ledger, and when the authority could not be read.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "binary_min": {
+            "description": "The lowest schema version this binary can run against.",
+            "type": "integer"
+          },
+          "binary_max": {
+            "description": "The highest schema version this binary can run against.",
+            "type": "integer"
+          },
+          "compatible": {
+            "description": "Whether the ledger's version is within this binary's range; true when current_version is null, because a ledger this replica could not read is not evidence of disagreement.",
+            "type": "boolean"
+          }
+        }
+      },
+      "ClusterReplicaCounts": {
+        "description": "Member counts.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ready",
+          "total"
+        ],
+        "properties": {
+          "ready": {
+            "description": "Live members that have been stamped ready and are not draining.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "description": "Live members.",
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ClusterBinaryVersionCount": {
+        "description": "How many live members run one binary version.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "count"
+        ],
+        "properties": {
+          "version": {
+            "description": "A semantic version, or unknown when the stored value is not one.",
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ClusterLocal": {
+        "description": "This replica.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "instance_id",
+          "boot_id",
+          "boot_age_secs",
+          "hostname",
+          "instance_ready",
+          "draining",
+          "compiled_security_revision",
+          "observed_security_revision",
+          "revision_lag"
+        ],
+        "properties": {
+          "instance_id": {
+            "description": "A hyphenated lowercase UUID.",
+            "type": "string"
+          },
+          "boot_id": {
+            "description": "A hyphenated lowercase UUID.",
+            "type": "string"
+          },
+          "boot_age_secs": {
+            "description": "Seconds since this process booted.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "hostname": {
+            "description": "null unless CLUSTER_STATUS_EXPOSE_HOSTNAMES=true; bounded to 253 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "instance_ready": {
+            "type": "boolean"
+          },
+          "draining": {
+            "type": "boolean"
+          },
+          "compiled_security_revision": {
+            "description": "The security revision this replica has compiled.",
+            "type": "integer"
+          },
+          "observed_security_revision": {
+            "description": "The newest security revision this replica has observed.",
+            "type": "integer"
+          },
+          "revision_lag": {
+            "description": "observed - compiled, never negative.",
+            "type": "integer"
+          }
+        }
+      },
+      "ClusterReconcile": {
+        "description": "The reconciler's health.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "last_pass_age_secs",
+          "failures_total"
+        ],
+        "properties": {
+          "last_pass_age_secs": {
+            "description": "Seconds since the last reconcile pass, or null when none has run.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "failures_total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ClusterProjector": {
+        "description": "The discovery projector's checkpoint and lag.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fence",
+          "checkpoint_position",
+          "stream_head",
+          "lag_events",
+          "leader_present",
+          "last_flush_age_secs"
+        ],
+        "properties": {
+          "fence": {
+            "type": "integer"
+          },
+          "checkpoint_position": {
+            "type": "integer"
+          },
+          "stream_head": {
+            "description": "The highest assigned audit stream position, or null when it could not be read.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lag_events": {
+            "description": "stream_head - checkpoint_position, never negative; null when the head is unknown.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "leader_present": {
+            "description": "Whether the instance the projector row names as leader is a live member of the roster.",
+            "type": "boolean"
+          },
+          "last_flush_age_secs": {
+            "description": "Seconds since the projector last flushed.",
+            "type": "number"
+          }
+        }
+      },
+      "ClusterLeaderTask": {
+        "description": "One maintenance singleton job.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "held_by_this_instance",
+          "fence",
+          "last_success_age_secs",
+          "last_failure_code"
+        ],
+        "properties": {
+          "name": {
+            "description": "The singleton's job name; any other name in the ledger is reported as unknown rather than echoed.",
+            "type": "string",
+            "enum": [
+              "admin_session_prune",
+              "audit_retention",
+              "authority_event_retention",
+              "execution_lease_reaper",
+              "jwt_revocation_cleanup",
+              "pending_login_prune",
+              "rate_limit_idle_sweep",
+              "stale_member_sweep",
+              "unknown"
+            ]
+          },
+          "held_by_this_instance": {
+            "type": "boolean"
+          },
+          "fence": {
+            "type": "integer"
+          },
+          "last_success_age_secs": {
+            "description": "Seconds since the job last succeeded, or null.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "last_failure_code": {
+            "description": "One of the repository classifier's error kinds, unknown, or null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ClusterAuditQueue": {
+        "description": "The audit queue.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "queue_depth",
+          "queue_capacity",
+          "oldest_age_secs",
+          "dropped_total"
+        ],
+        "properties": {
+          "queue_depth": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "queue_capacity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "oldest_age_secs": {
+            "description": "Age in seconds of the oldest queued event.",
+            "type": "number"
+          },
+          "dropped_total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ClusterPools": {
+        "description": "Connection pools.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "database"
+        ],
+        "properties": {
+          "database": {
+            "description": "null in standalone mode, which has no shared database pool.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClusterPool"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ClusterPool": {
+        "description": "One connection pool.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "size",
+          "available",
+          "waiting",
+          "timeouts_total"
+        ],
+        "properties": {
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "available": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timeouts_total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ClusterReplicas": {
+        "description": "The membership roster.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "replicas"
+        ],
+        "properties": {
+          "replicas": {
+            "description": "Live members first and, within each group, in the order the store returned them.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClusterReplica"
+            }
+          }
+        }
+      },
+      "ClusterReplica": {
+        "description": "One cluster_members row. Every string is checked against the shape its column is supposed to have, and a value that does not match is replaced whole by unknown (or, for a timestamp, by null).",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "instance_id",
+          "boot_id",
+          "binary_version",
+          "schema_version_min",
+          "schema_version_max",
+          "document_version_min",
+          "document_version_max",
+          "fingerprint",
+          "started_at",
+          "last_heartbeat_at",
+          "heartbeat_age_secs",
+          "ready_at",
+          "draining_at",
+          "compiled_security_revision",
+          "observed_security_revision",
+          "last_error_code",
+          "capabilities",
+          "unrecognized_capabilities",
+          "live"
+        ],
+        "properties": {
+          "instance_id": {
+            "description": "A hyphenated lowercase UUID.",
+            "type": "string"
+          },
+          "boot_id": {
+            "description": "A hyphenated lowercase UUID.",
+            "type": "string"
+          },
+          "binary_version": {
+            "description": "A semantic version, or unknown.",
+            "type": "string"
+          },
+          "schema_version_min": {
+            "type": "integer"
+          },
+          "schema_version_max": {
+            "type": "integer"
+          },
+          "document_version_min": {
+            "type": "integer"
+          },
+          "document_version_max": {
+            "type": "integer"
+          },
+          "fingerprint": {
+            "description": "The configuration fingerprint: 64 lowercase hex characters, or unknown.",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "A UTC timestamp, or null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_heartbeat_at": {
+            "description": "A UTC timestamp, or null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "heartbeat_age_secs": {
+            "description": "Seconds since the last heartbeat, or null.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "ready_at": {
+            "description": "A UTC timestamp, or null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "draining_at": {
+            "description": "A UTC timestamp, or null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "compiled_security_revision": {
+            "type": "integer"
+          },
+          "observed_security_revision": {
+            "type": "integer"
+          },
+          "last_error_code": {
+            "description": "One of the repository classifier's error kinds, unknown, or null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "capabilities": {
+            "description": "The capability names this binary recognized on the row, in name order. Only recognized names appear; any other name is counted in unrecognized_capabilities and never echoed.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unrecognized_capabilities": {
+            "description": "How many advertised names this binary did not recognize.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "live": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}
