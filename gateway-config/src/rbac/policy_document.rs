@@ -228,11 +228,13 @@ pub enum IssueCode {
     ConditionPointerInvalid,
     ConditionTimeInvalid,
     ClaimNotCaptured,
+    IssuerNotConfigured,
+    AdminPermissionUnknown,
 }
 
 impl IssueCode {
     /// Every code, so tests can check the vocabulary as a whole.
-    pub const ALL: [Self; 69] = [
+    pub const ALL: [Self; 71] = [
         Self::InvalidJson,
         Self::DocumentTooLarge,
         Self::DuplicateMember,
@@ -302,6 +304,8 @@ impl IssueCode {
         Self::ConditionPointerInvalid,
         Self::ConditionTimeInvalid,
         Self::ClaimNotCaptured,
+        Self::IssuerNotConfigured,
+        Self::AdminPermissionUnknown,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -375,6 +379,8 @@ impl IssueCode {
             Self::ConditionPointerInvalid => "condition_pointer_invalid",
             Self::ConditionTimeInvalid => "condition_time_invalid",
             Self::ClaimNotCaptured => "claim_not_captured",
+            Self::IssuerNotConfigured => "issuer_not_configured",
+            Self::AdminPermissionUnknown => "admin_permission_unknown",
         }
     }
 
@@ -537,6 +543,12 @@ impl IssueCode {
                  verified_claims, so the claim is never captured and every request the \
                  condition decides is refused as undetermined"
             }
+            Self::IssuerNotConfigured => {
+                "no authentication provider of this gateway gives principals this issuer, so it                  matches none of them"
+            }
+            Self::AdminPermissionUnknown => {
+                "the permission is in the admin: namespace, but no admin API route checks it and                  no route in this policy requires it, so it grants nothing"
+            }
         }
     }
 
@@ -695,6 +707,12 @@ impl IssueCode {
                 "List the claim in verified_claims of the AUTH_PROVIDERS entry for that issuer \
                  and restart the gateway, or correct the condition's issuer or claim name."
             }
+            Self::IssuerNotConfigured => {
+                "Correct the issuer, or configure its provider in AUTH_PROVIDERS and restart; a                  provider without an issuer is named provider:<name>."
+            }
+            Self::AdminPermissionUnknown => {
+                "Correct the spelling; admin permissions compare exactly, case included."
+            }
             Self::PolicyWriteUnreachable => {
                 "Keep at least one role that grants admin:policy:write, or \"*\", to the \
                  principals who administer the policy."
@@ -755,6 +773,8 @@ impl IssueCode {
             | Self::ToolNotRegistered
             | Self::ConnectionEndpointEgressDenied
             | Self::NameCaseCollision
+            | Self::IssuerNotConfigured
+            | Self::AdminPermissionUnknown
             | Self::ResourceUnavailable => DiagnosticSeverity::Warning,
             Self::DefaultActionAllow | Self::EnforcementModeShadow | Self::WildcardPermission => {
                 DiagnosticSeverity::Risk
@@ -894,7 +914,9 @@ impl DiagnosticBlocks {
                 | IssueCode::ToolRuleNeverDecides
                 | IssueCode::ToolNotRegistered
                 | IssueCode::ConnectionEndpointEgressDenied
-                | IssueCode::NameCaseCollision,
+                | IssueCode::NameCaseCollision
+                | IssueCode::IssuerNotConfigured
+                | IssueCode::AdminPermissionUnknown,
             ) => Self::NONE,
             // A warning states a limitation of what the document can prove
             // about itself, never of what it enforces.
