@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { CallerOperationIntent } from './api';
 import {
   ConnectionContractError,
   createConnection,
@@ -173,11 +174,12 @@ describe('connections API client', () => {
     const write = connectionWrite();
     const resources = [
       await getConnection('connection/one'),
-      await createConnection(write, '"collection:v1"'),
+      await createConnection(write, '\"collection:v1\"', new CallerOperationIntent()),
       await updateConnection(
         'connection/one',
         write,
         '"connection:v1"',
+        new CallerOperationIntent(),
       ),
     ];
 
@@ -555,7 +557,7 @@ describe('connections API client', () => {
     const resources = [
       await deleteConnection('connection-1', '"connection:v1"'),
       await testConnection('connection-1', '"connection:v1"'),
-      await refreshConnection('connection-1', '"connection:v1"'),
+      await refreshConnection('connection-1', '"connection:v1"', new CallerOperationIntent()),
     ];
 
     expect(resources[0].value).toEqual({
@@ -599,7 +601,7 @@ describe('connections API client', () => {
           changed_count: 0,
           removed_count: 0,
         },
-        () => refreshConnection('connection-1', '"connection:v1"'),
+        () => refreshConnection('connection-1', '"connection:v1"', new CallerOperationIntent()),
       ],
     ] as const) {
       vi.stubGlobal(
@@ -733,7 +735,7 @@ describe('connections API client', () => {
           'x-greengateway-connections-etag': '"collection:v2"',
         },
         request: () =>
-          createConnection(connectionWrite(), '"collection:v1"'),
+          createConnection(connectionWrite(), '\"collection:v1\"', new CallerOperationIntent()),
       },
       {
         body: detail,
@@ -742,7 +744,7 @@ describe('connections API client', () => {
           'x-greengateway-connections-etag': '"collection:v1"',
         },
         request: () =>
-          createConnection(connectionWrite(), '"collection:v1"'),
+          createConnection(connectionWrite(), '\"collection:v1\"', new CallerOperationIntent()),
       },
       {
         body: detail,
@@ -752,6 +754,7 @@ describe('connections API client', () => {
             'connection-1',
             connectionWrite(),
             '"connection:v1"',
+            new CallerOperationIntent(),
           ),
       },
       {
@@ -762,6 +765,7 @@ describe('connections API client', () => {
             'connection-1',
             connectionWrite(),
             '"connection:v1"',
+            new CallerOperationIntent(),
           ),
       },
       {
@@ -774,7 +778,7 @@ describe('connections API client', () => {
         body: refreshResult,
         headers: { ETag: '"different-connection-version"' },
         request: () =>
-          refreshConnection('connection-1', '"connection:v1"'),
+          refreshConnection('connection-1', '"connection:v1"', new CallerOperationIntent()),
       },
     ];
 
@@ -1015,11 +1019,11 @@ describe('connections API client', () => {
     );
 
     const write = connectionWrite();
-    await createConnection(write, '"collection:v1"');
-    await updateConnection('connection-1', write, '"connection:v1"');
+    await createConnection(write, '\"collection:v1\"', new CallerOperationIntent());
+    await updateConnection('connection-1', write, '"connection:v1"', new CallerOperationIntent());
     await deleteConnection('connection-1', '"connection:v2"');
     await testConnection('connection-1', '"connection:v2"');
-    await refreshConnection('connection-1', '"connection:v2"');
+    await refreshConnection('connection-1', '"connection:v2"', new CallerOperationIntent());
 
     expect(calls.map(({ path, method, ifMatch }) => ({ path, method, ifMatch }))).toEqual([
       {
@@ -1058,6 +1062,125 @@ describe('connections API client', () => {
     expect(JSON.parse(calls[0].body ?? '')).toEqual(write);
     expect(JSON.parse(calls[1].body ?? '')).toEqual(write);
     expect(calls.slice(2).every((call) => call.body === null)).toBe(true);
+  });
+
+  it('sends a caller key on Connection create, replace and catalog refresh, and none on a delete or a connection test', async () => {
+    const calls: Array<{ path: string; method: string | undefined; key: string | null }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), 'http://localhost');
+        calls.push({
+          path: url.pathname,
+          method: init?.method,
+          key: new Headers(init?.headers).get('Idempotency-Key'),
+        });
+
+        if (init?.method === 'DELETE') {
+          return Promise.resolve(
+            jsonResponse(200, { deleted_connection_id: 'connection-1' }),
+          );
+        }
+        if (url.pathname.endsWith('/test')) {
+          return Promise.resolve(
+            jsonResponse(
+              200,
+              {
+                ok: true,
+                state: 'healthy',
+                tested_at: '2026-07-29T12:00:00Z',
+                latency_ms: 12,
+                stages: [],
+              },
+              { ETag: '"connection:v2"' },
+            ),
+          );
+        }
+        if (url.pathname.endsWith('/refresh')) {
+          return Promise.resolve(
+            jsonResponse(
+              200,
+              {
+                connection_id: 'connection-1',
+                catalog_revision: 2,
+                status: connectionStatus(),
+                total_count: 3,
+                added_count: 1,
+                changed_count: 0,
+                removed_count: 0,
+              },
+              { ETag: '"connection:v2"' },
+            ),
+          );
+        }
+        return Promise.resolve(
+          jsonResponse(
+            init?.method === 'POST' ? 201 : 200,
+            { ...connectionDetail(), id: 'connection-1' },
+            init?.method === 'POST'
+              ? {
+                  ETag: '"connection:created"',
+                  'x-greengateway-connections-etag':
+                    '"collection:v2"',
+                }
+              : { ETag: '"connection:updated"' },
+          ),
+        );
+      }),
+    );
+
+    const write = connectionWrite();
+    const create = new CallerOperationIntent();
+    const update = new CallerOperationIntent();
+    const refresh = new CallerOperationIntent();
+    await createConnection(write, '"collection:v1"', create);
+    await updateConnection('connection-1', write, '"connection:v1"', update);
+    await deleteConnection('connection-1', '"connection:v2"');
+    await testConnection('connection-1', '"connection:v2"');
+    await refreshConnection('connection-1', '"connection:v2"', refresh);
+    // A success drops the key: the same request again gets a new one.
+    await refreshConnection('connection-1', '"connection:v2"', refresh);
+
+    const pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    expect(calls.map(({ path, method }) => `${method} ${path}`)).toEqual([
+      'POST /v1/admin/connections',
+      'PUT /v1/admin/connections/connection-1',
+      'DELETE /v1/admin/connections/connection-1',
+      'POST /v1/admin/connections/connection-1/test',
+      'POST /v1/admin/connections/connection-1/refresh',
+      'POST /v1/admin/connections/connection-1/refresh',
+    ]);
+    for (const index of [0, 1, 4, 5]) {
+      expect(calls[index].key).toMatch(pattern);
+    }
+    expect(calls[2].key).toBeNull();
+    expect(calls[3].key).toBeNull();
+    expect(new Set(calls.map((call) => call.key)).size).toBe(5);
+  });
+
+  it('keeps a refresh key after a response it cannot project and drops it after a conflict', async () => {
+    const keys: Array<string | null> = [];
+    const answers = [
+      jsonResponse(200, { unexpected: true }, { ETag: '"connection:v1"' }),
+      jsonResponse(409, { error: { code: 'caller_operation_conflict', message: 'Different request.' } }),
+      jsonResponse(503, { error: { code: 'unavailable', message: 'Try again.' } }),
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        keys.push(new Headers(init?.headers).get('Idempotency-Key'));
+        return Promise.resolve(answers[keys.length - 1]);
+      }),
+    );
+
+    const refresh = new CallerOperationIntent();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await expect(
+        refreshConnection('connection-1', '"connection:v1"', refresh),
+      ).rejects.toThrow();
+    }
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[1]);
   });
 });
 

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { CallerOperationIntent } from './api';
 import {
   ConnectionSecretContractError,
   createConnectionSecret,
@@ -245,6 +246,7 @@ describe('connection secrets API client', () => {
         value: 'created-plaintext',
       },
       '"connection-secrets:v1"',
+      new CallerOperationIntent(),
     );
     const rotated = await rotateConnectionSecret(
       'secret/one',
@@ -255,6 +257,7 @@ describe('connection secrets API client', () => {
       '"connection-secret:secret-1:v1"',
       '"connection-secrets:v2"',
       1,
+      new CallerOperationIntent(),
     );
     const deleted = await deleteConnectionSecret(
       'secret/one',
@@ -297,6 +300,83 @@ describe('connection secrets API client', () => {
     ]);
   });
 
+  it('sends a caller key on local-secret create and rotate, none on delete, and leaves the value out of the fingerprint', async () => {
+    const calls: Array<{ method: string | undefined; key: string | null }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({
+          method: init?.method,
+          key: new Headers(init?.headers).get('Idempotency-Key'),
+        });
+        if (init?.method === 'DELETE') {
+          return Promise.resolve(
+            jsonResponse(
+              200,
+              { deleted_secret_id: 'secret/one' },
+              { 'x-greengateway-connection-secrets-etag': '"connection-secrets:v4"' },
+            ),
+          );
+        }
+        // Every create and rotate fails ambiguously, so the intent keeps its
+        // key for an identical resubmission.
+        return Promise.resolve(
+          jsonResponse(503, { error: { code: 'unavailable', message: 'Try again.' } }),
+        );
+      }),
+    );
+
+    const create = new CallerOperationIntent();
+    const createWith = (value: string, purpose: 'static_bearer' | 'header_api_key') =>
+      createConnectionSecret(
+        { label: 'Billing token', purpose, value },
+        '"connection-secrets:v1"',
+        create,
+      ).catch((error: unknown) => error);
+    await createWith('first-plaintext', 'static_bearer');
+    await createWith('second-plaintext', 'static_bearer');
+    await createWith('second-plaintext', 'header_api_key');
+
+    const rotate = new CallerOperationIntent();
+    const rotateWith = (value: string) =>
+      rotateConnectionSecret(
+        'secret/one',
+        { purpose: 'static_bearer', value },
+        '"connection-secret:secret-1:v1"',
+        '"connection-secrets:v2"',
+        1,
+        rotate,
+      ).catch((error: unknown) => error);
+    await rotateWith('first-rotated');
+    await rotateWith('second-rotated');
+
+    await deleteConnectionSecret(
+      'secret/one',
+      '"connection-secret:secret-1:v2"',
+      '"connection-secrets:v3"',
+    );
+
+    const pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    expect(calls.map((call) => call.method)).toEqual([
+      'POST',
+      'POST',
+      'POST',
+      'PUT',
+      'PUT',
+      'DELETE',
+    ]);
+    for (const call of calls.slice(0, 5)) {
+      expect(call.key).toMatch(pattern);
+    }
+    // A changed value is the same request to the gateway; a changed purpose
+    // is not.
+    expect(calls[1].key).toBe(calls[0].key);
+    expect(calls[2].key).not.toBe(calls[1].key);
+    expect(calls[4].key).toBe(calls[3].key);
+    expect(calls[3].key).not.toBe(calls[2].key);
+    expect(calls[5].key).toBeNull();
+  });
+
   it('treats missing or mismatched mutation versions as ambiguous and reload-required', async () => {
     const responses = [
       jsonResponse(
@@ -334,6 +414,7 @@ describe('connection secrets API client', () => {
           value: 'created-plaintext',
         },
         '"connection-secrets:v1"',
+        new CallerOperationIntent(),
       ),
       () => rotateConnectionSecret(
         'secret/one',
@@ -344,6 +425,7 @@ describe('connection secrets API client', () => {
         '"connection-secret:secret-1:v2"',
         '"connection-secrets:v2"',
         2,
+        new CallerOperationIntent(),
       ),
       () => deleteConnectionSecret(
         'secret/one',
@@ -407,6 +489,7 @@ describe('connection secrets API client', () => {
             value: 'created-plaintext',
           },
           '"connection-secrets:v1"',
+          new CallerOperationIntent(),
         ),
       () =>
         rotateConnectionSecret(
@@ -418,6 +501,7 @@ describe('connection secrets API client', () => {
           '"connection-secret:secret-1:v2"',
           '"connection-secrets:v2"',
           2,
+          new CallerOperationIntent(),
         ),
       () =>
         deleteConnectionSecret(
@@ -477,6 +561,7 @@ describe('connection secrets API client', () => {
           value: 'created-plaintext',
         },
         '"connection-secrets:v1"',
+        new CallerOperationIntent(),
       ),
     ).rejects.toMatchObject({ requiresReload: true });
     await expect(
@@ -489,6 +574,7 @@ describe('connection secrets API client', () => {
         '"connection-secret:secret-1:v2"',
         '"connection-secrets:v2"',
         2,
+        new CallerOperationIntent(),
       ),
     ).rejects.toMatchObject({ requiresReload: true });
   });
@@ -558,6 +644,7 @@ describe('connection secrets API client', () => {
             value: 'created-plaintext',
           },
           '"connection-secrets:v1"',
+          new CallerOperationIntent(),
         ),
       ).rejects.toMatchObject({
         name: ConnectionSecretContractError.name,
@@ -575,6 +662,7 @@ describe('connection secrets API client', () => {
           '"connection-secret:secret-1:v2"',
           '"connection-secrets:v2"',
           2,
+          new CallerOperationIntent(),
         ),
       ).rejects.toMatchObject({
         name: ConnectionSecretContractError.name,
@@ -601,6 +689,7 @@ describe('connection secrets API client', () => {
         '"connection-secret:secret-1:v2"',
         '"connection-secrets:v2"',
         0,
+        new CallerOperationIntent(),
       ),
     ).rejects.toMatchObject({
       name: ConnectionSecretContractError.name,

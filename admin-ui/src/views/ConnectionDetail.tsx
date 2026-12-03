@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 
-import { AdminApiError } from '../lib/api';
+import { AdminApiError, CallerOperationIntent } from '../lib/api';
 import {
   ConnectionContractError,
   type ConnectionAuthenticationKind,
@@ -59,6 +59,7 @@ export function ConnectionDetail() {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [reloadVersion, setReloadVersion] = useState(0);
   const mutationController = useRef<AbortController | null>(null);
+  const refreshIntent = useRef(new CallerOperationIntent());
   const routeConnectionId = useRef<string | null>(null);
   const feedbackRef = useRef<HTMLDivElement | null>(null);
 
@@ -208,6 +209,7 @@ export function ConnectionDetail() {
       const resource = await refreshConnection(
         detail.id,
         etag,
+        refreshIntent.current,
         controller.signal,
       );
       if (controller.signal.aborted) {
