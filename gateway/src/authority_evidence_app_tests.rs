@@ -5316,7 +5316,14 @@ mod cluster_token_keys {
             Some(&caller_key(140)),
         )
         .await;
-        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        // Never the whole body: a regression would answer 201 with a live
+        // secret.
+        assert_eq!(
+            status,
+            StatusCode::CONFLICT,
+            "reason {:?}",
+            refused.get("reason")
+        );
         assert_eq!(refused["reason"], json!("capability_not_advertised"));
         assert_token_answer(
             &document,

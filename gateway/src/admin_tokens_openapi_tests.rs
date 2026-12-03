@@ -7,7 +7,7 @@
 use super::admin_openapi_tests::{admin_openapi_document, admin_openapi_validator};
 use super::admin_tokens_app_tests::{
     keyed_token_admin, keyed_token_admin_request, keyed_token_required, keyed_token_router,
-    token_exchange, token_key,
+    service_token_caller, token_exchange, token_key,
 };
 use super::cluster_app_tests::{
     numeric, resolve_local_ref, schema_types, send_cluster_request, NumericType,
@@ -587,9 +587,10 @@ async fn create_token(router: &Router, principal: &auth::Principal, scopes: &[&s
 
 /// Create bodies the handler refuses with `400`: what each is, the body,
 /// the start of the error, and whether `CreateServiceTokenRequest` can
-/// refuse it too. Two cannot, and the document states them as prose
-/// bounds: the serialized size of the scope list and an unparsable
-/// `expires_at`.
+/// refuse it too. Three cannot, and the document states them as prose
+/// bounds: a scope over 256 bytes that is at most 256 characters (the
+/// schema's `maxLength` counts characters, the handler UTF-8 bytes), the
+/// serialized size of the scope list and an unparsable `expires_at`.
 fn refused_create_bodies() -> Vec<(&'static str, Value, &'static str, bool)> {
     let widest = "a".repeat(256);
     vec![
@@ -623,6 +624,12 @@ fn refused_create_bodies() -> Vec<(&'static str, Value, &'static str, bool)> {
             json!({ "scopes": ["a".repeat(257)] }),
             "service-token scopes out of bounds: ",
             true,
+        ),
+        (
+            "a 129-character scope of 258 bytes in UTF-8",
+            json!({ "scopes": ["\u{e9}".repeat(129)] }),
+            "service-token scopes out of bounds: ",
+            false,
         ),
         (
             "an unparsable expires_at",
@@ -863,7 +870,13 @@ async fn admin_openapi_token_paths_follow_a_custom_admin_prefix() {
     );
     let db = TempDb::new("token-openapi-prefix");
     let policy = token_openapi_policy();
-    let router = token_openapi_router("/ops", &db, &policy, |_| {});
+    // The default spellings are exempt from the policy stage too, so the
+    // probe at the end reaches the router rather than a policy refusal.
+    let router = token_openapi_router("/ops", &db, &policy, |settings| {
+        settings
+            .rbac_exempt_paths
+            .push(AdminRoutes::from_prefix(config::DEFAULT_ADMIN_PREFIX).tokens_route);
+    });
     // A principal with an issuer, so that it may own a key.
     let admin = keyed_token_admin(&["token-admin"]);
     let ops = |route: &str, id: &str| on(route, id).replacen("/v1/admin", "/v1/ops", 1);
@@ -995,27 +1008,24 @@ async fn admin_openapi_token_paths_follow_a_custom_admin_prefix() {
     );
 
     let live_id = create_token_at(&router, &ops(TOKENS_ADMIN_ROUTE, ""), &admin).await;
-    for (seed, (path, method)) in (4..).zip(TOKEN_OPERATIONS) {
+    // No Idempotency-Key: the key guard refuses a key on any route it does
+    // not know as keyed, which would answer before routing. Were the keyed
+    // revoke mounted here, it would answer 400 for the missing key.
+    for (path, method) in TOKEN_OPERATIONS {
         let uri = on(path, &live_id);
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes())
             .expect("a documented method");
         let body = (path == TOKENS_ADMIN_ROUTE && method == Method::POST)
             .then(|| json!({"scopes": []}).to_string());
-        let key = token_key(seed);
-        let keys: &[&str] = if path == TOKEN_KEYED_REVOKE_ADMIN_ROUTE {
-            &[key.as_str()]
-        } else {
-            &[]
-        };
         let response = send(
             &router,
-            token_request(method.clone(), &uri, Some(admin.clone()), body, keys),
+            token_request(method.clone(), &uri, Some(admin.clone()), body, &[]),
         )
         .await;
-        assert!(
-            !response.status().is_success(),
-            "{method} {uri} should not be served under ADMIN_PREFIX=/ops: {}",
-            response.status()
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "{method} {uri} should not be routed under ADMIN_PREFIX=/ops"
         );
     }
 }
@@ -1101,6 +1111,22 @@ async fn the_admin_openapi_token_operations_match_the_router() {
             description.starts_with(&format!("Requires {permission}.")),
             "{method} {path}: {description}"
         );
+        assert_eq!(operation["tags"], json!(["Tokens"]), "{method} {path}");
+        if method == "get" {
+            assert!(
+                operation.get("security").is_none(),
+                "{method} {path} should inherit the document's security"
+            );
+        } else {
+            assert_eq!(
+                operation["security"],
+                json!([
+                    {"bearerAuth": []},
+                    {"cookieAuth": [], "csrfCookie": [], "csrfHeader": []}
+                ]),
+                "{method} {path} is a mutation and must require CSRF with a cookie"
+            );
+        }
         let documented_statuses: BTreeSet<&str> = operation["responses"]
             .as_object()
             .expect("an operation has responses")
@@ -1289,6 +1315,92 @@ async fn the_admin_openapi_token_operations_match_the_router() {
         assert_token_answer(&document, path, "post", status, &refused, None);
         assert_is_example(&document, path, "post", "403", &refused);
     }
+    // The keyed revoke checks the caller before it reads the key, so a
+    // caller without a canonical issuer is 403 whatever key it sends.
+    for keys in [&[][..], &["not-a-uuid"][..]] {
+        let uri = on(TOKEN_KEYED_REVOKE_ADMIN_ROUTE, &live_id);
+        let (status, refused) = answer(
+            &router,
+            token_request(Method::POST, &uri, Some(without_issuer.clone()), None, keys),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "POST {uri} with {keys:?}");
+        assert_eq!(refused, json!({"error": "forbidden"}), "POST {uri}");
+    }
+    // Create and rotate read the key first: a malformed key is 400 even
+    // from a caller that could not own one.
+    for (path, body) in [
+        (TOKENS_ADMIN_ROUTE, Some(json!({"scopes": []}).to_string())),
+        (TOKEN_ROTATE_ADMIN_ROUTE, None),
+    ] {
+        let uri = on(path, &live_id);
+        let (status, refused) = answer(
+            &router,
+            token_request(
+                Method::POST,
+                &uri,
+                Some(without_issuer.clone()),
+                body,
+                &["not-a-uuid"],
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "POST {uri}");
+        assert_eq!(refused, json!({"error": KEY_MALFORMED}), "POST {uri}");
+    }
+    // A gateway service token has no issuer but can own a key: its keyed
+    // create and keyed revoke are honoured.
+    let service_token = service_token_caller(&["superadmin"]);
+    let create_key = token_key(50);
+    let (status, created) = answer(
+        &router,
+        token_request(
+            Method::POST,
+            TOKENS_ADMIN_ROUTE,
+            Some(service_token.clone()),
+            Some(json!({"scopes": ["tokens-reader"]}).to_string()),
+            &[&create_key],
+        ),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "keyed create by a service token"
+    );
+    assert_token_answer(
+        &document,
+        TOKENS_ADMIN_ROUTE,
+        "post",
+        status,
+        &created,
+        None,
+    );
+    let service_created = created["token"]["id"]
+        .as_str()
+        .expect("a created token has an ID")
+        .to_owned();
+    let revoke_key = token_key(51);
+    let (status, revoked) = answer(
+        &router,
+        token_request(
+            Method::POST,
+            &on(TOKEN_KEYED_REVOKE_ADMIN_ROUTE, &service_created),
+            Some(service_token),
+            None,
+            &[&revoke_key],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "keyed revoke by a service token");
+    assert_token_answer(
+        &document,
+        TOKEN_KEYED_REVOKE_ADMIN_ROUTE,
+        "post",
+        status,
+        &revoked,
+        None,
+    );
     for (path, method, verb) in [
         (TOKENS_ADMIN_ROUTE, "post", Method::POST),
         (TOKEN_ADMIN_ROUTE, "delete", Method::DELETE),
@@ -2101,9 +2213,13 @@ async fn the_admin_openapi_token_request_schemas_match_what_the_handlers_accept(
         );
         if !schema_refuses {
             // A bound the schema cannot express is stated in prose.
-            let stated = scopes_description.contains("65,536")
-                && scopes_description.contains(error)
-                || expires_description.contains(error);
+            let stated = if error == "service-token scopes out of bounds: " {
+                scopes_description.contains("256 bytes in UTF-8")
+                    && scopes_description.contains(error)
+            } else {
+                scopes_description.contains("65,536") && scopes_description.contains(error)
+                    || expires_description.contains(error)
+            };
             assert!(stated, "{what}: the document should state {error}");
         }
     }

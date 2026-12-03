@@ -749,7 +749,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
-            "description": "The request is forbidden: the principal does not hold admin:tokens:write (`forbidden`), or a scope is not one the caller may delegate (`requested scopes exceed creator authority: <sorted list>`), or an Idempotency-Key was sent by a principal without a canonical issuer (`forbidden`), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`)."
+            "description": "The request is forbidden: the principal does not hold admin:tokens:write (`forbidden`), or a scope is not one the caller may delegate (`requested scopes exceed creator authority: <sorted list>`), or an Idempotency-Key was sent by a caller that cannot own one: a provider-authenticated principal without a canonical issuer, or an actor that cannot be recorded (`forbidden`; a gateway service token can own a key), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`)."
           },
           "404": {
             "$ref": "#/components/responses/TokenNotFound"
@@ -801,7 +801,7 @@
           "Tokens"
         ],
         "summary": "Read a service token",
-        "description": "Requires admin:tokens:read. Returns one service token's record, which never carries the secret. Read-only; an Idempotency-Key header is ignored. Cluster mode serves the same bodies from the PostgreSQL authority. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden` (reason `unsafe_path`).",
+        "description": "Requires admin:tokens:read. Returns one service token's record, which never carries the secret. Read-only; an Idempotency-Key header is ignored. Cluster mode serves the same bodies from the PostgreSQL authority. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
         "x-greengateway-permission": "admin:tokens:read",
         "parameters": [
           {
@@ -854,7 +854,7 @@
           "Tokens"
         ],
         "summary": "Revoke a service token",
-        "description": "Requires admin:tokens:write. Revokes the token. Repeating the request answers the same record. This route refuses an Idempotency-Key (400); POST /tokens/{id}/revoke is the retry-safe keyed form. Cluster mode serves the same bodies from the PostgreSQL authority. Without a POLICY_FILE it answers 404. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden` (reason `unsafe_path`).",
+        "description": "Requires admin:tokens:write. Revokes the token. Repeating the request answers the same record. This route refuses an Idempotency-Key (400); POST /tokens/{id}/revoke is the retry-safe keyed form. Cluster mode serves the same bodies from the PostgreSQL authority. Without a POLICY_FILE it answers 404. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
         "x-greengateway-permission": "admin:tokens:write",
         "security": [
           {
@@ -921,7 +921,7 @@
           "Tokens"
         ],
         "summary": "Revoke a service token under an Idempotency-Key",
-        "description": "Requires admin:tokens:write. Revokes the token under a required Idempotency-Key, so a retry is safe. The body must be empty, and a query string or any If-* header is refused (400 `keyed service-token revocation accepts no query or conditional headers` or `keyed service-token revocation requires an empty body`). A principal without a canonical issuer is refused with 403 before the key is read. No cluster operation gate and no evidence-durability gate applies: a withdrawal is admitted in every form. Cluster mode serves the same bodies from the PostgreSQL authority. Without a POLICY_FILE it answers 404. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden` (reason `unsafe_path`).",
+        "description": "Requires admin:tokens:write. Revokes the token under a required Idempotency-Key, so a retry is safe. The body must be empty, and a query string or any If-* header is refused (400 `keyed service-token revocation accepts no query or conditional headers` or `keyed service-token revocation requires an empty body`). A caller that cannot own a key (a provider-authenticated principal without a canonical issuer, or an actor that cannot be recorded) is refused with 403 before the key is read; a gateway service token can own one. No cluster operation gate and no evidence-durability gate applies: a withdrawal is admitted in every form. Cluster mode serves the same bodies from the PostgreSQL authority. Without a POLICY_FILE it answers 404. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
         "x-greengateway-permission": "admin:tokens:write",
         "security": [
           {
@@ -965,7 +965,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
-            "description": "The request is forbidden: the principal does not hold admin:tokens:write (`forbidden`), or the principal has no canonical issuer and so cannot own a key (`forbidden`, before the key is read), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`)."
+            "description": "The request is forbidden: the principal does not hold admin:tokens:write (`forbidden`), or the caller cannot own a key, being a provider-authenticated principal without a canonical issuer or an actor that cannot be recorded (`forbidden`, before the key is read; a gateway service token can own one), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`)."
           },
           "404": {
             "$ref": "#/components/responses/TokenNotFound"
@@ -1012,7 +1012,7 @@
           "Tokens"
         ],
         "summary": "Rotate a service token",
-        "description": "Requires admin:tokens:write. Replaces the token's secret, keeping its ID and scopes. Rotating needs the same delegation authority over the token's scopes as issuing it (else 403). Any request body or query string is not read. Only a committed rotation carries the new secret; with an Idempotency-Key, an exact retry answers the first request's receipt whatever the token's state since. Cluster mode serves the same bodies from the PostgreSQL authority. Without a POLICY_FILE it answers 404. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden` (reason `unsafe_path`).",
+        "description": "Requires admin:tokens:write. Replaces the token's secret, keeping its ID and scopes. Rotating needs the same delegation authority over the token's scopes as issuing it (else 403). Any request body or query string is not read. Only a committed rotation carries the new secret; with an Idempotency-Key, an exact retry answers the first request's receipt whatever the token's state since. Cluster mode serves the same bodies from the PostgreSQL authority. Without a POLICY_FILE it answers 404. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
         "x-greengateway-permission": "admin:tokens:write",
         "security": [
           {
@@ -1068,7 +1068,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
-            "description": "The request is forbidden: the principal does not hold admin:tokens:write (`forbidden`), or a scope is not one the caller may delegate (`requested scopes exceed creator authority: <sorted list>`), or an Idempotency-Key was sent by a principal without a canonical issuer (`forbidden`), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`)."
+            "description": "The request is forbidden: the principal does not hold admin:tokens:write (`forbidden`), or a scope is not one the caller may delegate (`requested scopes exceed creator authority: <sorted list>`), or an Idempotency-Key was sent by a caller that cannot own one: a provider-authenticated principal without a canonical issuer, or an actor that cannot be recorded (`forbidden`; a gateway service token can own a key), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`)."
           },
           "404": {
             "$ref": "#/components/responses/TokenNotFound"
@@ -1143,7 +1143,7 @@
         "name": "Idempotency-Key",
         "in": "header",
         "required": false,
-        "description": "Optional caller key (issue #425): one canonical lowercase UUIDv7, bound to the action, the caller (issuer and authentication method), the token ID for a rotation, and for an issue `scopes` and `expires_at` as given. A malformed or repeated key is 400; a principal without a canonical issuer cannot own one (403). In cluster mode a key is honoured only once every live replica advertises caller_operation_keys. Without a key the change goes ahead unkeyed.",
+        "description": "Optional caller key (issue #425): one canonical lowercase UUIDv7, bound to the action, the caller (subject, issuer, kind and authentication method), the token ID for a rotation, and for an issue `scopes` and `expires_at` as given. A malformed or repeated key is 400; a provider-authenticated principal without a canonical issuer, or an actor that cannot be recorded, cannot own one (403). A gateway service token can own one, except under AUTHORITY_EVIDENCE_DURABILITY=required, where its keyed issue or rotation is 409 `authority_evidence_unsupported`. In cluster mode a key is honoured only once every live replica advertises caller_operation_keys. Without a key the change goes ahead unkeyed.",
         "schema": {
           "type": "string",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
@@ -1153,7 +1153,7 @@
         "name": "Idempotency-Key",
         "in": "header",
         "required": true,
-        "description": "Required caller key: one canonical lowercase UUIDv7, bound to the token ID and the caller (subject, issuer, kind and authentication method). A missing, malformed or repeated key is 400 (`Idempotency-Key must be one canonical lowercase UUIDv7` or `Idempotency-Key must occur exactly once`); a principal without a canonical issuer is 403 before the key is read. No cluster capability gate and no evidence-durability gate applies, so the key is honoured in cluster mode whatever the roster advertises.",
+        "description": "Required caller key: one canonical lowercase UUIDv7, bound to the token ID and the caller (subject, issuer, kind and authentication method). A missing, malformed or repeated key is 400 (`Idempotency-Key must be one canonical lowercase UUIDv7` or `Idempotency-Key must occur exactly once`); a provider-authenticated principal without a canonical issuer, or an actor that cannot be recorded, is 403 before the key is read, while a gateway service token can own a key. No cluster capability gate and no evidence-durability gate applies, so the key is honoured in cluster mode whatever the roster advertises.",
         "schema": {
           "type": "string",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
@@ -1467,7 +1467,7 @@
         }
       },
       "TokenPathBadRequest": {
-        "description": "The framework could not decode the {id} path segment (for example a percent-escape that is not UTF-8) and refused the request before the handler with a text/plain body. This answer is reachable only without a POLICY_FILE: with a policy loaded, the policy stage refuses every path that contains a percent-encoding first, with 403 `forbidden` (reason `unsafe_path`).",
+        "description": "The framework could not decode the {id} path segment (for example a percent-escape that is not UTF-8) and refused the request before the handler with a text/plain body. This answer is reachable only without a POLICY_FILE: with a policy loaded, the policy stage refuses every path that contains a percent-encoding first, with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
         "content": {
           "text/plain": {
             "schema": {
@@ -1477,7 +1477,7 @@
         }
       },
       "TokenBadRequest": {
-        "description": "The request is malformed; the JSON body says how (for example `Idempotency-Key must be one canonical lowercase UUIDv7` or `Idempotency-Key must occur exactly once`). The framework could not decode the {id} path segment (for example a percent-escape that is not UTF-8) and refused the request before the handler with a text/plain body. This answer is reachable only without a POLICY_FILE: with a policy loaded, the policy stage refuses every path that contains a percent-encoding first, with 403 `forbidden` (reason `unsafe_path`).",
+        "description": "The request is malformed; the JSON body says how (for example `Idempotency-Key must be one canonical lowercase UUIDv7` or `Idempotency-Key must occur exactly once`). The framework could not decode the {id} path segment (for example a percent-escape that is not UTF-8) and refused the request before the handler with a text/plain body. This answer is reachable only without a POLICY_FILE: with a policy loaded, the policy stage refuses every path that contains a percent-encoding first, with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
         "content": {
           "application/json": {
             "schema": {
@@ -1495,7 +1495,7 @@
         }
       },
       "TokenDeleteBadRequest": {
-        "description": "This route does not honour an Idempotency-Key: a request carrying one is refused by the router before the handler, and nothing was changed (`reason` `idempotency_key_unsupported`). POST /tokens/{id}/revoke is the retry-safe form. The framework could not decode the {id} path segment (for example a percent-escape that is not UTF-8) and refused the request before the handler with a text/plain body. This answer is reachable only without a POLICY_FILE: with a policy loaded, the policy stage refuses every path that contains a percent-encoding first, with 403 `forbidden` (reason `unsafe_path`).",
+        "description": "This route does not honour an Idempotency-Key: a request carrying one is refused by the router before the handler, and nothing was changed (`reason` `idempotency_key_unsupported`). POST /tokens/{id}/revoke is the retry-safe form. The framework could not decode the {id} path segment (for example a percent-escape that is not UTF-8) and refused the request before the handler with a text/plain body. This answer is reachable only without a POLICY_FILE: with a policy loaded, the policy stage refuses every path that contains a percent-encoding first, with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
         "content": {
           "application/json": {
             "schema": {
