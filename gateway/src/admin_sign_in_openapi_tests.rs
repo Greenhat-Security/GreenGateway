@@ -872,6 +872,9 @@ struct Case {
     /// Answered by a layer in front of the handlers (the CSRF layer's 403,
     /// the Idempotency-Key 400).
     outside_handler: bool,
+    /// For a GET: whether the request carried a CSRF cookie, so the CSRF
+    /// layer mints none.
+    sent_csrf: bool,
     answer: Answer,
 }
 
@@ -892,6 +895,7 @@ fn case(
         location: None,
         clears: None,
         outside_handler: false,
+        sent_csrf: false,
         answer,
     }
 }
@@ -909,6 +913,11 @@ impl Case {
 
     fn outside(mut self) -> Self {
         self.outside_handler = true;
+        self
+    }
+
+    fn sends_csrf(mut self) -> Self {
+        self.sent_csrf = true;
         self
     }
 }
@@ -1002,7 +1011,8 @@ async fn sign_in_cases(document: &Value) -> Vec<Case> {
                     Shape::Empty,
                     answer,
                 )
-                .redirects(format!("{}/#/auth/error?error={reason}", app.admin_prefix)),
+                .redirects(format!("{}/#/auth/error?error={reason}", app.admin_prefix))
+                .sends_csrf(),
             );
         }
         let uri = format!(
@@ -1023,7 +1033,8 @@ async fn sign_in_cases(document: &Value) -> Vec<Case> {
             .redirects(format!(
                 "{}/#/auth/complete?code=generated+fixture+code&state={}",
                 app.admin_prefix, login.state
-            )),
+            ))
+            .sends_csrf(),
         );
     }
 
@@ -1593,6 +1604,14 @@ async fn the_admin_openapi_sign_in_operations_match_the_router() {
             "POST {path} unmounted"
         );
         assert_eq!(answer.error(), "csrf token missing or invalid");
+        // An empty body without a Content-Type (what the admin UI sends to
+        // log out) is the pipeline's 415 before the CSRF layer.
+        let answer = send(&router, post(path, &csrf_pair, "")).await;
+        assert_eq!(
+            answer.status,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "POST {path} unmounted, empty body"
+        );
     }
     let mut observed = Vec::new();
     let router = app_router(test_config(Vec::new()));
@@ -1623,17 +1642,31 @@ async fn the_admin_openapi_sign_in_operations_match_the_router() {
         for answer in [
             "When not mounted, the path is an unmatched admin path: ",
             "404 with AUTH_ENABLED=false",
-            "the authentication layer answers a request without a valid credential with 401 `unauthorized`",
+            "with AUTH_MODE=required, the authentication layer answers a request without a valid credential with 401 `unauthorized`",
         ] {
             assert!(description.contains(answer), "{method} {path}: {answer}");
         }
+        // A session mode requires AUTH_ENABLED=true, so only the routes
+        // mounted without one can answer with AUTH_ENABLED=false.
+        let session_only = path == LOGOUT || path == CONFIG;
+        assert_eq!(
+            description.contains("the answers are the same with AUTH_ENABLED=false"),
+            !session_only,
+            "{method} {path}"
+        );
+        assert_eq!(
+            description.contains("ADMIN_SESSION_MODE requires AUTH_ENABLED=true"),
+            session_only,
+            "{method} {path}"
+        );
         if method == "post" {
-            assert!(
-                description.contains(
-                    "a POST with neither a bearer credential nor the CSRF pair is refused first with 403 `csrf token missing or invalid`"
-                ),
-                "{method} {path}"
-            );
+            for answer in [
+                "a POST without an allowed Content-Type (an empty body without one included) is answered 415 by the pipeline first",
+                "a POST with neither a bearer credential nor the CSRF pair is refused with 403 `csrf token missing or invalid`",
+                "any other POST is answered 404 with AUTH_ENABLED=false",
+            ] {
+                assert!(description.contains(answer), "{method} {path}: {answer}");
+            }
         }
     }
 
@@ -1814,7 +1847,10 @@ async fn the_admin_openapi_sign_in_cookies_and_redirects_match_the_document() {
             "{which} completion cookies"
         );
         let cleared = cookie_named(&cookies, &app.binding_name()).expect("the binding cookie");
-        assert_eq!(cookie_value(cleared), "");
+        assert!(
+            cookie_value(cleared).is_empty(),
+            "{which}: the binding cookie is cleared"
+        );
         assert_cookie(
             &completed,
             BINDING_CLEARED,
@@ -1851,6 +1887,39 @@ async fn the_admin_openapi_sign_in_cookies_and_redirects_match_the_document() {
             "the re-set CSRF cookie",
         );
 
+        // A login that carries an admin session cookie is answered the same:
+        // the handler reads it only to stop tracking the attempt that issued
+        // it, and the document says so.
+        let description = document["paths"][LOGIN]["get"]["description"]
+            .as_str()
+            .expect("a description");
+        assert!(
+            description.contains(
+                "in a session mode it reads an admin session cookie sent with the request only to stop tracking the earlier sign-in attempt that issued that session"
+            ),
+            "the login states its use of the session cookie"
+        );
+        let answer = send(
+            &app.router,
+            get(&app.uri("login"), Some(cookie_pair(session))),
+        )
+        .await;
+        assert_eq!(
+            answer.status,
+            StatusCode::FOUND,
+            "a login with a session cookie"
+        );
+        assert!(
+            answer
+                .location()
+                .starts_with(&format!("{}?", app.authorization_endpoint)),
+            "a login with a session cookie redirects to the provider"
+        );
+        assert!(
+            cookie_named(&answer.set_cookies(), &app.binding_name()).is_some(),
+            "a login with a session cookie sets the binding cookie"
+        );
+
         // The logout expires the session cookie and clears the binding.
         let cookies = format!("{}; {}", login.cookies(), cookie_pair(session));
         let answer = send(&app.router, app.log_out(&cookies, &login.csrf)).await;
@@ -1858,7 +1927,10 @@ async fn the_admin_openapi_sign_in_cookies_and_redirects_match_the_document() {
         let cookies = answer.set_cookies();
         assert_eq!(cookies.len(), 2, "logout cookies");
         let expired = cookie_named(&cookies, &app.session_name()).expect("the session cookie");
-        assert_eq!(cookie_value(expired), "");
+        assert!(
+            cookie_value(expired).is_empty(),
+            "the session cookie is expired"
+        );
         assert_cookie(
             &ended,
             SESSION_EXPIRED,
@@ -1868,7 +1940,10 @@ async fn the_admin_openapi_sign_in_cookies_and_redirects_match_the_document() {
             "the expired session",
         );
         let cleared = cookie_named(&cookies, &app.binding_name()).expect("the binding cookie");
-        assert_eq!(cookie_value(cleared), "");
+        assert!(
+            cookie_value(cleared).is_empty(),
+            "the logout clears the binding cookie"
+        );
         assert_cookie(
             &ended,
             BINDING_CLEARED,
@@ -1916,12 +1991,43 @@ async fn the_admin_openapi_sign_in_cookies_and_redirects_match_the_document() {
                 "{what}"
             );
         }
+        if case.method == "get" {
+            // The CSRF layer mints its cookie on every GET answer to a
+            // request without one, and on none other; the login's provider
+            // redirect alone also sets the binding cookie.
+            let cookies = case.answer.set_cookies();
+            let (minted, others): (Vec<&String>, Vec<&String>) =
+                cookies.iter().partition(|cookie| {
+                    cookie_named(std::slice::from_ref(*cookie), CSRF_COOKIE).is_some()
+                });
+            if case.sent_csrf {
+                assert!(minted.is_empty(), "{what}: no CSRF cookie is minted");
+            } else {
+                assert_eq!(minted.len(), 1, "{what}: the CSRF cookie is minted");
+                assert!(
+                    is_uuid_v4(cookie_value(minted[0])),
+                    "{what}: the CSRF value"
+                );
+                let description =
+                    set_cookie_description(&document, case.path, case.method, case.status.as_str());
+                assert_cookie(&description, CSRF_MINTED, minted[0], &[], "", &what);
+            }
+            let binding_set = case.path == LOGIN && case.status == StatusCode::FOUND;
+            assert_eq!(
+                others.len(),
+                usize::from(binding_set),
+                "{what}: no other cookie"
+            );
+        }
         if let Some((binding, cleared, secure)) = &case.clears {
             let cookies = case.answer.set_cookies();
             match cookie_named(&cookies, binding) {
                 Some(cookie) => {
                     assert!(*cleared, "{what} should not clear the binding cookie");
-                    assert_eq!(cookie_value(cookie), "", "{what}");
+                    assert!(
+                        cookie_value(cookie).is_empty(),
+                        "{what}: the binding cookie is cleared"
+                    );
                     let description = documented["headers"]["Set-Cookie"]["description"]
                         .as_str()
                         .unwrap_or_else(|| panic!("{what}: Set-Cookie is described"));
