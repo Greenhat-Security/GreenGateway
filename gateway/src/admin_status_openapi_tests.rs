@@ -146,6 +146,17 @@ fn status_response_validator(
     admin_openapi_validator(document, &schema_name)
 }
 
+/// The `application/json` example of an operation's response with `status`.
+fn documented_example<'a>(document: &'a Value, operation: &'a Value, status: &str) -> &'a Value {
+    let example = &resolve_local_ref(document, &operation["responses"][status])["content"]
+        ["application/json"]["example"];
+    assert!(
+        !example.is_null(),
+        "the {status} response has no application/json example"
+    );
+    example
+}
+
 /// What one route of this family is documented to do.
 struct StatusRoute {
     path: &'static str,
@@ -415,15 +426,68 @@ async fn the_admin_openapi_status_operations_match_the_router() {
             );
         }
     }
+
+    // The default-deny app does deny: on the two routes with a permission
+    // its route rules answer 403 before the handler, to a `"*"` principal
+    // the handler would serve and to no principal at all (the documented
+    // `AUTH_ENABLED=false` case). So the `/capabilities` 200 it gives above
+    // is a comparison against an app shown to refuse, and on that exempt
+    // path a missing principal still reaches the handler's 401.
+    for path in [STATUS_ADMIN_ROUTE, CONFIG_CAPABILITIES_ADMIN_ROUTE] {
+        let operation = &document["paths"][path]["get"];
+        for principal in [Some(test_principal(&["everything"])), None] {
+            let anonymous = principal.is_none();
+            let response = send_cluster_request(&apps.denying, Method::GET, path, principal).await;
+            assert_eq!(
+                response.status(),
+                StatusCode::FORBIDDEN,
+                "GET {path} on the default-deny app (no principal: {anonymous})"
+            );
+            assert_eq!(
+                json_body(response).await,
+                *documented_example(&document, operation, "403"),
+                "GET {path} on the default-deny app (no principal: {anonymous})"
+            );
+        }
+    }
+    let operation = &document["paths"][ADMIN_CAPABILITIES_ROUTE]["get"];
+    let response = send_cluster_request(
+        &apps.denying,
+        Method::GET,
+        ADMIN_CAPABILITIES_ROUTE,
+        Some(test_principal(&["everything"])),
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "GET {ADMIN_CAPABILITIES_ROUTE} to \"*\" on the default-deny app"
+    );
+    let response =
+        send_cluster_request(&apps.denying, Method::GET, ADMIN_CAPABILITIES_ROUTE, None).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::UNAUTHORIZED,
+        "GET {ADMIN_CAPABILITIES_ROUTE} with no principal on the default-deny app"
+    );
+    assert_eq!(
+        json_body(response).await,
+        *documented_example(&document, operation, "401"),
+        "GET {ADMIN_CAPABILITIES_ROUTE} with no principal on the default-deny app"
+    );
 }
 
 /// Every numeric field of this family's bodies, by component schema, with
-/// its Rust type. The status DTOs in `api_contracts.rs` give theirs through
-/// the compiler. The upstream health DTOs keep their fields private to
-/// `proxy/health.rs` (lines 43-62), and `policy_simulation_capabilities`
+/// the type the document gives it. The status DTOs in `api_contracts.rs`
+/// give theirs through the compiler. The upstream health DTOs keep their
+/// fields private to `proxy/health.rs` (lines 43-62), so their Rust types
+/// are copied by hand. `policy_simulation_capabilities`
 /// (`admin_policy_simulations.rs`, lines 73-81) builds its integers with
-/// `json!`, so those types are written by hand here; only the `integer`
-/// values in real bodies guard them.
+/// `json!` from sources of several types (`evaluation_deadline_ms` is a
+/// `u128`, `max_concurrent_per_actor` an `i32` literal), so those entries
+/// do not mirror Rust types: they state that each value is a non-negative
+/// JSON integer. Only the values in real bodies guard the hand-written
+/// entries, and an `f64` that serializes as a whole number would still pass.
 fn status_numeric_fields() -> Vec<(&'static str, &'static str, NumericType)> {
     let uptime = numeric(|status: &StatusResponse| &status.uptime_seconds);
     let mut fields = vec![
@@ -509,12 +573,26 @@ async fn the_admin_openapi_status_schemas_accept_every_body_the_routes_send() {
             assert_valid(&validator, &body, &format!("GET {path} {status}"));
             if expected == StatusCode::OK {
                 success_bodies.push((path, body));
+            } else {
+                // An error body is exactly the documented example, so a
+                // handler message that drifts from the document fails here.
+                assert_eq!(
+                    body,
+                    *documented_example(&document, operation, status),
+                    "GET {path} {status}"
+                );
             }
         }
-        // The revision gate's answer, built by the function the gate calls.
+        // The revision gate's answer (and the `/capabilities` handler's
+        // without a POLICY_FILE), built by the function both call.
         let validator = status_response_validator(&document, path, operation, "503");
         let body = json_body(service_unavailable("policy state unavailable")).await;
         assert_valid(&validator, &body, &format!("GET {path} 503"));
+        assert_eq!(
+            body,
+            *documented_example(&document, operation, "503"),
+            "GET {path} 503"
+        );
     }
 
     // A status body with upstream health, from a gateway that proxies.

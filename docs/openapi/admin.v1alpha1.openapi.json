@@ -200,7 +200,7 @@
           "Status"
         ],
         "summary": "Get the gateway's status",
-        "description": "Requires admin:status:read. Reports this gateway's build version and uptime, its data listener address, whether authentication is enabled, whether a policy is loaded and its id, the audit sinks, the read and write rate limits, the CORS origins, whether proxy headers are trusted, whether CSRF protection is enabled, egress counts, the lifecycle phase and, when the gateway proxies, upstream health. Read-only. The body has the same shape in standalone and cluster mode. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the route answers 401.",
+        "description": "Requires admin:status:read. Reports this gateway's build version and uptime, its data listener address, whether authentication is enabled, whether a policy is loaded and its id, the audit sinks, the read and write rate limits, the CORS origins, whether proxy headers are trusted, whether CSRF protection is enabled, egress counts, the lifecycle phase and, when the gateway proxies, upstream health. Read-only. The body has the same shape in standalone and cluster mode. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
         "x-greengateway-permission": "admin:status:read",
         "responses": {
           "200": {
@@ -275,7 +275,7 @@
           "Status"
         ],
         "summary": "Get the gateway's configuration capabilities",
-        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. A gateway in environment mode lists no documents and no operations. Read-only and not cacheable. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the route answers 401.",
+        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. A gateway in environment mode lists no documents and no operations. Read-only and not cacheable. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
         "x-greengateway-permission": "admin:config:read",
         "responses": {
           "200": {
@@ -315,7 +315,7 @@
           "Status"
         ],
         "summary": "List the caller's admin permissions",
-        "description": "Requires an authenticated principal; no permission. Lists the admin permissions the caller holds and, when the caller holds both admin:policy:read and admin:policy:simulate, the policy simulation route's schemas and limits. Read-only and not cacheable. Without a POLICY_FILE it answers 503 (not 404). No authenticated principal is refused: whenever a POLICY_FILE is loaded the gateway exempts this path from the policy's route rules, so it answers 403 to no caller, even under default_action: deny. With AUTH_ENABLED=false no principal is injected, so the route answers 401.",
+        "description": "Requires an authenticated principal; no permission. Lists the admin permissions the caller holds and, when the caller holds both admin:policy:read and admin:policy:simulate, the policy simulation route's schemas and limits. Read-only and not cacheable. Without a POLICY_FILE it answers 503 (not 404). It refuses no authenticated caller with 403: whenever a POLICY_FILE is loaded the gateway exempts this path from the policy's route rules, even under default_action: deny. With AUTH_ENABLED=false no principal is injected, so the route answers 401.",
         "x-greengateway-permission": null,
         "responses": {
           "200": {
@@ -343,7 +343,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
+            "$ref": "#/components/responses/CapabilitiesPolicyStateUnavailable"
           }
         }
       }
@@ -456,6 +456,19 @@
             },
             "example": {
               "error": "configuration API requires POLICY_FILE to be configured"
+            }
+          }
+        }
+      },
+      "CapabilitiesPolicyStateUnavailable": {
+        "description": "The gateway has no policy state to answer from: no POLICY_FILE is set, or in cluster mode the admin API could not prove a current policy revision. Both give the body `{\"error\":\"policy state unavailable\"}`. The request pipeline answers 503 too when it could not verify the credential or reach its rate limiter.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "policy state unavailable"
             }
           }
         }
