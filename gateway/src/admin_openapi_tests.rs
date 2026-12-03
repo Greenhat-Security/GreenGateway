@@ -82,10 +82,10 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
         Pending("observability"),
     ),
     // Admin sign-in.
-    ("/v1{ADMIN_PREFIX}/auth/login", Pending("admin sign-in")),
-    ("/v1{ADMIN_PREFIX}/auth/callback", Pending("admin sign-in")),
-    ("/v1{ADMIN_PREFIX}/auth/logout", Pending("admin sign-in")),
-    ("/v1{ADMIN_PREFIX}/auth/config", Pending("admin sign-in")),
+    ("/v1{ADMIN_PREFIX}/auth/login", Documented),
+    ("/v1{ADMIN_PREFIX}/auth/callback", Documented),
+    ("/v1{ADMIN_PREFIX}/auth/logout", Documented),
+    ("/v1{ADMIN_PREFIX}/auth/config", Documented),
     // Legacy tool registration, which admin-connections.v1 does not cover.
     (
         "/v1{ADMIN_PREFIX}/tools/openapi/preview",
@@ -306,12 +306,7 @@ const ADMIN_ROUTER_BINDINGS: &[&str] = &[
 
 /// The route families later pull requests document, one at a time
 /// (spec s19, section 10).
-const PENDING_FAMILIES: [&str; 4] = [
-    "observability",
-    "admin sign-in",
-    "legacy tool registration",
-    "policy (D11)",
-];
+const PENDING_FAMILIES: [&str; 3] = ["observability", "legacy tool registration", "policy (D11)"];
 
 /// `AdminRoutes` field names with their values.
 type RouteFields = Vec<(&'static str, String)>;
@@ -1033,6 +1028,21 @@ const PERMISSIONLESS_OPERATIONS: &[&str] = &["getAdminCapabilities"];
 /// How a permissionless operation's description starts.
 const PERMISSIONLESS_DESCRIPTION: &str = "Requires an authenticated principal; no permission.";
 
+/// The sign-in operations, which require no authenticated principal and no
+/// permission: their paths are auth- and RBAC-exempt (spec s19e, owner
+/// decision 1). Only they may set `x-greengateway-permission` to `null`
+/// with `UNAUTHENTICATED_DESCRIPTION`.
+pub(super) const UNAUTHENTICATED_OPERATIONS: [&str; 5] = [
+    "startAdminSignIn",
+    "receiveAdminSignInCallback",
+    "completeAdminSignIn",
+    "endAdminSession",
+    "getAdminSignInConfig",
+];
+
+/// How an unauthenticated operation's description starts.
+const UNAUTHENTICATED_DESCRIPTION: &str = "Requires no authenticated principal and no permission.";
+
 /// Checks every `$ref` in `document`: a local one must resolve, and any
 /// other must be an allow-listed published schema, referenced exactly once,
 /// from under `/paths`, naming the committed file whose `$id` is the
@@ -1103,7 +1113,9 @@ fn check_references(document: &Value) -> Result<(), String> {
 
 /// Checks that an operation names its permission and that its description
 /// starts by stating it; only a `PERMISSIONLESS_OPERATIONS` entry may name
-/// `null`, and its description then says it needs only a principal.
+/// `null`, and its description then says it needs only a principal, or an
+/// `UNAUTHENTICATED_OPERATIONS` entry, whose description then says it needs
+/// neither a principal nor a permission.
 fn check_operation_permission(operation: &Value, at: &str) -> Result<(), String> {
     let description = operation["description"]
         .as_str()
@@ -1118,15 +1130,17 @@ fn check_operation_permission(operation: &Value, at: &str) -> Result<(), String>
         }
         Some(Value::Null) => {
             let operation_id = operation["operationId"].as_str().unwrap_or_default();
-            if !PERMISSIONLESS_OPERATIONS.contains(&operation_id) {
+            let prefix = if PERMISSIONLESS_OPERATIONS.contains(&operation_id) {
+                PERMISSIONLESS_DESCRIPTION
+            } else if UNAUTHENTICATED_OPERATIONS.contains(&operation_id) {
+                UNAUTHENTICATED_DESCRIPTION
+            } else {
                 return Err(format!(
-                    "{at} sets x-greengateway-permission to null but is not a permissionless operation"
+                    "{at} sets x-greengateway-permission to null but is neither a permissionless nor an unauthenticated operation"
                 ));
-            }
-            if !description.starts_with(PERMISSIONLESS_DESCRIPTION) {
-                return Err(format!(
-                    "{at}'s description should start with \"{PERMISSIONLESS_DESCRIPTION}\""
-                ));
+            };
+            if !description.starts_with(prefix) {
+                return Err(format!("{at}'s description should start with \"{prefix}\""));
             }
         }
         _ => return Err(format!("{at} has no x-greengateway-permission")),
@@ -1155,7 +1169,25 @@ fn mutation_security() -> Value {
     serde_json::from_str(MUTATION_SECURITY).expect("MUTATION_SECURITY is JSON")
 }
 
-/// Checks an operation's `security`: a mutation tagged
+/// The tag of the sign-in operations, whose `security` is `SIGN_IN_SECURITY`.
+const SIGN_IN_TAG: &str = "SignIn";
+
+/// The exact `security` of each sign-in operation, by operationId: none on
+/// the three GETs, and the CSRF cookie and header only on both POSTs, since
+/// no credential is verified on these routes (spec s19e, owner decision 2).
+const SIGN_IN_SECURITY: [(&str, &str); 5] = [
+    ("startAdminSignIn", "[]"),
+    ("receiveAdminSignInCallback", "[]"),
+    (
+        "completeAdminSignIn",
+        r#"[{"csrfCookie":[],"csrfHeader":[]}]"#,
+    ),
+    ("endAdminSession", r#"[{"csrfCookie":[],"csrfHeader":[]}]"#),
+    ("getAdminSignInConfig", "[]"),
+];
+
+/// Checks an operation's `security`: an operation tagged `SIGN_IN_TAG` must
+/// set exactly its `SIGN_IN_SECURITY` entry; a mutation tagged
 /// `MUTATION_SECURITY_TAG` must set exactly `MUTATION_SECURITY`, so none of
 /// them omits CSRF; any other operation must leave it out or repeat the
 /// document's.
@@ -1165,10 +1197,29 @@ fn check_operation_security(
     top_level_security: &Value,
     at: &str,
 ) -> Result<(), String> {
-    let tagged = operation["tags"]
-        .as_array()
-        .is_some_and(|tags| tags.iter().any(|tag| tag == MUTATION_SECURITY_TAG));
-    if tagged && MUTATION_METHODS.contains(&method) {
+    let tagged_with = |name: &str| {
+        operation["tags"]
+            .as_array()
+            .is_some_and(|tags| tags.iter().any(|tag| tag == name))
+    };
+    if tagged_with(SIGN_IN_TAG) {
+        let operation_id = operation["operationId"].as_str().unwrap_or_default();
+        let (_, expected) = SIGN_IN_SECURITY
+            .iter()
+            .find(|(id, _)| *id == operation_id)
+            .ok_or_else(|| {
+                format!("{at} is tagged {SIGN_IN_TAG} but is not a sign-in operation")
+            })?;
+        let expected: Value =
+            serde_json::from_str(expected).expect("SIGN_IN_SECURITY entries are JSON");
+        if operation.get("security") != Some(&expected) {
+            return Err(format!(
+                "{at} is a {SIGN_IN_TAG} operation and must set security to {expected}"
+            ));
+        }
+        return Ok(());
+    }
+    if tagged_with(MUTATION_SECURITY_TAG) && MUTATION_METHODS.contains(&method) {
         if operation.get("security") != Some(&mutation_security()) {
             return Err(format!(
                 "{at} is a {MUTATION_SECURITY_TAG} mutation and must set security to {MUTATION_SECURITY}"
@@ -1193,6 +1244,9 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
         "#/components/schemas/CreateServiceTokenRequest",
         "expires_at",
     ),
+    // Optional in the request, defaulting to bearer (spec s19e, owner
+    // decision 3).
+    ("#/components/schemas/AdminSignInCompletionRequest", "mode"),
 ];
 
 /// Every object schema reachable in `value` (examples aside) rejects
@@ -1382,6 +1436,34 @@ fn admin_openapi_document_is_well_formed() {
     misdescribed["description"] = json!("Requires admin:status:read.");
     assert!(check_operation_permission(&misdescribed, "capabilities").is_err());
 
+    // Only the five sign-in operations may need no principal, and only
+    // they say so.
+    let sign_in = &document["paths"]["/v1/admin/auth/login"]["get"];
+    assert!(check_operation_permission(sign_in, "login").is_ok());
+    let mut principal_sign_in = sign_in.clone();
+    principal_sign_in["description"] =
+        json!(format!("{PERMISSIONLESS_DESCRIPTION} Starts a sign-in."));
+    assert!(
+        check_operation_permission(&principal_sign_in, "login").is_err(),
+        "a sign-in operation described as permissionless is refused"
+    );
+    let mut unauthenticated_cluster = null_cluster.clone();
+    unauthenticated_cluster["description"] = json!(format!(
+        "{UNAUTHENTICATED_DESCRIPTION} Reports the cluster."
+    ));
+    assert!(
+        check_operation_permission(&unauthenticated_cluster, "cluster").is_err(),
+        "an unlisted operation described as unauthenticated is refused"
+    );
+    let mut unauthenticated_capabilities = capabilities.clone();
+    unauthenticated_capabilities["description"] = json!(format!(
+        "{UNAUTHENTICATED_DESCRIPTION} Reports the capabilities."
+    ));
+    assert!(
+        check_operation_permission(&unauthenticated_capabilities, "capabilities").is_err(),
+        "a permissionless operation described as unauthenticated is refused"
+    );
+
     // Mutation security is required on, and only on, the mutations tagged
     // `Tokens`, and it is the value admin-connections.v1 sets.
     let connections = openapi_document(CONNECTIONS_DOCUMENT);
@@ -1428,6 +1510,79 @@ fn admin_openapi_document_is_well_formed() {
     assert!(
         check_operation_security("post", &untagged, top_level_security, "post").is_err(),
         "an untagged post with MUTATION_SECURITY is refused"
+    );
+
+    // Each sign-in operation sets exactly its own security, and no other
+    // operation may set none or the CSRF pair alone.
+    let completion = &document["paths"]["/v1/admin/auth/callback"]["post"];
+    assert!(check_operation_security("post", completion, top_level_security, "post").is_ok());
+    let mut open_completion = completion.clone();
+    open_completion["security"] = json!([]);
+    assert!(
+        check_operation_security("post", &open_completion, top_level_security, "post").is_err(),
+        "completeAdminSignIn without the CSRF pair is refused"
+    );
+    let mut inherited_sign_in = sign_in.clone();
+    inherited_sign_in
+        .as_object_mut()
+        .expect("operation")
+        .remove("security");
+    assert!(
+        check_operation_security("get", &inherited_sign_in, top_level_security, "get").is_err(),
+        "startAdminSignIn inheriting the document's security is refused"
+    );
+    let mut open_token_get = token_get.clone();
+    open_token_get["security"] = json!([]);
+    assert!(
+        check_operation_security("get", &open_token_get, top_level_security, "get").is_err(),
+        "a Tokens get with no security is refused"
+    );
+    let mut csrf_only_token_post = token_post.clone();
+    csrf_only_token_post["security"] = json!([{"csrfCookie": [], "csrfHeader": []}]);
+    assert!(
+        check_operation_security("post", &csrf_only_token_post, top_level_security, "post")
+            .is_err(),
+        "a Tokens post with only the CSRF pair is refused"
+    );
+    let mut tagged_cluster = cluster.clone();
+    tagged_cluster["tags"] = json!([SIGN_IN_TAG]);
+    tagged_cluster["security"] = json!([]);
+    assert!(
+        check_operation_security("get", &tagged_cluster, top_level_security, "get").is_err(),
+        "an operation tagged SignIn that is not a sign-in operation is refused"
+    );
+    let mut untagged_sign_in = sign_in.clone();
+    untagged_sign_in
+        .as_object_mut()
+        .expect("operation")
+        .remove("tags");
+    assert!(
+        check_operation_security("get", &untagged_sign_in, top_level_security, "get").is_err(),
+        "a sign-in operation without the SignIn tag cannot keep its empty security"
+    );
+    let mut sign_in_operations = BTreeSet::new();
+    for item in document["paths"].as_object().expect("paths").values() {
+        for operation in item.as_object().expect("a path item").values() {
+            if operation["tags"]
+                .as_array()
+                .is_some_and(|tags| tags.iter().any(|tag| tag == SIGN_IN_TAG))
+            {
+                sign_in_operations.insert(operation["operationId"].as_str().expect("operationId"));
+            }
+        }
+    }
+    assert_eq!(
+        sign_in_operations,
+        BTreeSet::from(UNAUTHENTICATED_OPERATIONS),
+        "the SignIn operations are exactly the unauthenticated ones"
+    );
+    assert_eq!(
+        SIGN_IN_SECURITY
+            .iter()
+            .map(|(id, _)| *id)
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(UNAUTHENTICATED_OPERATIONS),
+        "SIGN_IN_SECURITY names exactly the unauthenticated operations"
     );
 
     // Each optional member is declared at its schema, and only the listed

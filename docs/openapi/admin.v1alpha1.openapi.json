@@ -3,7 +3,7 @@
   "info": {
     "title": "GreenGateway Admin API",
     "version": "0.1.0",
-    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the audit query and event stream routes, and the service-token routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
+    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the audit query and event stream routes, the service-token routes, and the admin sign-in routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
   },
   "servers": [
     {
@@ -31,6 +31,9 @@
     },
     {
       "name": "Tokens"
+    },
+    {
+      "name": "SignIn"
     }
   ],
   "paths": {
@@ -1101,6 +1104,309 @@
           }
         }
       }
+    },
+    "/v1/admin/auth/login": {
+      "get": {
+        "operationId": "startAdminSignIn",
+        "tags": [
+          "SignIn"
+        ],
+        "summary": "Start an admin sign-in",
+        "description": "Requires no authenticated principal and no permission. Starts the browser's OIDC authorization-code sign-in, with PKCE, against the ADMIN_LOGIN_PROVIDER provider: it stores a pending login and redirects the browser to the provider, binding the login to this browser with the binding cookie. The path is auth- and RBAC-exempt, so the authentication and RBAC layers do not read or verify a credential on it, and the answers are the same with AUTH_ENABLED=false. The handler reads no credential, and a GET needs no CSRF pair. In a session mode the attempt is also registered with the session authority; when that fails the answer is 503 `admin session authority is unavailable`. A login state store that cannot be consulted answers 503 `login state store is unavailable`. Any other failure to start (for example a full pending-login store) redirects to the admin UI's sign-in error page with `error=login_start_failed` and sets no binding cookie. Mounted only when ADMIN_LOGIN_PROVIDER is set; cluster mode answers the same. When not mounted, the path is an unmatched admin path: 404 with AUTH_ENABLED=false; otherwise the authentication layer answers a request without a valid credential with 401 `unauthorized`.",
+        "x-greengateway-permission": null,
+        "security": [],
+        "responses": {
+          "302": {
+            "description": "A redirect to the provider, or to the admin UI's sign-in error page.",
+            "headers": {
+              "Location": {
+                "description": "Either the provider's discovered authorization_endpoint with the query parameters response_type=code, client_id, redirect_uri, scope (`openid email profile`), state, nonce, code_challenge and code_challenge_method=S256 appended after any query it already has, or `{ADMIN_PREFIX}/#/auth/error?error=login_start_failed`. ADMIN_PREFIX is written without a trailing slash.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "On the provider redirect, the binding cookie `<name>=<value>; Path=/; HttpOnly; SameSite=Lax; Max-Age=<ADMIN_LOGIN_PENDING_TTL_SECS>`, with `; Secure` appended when the redirect_uri is https. On any answer, the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. The binding cookie is named `ggw-admin-login-<16>`, prefixed `__Host-` when the login provider's redirect_uri is https, where `<16>` is the first 16 lowercase hex characters of SHA-256 of ADMIN_PREFIX; its `<value>` is 43 base64url characters. Several cookies come as several Set-Cookie headers. No cookie value is shown.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Pragma": {
+                "$ref": "#/components/headers/PragmaNoCache"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/SignInFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/SignInUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/auth/callback": {
+      "get": {
+        "operationId": "receiveAdminSignInCallback",
+        "tags": [
+          "SignIn"
+        ],
+        "summary": "Receive the provider's sign-in redirect",
+        "description": "Requires no authenticated principal and no permission. Receives the provider's redirect after sign-in and forwards the code and state to the admin UI, which completes the sign-in with POST on this path. The path is auth- and RBAC-exempt, so the authentication and RBAC layers do not read or verify a credential on it, and the answers are the same with AUTH_ENABLED=false. The handler reads the browser's binding cookie to check that the state belongs to this browser; it reads no credential, and a GET needs no CSRF pair. The checks run in order: an `error` parameter redirects with `provider_error`; an absent `code`, or one empty after trimming, redirects with `missing_code`; an absent `state`, one empty after trimming, or one not bound to the binding cookie redirects with `invalid_state`; otherwise the browser is redirected to the admin UI's completion page. Each parameter may be sent at most once; other query names are ignored. Mounted only when ADMIN_LOGIN_PROVIDER is set; cluster mode answers the same. When not mounted, the path is an unmatched admin path: 404 with AUTH_ENABLED=false; otherwise the authentication layer answers a request without a valid credential with 401 `unauthorized`.",
+        "x-greengateway-permission": null,
+        "security": [],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "description": "The provider's authorization code, forwarded trimmed and unread.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "The state the login started with; it must be bound to this browser's binding cookie.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "description": "Set by the provider when the sign-in failed; any value redirects with `provider_error`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "A redirect to the admin UI's completion page or sign-in error page.",
+            "headers": {
+              "Location": {
+                "description": "`{ADMIN_PREFIX}/#/auth/complete?code=<code>&state=<state>`, with the trimmed code and state form-encoded, or `{ADMIN_PREFIX}/#/auth/error?error=<reason>`, where `<reason>` is `provider_error`, `missing_code` or `invalid_state`. ADMIN_PREFIX is written without a trailing slash.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "Only the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. Several cookies come as several Set-Cookie headers. No cookie value is shown.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Pragma": {
+                "$ref": "#/components/headers/PragmaNoCache"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/SignInCallbackBadRequest"
+          },
+          "500": {
+            "$ref": "#/components/responses/SignInFailed"
+          }
+        }
+      },
+      "post": {
+        "operationId": "completeAdminSignIn",
+        "tags": [
+          "SignIn"
+        ],
+        "summary": "Complete an admin sign-in",
+        "description": "Requires no authenticated principal and no permission. Exchanges the code for the provider's tokens and either returns the access token (`mode` `bearer`, the default) or issues an admin session cookie (`mode` `cookie`). The path is auth- and RBAC-exempt, so the authentication and RBAC layers do not read or verify a credential on it, and the answers are the same with AUTH_ENABLED=false. The browser's binding cookie and an Origin header equal to the origin of the login provider's redirect_uri are required. In bearer mode an `Authorization: Bearer` header, verified or not, satisfies the global CSRF layer; with CSRF_ENABLED=false, or when CSRF_EXEMPT_PATHS names this path (allowed only without ADMIN_SESSION_MODE), the CSRF layer requires no pair. Otherwise the CSRF layer refuses a request without the matching CSRF cookie and header with 403 `csrf token missing or invalid`. Cookie mode always needs exactly one CSRF cookie and exactly one CSRF header with the same non-empty value, and exactly one Origin, even with an `Authorization` header. The checks run in order: cookie mode without a session mode (400 `cookie_session_unavailable`); cookie mode with a wrong Origin or no valid CSRF pair (403 `invalid_origin_or_csrf`); an Origin not equal to the redirect_uri origin (403 `invalid_origin`); a `code` empty after trimming or over 8192 bytes, or a `state` not bound to the binding cookie (400 `invalid_state`); then the code exchange. A cookie-mode completion that succeeds revokes any session named by an admin session cookie sent with it. An Idempotency-Key header is refused with 400 `idempotency_key_unsupported` before the handler. Mounted only when ADMIN_LOGIN_PROVIDER is set; cluster mode answers the same. When not mounted, the path is an unmatched admin path: when CSRF_ENABLED is true, a POST with neither a bearer credential nor the CSRF pair is refused first with 403 `csrf token missing or invalid`; any other POST is answered 404 with AUTH_ENABLED=false, and otherwise the authentication layer answers a request without a valid credential with 401 `unauthorized`.",
+        "x-greengateway-permission": null,
+        "security": [
+          {
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminSignInCompletionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in: in bearer mode the provider's access token (`AdminSignInBearerCompletion`), in cookie mode the issued session (`AdminSessionIssued`).",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Always the cleared binding cookie `<name>=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`, with `; Secure` appended when the redirect_uri is https. In cookie mode also the admin session cookie `__Host-ggw-admin-session-<16>=<value>; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=<ADMIN_SESSION_TTL_SECS>`, where `<16>` is the first 16 lowercase hex characters of SHA-256 of ADMIN_PREFIX and `<value>` is 64 lowercase hex characters, and the CSRF cookie set again with the request's token, `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure; Max-Age=<ADMIN_SESSION_TTL_SECS>` (with `; Domain=<CSRF_COOKIE_DOMAIN>` before `; Secure` when CSRF_COOKIE_DOMAIN is set). The binding cookie is named `ggw-admin-login-<16>`, prefixed `__Host-` when the login provider's redirect_uri is https, where `<16>` is the first 16 lowercase hex characters of SHA-256 of ADMIN_PREFIX; its `<value>` is 43 base64url characters. Several cookies come as several Set-Cookie headers. No cookie value is shown.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Pragma": {
+                "$ref": "#/components/headers/PragmaNoCache"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AdminSignInBearerCompletion"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AdminSessionIssued"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/SignInCompletionBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AdminSessionRefused"
+          },
+          "403": {
+            "$ref": "#/components/responses/SignInForbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/SignInCompletionUnprocessable"
+          },
+          "500": {
+            "$ref": "#/components/responses/SignInFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/SignInUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/auth/logout": {
+      "post": {
+        "operationId": "endAdminSession",
+        "tags": [
+          "SignIn"
+        ],
+        "summary": "End the admin session",
+        "description": "Requires no authenticated principal and no permission. Ends this browser's admin session, so an expired or revoked session can still be cleared. The path is auth- and RBAC-exempt, so the authentication and RBAC layers do not read or verify a credential on it, and the answers are the same with AUTH_ENABLED=false. The body is not read, and an empty body needs no Content-Type. Exactly one Origin header equal to the origin of the login provider's redirect_uri, and exactly one CSRF cookie and one CSRF header with the same non-empty value, are required even with an `Authorization` header: a bearer credential satisfies only the global CSRF layer, not this check (403 `invalid_origin_or_csrf`). The session named by the admin session cookie is revoked, and the sign-in attempt bound to the binding cookie is withdrawn, so a later completion of that attempt is refused. An Idempotency-Key header is refused with 400 `idempotency_key_unsupported` before the handler. Mounted only when ADMIN_SESSION_MODE is set (which requires ADMIN_LOGIN_PROVIDER); cluster mode answers the same. When not mounted, the path is an unmatched admin path: when CSRF_ENABLED is true, a POST with neither a bearer credential nor the CSRF pair is refused first with 403 `csrf token missing or invalid`; any other POST is answered 404 with AUTH_ENABLED=false, and otherwise the authentication layer answers a request without a valid credential with 401 `unauthorized`.",
+        "x-greengateway-permission": null,
+        "security": [
+          {
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The session is ended (also when there was none).",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Sets the expired admin session cookie `__Host-ggw-admin-session-<16>=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`, where `<16>` is the first 16 lowercase hex characters of SHA-256 of ADMIN_PREFIX, and the cleared binding cookie `<name>=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`, with `; Secure` appended when the redirect_uri is https. The binding cookie is named `ggw-admin-login-<16>`, prefixed `__Host-` when the login provider's redirect_uri is https, where `<16>` is the first 16 lowercase hex characters of SHA-256 of ADMIN_PREFIX; its `<value>` is 43 base64url characters. Several cookies come as several Set-Cookie headers.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Pragma": {
+                "$ref": "#/components/headers/PragmaNoCache"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/SignInIdempotencyKeyUnsupported"
+          },
+          "403": {
+            "$ref": "#/components/responses/SignInForbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/SignInFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/SignInUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/auth/config": {
+      "get": {
+        "operationId": "getAdminSignInConfig",
+        "tags": [
+          "SignIn"
+        ],
+        "summary": "Get how the admin UI may complete a sign-in",
+        "description": "Requires no authenticated principal and no permission. Reports how the admin UI may complete a sign-in: a bearer completion is always offered, and `admin_session` describes the cookie session. The path is auth- and RBAC-exempt, so the authentication and RBAC layers do not read or verify a credential on it, and the answers are the same with AUTH_ENABLED=false. The handler reads no credential, and a GET needs no CSRF pair. Mounted only when ADMIN_SESSION_MODE is set (which requires ADMIN_LOGIN_PROVIDER); cluster mode answers the same, except that `storage` is `cluster_postgres`. When not mounted, the path is an unmatched admin path: 404 with AUTH_ENABLED=false; otherwise the authentication layer answers a request without a valid credential with 401 `unauthorized`.",
+        "x-greengateway-permission": null,
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The sign-in configuration.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Sets the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. No cookie value is shown.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Pragma": {
+                "$ref": "#/components/headers/PragmaNoCache"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSignInConfig"
+                },
+                "example": {
+                  "bearer_completion": true,
+                  "admin_session": {
+                    "storage": "standalone_memory",
+                    "completion_mode": "cookie",
+                    "login_url": "/v1/admin/auth/login",
+                    "completion_url": "/v1/admin/auth/callback",
+                    "logout_url": "/v1/admin/auth/logout",
+                    "max_age_seconds": 3600
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1192,6 +1498,22 @@
         "schema": {
           "type": "string",
           "const": "no-cache"
+        }
+      },
+      "PragmaNoCache": {
+        "description": "The sign-in answer is not cached (`Pragma: no-cache`). Every sign-in handler answer sets it. The CSRF layer's 403 and the Idempotency-Key 400 are answered outside the sign-in handlers and may lack Cache-Control and Pragma, while `Referrer-Policy: no-referrer` is on every response.",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "const": "no-cache"
+        }
+      },
+      "NoReferrer": {
+        "description": "No referrer is sent from the page (`Referrer-Policy: no-referrer`). Every sign-in handler answer sets it, and the gateway sets it on every other response too. The CSRF layer's 403 and the Idempotency-Key 400 are answered outside the sign-in handlers and may lack Cache-Control and Pragma, while `Referrer-Policy: no-referrer` is on every response.",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "const": "no-referrer"
         }
       }
     },
@@ -1509,6 +1831,233 @@
           "text/plain": {
             "schema": {
               "type": "string"
+            }
+          }
+        }
+      },
+      "SignInUnavailable": {
+        "description": "A sign-in dependency is unavailable: `admin session authority is unavailable` (a session mode's session authority refused or could not be reached) or `login state store is unavailable` (the pending-login store could not be consulted). On POST /auth/callback a session authority failure after the code exchange also carries the cleared binding cookie; a login state store failure does not. On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one.",
+        "headers": {
+          "Set-Cookie": {
+            "description": "On POST /auth/callback, after the code exchange, the cleared binding cookie `<name>=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`, with `; Secure` appended when the redirect_uri is https. On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. No cookie value is shown.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "Pragma": {
+            "$ref": "#/components/headers/PragmaNoCache"
+          },
+          "Referrer-Policy": {
+            "$ref": "#/components/headers/NoReferrer"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "admin session authority is unavailable"
+            }
+          }
+        }
+      },
+      "SignInFailed": {
+        "description": "The answer could not be built: `redirect location was invalid` (a redirect Location was not a valid header value) or `login cookie could not be set` (the binding cookie was not a valid header value). On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one.",
+        "headers": {
+          "Set-Cookie": {
+            "description": "On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. No cookie value is shown.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "Pragma": {
+            "$ref": "#/components/headers/PragmaNoCache"
+          },
+          "Referrer-Policy": {
+            "$ref": "#/components/headers/NoReferrer"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "redirect location was invalid"
+            }
+          }
+        }
+      },
+      "SignInForbidden": {
+        "description": "The request is forbidden: `invalid_origin_or_csrf` (POST /auth/logout, or POST /auth/callback in cookie mode, without exactly one Origin equal to the redirect_uri origin and exactly one matching CSRF cookie and header), `invalid_origin` (POST /auth/callback with an Origin not equal to the redirect_uri origin), or `csrf token missing or invalid` (the global CSRF layer, on either POST, refused a request with neither a bearer credential nor the matching CSRF cookie and header). The CSRF layer's 403 and the Idempotency-Key 400 are answered outside the sign-in handlers and may lack Cache-Control and Pragma, while `Referrer-Policy: no-referrer` is on every response.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "Pragma": {
+            "$ref": "#/components/headers/PragmaNoCache"
+          },
+          "Referrer-Policy": {
+            "$ref": "#/components/headers/NoReferrer"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "invalid_origin_or_csrf"
+            }
+          }
+        }
+      },
+      "AdminSessionRefused": {
+        "description": "The gateway's validator for ADMIN_LOGIN_PROVIDER rejected the access token, or the token exceeded 32768 bytes, or this browser's sign-in attempt was withdrawn (for example by a logout) or had expired; no session was issued and the binding cookie is cleared.",
+        "headers": {
+          "WWW-Authenticate": {
+            "description": "A Bearer challenge (`Bearer`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^Bearer"
+            }
+          },
+          "Set-Cookie": {
+            "description": "Sets the cleared binding cookie `<name>=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`, with `; Secure` appended when the redirect_uri is https. No cookie value is shown.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "Pragma": {
+            "$ref": "#/components/headers/PragmaNoCache"
+          },
+          "Referrer-Policy": {
+            "$ref": "#/components/headers/NoReferrer"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "unauthorized"
+            }
+          }
+        }
+      },
+      "SignInCallbackBadRequest": {
+        "description": "The query string could not be read (for example a repeated `code`), refused before the handler with a text/plain body. On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one.",
+        "headers": {
+          "Set-Cookie": {
+            "description": "On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. No cookie value is shown.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "Pragma": {
+            "$ref": "#/components/headers/PragmaNoCache"
+          },
+          "Referrer-Policy": {
+            "$ref": "#/components/headers/NoReferrer"
+          }
+        },
+        "content": {
+          "text/plain": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SignInCompletionBadRequest": {
+        "description": "The completion is refused: `cookie_session_unavailable` (cookie mode without ADMIN_SESSION_MODE), `invalid_state` (a `code` empty after trimming or over 8192 bytes, a `state` not bound to the binding cookie, or a state the pending-login store does not hold, for example an already completed login), `token_exchange_failed` (any other failure of the code exchange, for example the provider refusing the code or the ID token failing validation), the AdminReasonedError `idempotency_key_unsupported` (an Idempotency-Key header, refused before the handler), or a body that is not JSON (text/plain, before the handler). Only the answers after the code exchange, `invalid_state` from the store and `token_exchange_failed`, also carry the cleared binding cookie. The CSRF layer's 403 and the Idempotency-Key 400 are answered outside the sign-in handlers and may lack Cache-Control and Pragma, while `Referrer-Policy: no-referrer` is on every response.",
+        "headers": {
+          "Set-Cookie": {
+            "description": "On `invalid_state` from the pending-login store and on `token_exchange_failed`, the cleared binding cookie `<name>=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`, with `; Secure` appended when the redirect_uri is https. No cookie value is shown.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "Pragma": {
+            "$ref": "#/components/headers/PragmaNoCache"
+          },
+          "Referrer-Policy": {
+            "$ref": "#/components/headers/NoReferrer"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                {
+                  "$ref": "#/components/schemas/AdminReasonedError"
+                }
+              ]
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SignInCompletionUnprocessable": {
+        "description": "The JSON body does not match AdminSignInCompletionRequest (a missing member, an unknown member or an unknown `mode`), refused before the handler with a text/plain body.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "Pragma": {
+            "$ref": "#/components/headers/PragmaNoCache"
+          },
+          "Referrer-Policy": {
+            "$ref": "#/components/headers/NoReferrer"
+          }
+        },
+        "content": {
+          "text/plain": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SignInIdempotencyKeyUnsupported": {
+        "description": "An Idempotency-Key header was sent; this route does not honour one, and nothing was changed. Answered before the handler, so it may lack Cache-Control and Pragma; `Referrer-Policy: no-referrer` is on every response.",
+        "headers": {
+          "Referrer-Policy": {
+            "$ref": "#/components/headers/NoReferrer"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminReasonedError"
+            },
+            "example": {
+              "error": "this route does not honour an Idempotency-Key; nothing was changed",
+              "reason": "idempotency_key_unsupported"
             }
           }
         }
@@ -2963,6 +3512,128 @@
             "type": "integer",
             "minimum": 0,
             "description": "The configured limit in bytes."
+          }
+        }
+      },
+      "AdminSignInConfig": {
+        "type": "object",
+        "description": "How the admin UI may complete a sign-in. The route exists only in a session mode, so `admin_session` is never null.",
+        "additionalProperties": false,
+        "required": [
+          "bearer_completion",
+          "admin_session"
+        ],
+        "properties": {
+          "bearer_completion": {
+            "type": "boolean",
+            "const": true
+          },
+          "admin_session": {
+            "$ref": "#/components/schemas/AdminSessionOffer"
+          }
+        }
+      },
+      "AdminSessionOffer": {
+        "type": "object",
+        "description": "The cookie session the gateway offers.",
+        "additionalProperties": false,
+        "required": [
+          "storage",
+          "completion_mode",
+          "login_url",
+          "completion_url",
+          "logout_url",
+          "max_age_seconds"
+        ],
+        "properties": {
+          "storage": {
+            "type": "string",
+            "description": "Where sessions are kept: ADMIN_SESSION_MODE.",
+            "enum": [
+              "standalone_memory",
+              "cluster_postgres"
+            ]
+          },
+          "completion_mode": {
+            "type": "string",
+            "const": "cookie"
+          },
+          "login_url": {
+            "type": "string",
+            "description": "`/v1{ADMIN_PREFIX}/auth/login`."
+          },
+          "completion_url": {
+            "type": "string",
+            "description": "`/v1{ADMIN_PREFIX}/auth/callback`."
+          },
+          "logout_url": {
+            "type": "string",
+            "description": "`/v1{ADMIN_PREFIX}/auth/logout`."
+          },
+          "max_age_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The session lifetime in seconds: ADMIN_SESSION_TTL_SECS."
+          }
+        }
+      },
+      "AdminSignInCompletionRequest": {
+        "type": "object",
+        "description": "A sign-in completion. `code` must not be blank and is at most 8192 bytes; `state` is the callback's value unchanged.",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "state"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "bearer",
+              "cookie"
+            ],
+            "default": "bearer"
+          }
+        }
+      },
+      "AdminSignInBearerCompletion": {
+        "type": "object",
+        "description": "The provider's access token, returned once and never stored by the gateway. The ID token was checked against the login's nonce; the access token was not validated by the gateway in this mode.",
+        "additionalProperties": false,
+        "required": [
+          "access_token"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "AdminSessionIssued": {
+        "type": "object",
+        "description": "An admin session cookie was issued.",
+        "additionalProperties": false,
+        "required": [
+          "authenticated",
+          "expires_in"
+        ],
+        "properties": {
+          "authenticated": {
+            "type": "boolean",
+            "const": true
+          },
+          "expires_in": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The session lifetime in seconds: ADMIN_SESSION_TTL_SECS."
           }
         }
       }
