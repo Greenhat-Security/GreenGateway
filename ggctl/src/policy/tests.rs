@@ -697,3 +697,108 @@ fn human_renderings_show_codes_ids_and_digests() {
         assert_eq!(String::from_utf8(out).expect("UTF-8"), line);
     }
 }
+
+const RESTART_NOTE: &str = "note: egress cases were judged by the candidate's own egress section; \
+a running gateway applies an egress change only after a restart (egress_change_requires_restart)\n";
+
+/// A test run or simulation whose egress cases a candidate's own section
+/// decided ends its human result with one note saying so; one without the
+/// marker prints exactly what it did.
+#[test]
+fn human_results_note_a_candidate_egress_section() {
+    let test_results = |synthetic: Value| {
+        json!({
+            "summary": {"total": 1, "passed": 1, "failed": 0, "incomplete": 0, "errors": 0},
+            "suite": {"schema_version": "policy-tests.v1", "digest": "sha256:d"},
+            "policy": {"source": "candidate", "etag": ETAG},
+            "cases": [{"id": "ok", "kind": "egress", "status": "passed"}],
+            "not_evaluated": ["authentication"],
+            "synthetic_resources": synthetic
+        })
+    };
+    let render_test = |results: Value| {
+        let mut out = Vec::new();
+        write_test(
+            &TestResult {
+                status: Some("passed"),
+                results: Some(results),
+                refusal: None,
+            },
+            &mut out,
+        )
+        .expect("writes");
+        String::from_utf8(out).expect("UTF-8")
+    };
+    let summary = format!(
+        "policy tests: passed (1 cases, 1 passed, 0 failed, 0 incomplete, 0 errors)\n  \
+         suite   policy-tests.v1 sha256:d\n  policy  candidate {ETAG}\n\
+         not evaluated: authentication\n"
+    );
+    assert_eq!(
+        render_test(test_results(json!({
+            "egress_controls_digest": "sha256:e",
+            "egress_section": "candidate",
+            "candidate_egress": "egress_change_requires_restart",
+            "global_rate_lanes": "configured"
+        }))),
+        format!("{summary}{RESTART_NOTE}")
+    );
+    assert_eq!(
+        render_test(test_results(json!({
+            "egress_controls_digest": "sha256:e",
+            "egress_section": "active",
+            "global_rate_lanes": "configured"
+        }))),
+        summary
+    );
+
+    let simulation = |synthetic: Value| {
+        json!({
+            "trace": {"level": "terminal"},
+            "base": {"source": "active", "etag": ETAG},
+            "candidate": {"source": "inline", "etag": ETAG},
+            "cases": [{
+                "id": "egress", "kind": "egress",
+                "results": [{
+                    "projection": "as_authored",
+                    "base": {"lane": "egress", "logical": "allow", "reason": "allowed"},
+                    "changed": false,
+                    "candidate": {"lane": "egress", "logical": "allow", "reason": "allowed"}
+                }]
+            }],
+            "synthetic_resources": synthetic
+        })
+    };
+    let render_explain = |results: Value| {
+        let mut out = Vec::new();
+        write_explain(
+            &ExplainResult {
+                results: Some(results),
+                refusal: None,
+            },
+            &mut out,
+        )
+        .expect("writes");
+        String::from_utf8(out).expect("UTF-8")
+    };
+    let summary = format!(
+        "simulation: 1 case, trace terminal\n  base       active {ETAG}\n  \
+         candidate  inline {ETAG}\ncase egress (egress)\n  as_authored: egress allow allowed\n"
+    );
+    assert_eq!(
+        render_explain(simulation(json!({
+            "egress_controls_digest": "sha256:e",
+            "candidate_egress_controls_digest": "sha256:f",
+            "candidate_egress": "egress_change_requires_restart",
+            "global_rate_lanes": "configured"
+        }))),
+        format!("{summary}{RESTART_NOTE}")
+    );
+    assert_eq!(
+        render_explain(simulation(json!({
+            "egress_controls_digest": "sha256:e",
+            "global_rate_lanes": "configured"
+        }))),
+        summary
+    );
+}

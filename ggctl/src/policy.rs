@@ -655,7 +655,8 @@ fn write_test(result: &TestResult, out: &mut dyn Write) -> io::Result<()> {
         }
         writeln!(out)?;
     }
-    write_not_evaluated(results, out)
+    write_not_evaluated(results, out)?;
+    write_restart_note(results, out)
 }
 
 fn write_not_evaluated(results: &Value, out: &mut dyn Write) -> io::Result<()> {
@@ -669,6 +670,24 @@ fn write_not_evaluated(results: &Value, out: &mut dyn Write) -> io::Result<()> {
         return Ok(());
     }
     writeln!(out, "not evaluated: {}", stages.join(", "))
+}
+
+/// The line a test run's or simulation's human result ends with when a
+/// candidate's own `egress` section decided its egress cases
+/// (`synthetic_resources.candidate_egress`): a running gateway enforces those
+/// answers only after a restart.
+fn write_restart_note(results: &Value, out: &mut dyn Write) -> io::Result<()> {
+    let Some(marker) = results["synthetic_resources"]["candidate_egress"]
+        .as_str()
+        .filter(|marker| is_code(marker))
+    else {
+        return Ok(());
+    };
+    writeln!(
+        out,
+        "note: egress cases were judged by the candidate's own egress section; \
+         a running gateway applies an egress change only after a restart ({marker})"
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -786,7 +805,8 @@ fn write_explain(result: &ExplainResult, out: &mut dyn Write) -> io::Result<()> 
             writeln!(out)?;
         }
     }
-    write_not_evaluated(results, out)
+    write_not_evaluated(results, out)?;
+    write_restart_note(results, out)
 }
 
 /// A decision's stable codes, space-separated.
