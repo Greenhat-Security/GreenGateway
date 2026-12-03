@@ -34,9 +34,9 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     ("/v1{ADMIN_PREFIX}/cluster", Documented),
     ("/v1{ADMIN_PREFIX}/cluster/replicas", Documented),
     // Status and capabilities.
-    ("/v1{ADMIN_PREFIX}/status", Pending("status")),
-    ("/v1{ADMIN_PREFIX}/config/capabilities", Pending("status")),
-    ("/v1{ADMIN_PREFIX}/capabilities", Pending("status")),
+    ("/v1{ADMIN_PREFIX}/status", Documented),
+    ("/v1{ADMIN_PREFIX}/config/capabilities", Documented),
+    ("/v1{ADMIN_PREFIX}/capabilities", Documented),
     // Audit.
     ("/v1{ADMIN_PREFIX}/audit", Pending("audit")),
     ("/v1{ADMIN_PREFIX}/events/stream", Pending("audit")),
@@ -312,8 +312,7 @@ const ADMIN_ROUTER_BINDINGS: &[&str] = &[
 
 /// The route families later pull requests document, one at a time
 /// (spec s19, section 10).
-const PENDING_FAMILIES: [&str; 7] = [
-    "status",
+const PENDING_FAMILIES: [&str; 6] = [
     "audit",
     "service tokens",
     "observability",
@@ -1002,26 +1001,145 @@ const HTTP_METHODS: [&str; 8] = [
     "get", "put", "post", "delete", "options", "head", "patch", "trace",
 ];
 
-fn collect_references<'a>(value: &'a Value, references: &mut Vec<&'a str>) {
+/// Every `$ref` in `value` (examples aside), with the JSON pointer of the
+/// object that holds it.
+fn collect_references<'a>(value: &'a Value, at: &str, references: &mut Vec<(String, &'a str)>) {
     match value {
         Value::Object(object) => {
             for (key, child) in object {
                 if key == "$ref" {
                     if let Some(reference) = child.as_str() {
-                        references.push(reference);
+                        references.push((at.to_owned(), reference));
                     }
                 } else if key != "example" && key != "examples" {
-                    collect_references(child, references);
+                    let escaped = key.replace('~', "~0").replace('/', "~1");
+                    collect_references(child, &format!("{at}/{escaped}"), references);
                 }
             }
         }
         Value::Array(array) => {
-            for child in array {
-                collect_references(child, references);
+            for (index, child) in array.iter().enumerate() {
+                collect_references(child, &format!("{at}/{index}"), references);
             }
         }
         _ => {}
     }
+}
+
+/// The published schemas the admin document may reference rather than copy,
+/// spelled as the document spells the reference (relative to
+/// `docs/openapi`). Each may appear once, under `/paths` only:
+/// `admin_openapi_validator` embeds all of `components` in its wrapper, where
+/// a relative reference cannot resolve.
+const PUBLISHED_SCHEMA_REFERENCES: &[&str] =
+    &["../schemas/gateway-capabilities.v1alpha1.schema.json"];
+
+/// The operations that require an authenticated principal but no
+/// permission: only they may set `x-greengateway-permission` to `null`.
+const PERMISSIONLESS_OPERATIONS: &[&str] = &["getAdminCapabilities"];
+
+/// How a permissionless operation's description starts.
+const PERMISSIONLESS_DESCRIPTION: &str = "Requires an authenticated principal; no permission.";
+
+/// Checks every `$ref` in `document`: a local one must resolve, and any
+/// other must be an allow-listed published schema, referenced exactly once,
+/// from under `/paths`, naming the committed file whose `$id` is the
+/// embedded published schema's.
+fn check_references(document: &Value) -> Result<(), String> {
+    let mut references = Vec::new();
+    collect_references(document, "", &mut references);
+    if references.is_empty() {
+        return Err("the document should use $ref".to_owned());
+    }
+    for (at, reference) in &references {
+        if let Some(pointer) = reference
+            .strip_prefix('#')
+            .filter(|pointer| pointer.starts_with('/'))
+        {
+            if document.pointer(pointer).is_none() {
+                return Err(format!("{reference:?} at {at} does not resolve"));
+            }
+            continue;
+        }
+        if !PUBLISHED_SCHEMA_REFERENCES.contains(reference) {
+            return Err(format!(
+                "{reference:?} at {at} is neither a local #/ reference nor an allow-listed published schema"
+            ));
+        }
+        let uses = references
+            .iter()
+            .filter(|(_, other)| other == reference)
+            .count();
+        if uses != 1 {
+            return Err(format!(
+                "{reference:?} is referenced {uses} times, not once"
+            ));
+        }
+        if !at.starts_with("/paths/") {
+            return Err(format!("{reference:?} at {at} is not under /paths"));
+        }
+        let name = reference
+            .strip_prefix("../schemas/")
+            .ok_or_else(|| format!("{reference:?} is not under ../schemas/"))?;
+        let published = gateway_config::documents::published_schema(
+            gateway_config::documents::API_VERSION_V1ALPHA1,
+            gateway_config::documents::CAPABILITIES_KIND,
+        )
+        .ok_or("the capabilities schema is not published")?;
+        if published.file_name != name {
+            return Err(format!(
+                "{reference:?} does not name the published {}",
+                published.file_name
+            ));
+        }
+        let path = format!("{}/../docs/openapi/{reference}", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("{reference:?} does not name a committed file: {error}"))?;
+        let file: Value = serde_json::from_str(&text)
+            .map_err(|error| format!("{reference:?} is not JSON: {error}"))?;
+        let embedded: Value = serde_json::from_str(published.json)
+            .map_err(|error| format!("the published schema is not JSON: {error}"))?;
+        if file["$id"].as_str().is_none() || file["$id"] != embedded["$id"] {
+            return Err(format!(
+                "{reference:?}'s $id {} is not the published schema's {}",
+                file["$id"], embedded["$id"]
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Checks that an operation names its permission and that its description
+/// starts by stating it; only a `PERMISSIONLESS_OPERATIONS` entry may name
+/// `null`, and its description then says it needs only a principal.
+fn check_operation_permission(operation: &Value, at: &str) -> Result<(), String> {
+    let description = operation["description"]
+        .as_str()
+        .ok_or_else(|| format!("{at} has no description"))?;
+    match operation.get("x-greengateway-permission") {
+        Some(Value::String(permission)) => {
+            if !description.starts_with(&format!("Requires {permission}.")) {
+                return Err(format!(
+                    "{at}'s description should start with \"Requires {permission}.\""
+                ));
+            }
+        }
+        Some(Value::Null) => {
+            let operation_id = operation["operationId"].as_str().unwrap_or_default();
+            if !PERMISSIONLESS_OPERATIONS.contains(&operation_id) {
+                return Err(format!(
+                    "{at} sets x-greengateway-permission to null but is not a permissionless operation"
+                ));
+            }
+            if !description.starts_with(PERMISSIONLESS_DESCRIPTION) {
+                return Err(format!(
+                    "{at}'s description should start with \"{PERMISSIONLESS_DESCRIPTION}\""
+                ));
+            }
+        }
+        _ => return Err(format!("{at} has no x-greengateway-permission")),
+    }
+    Ok(())
 }
 
 /// Every object schema reachable in `value` (examples aside) rejects
@@ -1082,18 +1200,8 @@ fn admin_openapi_document_is_well_formed() {
     let document = admin_openapi_document();
     assert_eq!(document["openapi"], json!("3.1.0"));
 
-    let mut references = Vec::new();
-    collect_references(&document, &mut references);
-    assert!(!references.is_empty(), "the document should use $ref");
-    for reference in references {
-        let pointer = reference
-            .strip_prefix('#')
-            .filter(|pointer| pointer.starts_with('/'))
-            .unwrap_or_else(|| panic!("{reference:?} is not a local #/ reference"));
-        assert!(
-            document.pointer(pointer).is_some(),
-            "{reference:?} does not resolve"
-        );
+    if let Err(problem) = check_references(&document) {
+        panic!("{problem}");
     }
 
     let top_level_security = document
@@ -1114,16 +1222,10 @@ fn admin_openapi_document_is_well_formed() {
                 operation_ids.insert(operation_id.to_owned()),
                 "operationId {operation_id} is not unique"
             );
-            let permission = operation["x-greengateway-permission"]
-                .as_str()
-                .unwrap_or_else(|| panic!("{method} {path} has no x-greengateway-permission"));
-            let description = operation["description"]
-                .as_str()
-                .unwrap_or_else(|| panic!("{method} {path} has no description"));
-            assert!(
-                description.starts_with(&format!("Requires {permission}.")),
-                "{method} {path}'s description should start with \"Requires {permission}.\""
-            );
+            if let Err(problem) = check_operation_permission(operation, &format!("{method} {path}"))
+            {
+                panic!("{problem}");
+            }
             if let Some(security) = operation.get("security") {
                 assert_eq!(
                     security, top_level_security,
@@ -1167,4 +1269,48 @@ fn admin_openapi_document_is_well_formed() {
     assert!(!operation_ids.is_empty(), "the document has no operations");
 
     assert_object_schemas_are_closed(&document, "#");
+
+    // The two allow-lists admit exactly what they name, where they name it.
+    let published = PUBLISHED_SCHEMA_REFERENCES[0];
+    let config_schema =
+        "/paths/~1v1~1admin~1config~1capabilities/get/responses/200/content/application~1json/schema";
+    assert_eq!(
+        document.pointer(config_schema),
+        Some(&json!({ "$ref": published }))
+    );
+    let mut copied = document.clone();
+    copied["components"]["schemas"]["Copied"] = json!({ "$ref": published });
+    assert!(
+        check_references(&copied).is_err(),
+        "a second use is refused"
+    );
+    let mut moved = copied.clone();
+    *moved.pointer_mut(config_schema).expect("schema") =
+        json!({ "$ref": "#/components/schemas/Copied" });
+    assert!(
+        check_references(&moved).is_err(),
+        "a use under /components is refused"
+    );
+    let mut unlisted = document.clone();
+    *unlisted.pointer_mut(config_schema).expect("schema") =
+        json!({ "$ref": "../schemas/gateway-bundle.v1alpha1.schema.json" });
+    assert!(
+        check_references(&unlisted).is_err(),
+        "an unlisted reference is refused"
+    );
+
+    let capabilities = &document["paths"]["/v1/admin/capabilities"]["get"];
+    let cluster = &document["paths"]["/v1/admin/cluster"]["get"];
+    let mut null_cluster = cluster.clone();
+    null_cluster["x-greengateway-permission"] = Value::Null;
+    assert!(check_operation_permission(&null_cluster, "cluster").is_err());
+    let mut missing = capabilities.clone();
+    missing
+        .as_object_mut()
+        .expect("operation")
+        .remove("x-greengateway-permission");
+    assert!(check_operation_permission(&missing, "capabilities").is_err());
+    let mut misdescribed = capabilities.clone();
+    misdescribed["description"] = json!("Requires admin:status:read.");
+    assert!(check_operation_permission(&misdescribed, "capabilities").is_err());
 }
