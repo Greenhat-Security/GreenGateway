@@ -5260,6 +5260,200 @@ mod cluster_token_keys {
         assert_eq!(read_fence().await, raised, "the fence was raised once");
     }
 
+    /// One token admin request with a bearer token: its status and JSON body.
+    async fn bearer_call(
+        router: &Router,
+        method: Method,
+        uri: &str,
+        token: &str,
+    ) -> (StatusCode, Value) {
+        let mut request = connection_admin_request(method, uri, None, None, None, false);
+        request.headers_mut().insert(
+            header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+        let response = router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        (status, json_body(response).await)
+    }
+
+    /// The cluster answers of the token routes match the admin OpenAPI
+    /// document (issue #242, PR 12), in this order:
+    ///
+    /// - while `earlier`, a live member without `caller_operation_keys`, is in
+    ///   the roster, a keyed issue is the operation gate's real `409`, and a
+    ///   keyed revoke and its retry are answered `200` with the same receipt:
+    ///   the keyed revoke asks no gate;
+    /// - once `earlier` is stale, the `201`, the keyed retry's receipt, the
+    ///   list, the record, `DELETE` and a committed rotation each match the
+    ///   document, and a cursor that decodes but whose timestamp does not
+    ///   parse is `400`, as the document says of cluster mode.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn postgres_token_answers_match_the_admin_openapi_document() {
+        use super::super::admin_tokens_openapi_tests::assert_token_answer;
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let database =
+            storage::contract_tests::postgres_audit_tests::create_test_database(&admin_dsn).await;
+        let foundation = test_pool(&database.dsn).await;
+        let pool = foundation.pool();
+        storage::migrations::apply_missing_for_startup(pool, &test_settings())
+            .await
+            .unwrap();
+        let (router, earlier) = keyed_replica(pool, test_audit_log()).await;
+        let admin = signed_token_with_issuer("operator", &["superadmin"], CLUSTER_ISSUER);
+        let document = super::super::admin_openapi_tests::admin_openapi_document();
+        let body = json!({ "scopes": ["probe-reader"] }).to_string();
+
+        // The operation gate's real refusal of a keyed issue.
+        let (status, refused) = call(
+            &router,
+            TOKENS_ADMIN_ROUTE,
+            &admin,
+            Some(body.clone()),
+            Some(&caller_key(140)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert_eq!(refused["reason"], json!("capability_not_advertised"));
+        assert_token_answer(
+            &document,
+            TOKENS_ADMIN_ROUTE,
+            "post",
+            status,
+            &refused,
+            Some("AdminReasonedError"),
+        );
+
+        // The keyed revoke is not gated: it and its retry commit and answer
+        // the same receipt while `earlier` is still live.
+        let (status, created) = call(
+            &router,
+            TOKENS_ADMIN_ROUTE,
+            &admin,
+            Some(body.clone()),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let revoked_id = created["token"]["id"].as_str().expect("an ID").to_owned();
+        let revoke = format!("{TOKENS_ADMIN_ROUTE}/{revoked_id}/revoke");
+        let revoke_key = caller_key(141);
+        let (status, first) = call(&router, &revoke, &admin, None, Some(&revoke_key)).await;
+        assert_eq!(status, StatusCode::OK, "{first}");
+        let (status, retry) = call(&router, &revoke, &admin, None, Some(&revoke_key)).await;
+        assert_eq!(status, StatusCode::OK, "{retry}");
+        assert_eq!(first, retry, "a retry answers the same receipt");
+        assert_token_answer(
+            &document,
+            TOKEN_KEYED_REVOKE_ADMIN_ROUTE,
+            "post",
+            status,
+            &first,
+            None,
+        );
+
+        // `earlier` goes stale, as in the test above.
+        let updated = pool
+            .get()
+            .await
+            .unwrap()
+            .execute(
+                "UPDATE greengateway.cluster_members
+                 SET last_heartbeat_at = now() - make_interval(secs => 60)
+                 WHERE instance_id = $1::text::uuid",
+                &[&earlier.to_string()],
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated, 1);
+
+        // A keyed issue and its retry.
+        let issue_key = caller_key(142);
+        let (status, issued) = call(
+            &router,
+            TOKENS_ADMIN_ROUTE,
+            &admin,
+            Some(body.clone()),
+            Some(&issue_key),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_token_answer(&document, TOKENS_ADMIN_ROUTE, "post", status, &issued, None);
+        let id = issued["token"]["id"].as_str().expect("an ID").to_owned();
+        let (status, receipt) = call(
+            &router,
+            TOKENS_ADMIN_ROUTE,
+            &admin,
+            Some(body.clone()),
+            Some(&issue_key),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(receipt["secret_returned"], json!(false));
+        assert_token_answer(
+            &document,
+            TOKENS_ADMIN_ROUTE,
+            "post",
+            status,
+            &receipt,
+            None,
+        );
+
+        // The list, a record, a committed rotation and DELETE.
+        let (status, page) = bearer_call(&router, Method::GET, TOKENS_ADMIN_ROUTE, &admin).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_token_answer(&document, TOKENS_ADMIN_ROUTE, "get", status, &page, None);
+        let record_uri = format!("{TOKENS_ADMIN_ROUTE}/{id}");
+        let (status, record) = bearer_call(&router, Method::GET, &record_uri, &admin).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_token_answer(&document, TOKEN_ADMIN_ROUTE, "get", status, &record, None);
+        let (status, rotated) = call(
+            &router,
+            &format!("{record_uri}/rotate"),
+            &admin,
+            None,
+            Some(&caller_key(143)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_token_answer(
+            &document,
+            TOKEN_ROTATE_ADMIN_ROUTE,
+            "post",
+            status,
+            &rotated,
+            Some("CreatedServiceToken"),
+        );
+        let (status, deleted) = bearer_call(&router, Method::DELETE, &record_uri, &admin).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(deleted.get("revoked_at").is_some());
+        assert_token_answer(
+            &document,
+            TOKEN_ADMIN_ROUTE,
+            "delete",
+            status,
+            &deleted,
+            None,
+        );
+
+        // A cursor that decodes but whose timestamp does not parse is
+        // refused in cluster mode.
+        let cursor = hex::encode(json!({"created_at": "x", "id": "token_x"}).to_string());
+        let (status, refused) = bearer_call(
+            &router,
+            Method::GET,
+            &format!("{TOKENS_ADMIN_ROUTE}?cursor={cursor}"),
+            &admin,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(refused, json!({"error": "invalid query parameter: cursor"}));
+        assert_token_answer(&document, TOKENS_ADMIN_ROUTE, "get", status, &refused, None);
+    }
+
     /// I5 for keyed service-token issue and rotation in their PostgreSQL
     /// form, where both are qualified rows: the form of
     /// `admin_tokens_app_tests::a_replayed_token_issue_or_rotation_repeats_no_side_effect_and_never_returns_the_plaintext`
