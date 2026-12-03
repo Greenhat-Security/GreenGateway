@@ -1398,40 +1398,49 @@ fn a_report_without_resources_renders_as_before() {
     let bound = &json["synthetic_resources"];
     assert!(bound.get("egress_section").is_none(), "{bound}");
     assert!(bound.get("candidate_egress").is_none(), "{bound}");
+    // Without resources the run cannot decide every case it holds.
+    assert_eq!(report.status, RunStatus::Incomplete);
+    assert_eq!(report.policy.security_revision, None);
+    // The whole SARIF run properties object and the whole JUnit properties
+    // block, values included: an extra or changed property fails here.
     let sarif = report::to_sarif(&report);
-    let properties = &sarif["runs"][0]["properties"];
-    let mut names: Vec<&str> = properties
-        .as_object()
-        .expect("the run has properties")
-        .keys()
-        .map(String::as_str)
-        .collect();
-    names.sort_unstable();
     assert_eq!(
-        names,
-        [
-            "not_evaluated",
-            "policy_etag",
-            "policy_source",
-            "status",
-            "suite_digest",
-            "suite_schema_version",
-            "summary",
-        ]
+        sarif["runs"][0]["properties"],
+        json!({
+            "status": "incomplete",
+            "suite_schema_version": "policy-tests.v1",
+            "suite_digest": report.suite.digest,
+            "policy_source": report.policy.source.as_str(),
+            "policy_etag": report.policy.etag,
+            "summary": json["summary"],
+            "not_evaluated": json["not_evaluated"],
+        })
     );
     let xml = report::to_junit(&report);
-    assert_eq!(
-        junit_property_names(&xml),
-        [
-            "status",
-            "suite_digest",
-            "policy_source",
-            "policy_etag",
-            "gateway_version",
+    let block = xml
+        .split_once("    <properties>\n")
+        .and_then(|(_, rest)| rest.split_once("    </properties>\n"))
+        .map(|(block, _)| block)
+        .expect("the suite has a properties block");
+    let expected: String = [
+        ("status", "incomplete"),
+        ("suite_digest", report.suite.digest.as_str()),
+        ("policy_source", report.policy.source.as_str()),
+        ("policy_etag", "&quot;sha256:test&quot;"),
+        ("gateway_version", env!("CARGO_PKG_VERSION")),
+        (
             "http_semantics_version",
+            report.evaluator.http_semantics_version,
+        ),
+        (
             "tool_semantics_version",
-        ]
-    );
+            report.evaluator.tool_semantics_version,
+        ),
+    ]
+    .iter()
+    .map(|(name, value)| format!("      <property name=\"{name}\" value=\"{value}\"/>\n"))
+    .collect();
+    assert_eq!(block, expected);
 }
 
 /// A report whose egress cases a candidate's own section decided names that
@@ -1532,6 +1541,31 @@ fn a_candidate_egress_section_is_named_in_sarif_and_junit() {
     expected.push("egress_section");
     assert_eq!(junit_property_names(&xml), expected);
     assert!(xml.contains("<property name=\"egress_section\" value=\"active\"/>"));
+
+    // A candidate section that leaves no lane: its egress cases are
+    // incomplete, no section is named, and the restart still is.
+    let report = run_under(&crate::rbac::EgressPolicy {
+        cidrs: vec!["not-a-cidr".to_owned()],
+        ..crate::rbac::EgressPolicy::default()
+    });
+    let json = report::to_json(&report).expect("json");
+    let bound = &json["synthetic_resources"];
+    assert!(bound.get("egress_section").is_none(), "{bound}");
+    assert_eq!(
+        bound["candidate_egress"],
+        json!("egress_change_requires_restart")
+    );
+    let sarif = report::to_sarif(&report);
+    let properties = &sarif["runs"][0]["properties"];
+    assert!(properties.get("egress_section").is_none(), "{properties}");
+    assert_eq!(properties["candidate_egress"], bound["candidate_egress"]);
+    let xml = report::to_junit(&report);
+    let mut expected = fixed.to_vec();
+    expected.push("candidate_egress");
+    assert_eq!(junit_property_names(&xml), expected);
+    assert!(xml.contains(
+        "<property name=\"candidate_egress\" value=\"egress_change_requires_restart\"/>"
+    ));
 }
 
 fn suite_schema() -> Value {

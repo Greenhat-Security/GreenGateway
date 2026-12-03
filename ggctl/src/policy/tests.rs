@@ -743,6 +743,19 @@ fn human_results_note_a_candidate_egress_section() {
         }))),
         format!("{summary}{RESTART_NOTE}")
     );
+    // A member that is present but not a stable code still warns; its text
+    // is not echoed, and the line names the gateway's code instead.
+    for unexpected in [json!("Restart \u{1b}[31mnow"), json!(7), json!({})] {
+        assert_eq!(
+            render_test(test_results(json!({
+                "egress_controls_digest": "sha256:e",
+                "egress_section": "candidate",
+                "candidate_egress": unexpected,
+                "global_rate_lanes": "configured"
+            }))),
+            format!("{summary}{RESTART_NOTE}")
+        );
+    }
     assert_eq!(
         render_test(test_results(json!({
             "egress_controls_digest": "sha256:e",

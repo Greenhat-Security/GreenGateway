@@ -629,7 +629,7 @@ digest, the policy source and ETag (with `policy_draft_id` and
 summary and `not_evaluated`, so an all-passing file is distinguishable from an
 empty one. They also carry `resource_snapshot_complete` (a boolean),
 `resource_snapshot_digest` when the snapshot has one, and
-`resource_freshness_status` (`current` or `stale`). After those they carry
+`resource_freshness_status` (`current` or `stale`). They also carry
 `egress_section` and `candidate_egress` (a string each) whenever the JSON
 report's `synthetic_resources` does, with the same values, so a candidate
 whose own `egress` section decided its egress cases is marked
