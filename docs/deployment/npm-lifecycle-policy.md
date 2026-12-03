@@ -106,7 +106,7 @@ is `7.30.0` or older; Miniflare `5.20261023.0-beta` pins undici `7.30.1`, past
 the October undici advisories (GHSA-4qv8-2p9j-2685, GHSA-f72v-6w45-q472,
 GHSA-xjj6-f33q-929c, GHSA-4w7w-5xrc-9h26, GHSA-2m5v-pch6-74hx,
 GHSA-qrxm-fqhp-jwvm, GHSA-9fm3-97px-rjf6, GHSA-55wc-3pg8-jfw6), so no undici
-override is needed either. Both lockfiles select source-map-js `1.2.2`,
+override is needed either. Both lockfiles select source-map-js `1.2.4`,
 past [GHSA-68fv-2mgg-jv7q](https://github.com/advisories/GHSA-68fv-2mgg-jv7q),
 and both npm projects use Vitest `5.0.3` or later, past the fix for
 [GHSA-82fw-gwwq-j7x9](https://github.com/advisories/GHSA-82fw-gwwq-j7x9),
