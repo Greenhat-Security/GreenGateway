@@ -276,6 +276,40 @@ const INLINE_ADMIN_ROUTES: &[(&str, &str)] = &[
     ),
 ];
 
+/// The first argument of every `.route(` call `routing.rs` makes outside
+/// `add_admin_api_routes` and `admin_auth_router`, with all whitespace
+/// removed. None of them is an admin API path: the probes, metrics, the
+/// well-known and JWKS documents, the admin UI shell, the MCP paths and the
+/// test-only principal probe. An admin API path mounted anywhere else in
+/// `routing.rs` is not on this list, so the ledger cannot miss it.
+const NON_ADMIN_API_ROUTE_EXPRESSIONS: &[&str] = &[
+    r#""/health""#,
+    r#""/livez""#,
+    r#""/startupz""#,
+    r#""/readyz""#,
+    r#""/version""#,
+    r#""/metrics""#,
+    "auth::protected_resource::WELL_KNOWN_PATH",
+    "auth::protected_resource::WELL_KNOWN_SUFFIX_ROUTE",
+    "connections::caller_assertion::JWKS_PATH",
+    "routes.admin.ui_prefix.as_str()",
+    "routes.admin.ui_slash_route.as_str()",
+    "routes.admin.ui_asset_route.as_str()",
+    "route_path.as_str()",
+    r#""/__test/principal""#,
+];
+
+/// How the routers in the two admin route functions may be bound, with all
+/// whitespace removed: built fresh, wrapped in a layer, or (for `auth`)
+/// taken from `admin_auth_router`, which the scan also reads. A binding
+/// from anything else, such as a helper that adds routes, is refused.
+const ADMIN_ROUTER_BINDINGS: &[&str] = &[
+    "Router::new()",
+    "api.layer(",
+    "admin_auth_router(routes,",
+    "ifstate.sessions.is_some(){Router::new()",
+];
+
 /// The route families later pull requests document, one at a time
 /// (spec s19, section 10).
 const PENDING_FAMILIES: [&str; 7] = [
@@ -771,6 +805,44 @@ fn first_arguments<'a>(body: &'a str, call: &str) -> Vec<&'a str> {
     arguments
 }
 
+/// The right-hand side of every `let <name> =`, `let mut <name> =` and
+/// `<name> =` statement in stripped `body`.
+fn router_bindings<'a>(body: &'a str, name: &str) -> Vec<&'a str> {
+    let mut bindings = Vec::new();
+    for lead in ["let", "letmut", ";", "{", "}"] {
+        let pattern = format!("{lead}{name}=");
+        let mut search = 0;
+        while let Some(found) = body[search..].find(&pattern) {
+            let rhs = search + found + pattern.len();
+            if !body[rhs..].starts_with('=') {
+                bindings.push(&body[rhs..]);
+            }
+            search = rhs;
+        }
+    }
+    bindings
+}
+
+/// Every place stripped `body` passes `name` whole as a call argument other
+/// than `.merge(<name>)`, with the text just before it for the message.
+fn router_passed_elsewhere<'a>(body: &'a str, name: &str) -> Vec<&'a str> {
+    let mut places = Vec::new();
+    for (found, _) in body.match_indices(name) {
+        let before = body[..found].trim_end_matches("mut").trim_end_matches('&');
+        let after = &body[found + name.len()..];
+        let is_argument = (before.ends_with('(') || before.ends_with(','))
+            && (after.starts_with(')') || after.starts_with(','));
+        if is_argument && !(body[..found].ends_with(".merge(") && after.starts_with(')')) {
+            let context = before.len().saturating_sub(40);
+            let context = (context..=before.len())
+                .find(|index| body.is_char_boundary(*index))
+                .unwrap_or(before.len());
+            places.push(&body[context..found + name.len()]);
+        }
+    }
+    places
+}
+
 #[test]
 fn admin_openapi_ledger_names_every_inline_admin_route() {
     let stripped = strip_comments_and_whitespace(include_str!("routing.rs"));
@@ -812,7 +884,7 @@ fn admin_openapi_ledger_names_every_inline_admin_route() {
             unmatched.push(argument.to_owned());
         }
 
-        for forbidden in [".route_service(", ".nest(", ".nest_service("] {
+        for forbidden in [".fallback(", ".fallback_service("] {
             assert!(
                 !body.contains(forbidden),
                 "the admin API mounts with {forbidden}, which bypasses the route ledger"
@@ -824,6 +896,47 @@ fn admin_openapi_ledger_names_every_inline_admin_route() {
                 "the admin API merges a router the route ledger cannot see: {argument}"
             );
         }
+        for name in ["api", "auth", "router"] {
+            for rhs in router_bindings(body, name) {
+                assert!(
+                    ADMIN_ROUTER_BINDINGS
+                        .iter()
+                        .any(|allowed| rhs.starts_with(allowed)),
+                    "the admin router {name} is bound from something the route ledger cannot see: {rhs:.80}"
+                );
+            }
+            let handed_on = router_passed_elsewhere(body, name);
+            assert!(
+                handed_on.is_empty(),
+                "the admin router {name} is handed to a call that could add routes the ledger cannot see: {handed_on:?}"
+            );
+        }
+    }
+
+    // The rest of routing.rs mounts no admin API path, and nothing in the
+    // file mounts by a mechanism the scan does not read.
+    let mut rest = stripped.clone();
+    for body in bodies {
+        rest = rest.replacen(body, "", 1);
+    }
+    let elsewhere: Vec<&str> = first_arguments(&rest, ".route(")
+        .into_iter()
+        .filter(|argument| !NON_ADMIN_API_ROUTE_EXPRESSIONS.contains(argument))
+        .collect();
+    assert!(
+        elsewhere.is_empty(),
+        "routing.rs mounts routes outside the admin route functions that are not on the reviewed non-admin list: {elsewhere:?}"
+    );
+    for forbidden in [".route_service(", ".nest(", ".nest_service(", ".merge("] {
+        let found = if forbidden == ".merge(" {
+            rest.contains(forbidden)
+        } else {
+            stripped.contains(forbidden)
+        };
+        assert!(
+            !found,
+            "routing.rs mounts with {forbidden} where the route ledger cannot see it"
+        );
     }
     assert!(
         unmatched.is_empty(),
@@ -912,7 +1025,8 @@ fn collect_references<'a>(value: &'a Value, references: &mut Vec<&'a str>) {
 }
 
 /// Every object schema reachable in `value` (examples aside) rejects
-/// undeclared fields.
+/// undeclared fields and requires every field it declares, so a body that
+/// omits a field fails as surely as one that adds a field.
 fn assert_object_schemas_are_closed(value: &Value, at: &str) {
     match value {
         Value::Object(object) => {
@@ -926,6 +1040,26 @@ fn assert_object_schemas_are_closed(value: &Value, at: &str) {
                     object.get("additionalProperties"),
                     Some(&Value::Bool(false)),
                     "the object schema at {at} must set additionalProperties: false"
+                );
+                let properties: BTreeSet<&str> = object
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .into_iter()
+                    .flat_map(|properties| properties.keys().map(String::as_str))
+                    .collect();
+                let required: BTreeSet<&str> = object
+                    .get("required")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(|name| {
+                        name.as_str()
+                            .unwrap_or_else(|| panic!("{at}: a required name is not a string"))
+                    })
+                    .collect();
+                assert_eq!(
+                    required, properties,
+                    "the object schema at {at} must require exactly the properties it declares"
                 );
             }
             for (key, child) in object {

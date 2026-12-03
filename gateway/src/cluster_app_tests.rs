@@ -1435,13 +1435,17 @@ fn the_pool_acquisition_series_are_bounded_by_two_fixed_vocabularies() {
 // the router actually serves. They stay together at the end of this file.
 
 /// The cluster operations the admin OpenAPI document lists, as
-/// `(path, method, operation)`.
+/// `(path, method, operation)`: those under `/v1/admin/cluster`, so a later
+/// route family in the same document is held by its own tests, not these.
 fn documented_cluster_operations(document: &Value) -> Vec<(String, Method, Value)> {
     let mut operations = Vec::new();
     for (path, item) in document["paths"]
         .as_object()
         .expect("the admin OpenAPI document has paths")
     {
+        if path != "/v1/admin/cluster" && !path.starts_with("/v1/admin/cluster/") {
+            continue;
+        }
         for (method, operation) in item.as_object().expect("a path item is an object") {
             let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes())
                 .unwrap_or_else(|_| panic!("{path}: {method} is not an HTTP method"));
@@ -1539,7 +1543,7 @@ async fn admin_openapi_paths_follow_a_custom_admin_prefix() {
         ha::InstanceIdentity::generate(),
     );
 
-    for (path, method, _) in operations {
+    for (path, method, operation) in operations {
         let suffix = path
             .strip_prefix("/v1/admin/")
             .unwrap_or_else(|| panic!("{path} is not spelled with ADMIN_PREFIX=/admin"));
@@ -1552,6 +1556,12 @@ async fn admin_openapi_paths_follow_a_custom_admin_prefix() {
         )
         .await;
         assert_eq!(served.status(), StatusCode::OK, "{method} {custom}");
+        // The body served under the custom prefix is the documented one.
+        let schema_name = response_schema_name(&document, &operation, "200");
+        let validator =
+            super::admin_openapi_tests::admin_openapi_validator(&document, &schema_name);
+        let body = json_body(served).await;
+        assert_valid(&validator, &body, &format!("{method} {custom} 200"));
 
         let default_spelling = send_cluster_request(
             &router,
@@ -1680,47 +1690,239 @@ async fn the_admin_openapi_cluster_operations_match_the_router() {
     }
 }
 
+/// How a numeric Rust type is documented: `integer` or `number`, whether
+/// it is unsigned (`minimum: 0`), and whether it is an `Option` (`null`).
+#[derive(Debug, Clone, Copy)]
+struct NumericType {
+    kind: &'static str,
+    unsigned: bool,
+    nullable: bool,
+}
+
+trait DocumentedNumber {
+    const TYPE: NumericType;
+}
+
+macro_rules! documented_number {
+    ($($rust:ty => $kind:literal, $unsigned:literal;)*) => {
+        $(impl DocumentedNumber for $rust {
+            const TYPE: NumericType = NumericType {
+                kind: $kind,
+                unsigned: $unsigned,
+                nullable: false,
+            };
+        })*
+    };
+}
+
+documented_number! {
+    i32 => "integer", false;
+    i64 => "integer", false;
+    u64 => "integer", true;
+    usize => "integer", true;
+    f64 => "number", false;
+}
+
+impl<T: DocumentedNumber> DocumentedNumber for Option<T> {
+    const TYPE: NumericType = NumericType {
+        nullable: true,
+        ..T::TYPE
+    };
+}
+
+/// The documented type of the DTO field `field` selects. The type comes
+/// from the compiler, not from a copied string: a field whose Rust type
+/// changes changes what the table below expects, and a field that stops
+/// being numeric does not compile.
+fn numeric<S, T: DocumentedNumber>(_field: fn(&S) -> &T) -> NumericType {
+    T::TYPE
+}
+
 /// Every numeric field of the cluster DTOs in `cluster_status.rs`, by
 /// component schema, with its Rust type. jsonschema accepts `2.0` as an
 /// integer and the fixtures hold whole-number floats, so the bodies alone
-/// cannot tell an `f64` documented as `integer`; this table can.
-const CLUSTER_NUMERIC_FIELDS: &[(&str, &str, &str)] = &[
-    ("ClusterSchema", "current_version", "Option<i32>"),
-    ("ClusterSchema", "binary_min", "i32"),
-    ("ClusterSchema", "binary_max", "i32"),
-    ("ClusterReplicaCounts", "ready", "usize"),
-    ("ClusterReplicaCounts", "total", "usize"),
-    ("ClusterBinaryVersionCount", "count", "usize"),
-    ("ClusterLocal", "boot_age_secs", "u64"),
-    ("ClusterLocal", "compiled_security_revision", "i64"),
-    ("ClusterLocal", "observed_security_revision", "i64"),
-    ("ClusterLocal", "revision_lag", "i64"),
-    ("ClusterReconcile", "last_pass_age_secs", "Option<u64>"),
-    ("ClusterReconcile", "failures_total", "u64"),
-    ("ClusterProjector", "fence", "i64"),
-    ("ClusterProjector", "checkpoint_position", "i64"),
-    ("ClusterProjector", "stream_head", "Option<i64>"),
-    ("ClusterProjector", "lag_events", "Option<i64>"),
-    ("ClusterProjector", "last_flush_age_secs", "f64"),
-    ("ClusterLeaderTask", "fence", "i64"),
-    ("ClusterLeaderTask", "last_success_age_secs", "Option<f64>"),
-    ("ClusterAuditQueue", "queue_depth", "usize"),
-    ("ClusterAuditQueue", "queue_capacity", "usize"),
-    ("ClusterAuditQueue", "oldest_age_secs", "f64"),
-    ("ClusterAuditQueue", "dropped_total", "u64"),
-    ("ClusterPool", "size", "usize"),
-    ("ClusterPool", "available", "usize"),
-    ("ClusterPool", "waiting", "usize"),
-    ("ClusterPool", "timeouts_total", "u64"),
-    ("ClusterReplica", "schema_version_min", "i32"),
-    ("ClusterReplica", "schema_version_max", "i32"),
-    ("ClusterReplica", "document_version_min", "i32"),
-    ("ClusterReplica", "document_version_max", "i32"),
-    ("ClusterReplica", "heartbeat_age_secs", "Option<f64>"),
-    ("ClusterReplica", "compiled_security_revision", "i64"),
-    ("ClusterReplica", "observed_security_revision", "i64"),
-    ("ClusterReplica", "unrecognized_capabilities", "usize"),
-];
+/// cannot tell an `f64` documented as `integer`; this table can. A field
+/// the DTOs gain is caught by the closed schemas below; the test also
+/// checks the table names every numeric property the document has.
+fn cluster_numeric_fields() -> Vec<(&'static str, &'static str, NumericType)> {
+    vec![
+        (
+            "ClusterSchema",
+            "current_version",
+            numeric(|view: &cluster_status::SchemaView| &view.current_version),
+        ),
+        (
+            "ClusterSchema",
+            "binary_min",
+            numeric(|view: &cluster_status::SchemaView| &view.binary_min),
+        ),
+        (
+            "ClusterSchema",
+            "binary_max",
+            numeric(|view: &cluster_status::SchemaView| &view.binary_max),
+        ),
+        (
+            "ClusterReplicaCounts",
+            "ready",
+            numeric(|view: &cluster_status::ReplicaCounts| &view.ready),
+        ),
+        (
+            "ClusterReplicaCounts",
+            "total",
+            numeric(|view: &cluster_status::ReplicaCounts| &view.total),
+        ),
+        (
+            "ClusterBinaryVersionCount",
+            "count",
+            numeric(|view: &cluster_status::BinaryVersionCount| &view.count),
+        ),
+        (
+            "ClusterLocal",
+            "boot_age_secs",
+            numeric(|view: &cluster_status::LocalView| &view.boot_age_secs),
+        ),
+        (
+            "ClusterLocal",
+            "compiled_security_revision",
+            numeric(|view: &cluster_status::LocalView| &view.compiled_security_revision),
+        ),
+        (
+            "ClusterLocal",
+            "observed_security_revision",
+            numeric(|view: &cluster_status::LocalView| &view.observed_security_revision),
+        ),
+        (
+            "ClusterLocal",
+            "revision_lag",
+            numeric(|view: &cluster_status::LocalView| &view.revision_lag),
+        ),
+        (
+            "ClusterReconcile",
+            "last_pass_age_secs",
+            numeric(|view: &cluster_status::ReconcileView| &view.last_pass_age_secs),
+        ),
+        (
+            "ClusterReconcile",
+            "failures_total",
+            numeric(|view: &cluster_status::ReconcileView| &view.failures_total),
+        ),
+        (
+            "ClusterProjector",
+            "fence",
+            numeric(|view: &cluster_status::ProjectorView| &view.fence),
+        ),
+        (
+            "ClusterProjector",
+            "checkpoint_position",
+            numeric(|view: &cluster_status::ProjectorView| &view.checkpoint_position),
+        ),
+        (
+            "ClusterProjector",
+            "stream_head",
+            numeric(|view: &cluster_status::ProjectorView| &view.stream_head),
+        ),
+        (
+            "ClusterProjector",
+            "lag_events",
+            numeric(|view: &cluster_status::ProjectorView| &view.lag_events),
+        ),
+        (
+            "ClusterProjector",
+            "last_flush_age_secs",
+            numeric(|view: &cluster_status::ProjectorView| &view.last_flush_age_secs),
+        ),
+        (
+            "ClusterLeaderTask",
+            "fence",
+            numeric(|view: &cluster_status::LeaderTaskView| &view.fence),
+        ),
+        (
+            "ClusterLeaderTask",
+            "last_success_age_secs",
+            numeric(|view: &cluster_status::LeaderTaskView| &view.last_success_age_secs),
+        ),
+        (
+            "ClusterAuditQueue",
+            "queue_depth",
+            numeric(|view: &cluster_status::AuditQueueView| &view.queue_depth),
+        ),
+        (
+            "ClusterAuditQueue",
+            "queue_capacity",
+            numeric(|view: &cluster_status::AuditQueueView| &view.queue_capacity),
+        ),
+        (
+            "ClusterAuditQueue",
+            "oldest_age_secs",
+            numeric(|view: &cluster_status::AuditQueueView| &view.oldest_age_secs),
+        ),
+        (
+            "ClusterAuditQueue",
+            "dropped_total",
+            numeric(|view: &cluster_status::AuditQueueView| &view.dropped_total),
+        ),
+        (
+            "ClusterPool",
+            "size",
+            numeric(|view: &cluster_status::PoolView| &view.size),
+        ),
+        (
+            "ClusterPool",
+            "available",
+            numeric(|view: &cluster_status::PoolView| &view.available),
+        ),
+        (
+            "ClusterPool",
+            "waiting",
+            numeric(|view: &cluster_status::PoolView| &view.waiting),
+        ),
+        (
+            "ClusterPool",
+            "timeouts_total",
+            numeric(|view: &cluster_status::PoolView| &view.timeouts_total),
+        ),
+        (
+            "ClusterReplica",
+            "schema_version_min",
+            numeric(|view: &cluster_status::ReplicaView| &view.schema_version_min),
+        ),
+        (
+            "ClusterReplica",
+            "schema_version_max",
+            numeric(|view: &cluster_status::ReplicaView| &view.schema_version_max),
+        ),
+        (
+            "ClusterReplica",
+            "document_version_min",
+            numeric(|view: &cluster_status::ReplicaView| &view.document_version_min),
+        ),
+        (
+            "ClusterReplica",
+            "document_version_max",
+            numeric(|view: &cluster_status::ReplicaView| &view.document_version_max),
+        ),
+        (
+            "ClusterReplica",
+            "heartbeat_age_secs",
+            numeric(|view: &cluster_status::ReplicaView| &view.heartbeat_age_secs),
+        ),
+        (
+            "ClusterReplica",
+            "compiled_security_revision",
+            numeric(|view: &cluster_status::ReplicaView| &view.compiled_security_revision),
+        ),
+        (
+            "ClusterReplica",
+            "observed_security_revision",
+            numeric(|view: &cluster_status::ReplicaView| &view.observed_security_revision),
+        ),
+        (
+            "ClusterReplica",
+            "unrecognized_capabilities",
+            numeric(|view: &cluster_status::ReplicaView| &view.unrecognized_capabilities),
+        ),
+    ]
+}
 
 /// A property's `type`, as a list.
 fn schema_types(property: &Value) -> Vec<&str> {
@@ -1883,32 +2085,25 @@ async fn the_admin_openapi_cluster_schemas_accept_every_body_the_routes_send() {
             }
         }
     }
-    let listed: BTreeSet<(&str, &str)> = CLUSTER_NUMERIC_FIELDS
+    let numeric_fields = cluster_numeric_fields();
+    let listed: BTreeSet<(&str, &str)> = numeric_fields
         .iter()
         .map(|(schema_name, field, _)| (*schema_name, *field))
         .collect();
     assert_eq!(numeric_properties, listed, "numeric properties");
-    for (schema_name, field, rust_type) in CLUSTER_NUMERIC_FIELDS {
+    for (schema_name, field, rust_type) in &numeric_fields {
         let property = &schemas[schema_name]["properties"][field];
-        let (inner, nullable) = match rust_type
-            .strip_prefix("Option<")
-            .and_then(|rest| rest.strip_suffix('>'))
-        {
-            Some(inner) => (inner, true),
-            None => (*rust_type, false),
-        };
-        let kind = if inner == "f64" { "number" } else { "integer" };
-        let expected = if nullable {
-            vec![kind, "null"]
+        let expected = if rust_type.nullable {
+            vec![rust_type.kind, "null"]
         } else {
-            vec![kind]
+            vec![rust_type.kind]
         };
         assert_eq!(
             schema_types(property),
             expected,
-            "{schema_name}.{field} is {rust_type}"
+            "{schema_name}.{field} is {rust_type:?}"
         );
-        if matches!(inner, "u64" | "usize") {
+        if rust_type.unsigned {
             assert_eq!(
                 property["minimum"],
                 json!(0),
@@ -1916,6 +2111,26 @@ async fn the_admin_openapi_cluster_schemas_accept_every_body_the_routes_send() {
             );
         }
     }
+
+    // `mode` and `state` are closed lists of the constants the view sets.
+    assert_eq!(
+        schemas["ClusterStatus"]["properties"]["mode"]["enum"],
+        json!([
+            cluster_status::MODE_STANDALONE,
+            cluster_status::MODE_CLUSTER
+        ]),
+        "ClusterStatus.mode"
+    );
+    assert_eq!(
+        schemas["ClusterStatus"]["properties"]["state"]["enum"],
+        json!([
+            cluster_status::STATE_READY,
+            cluster_status::STATE_DEGRADED,
+            cluster_status::STATE_DRAINING,
+            cluster_status::STATE_NOT_READY,
+        ]),
+        "ClusterStatus.state"
+    );
 
     // The leader-task names are the known tasks plus the placeholder the
     // view maps every other name to.
