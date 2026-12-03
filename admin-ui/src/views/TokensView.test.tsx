@@ -181,10 +181,14 @@ describe('TokensView', () => {
     expect(
       await screen.findByText('This gateway does not advertise caller operation keys.'),
     ).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(fetcher.createKeys).toHaveLength(2);
     expect(fetcher.createKeys[0]).toMatch(CALLER_KEY);
     expect(fetcher.createKeys[1]).toBe(fetcher.createKeys[0]);
+    expect(
+      fetcher.fetch.mock.calls.filter(([, init]) => init?.method === 'POST'),
+    ).toHaveLength(2);
     expect(screen.queryByDisplayValue('ggw_plaintext_created')).toBeNull();
   });
 
@@ -207,7 +211,12 @@ describe('TokensView', () => {
 
     await submitTokenIssue('admin:tokens:read');
     expect(await screen.findByText('This replica is missing from the roster.')).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(fetcher.createKeys).toHaveLength(1);
+    expect(fetcher.createKeys[0]).toMatch(CALLER_KEY);
+    expect(
+      fetcher.fetch.mock.calls.filter(([, init]) => init?.method === 'POST'),
+    ).toHaveLength(1);
 
     await submitTokenIssue('admin:tokens:read');
     expect(await screen.findByDisplayValue('ggw_plaintext_keyed')).toBeTruthy();

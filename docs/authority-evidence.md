@@ -788,10 +788,11 @@ The first operation family on the contract above (issue #425). Rows
   sink and a Unix build is admitted, and every other form, service-token callers
   included, is `409 authority_evidence_unsupported` before anything is read or
   written. Deletion is admitted in every form. The admin UI sends a caller key on
-  create and replace, and the same key again when the same user resubmits the same
-  request after a network error or a 5xx. It keeps a delete unkeyed: a delete is a
-  withdrawal, admitted in every form and safe to repeat, and a keyed delete in a
-  cluster would be refused whenever the operation gate refuses.
+  create and replace, and the same key again when the same request is resubmitted
+  under the same signed-in identity after a network error, an abort, a response it
+  cannot read or a 5xx. It keeps a delete unkeyed: a delete is a withdrawal,
+  admitted in every form and safe to repeat, and a keyed delete in a cluster would
+  be refused whenever the operation gate refuses.
 
 Tests. The store contract is written once in
 `gateway/src/connections/caller_operation_contract.rs` and run against both stores
@@ -1153,9 +1154,9 @@ no caller key.
   is `409 authority_evidence_unsupported` before anything is written or a key
   is read (a rotation has read the stored secret's metadata by then).
   Deletion is admitted in every form. The admin UI sends a caller key on create
-  and rotation and keeps a delete unkeyed, as for Connections. The value is not
-  bound, so the UI leaves it out when it decides whether a resubmission is the same
-  request.
+  and rotation and keeps a delete unkeyed: a withdrawal is admitted in every form
+  and safe to repeat. The value is not bound, so the UI leaves it out when it
+  decides whether a resubmission is the same request.
 
 Tests. The store contract is in
 `gateway/src/connections/local_secret_operation_tests.rs`
@@ -2347,7 +2348,7 @@ These hold when issue #425 closes:
 
 The family changes recorded these further limits:
 
-- Connections: the admin UI sends an `Idempotency-Key` on token issue and
+- Admin UI: the admin UI sends an `Idempotency-Key` on token issue and
   rotation, Connection create and replace, catalog refresh and registration, and
   local-secret create and rotation, and none on a withdrawal. It sends none on the
   policy family, so under required mode it still cannot publish (#242).
