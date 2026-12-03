@@ -315,7 +315,7 @@
           "Status"
         ],
         "summary": "List the caller's admin permissions",
-        "description": "Requires an authenticated principal; no permission. Lists the admin permissions the caller holds and, when the caller holds both admin:policy:read and admin:policy:simulate, the policy simulation route's schemas and limits. Read-only and not cacheable. Without a POLICY_FILE it answers 503 (not 404). The handler refuses no authenticated principal: its 403 {\"error\":\"forbidden\"} comes only from the policy's route rules, for example default_action: deny with no route for this path. With AUTH_ENABLED=false no principal is injected, so the route answers 401.",
+        "description": "Requires an authenticated principal; no permission. Lists the admin permissions the caller holds and, when the caller holds both admin:policy:read and admin:policy:simulate, the policy simulation route's schemas and limits. Read-only and not cacheable. Without a POLICY_FILE it answers 503 (not 404). No authenticated principal is refused: whenever a POLICY_FILE is loaded the gateway exempts this path from the policy's route rules, so it answers 403 to no caller, even under default_action: deny. With AUTH_ENABLED=false no principal is injected, so the route answers 401.",
         "x-greengateway-permission": null,
         "responses": {
           "200": {
@@ -341,9 +341,6 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"

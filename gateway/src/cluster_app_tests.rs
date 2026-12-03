@@ -1461,7 +1461,11 @@ fn documented_cluster_operations(document: &Value) -> Vec<(String, Method, Value
 /// app runs with authentication off, so the header only satisfies the CSRF
 /// layer), so it reaches the router rather than the request validator's
 /// `415`, the CSRF layer's `403` or the key guard's `400`.
-fn cluster_request(method: Method, uri: &str, principal: Option<auth::Principal>) -> Request<Body> {
+pub(super) fn cluster_request(
+    method: Method,
+    uri: &str,
+    principal: Option<auth::Principal>,
+) -> Request<Body> {
     let mut builder = Request::builder().method(method.clone()).uri(uri);
     if method != Method::GET && method != Method::HEAD {
         builder = builder
@@ -1475,7 +1479,7 @@ fn cluster_request(method: Method, uri: &str, principal: Option<auth::Principal>
     request
 }
 
-async fn send_cluster_request(
+pub(super) async fn send_cluster_request(
     router: &axum::Router,
     method: Method,
     uri: &str,
@@ -1489,7 +1493,7 @@ async fn send_cluster_request(
 }
 
 /// Follows a local `$ref` (`#/a/b`) to the value it names.
-fn resolve_local_ref<'a>(document: &'a Value, value: &'a Value) -> &'a Value {
+pub(super) fn resolve_local_ref<'a>(document: &'a Value, value: &'a Value) -> &'a Value {
     match value.get("$ref").and_then(Value::as_str) {
         Some(reference) => {
             let pointer = reference
@@ -1505,7 +1509,7 @@ fn resolve_local_ref<'a>(document: &'a Value, value: &'a Value) -> &'a Value {
 
 /// The component schema an operation's response with `status` gives its
 /// JSON body.
-fn response_schema_name(document: &Value, operation: &Value, status: &str) -> String {
+pub(super) fn response_schema_name(document: &Value, operation: &Value, status: &str) -> String {
     let response = resolve_local_ref(document, &operation["responses"][status]);
     let reference = response["content"]["application/json"]["schema"]["$ref"]
         .as_str()
@@ -1516,7 +1520,7 @@ fn response_schema_name(document: &Value, operation: &Value, status: &str) -> St
         .to_owned()
 }
 
-fn assert_valid(validator: &jsonschema::Validator, body: &Value, what: &str) {
+pub(super) fn assert_valid(validator: &jsonschema::Validator, body: &Value, what: &str) {
     let errors: Vec<String> = validator
         .iter_errors(body)
         .map(|error| format!("{} at {}", error, error.instance_path()))
@@ -1693,13 +1697,13 @@ async fn the_admin_openapi_cluster_operations_match_the_router() {
 /// How a numeric Rust type is documented: `integer` or `number`, whether
 /// it is unsigned (`minimum: 0`), and whether it is an `Option` (`null`).
 #[derive(Debug, Clone, Copy)]
-struct NumericType {
-    kind: &'static str,
-    unsigned: bool,
-    nullable: bool,
+pub(super) struct NumericType {
+    pub(super) kind: &'static str,
+    pub(super) unsigned: bool,
+    pub(super) nullable: bool,
 }
 
-trait DocumentedNumber {
+pub(super) trait DocumentedNumber {
     const TYPE: NumericType;
 }
 
@@ -1718,6 +1722,7 @@ macro_rules! documented_number {
 documented_number! {
     i32 => "integer", false;
     i64 => "integer", false;
+    u32 => "integer", true;
     u64 => "integer", true;
     usize => "integer", true;
     f64 => "number", false;
@@ -1734,7 +1739,7 @@ impl<T: DocumentedNumber> DocumentedNumber for Option<T> {
 /// from the compiler, not from a copied string: a field whose Rust type
 /// changes changes what the table below expects, and a field that stops
 /// being numeric does not compile.
-fn numeric<S, T: DocumentedNumber>(_field: fn(&S) -> &T) -> NumericType {
+pub(super) fn numeric<S, T: DocumentedNumber>(_field: fn(&S) -> &T) -> NumericType {
     T::TYPE
 }
 
@@ -1925,7 +1930,7 @@ fn cluster_numeric_fields() -> Vec<(&'static str, &'static str, NumericType)> {
 }
 
 /// A property's `type`, as a list.
-fn schema_types(property: &Value) -> Vec<&str> {
+pub(super) fn schema_types(property: &Value) -> Vec<&str> {
     match &property["type"] {
         Value::String(single) => vec![single.as_str()],
         Value::Array(many) => many.iter().filter_map(Value::as_str).collect(),
@@ -2073,9 +2078,13 @@ async fn the_admin_openapi_cluster_schemas_accept_every_body_the_routes_send() {
 
     // `f64` is `number`, every integer type is `integer` (unsigned ones
     // with `minimum: 0`), and `Option` adds `null`; and the table names
-    // every numeric property the document has.
+    // every numeric property of the cluster schemas. Another route family's
+    // schemas are held by that family's own table.
     let mut numeric_properties = BTreeSet::new();
     for (schema_name, schema) in schemas.as_object().expect("components.schemas") {
+        if !schema_name.starts_with("Cluster") {
+            continue;
+        }
         for (field, property) in schema["properties"].as_object().into_iter().flatten() {
             if schema_types(property)
                 .iter()
