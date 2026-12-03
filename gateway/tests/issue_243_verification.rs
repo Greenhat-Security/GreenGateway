@@ -730,6 +730,17 @@ fn every_named_ci_job_exists_and_runs_the_cited_tests() {
         }
         let names = |job: &str| jobs.contains(&job);
         for item in row.evidence_items() {
+            if item
+                .split('#')
+                .next()
+                .is_some_and(|path| path.ends_with(".screenshot.spec.ts"))
+            {
+                problems.push(format!(
+                    "{LEDGER}: {id}: {item}: a screenshot spec compares nothing and no job counts \
+                     it as evidence"
+                ));
+                continue;
+            }
             let Ok(cited) = resolve(item, true) else {
                 // every_cited_test_exists_and_is_not_ignored reports it.
                 continue;
