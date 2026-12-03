@@ -565,6 +565,9 @@ async fn a_simulation_reports_the_resource_snapshot_it_was_evaluated_against() {
         json!({ "status": "current", "reasons": [] })
     );
 
+    // The audit writer delivers on its own thread; the request's access
+    // record comes after its simulation record.
+    wait_for_access_records(&harness, "POST", SIMULATIONS, 1);
     let simulated = simulation_run_events(&harness);
     assert_eq!(simulated.len(), 1);
     let payload = &simulated[0].payload;
