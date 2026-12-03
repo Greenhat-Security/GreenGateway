@@ -303,6 +303,87 @@ async fn sarif_and_junit_renderings_are_selected_by_format() {
 }
 
 #[tokio::test]
+async fn a_run_reports_the_resource_snapshot_in_every_format() {
+    let harness = harness();
+    let (_, document) = current_policy(&harness.router).await;
+    let validated = harness
+        .router
+        .clone()
+        .oneshot(policy_admin_request(
+            Method::POST,
+            POLICY_VALIDATE_ADMIN_ROUTE,
+            tester(),
+            Some(document.to_string()),
+            None,
+        ))
+        .await
+        .expect("policy validate should complete");
+    assert_eq!(validated.status(), StatusCode::OK);
+    let validated = json_body(validated).await;
+    let digest = validated["resource_snapshot"]["digest"]
+        .as_str()
+        .expect("validation names the snapshot digest")
+        .to_owned();
+
+    let response = run_request(
+        &harness,
+        tester(),
+        json!({ "suite": passing_suite() }).to_string(),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[POLICY_TESTS_STATUS_HEADER], "passed");
+    let report = json_body(response).await;
+    let snapshot = &report["resource_snapshot"];
+    assert_eq!(snapshot["complete"], json!(true), "{snapshot}");
+    assert_eq!(snapshot["digest"], json!(digest));
+    assert!(snapshot.get("unavailable").is_none());
+    assert_eq!(
+        report["resource_freshness"],
+        json!({ "status": "current", "reasons": [] })
+    );
+
+    let response = run_request(
+        &harness,
+        tester(),
+        json!({ "suite": passing_suite(), "format": "sarif" }).to_string(),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let sarif = json_body(response).await;
+    let properties = &sarif["runs"][0]["properties"];
+    assert_eq!(properties["resource_snapshot_complete"], json!(true));
+    assert_eq!(properties["resource_snapshot_digest"], json!(digest));
+    assert_eq!(properties["resource_freshness_status"], json!("current"));
+
+    let response = run_request(
+        &harness,
+        tester(),
+        json!({ "suite": passing_suite(), "format": "junit" }).to_string(),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let xml = body_string(response).await;
+    assert!(xml.contains("<property name=\"resource_snapshot_complete\" value=\"true\"/>"));
+    assert!(xml.contains(&format!(
+        "<property name=\"resource_snapshot_digest\" value=\"{digest}\"/>"
+    )));
+    assert!(xml.contains("<property name=\"resource_freshness_status\" value=\"current\"/>"));
+
+    // Every run's record names the snapshot by digest and completeness only.
+    let runs = wait_for_test_run_events(&harness, 3).await;
+    for run in &runs {
+        assert_eq!(run.payload["resource_snapshot_complete"], json!(true));
+        assert_eq!(run.payload["resource_snapshot_digest"], json!(digest));
+        assert!(run.payload.get("resource_snapshot").is_none());
+        assert!(run.payload.get("resource_freshness").is_none());
+    }
+}
+
+#[tokio::test]
 async fn if_match_pins_the_active_policy() {
     let harness = harness();
     let (etag, _) = current_policy(&harness.router).await;
