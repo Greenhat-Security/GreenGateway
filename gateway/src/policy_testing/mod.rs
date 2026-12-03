@@ -79,7 +79,10 @@ pub(crate) enum RunError {
 /// Compile `policy` and run `suite` against it, deciding no case once
 /// `deadline` has passed. Compiling counts against the deadline, since the
 /// caller sets it before this starts. Egress cases and rate sequences on a
-/// global lane are decided by `resources`.
+/// global lane are decided by `resources`, with egress cases judged by the
+/// policy's own `egress` section ([`synthetic::SyntheticResources::for_section`]):
+/// a section that differs from the active one decides them as a restart with
+/// it would, and the report says so.
 ///
 /// Compilation goes through [`CompiledPolicy::from_validated_policy`], the
 /// constructor the live install paths use, so the policy is judged exactly as
@@ -91,6 +94,7 @@ pub(crate) fn run_against_policy(
     resources: &synthetic::SyntheticResources,
     deadline: Instant,
 ) -> Result<runner::RunOutcome, RunError> {
+    let resources = &resources.for_section(&policy.egress);
     let under_test = {
         let rule_ids_source = policy.clone();
         let compiled =

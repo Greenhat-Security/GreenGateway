@@ -1859,6 +1859,71 @@ fn no_policy_egress_section_preserves_env_only_config() {
     assert_eq!(env_only.nat64_prefixes, config.egress_nat64_prefixes);
 }
 
+/// A lane rebuilt for a candidate `egress` section decides by exactly the
+/// controls a startup with that section would build, whatever section the
+/// lane it starts from layered: ports that narrow the exact hosts, case
+/// folding, CIDR order and empty sections included.
+#[test]
+fn a_candidate_egress_lane_matches_a_restart_with_that_section() {
+    let mut config = test_config();
+    config.egress_allowed_hosts = vec!["API.EXAMPLE.TEST".to_owned()];
+    config.egress_deny_private_ips = true;
+    config.egress_nat64_prefixes = vec!["64:ff9b:1::/48"
+        .parse()
+        .expect("test NAT64 prefix should parse")];
+    let section = |hosts: &[&str], cidrs: &[&str], ports: &[u16]| EgressPolicy {
+        hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+        cidrs: cidrs.iter().map(|cidr| (*cidr).to_owned()).collect(),
+        ports: ports.to_vec(),
+    };
+    let sections = [
+        EgressPolicy::default(),
+        section(&["*.svc.example.test", "exact.example.test"], &[], &[]),
+        section(&[], &["10.0.0.0/8", "192.168.0.0/16"], &[]),
+        section(&[], &[], &[8443]),
+        section(&["*.svc.example.test"], &["10.0.0.0/8"], &[443, 8443]),
+        section(
+            &["*.Mixed.Example.TEST"],
+            &["192.168.0.0/16", "10.0.0.0/8"],
+            &[443],
+        ),
+    ];
+    let restart = |section: &EgressPolicy| {
+        let effective = EgressConfig::from_config_and_policy(&config, Some(section))
+            .expect("the section builds at startup");
+        CompiledEgressPolicy::new(effective.static_egress_controls())
+            .snapshot()
+            .controls_digest()
+    };
+    for active in &sections {
+        let process = CompiledEgressPolicy::new(
+            EgressConfig::from_config_and_policy(&config, Some(active))
+                .expect("the active section builds at startup")
+                .static_egress_controls(),
+        );
+        for candidate in &sections {
+            let lane = process
+                .with_policy_section(candidate)
+                .expect("the candidate section builds");
+            assert_eq!(
+                lane.snapshot().controls_digest(),
+                restart(candidate),
+                "active {active:?}, candidate {candidate:?}"
+            );
+        }
+    }
+
+    // A section a startup refuses builds no lane either.
+    let invalid = section(&[], &["not-a-cidr"], &[]);
+    assert!(EgressConfig::from_config_and_policy(&config, Some(&invalid)).is_err());
+    let process =
+        CompiledEgressPolicy::new(EgressConfig::from_config(&config).static_egress_controls());
+    assert!(matches!(
+        process.with_policy_section(&invalid),
+        Err(EgressError::InvalidPolicy(_))
+    ));
+}
+
 #[test]
 fn policy_egress_is_startup_snapshot_until_config_is_rebuilt() {
     let config = test_config();

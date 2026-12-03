@@ -1080,6 +1080,22 @@ fn the_package_digests_are_pinned_for_fixed_inputs_on_every_platform() {
     assert_eq!(report["gateway_version"], env!("CARGO_PKG_VERSION"));
 }
 
+/// An evidence package judges a historical publication with no egress
+/// controls, so its test report names no egress section and carries no
+/// restart marker: the package bytes are what they were.
+#[test]
+fn an_evidence_package_test_report_has_no_egress_section_member() {
+    for inputs in [complete_inputs(), draft_inputs()] {
+        let report = report_of(inputs);
+        let bound = report["tests"]["results"]["synthetic_resources"]
+            .as_object()
+            .expect("the test report binds its synthetic resources");
+        assert_eq!(bound.get("egress_controls_digest"), Some(&Value::Null));
+        assert!(!bound.contains_key("egress_section"));
+        assert!(!bound.contains_key("candidate_egress"));
+    }
+}
+
 #[test]
 fn the_simulation_section_names_its_cases_and_aggregate_results() {
     // Version 12 adds `lockdown`, which denies `/orders/restricted`; the

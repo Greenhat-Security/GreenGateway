@@ -560,6 +560,37 @@ impl EgressRequestBody {
     }
 }
 
+/// What a policy `egress` section layers onto the environment's controls:
+/// its host patterns lowercased and its CIDRs parsed, each in authored order,
+/// and its ports. Startup layers it through `EgressConfig::apply_policy`, and
+/// a synthetic run rebuilds a lane for a candidate's section from it, so the
+/// two cannot read a section differently.
+pub(crate) struct EgressPolicyLayer {
+    pub(crate) host_globs: Vec<String>,
+    pub(crate) cidrs: Vec<IpNet>,
+    pub(crate) ports: HashSet<u16>,
+}
+
+/// Read `policy` as the layer it adds, or refuse it as startup does.
+pub(crate) fn egress_policy_layer(policy: &EgressPolicy) -> Result<EgressPolicyLayer, EgressError> {
+    let host_globs = policy
+        .hosts
+        .iter()
+        .map(|host| host.to_ascii_lowercase())
+        .collect();
+    let mut cidrs = Vec::with_capacity(policy.cidrs.len());
+    for cidr in &policy.cidrs {
+        cidrs.push(cidr.parse::<IpNet>().map_err(|err| {
+            EgressError::InvalidPolicy(format!("CIDR '{cidr}' is invalid: {err}"))
+        })?);
+    }
+    Ok(EgressPolicyLayer {
+        host_globs,
+        cidrs,
+        ports: policy.ports.iter().copied().collect(),
+    })
+}
+
 /// Effective outbound egress controls.
 ///
 /// `allowed_hosts` contains exact bootstrap hosts from `EGRESS_ALLOWED_HOSTS`
@@ -816,15 +847,10 @@ impl EgressConfig {
     }
 
     fn apply_policy(&mut self, policy: &EgressPolicy) -> Result<(), EgressError> {
-        self.allowed_host_globs
-            .extend(policy.hosts.iter().map(|host| host.to_ascii_lowercase()));
-        for cidr in &policy.cidrs {
-            self.private_ip_allow_cidrs
-                .push(cidr.parse::<IpNet>().map_err(|err| {
-                    EgressError::InvalidPolicy(format!("CIDR '{cidr}' is invalid: {err}"))
-                })?);
-        }
-        self.allowed_ports.extend(policy.ports.iter().copied());
+        let layer = egress_policy_layer(policy)?;
+        self.allowed_host_globs.extend(layer.host_globs);
+        self.private_ip_allow_cidrs.extend(layer.cidrs);
+        self.allowed_ports.extend(layer.ports);
 
         Ok(())
     }

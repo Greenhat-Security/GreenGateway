@@ -15,8 +15,10 @@
 //! and a deadline, and nothing about it touches a rate bucket, tool permit,
 //! resolver or upstream. An isolated rate sequence runs on a fresh synthetic
 //! bucket built from the selected lane's configured limits, and an egress case
-//! is judged by the egress client's static egress lane over the case's own
-//! hypothetical addresses: both read configuration, never live state.
+//! is judged over the case's own hypothetical addresses by the egress client's
+//! static egress lane or, on the side of a candidate whose `egress` section
+//! differs, by that lane rebuilt with the candidate's section (see
+//! `synthetic_resources`): both read configuration, never live state.
 //!
 //! The concurrency bound, [`PolicyEvaluationLimiter`], is shared with policy
 //! test runs, historical replay jobs and policy analyses: each endpoint admits
@@ -556,16 +558,28 @@ async fn simulation_candidate(
 /// destination by, and the global rate lanes' configured limits. Shared with
 /// policy test runs.
 ///
-/// An egress case is judged by this process's egress controls, never a
-/// candidate's `egress` section: a policy write cannot change egress without a
-/// restart (`egress_change_requires_restart`), so these are the controls any
-/// published candidate would meet.
+/// The egress lane is recorded with the active policy's `egress` section, the
+/// one this process layered. A policy judged with these resources whose
+/// section is the same meets this lane; one whose section differs meets this
+/// replica's environment controls with its own section layered, as a restart
+/// with it would build them, and its answers are marked
+/// `egress_change_requires_restart`: a policy write cannot change egress
+/// without a restart, so they are never what the running gateway enforces.
+///
+/// The section is this replica's, while in cluster mode the simulation base
+/// and the required-test gate read the authority's active document. The two
+/// are equal because reconciliation refuses an authority document whose
+/// section differs from the running one; the claims that edits-only
+/// simulations and gate verdicts are unchanged rest on that.
 pub(super) fn synthetic_resources(
     rbac_state: &middleware::rbac::RbacState,
 ) -> policy_testing::synthetic::SyntheticResources {
     policy_testing::synthetic::SyntheticResources {
         global_rate_lanes: rbac_state.global_rate_lanes(),
         egress: rbac_state.static_egress_policy(),
+        egress_section: policy_testing::synthetic::EgressSection::Active(Arc::new(
+            rbac_state.current_egress_policy(),
+        )),
     }
 }
 
@@ -596,6 +610,18 @@ fn simulation_report(
         binding.edit_count,
         binding.stored.as_ref(),
     );
+    // The base side's binding, with what decided the candidate side's egress
+    // cases when its own section did.
+    let mut synthetic_resources = json!(resources);
+    if let Some(synthetic_resources) = synthetic_resources.as_object_mut() {
+        if let Some(digest) = &outcome.candidate_egress_controls_digest {
+            synthetic_resources
+                .insert("candidate_egress_controls_digest".to_owned(), json!(digest));
+        }
+        if let Some(marker) = outcome.candidate_egress {
+            synthetic_resources.insert("candidate_egress".to_owned(), json!(marker));
+        }
+    }
     json!({
         "schema_version": RESULT_SCHEMA_VERSION,
         "mode": "synthetic",
@@ -609,7 +635,7 @@ fn simulation_report(
             "egress_context_version": policy_eval::egress::EGRESS_CONTEXT_VERSION,
             "gateway_version": env!("CARGO_PKG_VERSION"),
         },
-        "synthetic_resources": resources,
+        "synthetic_resources": synthetic_resources,
         "resource_snapshot": resource_snapshot,
         "resource_freshness": resource_freshness,
         "base": base,

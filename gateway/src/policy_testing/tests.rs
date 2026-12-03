@@ -7,7 +7,7 @@ use super::{
     run_against_policy,
     runner::{CaseStatus, RunStatus, Summary},
     suite::{parse_suite, Diagnostics, MAX_CASES, SUITE_SCHEMA_VERSION},
-    synthetic::{test_resources, SyntheticResources},
+    synthetic::{active_test_resources, test_active_section, test_resources, SyntheticResources},
     RunError,
 };
 use crate::{
@@ -1355,6 +1355,8 @@ fn a_report_with_resources_renders_them_in_every_format() {
             "resource_snapshot_complete",
             "resource_snapshot_digest",
             "resource_freshness_status",
+            // The run's egress lane layered no known section.
+            "egress_section",
             "policy_draft_id",
             "policy_draft_revision",
         ]
@@ -1384,36 +1386,186 @@ fn a_report_with_resources_renders_them_in_every_format() {
         .contains("<property name=\"resource_freshness_status\" value=\"stale\"/>"));
 }
 
-/// A report no endpoint gave resources, as an evidence package builds it,
-/// renders exactly as it did before resources were reported.
+/// A report no endpoint gave resources and no egress controls decided, as
+/// an evidence package builds it, renders exactly as it did before resources
+/// and egress sections were reported.
 #[test]
 fn a_report_without_resources_renders_as_before() {
-    let report = run_passing();
+    let report = run_with(&suite(passing_cases()), &SyntheticResources::none());
     let json = report::to_json(&report).expect("json");
     assert!(json.get("resource_snapshot").is_none());
     assert!(json.get("resource_freshness").is_none());
+    let bound = &json["synthetic_resources"];
+    assert!(bound.get("egress_section").is_none(), "{bound}");
+    assert!(bound.get("candidate_egress").is_none(), "{bound}");
+    // Without resources the run cannot decide every case it holds.
+    assert_eq!(report.status, RunStatus::Incomplete);
+    assert_eq!(report.policy.security_revision, None);
+    // The whole SARIF run properties object and the whole JUnit properties
+    // block, values included: an extra or changed property fails here.
+    let sarif = report::to_sarif(&report);
+    assert_eq!(
+        sarif["runs"][0]["properties"],
+        json!({
+            "status": "incomplete",
+            "suite_schema_version": "policy-tests.v1",
+            "suite_digest": report.suite.digest,
+            "policy_source": report.policy.source.as_str(),
+            "policy_etag": report.policy.etag,
+            "summary": json["summary"],
+            "not_evaluated": json["not_evaluated"],
+        })
+    );
+    let xml = report::to_junit(&report);
+    let block = xml
+        .split_once("    <properties>\n")
+        .and_then(|(_, rest)| rest.split_once("    </properties>\n"))
+        .map(|(block, _)| block)
+        .expect("the suite has a properties block");
+    let expected: String = [
+        ("status", "incomplete"),
+        ("suite_digest", report.suite.digest.as_str()),
+        ("policy_source", report.policy.source.as_str()),
+        ("policy_etag", "&quot;sha256:test&quot;"),
+        ("gateway_version", env!("CARGO_PKG_VERSION")),
+        (
+            "http_semantics_version",
+            report.evaluator.http_semantics_version,
+        ),
+        (
+            "tool_semantics_version",
+            report.evaluator.tool_semantics_version,
+        ),
+    ]
+    .iter()
+    .map(|(name, value)| format!("      <property name=\"{name}\" value=\"{value}\"/>\n"))
+    .collect();
+    assert_eq!(block, expected);
+}
+
+/// A report whose egress cases a candidate's own section decided names that
+/// section and the restart it needs in SARIF and JUnit too, with the values
+/// the JSON report carries, after the resource members; a report judged by
+/// the active section names only the section.
+#[test]
+fn a_candidate_egress_section_is_named_in_sarif_and_junit() {
+    let active = test_active_section();
+    let candidate = crate::rbac::EgressPolicy {
+        ports: vec![8443],
+        ..active.clone()
+    };
+    let resources = active_test_resources(&active);
+    let parsed = parse_suite(&suite(vec![egress_case(
+        json!({ "scheme": "https", "host": "api.example.test", "port": 443 }),
+        Some(json!({ "hypothetical_addresses": ["93.184.216.34:443"] })),
+        json!({ "logical": "allow", "reason": "allowed" }),
+    )]))
+    .expect("the suite is valid");
+    let run_under = |section: &crate::rbac::EgressPolicy| {
+        let mut under_test = policy();
+        under_test.egress = section.clone();
+        let outcome = run_against_policy(
+            under_test,
+            PolicyAuthority::Standalone,
+            &parsed,
+            &resources,
+            far_deadline(),
+        )
+        .expect("policy compiles and the run finishes");
+        RunReport::new(parsed.digest.clone(), binding(), outcome)
+    };
+    let fixed = [
+        "status",
+        "suite_digest",
+        "policy_source",
+        "policy_etag",
+        "gateway_version",
+        "http_semantics_version",
+        "tool_semantics_version",
+    ];
+
+    let report = run_under(&candidate);
+    let json = report::to_json(&report).expect("json");
+    let bound = &json["synthetic_resources"];
+    assert_eq!(bound["egress_section"], json!("candidate"));
+    assert_eq!(
+        bound["candidate_egress"],
+        json!("egress_change_requires_restart")
+    );
     let sarif = report::to_sarif(&report);
     let properties = &sarif["runs"][0]["properties"];
-    for name in [
+    assert_eq!(properties["egress_section"], bound["egress_section"]);
+    assert_eq!(properties["candidate_egress"], bound["candidate_egress"]);
+    // Without a resource snapshot, the two still follow the fixed members.
+    let xml = report::to_junit(&report);
+    let mut expected = fixed.to_vec();
+    expected.extend(["egress_section", "candidate_egress"]);
+    assert_eq!(junit_property_names(&xml), expected);
+    assert!(xml.contains("<property name=\"egress_section\" value=\"candidate\"/>"));
+    assert!(xml.contains(
+        "<property name=\"candidate_egress\" value=\"egress_change_requires_restart\"/>"
+    ));
+
+    // With one, they follow the resource members.
+    let snapshot = PolicyResourceSnapshot::of(&complete_resource_view("\"connections\""));
+    let current = snapshot.freshness_against(&snapshot);
+    let report = run_under(&candidate).with_resources(snapshot, current);
+    let mut expected = fixed.to_vec();
+    expected.extend([
         "resource_snapshot_complete",
         "resource_snapshot_digest",
         "resource_freshness_status",
-    ] {
-        assert!(properties.get(name).is_none(), "{name}");
-    }
-    let xml = report::to_junit(&report);
+        "egress_section",
+        "candidate_egress",
+    ]);
+    assert_eq!(junit_property_names(&report::to_junit(&report)), expected);
+    let sarif = report::to_sarif(&report);
     assert_eq!(
-        junit_property_names(&xml),
-        [
-            "status",
-            "suite_digest",
-            "policy_source",
-            "policy_etag",
-            "gateway_version",
-            "http_semantics_version",
-            "tool_semantics_version",
-        ]
+        sarif["runs"][0]["properties"]["candidate_egress"],
+        json!("egress_change_requires_restart")
     );
+
+    // The active section is named, and no restart is.
+    let report = run_under(&active);
+    let json = report::to_json(&report).expect("json");
+    assert_eq!(
+        json["synthetic_resources"]["egress_section"],
+        json!("active")
+    );
+    let sarif = report::to_sarif(&report);
+    let properties = &sarif["runs"][0]["properties"];
+    assert_eq!(properties["egress_section"], json!("active"));
+    assert!(properties.get("candidate_egress").is_none());
+    let xml = report::to_junit(&report);
+    let mut expected = fixed.to_vec();
+    expected.push("egress_section");
+    assert_eq!(junit_property_names(&xml), expected);
+    assert!(xml.contains("<property name=\"egress_section\" value=\"active\"/>"));
+
+    // A candidate section that leaves no lane: its egress cases are
+    // incomplete, no section is named, and the restart still is.
+    let report = run_under(&crate::rbac::EgressPolicy {
+        cidrs: vec!["not-a-cidr".to_owned()],
+        ..crate::rbac::EgressPolicy::default()
+    });
+    let json = report::to_json(&report).expect("json");
+    let bound = &json["synthetic_resources"];
+    assert!(bound.get("egress_section").is_none(), "{bound}");
+    assert_eq!(
+        bound["candidate_egress"],
+        json!("egress_change_requires_restart")
+    );
+    let sarif = report::to_sarif(&report);
+    let properties = &sarif["runs"][0]["properties"];
+    assert!(properties.get("egress_section").is_none(), "{properties}");
+    assert_eq!(properties["candidate_egress"], bound["candidate_egress"]);
+    let xml = report::to_junit(&report);
+    let mut expected = fixed.to_vec();
+    expected.push("candidate_egress");
+    assert_eq!(junit_property_names(&xml), expected);
+    assert!(xml.contains(
+        "<property name=\"candidate_egress\" value=\"egress_change_requires_restart\"/>"
+    ));
 }
 
 fn suite_schema() -> Value {
@@ -2188,6 +2340,74 @@ fn synthetic_cases_without_their_configuration_are_incomplete() {
     assert!(configured["synthetic_resources"]["egress_controls_digest"]
         .as_str()
         .is_some_and(|digest| digest.starts_with("sha256:") && digest.len() == 71));
+}
+
+/// A test run judges egress cases by the `egress` section of the policy
+/// under test: the same suite passes against the active section and fails
+/// against one that narrows the ports, and the report's binding follows the
+/// policy, marking the candidate's answers restart-required.
+#[test]
+fn a_test_run_judges_a_candidate_by_its_own_egress_section() {
+    let section_a = test_active_section();
+    let section_b = crate::rbac::EgressPolicy {
+        ports: vec![8443],
+        ..section_a.clone()
+    };
+    let resources = active_test_resources(&section_a);
+    let document = suite(vec![egress_case(
+        json!({ "scheme": "https", "host": "api.example.test", "port": 443 }),
+        Some(json!({ "hypothetical_addresses": ["93.184.216.34:443"] })),
+        json!({ "logical": "allow", "reason": "allowed" }),
+    )]);
+    let parsed = parse_suite(&document).expect("the suite is valid");
+    let run_under = |section: &crate::rbac::EgressPolicy| {
+        let mut under_test = policy();
+        under_test.egress = section.clone();
+        let outcome = run_against_policy(
+            under_test,
+            PolicyAuthority::Standalone,
+            &parsed,
+            &resources,
+            far_deadline(),
+        )
+        .expect("policy compiles and the run finishes");
+        let report = RunReport::new(parsed.digest.clone(), binding(), outcome);
+        let value = report::to_json(&report).expect("json");
+        (report, value)
+    };
+
+    let (report, value) = run_under(&section_a);
+    assert_eq!(report.cases[0].status, CaseStatus::Passed);
+    assert_eq!(report.status, RunStatus::Passed);
+    let bound = &value["synthetic_resources"];
+    assert_eq!(bound["egress_section"], json!("active"));
+    assert!(bound.get("candidate_egress").is_none());
+    assert_eq!(
+        bound["egress_controls_digest"].as_str(),
+        resources.binding().egress_controls_digest.as_deref()
+    );
+
+    let (report, value) = run_under(&section_b);
+    assert_eq!(report.cases[0].status, CaseStatus::Failed);
+    let actual = report.cases[0]
+        .actual
+        .as_ref()
+        .expect("a failure reports why");
+    assert_eq!(actual.reason, Some("port_not_allowed"));
+    let bound = &value["synthetic_resources"];
+    assert_eq!(bound["egress_section"], json!("candidate"));
+    assert_eq!(
+        bound["candidate_egress"],
+        json!("egress_change_requires_restart")
+    );
+    let digest = bound["egress_controls_digest"]
+        .as_str()
+        .expect("the candidate's controls are named");
+    assert!(digest.starts_with("sha256:") && digest.len() == 71);
+    assert_ne!(
+        Some(digest),
+        resources.binding().egress_controls_digest.as_deref()
+    );
 }
 
 /// A step outcome that does not hold fails the case, and the report names

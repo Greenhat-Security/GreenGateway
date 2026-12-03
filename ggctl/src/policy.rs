@@ -30,6 +30,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use gateway_config::rbac::policy_document::IssueCode;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -655,7 +656,8 @@ fn write_test(result: &TestResult, out: &mut dyn Write) -> io::Result<()> {
         }
         writeln!(out)?;
     }
-    write_not_evaluated(results, out)
+    write_not_evaluated(results, out)?;
+    write_restart_note(results, out)
 }
 
 fn write_not_evaluated(results: &Value, out: &mut dyn Write) -> io::Result<()> {
@@ -669,6 +671,28 @@ fn write_not_evaluated(results: &Value, out: &mut dyn Write) -> io::Result<()> {
         return Ok(());
     }
     writeln!(out, "not evaluated: {}", stages.join(", "))
+}
+
+/// The line a test run's or simulation's human result ends with when a
+/// candidate's own `egress` section decided its egress cases
+/// (`synthetic_resources.candidate_egress`): a running gateway enforces those
+/// answers only after a restart. The line prints whenever the member is
+/// present; a value that is not a stable code is not echoed to the terminal,
+/// and the line names the gateway's code instead.
+fn write_restart_note(results: &Value, out: &mut dyn Write) -> io::Result<()> {
+    let member = &results["synthetic_resources"]["candidate_egress"];
+    if member.is_null() {
+        return Ok(());
+    }
+    let marker = member
+        .as_str()
+        .filter(|marker| is_code(marker))
+        .unwrap_or(IssueCode::EgressChangeRequiresRestart.as_str());
+    writeln!(
+        out,
+        "note: egress cases were judged by the candidate's own egress section; \
+         a running gateway applies an egress change only after a restart ({marker})"
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -786,7 +810,8 @@ fn write_explain(result: &ExplainResult, out: &mut dyn Write) -> io::Result<()> 
             writeln!(out)?;
         }
     }
-    write_not_evaluated(results, out)
+    write_not_evaluated(results, out)?;
+    write_restart_note(results, out)
 }
 
 /// A decision's stable codes, space-separated.
