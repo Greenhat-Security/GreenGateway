@@ -2905,6 +2905,88 @@ async fn a_policy_write_bound_to_a_resource_snapshot_is_refused_once_it_is_stale
     });
 }
 
+/// An issuer no authentication source of the gateway stamps and an `admin:`
+/// grant nothing checks are reported by validation as warnings that block
+/// nothing, and the same document publishes.
+#[tokio::test]
+async fn validate_reports_issuer_and_permission_warnings_without_blocking() {
+    let policy = TempPolicyFile::new(&policy_document_string("initial-policy", "test:old"));
+    let router = policy_admin_router(Some(&policy), test_audit_log());
+    let (etag, _) = current_policy(&router).await;
+    let mut candidate = policy_document("warned-policy", "test:new");
+    candidate["roles"]["partner"] = json!({
+        "permissions": ["admin:polcy:write"],
+        "issuers": ["https://unconfigured.example.test"]
+    });
+
+    let validated = json_body(
+        router
+            .clone()
+            .oneshot(policy_admin_request(
+                Method::POST,
+                POLICY_VALIDATE_ADMIN_ROUTE,
+                Some(test_principal(&["admin"])),
+                Some(candidate.to_string()),
+                None,
+            ))
+            .await
+            .expect("policy validate should complete"),
+    )
+    .await;
+    assert_eq!(validated["valid"], json!(true), "{validated}");
+    let warned: Vec<(String, String)> = validated["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .filter(|diagnostic| {
+            matches!(
+                diagnostic["code"].as_str(),
+                Some("issuer_not_configured" | "admin_permission_unknown")
+            )
+        })
+        .map(|diagnostic| {
+            assert_eq!(diagnostic["severity"], json!("warning"), "{diagnostic}");
+            assert_eq!(
+                diagnostic["blocks"],
+                json!({ "simulation": false, "tests": false, "publication": false, "evidence": false })
+            );
+            (
+                diagnostic["code"].as_str().unwrap_or_default().to_owned(),
+                diagnostic["pointer"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        warned,
+        vec![
+            (
+                "issuer_not_configured".to_owned(),
+                "/roles/partner/issuers/0".to_owned()
+            ),
+            (
+                "admin_permission_unknown".to_owned(),
+                "/roles/partner/permissions/0".to_owned()
+            ),
+        ]
+    );
+
+    let response = router
+        .clone()
+        .oneshot(policy_admin_request(
+            Method::PUT,
+            POLICY_ADMIN_ROUTE,
+            Some(test_principal(&["admin"])),
+            Some(candidate.to_string()),
+            Some(&etag),
+        ))
+        .await
+        .expect("policy PUT should complete");
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
 #[tokio::test]
 async fn policy_writes_record_their_risks_and_resource_snapshot_in_policy_changed() {
     let policy = TempPolicyFile::new(&policy_document_string("initial-policy", "test:old"));

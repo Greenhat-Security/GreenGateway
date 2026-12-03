@@ -7403,7 +7403,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::admin_policy_simulations::simulate_authorized#1",
-      "sha256": "6a22b985c8f9f9ff7c16cbf001b2bf4562eb762006223608e7427515b28f06a9",
+      "sha256": "f71c9c1ca6034204f469e1bf46f9bb1e0db95821197ae3ba0abcc43d078856f4",
       "owner": "GreenGateway maintainers",
       "purpose": "Enforce the advertised request size and count returned reports at the trace cap. The counter takes no labels."
     },

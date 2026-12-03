@@ -135,6 +135,7 @@ fn analysis_resource_view() -> PolicyResourceView {
         }),
         security_revision: None,
         verified_claims: ClaimAllowlists::default(),
+        principal_issuers: None,
     }
 }
 

@@ -16,12 +16,14 @@ use super::{
     synthetic::ResourceBinding,
     NOT_EVALUATED,
 };
+use crate::discovery::suggestion_binding::FreshnessStatus;
 use crate::policy_eval::{
     egress::{EGRESS_CONTEXT_VERSION, EGRESS_SEMANTICS_VERSION},
     tools::{TOOL_CONTEXT_VERSION, TOOL_SEMANTICS_VERSION},
     CONTEXT_VERSION, HTTP_SEMANTICS_VERSION,
 };
 use crate::policy_simulation::request::StoredCandidate;
+use crate::rbac::policy_resources::{PolicyResourceSnapshot, ResourceFreshness};
 
 /// The schema version of the JSON report.
 pub(crate) const RESULT_SCHEMA_VERSION: &str = "policy-test-results.v1";
@@ -142,6 +144,14 @@ pub(crate) struct RunReport {
     pub(crate) evaluator: EvaluatorBinding,
     /// The configuration egress cases and rate sequences were decided by.
     pub(crate) synthetic_resources: ResourceBinding,
+    /// The policy resource snapshot read just before the run, when the
+    /// endpoint reported one. Evidence packages never set it, so their bytes
+    /// do not change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) resource_snapshot: Option<PolicyResourceSnapshot>,
+    /// Whether the policy resources changed while the run was evaluated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) resource_freshness: Option<ResourceFreshness>,
     pub(crate) gateway_version: &'static str,
     /// The stages no case's verdict covers. A passing run is a statement about
     /// policy decisions only, never that a real request would succeed.
@@ -164,6 +174,8 @@ impl RunReport {
             policy,
             evaluator: EvaluatorBinding::current(),
             synthetic_resources: outcome.resources,
+            resource_snapshot: None,
+            resource_freshness: None,
             gateway_version: env!("CARGO_PKG_VERSION"),
             not_evaluated: NOT_EVALUATED,
             summary: outcome.summary,
@@ -177,11 +189,54 @@ impl RunReport {
         self.suite.stored = stored;
         self
     }
+
+    /// The report naming the resource snapshot the run was evaluated
+    /// against, and whether the resources changed during the run. Only the
+    /// test-run endpoint calls this.
+    pub(crate) fn with_resources(
+        mut self,
+        snapshot: PolicyResourceSnapshot,
+        freshness: ResourceFreshness,
+    ) -> Self {
+        self.resource_snapshot = Some(snapshot);
+        self.resource_freshness = Some(freshness);
+        self
+    }
 }
 
 /// The JSON report, as a value for the caller to serialize.
 pub(crate) fn to_json(report: &RunReport) -> Result<Value, serde_json::Error> {
     serde_json::to_value(report)
+}
+
+/// The resource snapshot's completeness and digest and the freshness
+/// status, as flat members for SARIF and JUnit. Empty for a report without
+/// resources, such as an evidence package's.
+fn resource_members(report: &RunReport) -> Vec<(&'static str, Value)> {
+    let mut members = Vec::new();
+    if let Some(snapshot) = &report.resource_snapshot {
+        members.push(("resource_snapshot_complete", json!(snapshot.is_complete())));
+        if let Some(digest) = snapshot.digest() {
+            members.push(("resource_snapshot_digest", json!(digest)));
+        }
+        if let Some(freshness) = &report.resource_freshness {
+            members.push((
+                "resource_freshness_status",
+                json!(freshness_status(freshness.status)),
+            ));
+        }
+    }
+    members
+}
+
+fn freshness_status(status: FreshnessStatus) -> &'static str {
+    match status {
+        FreshnessStatus::Current => "current",
+        FreshnessStatus::Stale => "stale",
+        FreshnessStatus::Superseded => "superseded",
+        FreshnessStatus::Unbound => "unbound",
+        FreshnessStatus::Unknown => "unknown",
+    }
 }
 
 /// One sentence describing a non-passing case, from stable codes only.
@@ -331,6 +386,9 @@ pub(crate) fn to_sarif(report: &RunReport) -> Value {
         if let Some(revision) = report.policy.security_revision {
             properties.insert("security_revision".to_owned(), json!(revision));
         }
+        for (name, value) in resource_members(report) {
+            properties.insert(name.to_owned(), value);
+        }
         if let Some(stored) = &report.policy.stored {
             stored.describe("policy_", properties);
         }
@@ -388,6 +446,12 @@ pub(crate) fn to_junit(report: &RunReport) -> String {
     ];
     if let Some(revision) = report.policy.security_revision {
         properties.push(("security_revision", revision.to_string()));
+    }
+    for (name, value) in resource_members(report) {
+        let value = value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned);
+        properties.push((name, value));
     }
     for (name, value) in properties {
         xml.push_str(&format!(

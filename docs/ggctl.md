@@ -330,6 +330,8 @@ Exit codes: `0` when both were compared, `4` with `--check` when they differ, `3
 
 #### Review a bundle change in CI
 
+[Keeping a configuration bundle in Git](gitops.md) walks through the whole offline workflow, from `ggctl init` to a pull-request gate and a separate drift check.
+
 Have CI check out the exact deployed revision under `deployed/` and the proposed revision under `candidate/`. Both directories below hold the bundle from their respective checkout. Use the same release of `ggctl` for both. Keep generated reports outside the bundle directories so strict validation can flag unexpected input files.
 
 ```sh
@@ -455,7 +457,7 @@ Sends the policy document in `FILE` to `POST <server>/policy/validate` and repor
 
 - `--format json` writes one `GgctlReport` whose `result` holds `valid`, `schemaVersion`, `sourceDigest`, `semanticDigest`, `diagnostics` and `resourceSnapshot` (`digest`, `complete`, `unavailable`), or a `refusal`.
 - `--format sarif` writes one SARIF 2.1.0 log: `ggctl`'s own diagnostics, then one rule per validator code and one result per diagnostic (level `error`, or `warning` for a warning or a risk), located by a logical location whose `fullyQualifiedName` is the JSON Pointer and whose `name` is the element ID. A result has no file location, because the document's path is never echoed.
-- `--warnings-as-errors` exits `3` when the validator reported any warning or risk (`validate.warnings_as_errors`).
+- `--warnings-as-errors` exits `3` when the validator reported any warning or risk (`validate.warnings_as_errors`). `issuer_not_configured` and `admin_permission_unknown` are warnings, so it exits `3` on a policy that names an issuer the gateway it is sent to does not configure (for example one policy shared by staging and production) or an `admin:` permission nothing checks.
 
 Exit codes: `0` for a valid document, `3` for an invalid one (`policy.invalid`), and the statuses above.
 
