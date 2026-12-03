@@ -38,6 +38,19 @@ The Policy Studio (`/admin/policy/studio`) edits a whole policy in one of the op
 
 Its Simulate, Test, Impact and Optimize views judge the open draft's candidate, unsaved edits included, or the live policy, through the gateway's simulation, policy test, replay job and validation endpoints. They change nothing, keep their cases, results and jobs in page memory only, and show missing, incomplete and undecided answers as their own states rather than as zero or a pass.
 
+## Accessibility checks
+
+The Policy Studio's Playwright tests gate its accessibility. They run in the required `admin-ui` CI job: the mocked tests in `tests/policy-studio-accessibility.screenshot.spec.ts`, plus scans added to the Studio, suggestions and live Studio specs, through `npm run screenshots` and the live config `playwright.issue240.config.ts`. The job fails when the Studio:
+
+- has an axe violation of WCAG 2.0 or 2.1 level A or AA inside `main.policy-studio-page`, in light or dark theme, or an incomplete axe text-contrast result;
+- scrolls the page horizontally or clips content at 200% zoom (a 640x360 viewport, half the suite's 1280x720);
+- loses the visible focus outline of a focused control, or the cue of the selected view or section tab, under forced colours;
+- can no longer be driven by keyboard alone through editing and saving a draft, switching views, running a simulation, publishing with confirmation and cancel, running the stored suite, and generating and downloading an evidence package.
+
+Not gated: non-text contrast (WCAG 1.4.11) and focus-appearance contrast (2.4.11 and 2.4.13), which axe does not test; screen-reader output; reduced motion. Each scan writes `axe-<scan>.json` under `test-results/`, which CI uploads as the `admin-ui-test-diagnostics` artifact.
+
+Known violations that cannot be fixed small are listed, each with a reason, in `STUDIO_ACCESSIBILITY_ALLOWLIST` in `tests/fixtures/accessibility.ts`. An entry is fixed or removed, never widened, and an entry whose violation no longer occurs fails the test as stale. The allowlist is triaged from the Linux CI output only: the system font stack gives different text metrics on other platforms, so a local Windows or macOS run may disagree with it.
+
 ## Connections, Inventory, and Playground
 
 The embedded UI includes the managed Connections inventory/editor, unified
