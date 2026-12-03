@@ -930,6 +930,253 @@ fn init_writes_a_bundle_that_validates_strictly_and_converts_to_itself() {
     assert!(text(&output.stderr).contains("convert.unsupported_version"));
 }
 
+/// The "Exit codes at a glance" table of `docs/gitops.md`: each row's
+/// command and the exit codes it lists.
+fn gitops_exit_table() -> std::collections::BTreeMap<String, Vec<i32>> {
+    let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/gitops.md"))
+        .expect("docs/gitops.md should be readable")
+        .replace("\r\n", "\n");
+    let start = guide
+        .find("\n## Exit codes at a glance\n")
+        .expect("docs/gitops.md has an `## Exit codes at a glance` section");
+    let section = &guide[start + 1..];
+    let section = &section[..section[1..]
+        .find("\n#")
+        .map_or(section.len(), |end| end + 1)];
+    section
+        .lines()
+        .filter_map(|line| line.strip_prefix("| `"))
+        .filter_map(|line| line.split_once('`'))
+        .filter_map(|(name, rest)| Some((name, rest.split('|').nth(1)?)))
+        .map(|(name, codes)| {
+            let codes = codes
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .map(|code| code.parse().expect("an exit code"))
+                .collect();
+            (name.to_owned(), codes)
+        })
+        .collect()
+}
+
+/// The GitOps guide's exit table, held to the exit codes `docs/ggctl.md`
+/// documents for each command (init, validate, pin, doctor, doctor
+/// `--state-dir`, diff and ledger seed) and to the codes a run of the workflow
+/// it describes actually gives. A row added, dropped or changed, a code listed
+/// that the reference does not give (such as `4` for `diff` without
+/// `--check`) or a code a run gives that its row does not list fails.
+#[test]
+fn the_gitops_guide_exit_table_matches_observed_exit_codes() {
+    let table = gitops_exit_table();
+    let expected: std::collections::BTreeMap<String, Vec<i32>> = [
+        ("init", vec![0, 1, 2, 3, 5]),
+        ("validate", vec![0, 1, 2, 3]),
+        ("pin", vec![0, 1, 2, 3, 5]),
+        ("diff", vec![0, 1, 2, 3]),
+        ("diff --check", vec![0, 1, 2, 3, 4]),
+        ("doctor", vec![0, 1, 2, 3]),
+        ("doctor --state-dir", vec![0, 1, 2, 3, 5]),
+        ("ledger seed", vec![0, 1, 2, 3, 5]),
+    ]
+    .into_iter()
+    .map(|(row, codes)| (row.to_owned(), codes))
+    .collect();
+    assert_eq!(
+        table, expected,
+        "the guide's exit table differs from the codes docs/ggctl.md documents"
+    );
+    let listed = |row: &str, output: &Output| {
+        let code = output.status.code().expect("an exit code");
+        let codes = table
+            .get(row)
+            .unwrap_or_else(|| panic!("the guide's exit table has no `{row}` row"));
+        assert!(
+            codes.contains(&code),
+            "`{row}` exited {code}, which the guide's table does not list: {}",
+            text(&output.stderr)
+        );
+    };
+
+    // An empty parent: init creates both bundle directories in it.
+    let parent = StateDir::new();
+    let deployed_directory = parent.0.join("deployed");
+    let deployed = deployed_directory.to_str().expect("UTF-8");
+    let candidate_directory = parent.0.join("candidate");
+    let candidate = candidate_directory.to_str().expect("UTF-8");
+
+    let init = ["init", "--profile", "production", "--output", deployed];
+    let output = ggctl(&init, None);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    listed("init", &output);
+    let output = ggctl(&init, None);
+    assert_eq!(output.status.code(), Some(5));
+    listed("init", &output);
+
+    let output = ggctl(
+        &[
+            "validate",
+            deployed,
+            "--strict",
+            "--warnings-as-errors",
+            "--format",
+            "sarif",
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stdout));
+    let log: Value = serde_json::from_slice(&output.stdout).expect("one SARIF log");
+    assert_eq!(log["version"], "2.1.0");
+    assert!(output.stderr.is_empty());
+    listed("validate", &output);
+
+    let manifest = deployed_directory.join("bundle.yaml");
+    let before = std::fs::read(&manifest).expect("the manifest");
+    let output = ggctl(&["pin", deployed], None);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(std::fs::read(&manifest).expect("the manifest"), before);
+    listed("pin", &output);
+
+    // A different profile: the two bundles differ (`risk.profile_changed`).
+    let output = ggctl(
+        &["init", "--profile", "development", "--output", candidate],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    listed("init", &output);
+
+    let output = ggctl(
+        &[
+            "diff",
+            candidate,
+            "--against",
+            deployed,
+            "--strict",
+            "--format",
+            "sarif",
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stdout));
+    listed("diff", &output);
+
+    let output = ggctl(
+        &[
+            "diff",
+            deployed,
+            "--against",
+            deployed,
+            "--strict",
+            "--check",
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stdout));
+    listed("diff --check", &output);
+    let output = ggctl(
+        &[
+            "diff",
+            candidate,
+            "--against",
+            deployed,
+            "--strict",
+            "--check",
+            "--format",
+            "json",
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(4), "{}", text(&output.stdout));
+    let found = report(&output);
+    assert_eq!(found["exitCode"], 4);
+    assert!(found["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .any(|diagnostic| diagnostic["code"] == "diff.drift_found"));
+    listed("diff --check", &output);
+
+    let state = StateDir::new();
+    let seed = ["ledger", "seed", deployed, "--state-dir", state.path()];
+    let output = ggctl(&seed, None);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    listed("ledger seed", &output);
+    let output = ggctl(&seed, None);
+    assert_eq!(output.status.code(), Some(5));
+    assert!(text(&output.stderr).contains("ledger.exists"));
+    listed("ledger seed", &output);
+
+    // The offline doctor on a bundle, and on the seeded state directory: with
+    // the seeded bundle it passes, and with a different one it passes and
+    // warns `state_dir.ledger_drift`.
+    let output = ggctl(&["doctor", deployed, "--format", "json"], None);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stdout));
+    listed("doctor", &output);
+    let output = ggctl(&["doctor", "--state-dir", state.path()], None);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stdout));
+    listed("doctor --state-dir", &output);
+    let output = ggctl(
+        &[
+            "doctor",
+            candidate,
+            "--state-dir",
+            state.path(),
+            "--format",
+            "json",
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stdout));
+    let drift = report(&output)["result"]["checks"]
+        .as_array()
+        .expect("checks")
+        .iter()
+        .find(|check| check["id"] == "state_dir.ledger_drift")
+        .cloned()
+        .expect("the drift check");
+    assert_eq!(drift["status"], "warning");
+    listed("doctor --state-dir", &output);
+    {
+        // While this process holds the lock, the doctor is refused.
+        let _held = gateway_config::state_dir::StateDirectory::acquire(&state.0)
+            .expect("the state directory locks");
+        let output = ggctl(&["doctor", "--state-dir", state.path()], None);
+        assert_eq!(output.status.code(), Some(5), "{}", text(&output.stdout));
+        listed("doctor --state-dir", &output);
+    }
+
+    // One failing run per family: unreadable (1), usage (2), invalid (3).
+    let missing_directory = parent.0.join("missing");
+    let missing = missing_directory.to_str().expect("UTF-8");
+    let output = ggctl(&["validate", missing, "--strict"], None);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    listed("validate", &output);
+    let output = ggctl(&["diff", deployed, "--strict"], None);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    assert!(output.stdout.is_empty());
+    listed("diff", &output);
+    let policy = candidate_directory.join("policy.json");
+    let mut tampered = std::fs::read(&policy).expect("the policy document");
+    tampered.extend_from_slice(b"\n");
+    std::fs::write(&policy, tampered).expect("the policy document writes");
+    let output = ggctl(&["validate", candidate, "--strict"], None);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stdout));
+    listed("validate", &output);
+    let output = ggctl(
+        &[
+            "diff",
+            candidate,
+            "--against",
+            deployed,
+            "--strict",
+            "--check",
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stdout));
+    listed("diff --check", &output);
+}
+
 fn mcp_document(name: &str, oauth: bool) -> McpClientConfigs {
     McpClientConfigs::render(
         &McpUrl::new("https://gateway.example.test/base/mcp").expect("valid URL"),

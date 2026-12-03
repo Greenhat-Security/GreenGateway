@@ -86,6 +86,13 @@ fn complete_view() -> PolicyResourceView {
         }),
         security_revision: None,
         verified_claims: ClaimAllowlists::default(),
+        // The issuers this file's fixtures name, as configured providers
+        // would stamp them.
+        principal_issuers: Some(PrincipalIssuers::from_issuers([
+            ISSUER,
+            "https://other.example.test",
+            "https://third.example.test",
+        ])),
     }
 }
 
@@ -1003,6 +1010,120 @@ fn a_cluster_snapshot_records_its_security_revision_in_decimal() {
 }
 
 #[test]
+fn freshness_is_current_for_the_same_resources_read_twice() {
+    let first = PolicyResourceSnapshot::of(&complete_view());
+    let second = PolicyResourceSnapshot::of(&complete_view());
+
+    let freshness = first.freshness_against(&second);
+
+    assert_eq!(freshness.status, FreshnessStatus::Current);
+    assert!(freshness.reasons.is_empty());
+    assert_eq!(
+        serde_json::to_value(&freshness).expect("serialize"),
+        json!({ "status": "current", "reasons": [] })
+    );
+    assert_eq!(first.freshness_against(&first), freshness);
+}
+
+#[test]
+fn freshness_names_each_changed_component_and_ignores_the_security_revision() {
+    let base = PolicyResourceSnapshot::of(&complete_view());
+    let reasons = |view: &PolicyResourceView| {
+        let freshness = base.freshness_against(&PolicyResourceSnapshot::of(view));
+        let expected = if freshness.reasons.is_empty() {
+            FreshnessStatus::Current
+        } else {
+            FreshnessStatus::Stale
+        };
+        assert_eq!(freshness.status, expected);
+        freshness.reasons
+    };
+    let change_configuration = |view: &mut PolicyResourceView| {
+        view.configuration = Some(format!("sha256:{}", "d".repeat(64)));
+    };
+    let change_egress = |view: &mut PolicyResourceView| {
+        view.egress = Some(egress(&["api.example.test", "more.example.test"], &[]));
+    };
+    let change_tools = |view: &mut PolicyResourceView| {
+        if let Some(tools) = view.tools.as_mut() {
+            tools.digest = format!("sha256:{}", "u".repeat(64));
+        }
+    };
+    let change_connections = |view: &mut PolicyResourceView| {
+        if let Some(connections) = view.connections.as_mut() {
+            connections.etag = "\"connections:sha256:1\"".to_owned();
+        }
+    };
+
+    for (change, reason) in [
+        (
+            &change_configuration as &dyn Fn(&mut PolicyResourceView),
+            "configuration_changed",
+        ),
+        (&change_egress, "egress_changed"),
+        (&change_tools, "tools_changed"),
+        (&change_connections, "connections_changed"),
+    ] {
+        let mut view = complete_view();
+        change(&mut view);
+        assert_eq!(reasons(&view), vec![reason]);
+    }
+
+    let mut view = complete_view();
+    change_connections(&mut view);
+    change_tools(&mut view);
+    change_egress(&mut view);
+    change_configuration(&mut view);
+    assert_eq!(
+        reasons(&view),
+        vec![
+            "configuration_changed",
+            "egress_changed",
+            "tools_changed",
+            "connections_changed"
+        ]
+    );
+    let compared: Vec<&str> = COMPARED_COMPONENTS
+        .iter()
+        .map(|(_, reason)| *reason)
+        .filter(|reason| reasons(&view).contains(reason))
+        .collect();
+    assert_eq!(compared, reasons(&view), "reported in the shared order");
+
+    // A security revision alone changes the digest, never the freshness.
+    let mut view = complete_view();
+    view.security_revision = Some(7);
+    let revisioned = PolicyResourceSnapshot::of(&view);
+    assert_ne!(revisioned.digest(), base.digest());
+    assert!(reasons(&view).is_empty());
+    assert_eq!(
+        revisioned.freshness_against(&base).status,
+        FreshnessStatus::Current
+    );
+}
+
+#[test]
+fn freshness_of_an_incomplete_snapshot_is_stale() {
+    let complete = PolicyResourceSnapshot::of(&complete_view());
+    let empty = PolicyResourceSnapshot::of(&PolicyResourceView::default());
+
+    for freshness in [
+        complete.freshness_against(&empty),
+        empty.freshness_against(&complete),
+    ] {
+        assert_eq!(freshness.status, FreshnessStatus::Stale);
+        assert_eq!(
+            freshness.reasons.last(),
+            Some(&"resource_snapshot_incomplete")
+        );
+    }
+
+    let freshness = empty.freshness_against(&empty);
+    assert_eq!(freshness.status, FreshnessStatus::Stale);
+    assert_eq!(freshness.reasons, vec!["resource_snapshot_incomplete"]);
+}
+
+#[test]
 fn an_empty_view_reads_nothing_and_says_so() {
     let live = policy(administered(json!({})));
 
@@ -1293,4 +1414,503 @@ fn a_tool_argument_pointer_the_tool_schema_does_not_make_eligible_blocks_publica
         &validate(&candidate, &live, &view),
         IssueCode::ConditionPointerIneligible
     ));
+}
+
+const UNCONFIGURED: &str = "https://unconfigured.example.test";
+
+/// `(pointer, element_id)` of every finding with `code`, each checked to be
+/// a warning that blocks nothing.
+fn warnings(validation: &ResourceValidation, code: IssueCode) -> Vec<(String, Option<String>)> {
+    validation
+        .findings()
+        .iter()
+        .filter(|finding| finding.diagnostic.code == code.as_str())
+        .map(|finding| {
+            assert_eq!(finding.diagnostic.severity, DiagnosticSeverity::Warning);
+            assert_eq!(finding.diagnostic.blocks, BLOCKS_NOTHING);
+            assert!(finding.detail.is_none());
+            (
+                finding.diagnostic.pointer.clone(),
+                finding.diagnostic.element_id.clone(),
+            )
+        })
+        .collect()
+}
+
+/// An issuer no configured provider stamps is reported wherever a policy
+/// names one -- roles, identity mappings, rule principals and condition
+/// leaves however deeply nested, rate limits and tools -- once per entry and
+/// issuer, and blocks nothing.
+#[test]
+fn issuers_no_provider_configures_are_reported_in_every_section() {
+    let live = policy(administered_v1(json!({})));
+    let candidate = policy(administered_v1(json!({
+        "roles": {
+            "admin": { "permissions": ["admin:policy:read", "admin:policy:write"] },
+            "partner": { "permissions": ["data:read"], "issuers": [UNCONFIGURED] },
+            "reader": { "permissions": ["admin:policy:read"] }
+        },
+        "identity_mappings": [
+            mapping("admins", json!({ "grant_roles": ["admin"] })),
+            mapping("partners", json!({ "issuer": UNCONFIGURED, "grant_roles": ["partner"] }))
+        ],
+        "rules": [
+            {
+                "id": "r0",
+                "path": "/reports/**",
+                "action": "allow",
+                "principal": { "issuers": [ISSUER, UNCONFIGURED] }
+            },
+            {
+                "id": "r1",
+                "path": "/reports/**",
+                "action": "allow",
+                "enabled": false,
+                "conditions": { "any": [
+                    { "scope": { "issuer": ISSUER, "in": ["reports.read"] } },
+                    { "not": { "organization": { "issuer": UNCONFIGURED, "in": ["acme"] } } }
+                ] }
+            }
+        ],
+        "rate_limits": [{
+            "id": "l0",
+            "principal": { "issuers": [UNCONFIGURED] },
+            "requests_per_second": 1.0,
+            "burst": 1
+        }],
+        "tools": { "search": { "issuers": [UNCONFIGURED] } }
+    })));
+
+    let validation = validate(&candidate, &live, &complete_view());
+    assert_eq!(
+        warnings(&validation, IssueCode::IssuerNotConfigured),
+        vec![
+            ("/roles/partner/issuers/0".to_owned(), None),
+            (
+                "/identity_mappings/1/issuer".to_owned(),
+                Some("partners".to_owned())
+            ),
+            (
+                "/rules/0/principal/issuers/1".to_owned(),
+                Some("r0".to_owned())
+            ),
+            (
+                "/rules/1/conditions/any/1/not/organization/issuer".to_owned(),
+                Some("r1".to_owned())
+            ),
+            (
+                "/rate_limits/0/principal/issuers/0".to_owned(),
+                Some("l0".to_owned())
+            ),
+            ("/tools/search/issuers/0".to_owned(), None),
+        ]
+    );
+    assert!(!validation.blocks_publication());
+
+    // One rule naming one unconfigured issuer in its principal and three
+    // leaves is reported once, at the principal; a second unconfigured
+    // issuer, once, at its leaf. The claim leaf is also never captured.
+    let other = "https://elsewhere.example.test";
+    let repeated = policy(administered_v1(json!({
+        "rules": [{
+            "id": "repeated",
+            "path": "/reports/**",
+            "action": "allow",
+            "principal": { "issuers": [UNCONFIGURED] },
+            "conditions": { "all": [
+                { "organization": { "issuer": UNCONFIGURED, "in": ["acme"] } },
+                { "scope": { "issuer": UNCONFIGURED, "in": ["reports.read"] } },
+                { "claim": { "issuer": UNCONFIGURED, "name": "department", "in": ["sales"] } },
+                { "scope": { "issuer": other, "in": ["reports.read"] } }
+            ] }
+        }]
+    })));
+    let validation = validate(&repeated, &live, &complete_view());
+    assert_eq!(
+        warnings(&validation, IssueCode::IssuerNotConfigured),
+        vec![
+            (
+                "/rules/0/principal/issuers/0".to_owned(),
+                Some("repeated".to_owned())
+            ),
+            (
+                "/rules/0/conditions/all/3/scope/issuer".to_owned(),
+                Some("repeated".to_owned())
+            ),
+        ]
+    );
+    assert!(has(&validation, IssueCode::ClaimNotCaptured));
+}
+
+/// The providers this gateway configures, as policy validation is wired
+/// with them.
+fn configured_issuers(client_certificate_auth: bool) -> PrincipalIssuers {
+    PrincipalIssuers::from_config(
+        &[
+            jwt_provider(
+                "corp",
+                Some("https://idp.example.test/"),
+                AuthProviderType::Jwt,
+                &[],
+            ),
+            jwt_provider(
+                "edge",
+                Some("https://edge.example.test"),
+                AuthProviderType::Jwt,
+                &[],
+            ),
+            jwt_provider("partners", None, AuthProviderType::Jwt, &[]),
+            jwt_provider("sessions", None, AuthProviderType::CookieSession, &[]),
+        ],
+        client_certificate_auth,
+    )
+}
+
+/// Every issuer form a configured provider stamps is found: a JWT issuer
+/// however the configuration and the policy write its trailing slash (`corp`
+/// is configured with one and named without, `edge` the reverse, and the
+/// condition names `corp` with one), the label of a JWT provider
+/// without an issuer and of a cookie-session provider, and the client
+/// certificate label while client certificates are on.
+#[test]
+fn configured_issuers_and_provider_labels_are_not_reported() {
+    let live = policy(administered_v1(json!({})));
+    let candidate = policy(administered_v1(json!({
+        "roles": {
+            "admin": { "permissions": ["admin:policy:read", "admin:policy:write"] },
+            "partner": {
+                "permissions": ["data:read"],
+                "issuers": [
+                    "https://idp.example.test",
+                    "https://edge.example.test/",
+                    "provider:partners",
+                    "provider:sessions",
+                    "provider:client-certificate"
+                ]
+            },
+            "reader": { "permissions": ["admin:policy:read"] }
+        },
+        "rules": [{
+            "id": "r0",
+            "path": "/reports/**",
+            "action": "allow",
+            "principal": { "issuers": ["provider:sessions"] },
+            "conditions": { "scope": { "issuer": "https://idp.example.test/", "in": ["reports.read"] } }
+        }]
+    })));
+    let mut view = complete_view();
+    view.principal_issuers = Some(configured_issuers(true));
+
+    assert_eq!(
+        warnings(
+            &validate(&candidate, &live, &view),
+            IssueCode::IssuerNotConfigured
+        ),
+        Vec::new()
+    );
+}
+
+#[test]
+fn the_client_certificate_label_is_reported_when_client_certificates_are_off() {
+    let live = policy(administered_v1(json!({})));
+    let candidate = policy(administered_v1(json!({
+        "roles": {
+            "admin": { "permissions": ["admin:policy:read", "admin:policy:write"] },
+            "devices": {
+                "permissions": ["data:read"],
+                "issuers": ["provider:client-certificate", "provider:partners"]
+            },
+            "reader": { "permissions": ["admin:policy:read"] }
+        }
+    })));
+    let mut view = complete_view();
+    view.principal_issuers = Some(configured_issuers(false));
+
+    assert_eq!(
+        warnings(
+            &validate(&candidate, &live, &view),
+            IssueCode::IssuerNotConfigured
+        ),
+        vec![("/roles/devices/issuers/0".to_owned(), None)]
+    );
+}
+
+/// A view without sources knows no issuer registry, and judges no issuer.
+#[test]
+fn issuers_are_not_judged_without_a_registry() {
+    let live = policy(administered_v1(json!({})));
+    let candidate = policy(administered_v1(json!({
+        "rules": [{
+            "id": "r0",
+            "path": "/reports/**",
+            "action": "allow",
+            "principal": { "issuers": [UNCONFIGURED] }
+        }]
+    })));
+    let mut view = complete_view();
+    assert!(has(
+        &validate(&candidate, &live, &view),
+        IssueCode::IssuerNotConfigured
+    ));
+    view.principal_issuers = None;
+
+    assert!(!has(
+        &validate(&candidate, &live, &view),
+        IssueCode::IssuerNotConfigured
+    ));
+}
+
+/// An `admin:` grant, in any case, that no admin API route checks and no
+/// route of the policy requires is reported; a known admin permission, the
+/// wildcard, names outside the namespace and a name a route requires are
+/// not.
+#[test]
+fn admin_permission_spellings_are_reported_only_when_nothing_checks_them() {
+    let live = policy(administered(json!({})));
+    let candidate = |routed: bool| {
+        let mut routes = vec![json!({
+            "methods": ["PUT"],
+            "path_prefix": POLICY_ROUTE,
+            "permission": "admin:policy:write"
+        })];
+        if routed {
+            routes.push(json!({ "path_prefix": "/mcp", "permission": "admin:mcp:use" }));
+        }
+        policy(administered(json!({
+            "roles": {
+                "admin": { "permissions": ["admin:policy:read", "admin:policy:write"] },
+                "operator": { "permissions": [
+                    "admin:polcy:write",
+                    "Admin:Policy:Write",
+                    "admin:policy:write",
+                    "*",
+                    "data:read",
+                    "admin:mcp:use"
+                ] }
+            },
+            "routes": routes
+        })))
+    };
+
+    assert_eq!(
+        warnings(
+            &validate(&candidate(true), &live, &complete_view()),
+            IssueCode::AdminPermissionUnknown
+        ),
+        vec![
+            ("/roles/operator/permissions/0".to_owned(), None),
+            ("/roles/operator/permissions/1".to_owned(), None),
+        ]
+    );
+    let unrouted = validate(&candidate(false), &live, &complete_view());
+    assert_eq!(
+        warnings(&unrouted, IssueCode::AdminPermissionUnknown),
+        vec![
+            ("/roles/operator/permissions/0".to_owned(), None),
+            ("/roles/operator/permissions/1".to_owned(), None),
+            ("/roles/operator/permissions/5".to_owned(), None),
+        ]
+    );
+    assert!(!unrouted.blocks_publication());
+}
+
+/// The `admin:` string literals of every `const` or `static` item in
+/// `source`, skipping any item whose attributes include `#[cfg(test)]`
+/// (an in-file test module included) and `const fn`. An item runs across
+/// the line breaks rustfmt puts in long ones.
+fn admin_permission_constants(source: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    // Whether the run of attribute lines directly above holds `#[cfg(test)]`.
+    let mut test_only = false;
+    let mut lines = source.lines();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") {
+            continue;
+        }
+        if trimmed.starts_with("#[") {
+            test_only |= trimmed == "#[cfg(test)]";
+            continue;
+        }
+        if std::mem::take(&mut test_only) {
+            // Read the test-only item to its end and drop it.
+            item_literals(trimmed, &mut lines);
+        } else if declares_constant(trimmed) {
+            found.extend(
+                item_literals(trimmed, &mut lines)
+                    .into_iter()
+                    .filter(|literal| literal.starts_with("admin:")),
+            );
+        }
+    }
+    found
+}
+
+/// Whether `line` begins a `const` or `static` item, as opposed to a
+/// `const fn` or anything else.
+fn declares_constant(line: &str) -> bool {
+    let rest = if let Some(after) = line.strip_prefix("pub(") {
+        after.split_once(") ").map_or("", |(_, rest)| rest)
+    } else {
+        line.strip_prefix("pub ").unwrap_or(line)
+    };
+    rest.strip_prefix("const ")
+        .or_else(|| rest.strip_prefix("static "))
+        .is_some_and(|item| {
+            !["fn ", "unsafe ", "async ", "extern "]
+                .iter()
+                .any(|keyword| item.starts_with(keyword))
+        })
+}
+
+/// The string literals of the item that begins on `first`, read up to its
+/// `;` at bracket depth 0 or the `}` that closes its outermost block, across
+/// line breaks. Quotes and brackets inside string literals, character
+/// literals and `//` comments do not count.
+fn item_literals<'a>(first: &'a str, lines: &mut impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut literals = Vec::new();
+    let mut depth = 0_usize;
+    let mut literal: Option<String> = None;
+    let mut line = first;
+    loop {
+        let chars: Vec<char> = line.chars().collect();
+        let mut index = 0;
+        while index < chars.len() {
+            let character = chars[index];
+            if let Some(text) = literal.as_mut() {
+                match character {
+                    '\\' => {
+                        text.push(character);
+                        if let Some(&escaped) = chars.get(index + 1) {
+                            text.push(escaped);
+                            index += 1;
+                        }
+                    }
+                    '"' => literals.extend(literal.take()),
+                    _ => text.push(character),
+                }
+            } else {
+                match character {
+                    '"' => literal = Some(String::new()),
+                    '/' if chars.get(index + 1) == Some(&'/') => break,
+                    '\'' if chars.get(index + 1) == Some(&'\\') => {
+                        // An escaped character literal: skip to its closing quote.
+                        index += 2;
+                        while index < chars.len() && chars[index] != '\'' {
+                            index += 1;
+                        }
+                    }
+                    // A plain character literal; any other quote opens a lifetime.
+                    '\'' if chars.get(index + 2) == Some(&'\'') => index += 2,
+                    '(' | '[' | '{' => depth += 1,
+                    ')' | ']' => depth = depth.saturating_sub(1),
+                    '}' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            return literals;
+                        }
+                    }
+                    ';' if depth == 0 => return literals,
+                    _ => {}
+                }
+            }
+            index += 1;
+        }
+        let Some(next) = lines.next() else {
+            return literals;
+        };
+        line = next;
+    }
+}
+
+fn rust_sources(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+    let entries = std::fs::read_dir(dir)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", dir.display()));
+    for entry in entries {
+        let path = entry.expect("a directory entry should read").path();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        if path.is_dir() {
+            if name != "tests" {
+                rust_sources(&path, files);
+            }
+        } else if name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs") {
+            files.push(path);
+        }
+    }
+}
+
+/// The admin permission registry is the set of every `admin:` constant the
+/// gateway and its configuration library declare outside tests: a permission
+/// declared and left out of it would be reported as a misspelling, and one
+/// kept in it after its constant goes would never be.
+#[test]
+fn admin_permission_registry_holds_every_declared_admin_permission() {
+    // The scanner reads wrapped, single-line and array items, constants and
+    // statics alike, and skips test-only items (an in-file test module
+    // included), `const fn` and anything that is not a constant.
+    let sample = r#"
+pub(super) const WRAPPED: &str =
+    "admin:wrapped:read";
+const SINGLE: &str = "admin:single:read";
+pub(crate) const LIST: [&str; 2] = [
+    "admin:first:read",
+    "admin:second:read",
+];
+static STATIC: &str = "admin:static:read";
+#[cfg(test)]
+#[allow(dead_code)]
+pub(super) const TESTING: &str = "admin:testing:use";
+pub const fn helper() -> &'static str {
+    "admin:helper:read"
+}
+fn body() {
+    let local = "admin:local:read";
+}
+#[cfg(test)]
+mod tests {
+    const BRACE: char = '{';
+    const IN_TEST: &str = "admin:in-test:read";
+}
+const AFTER: &str = "admin:after:read";
+"#;
+    assert_eq!(
+        admin_permission_constants(sample),
+        [
+            "admin:wrapped:read",
+            "admin:single:read",
+            "admin:first:read",
+            "admin:second:read",
+            "admin:static:read",
+            "admin:after:read",
+        ]
+    );
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rust_sources(&root.join("src"), &mut files);
+    rust_sources(&root.join("../gateway-config/src"), &mut files);
+    let mut declared = BTreeSet::new();
+    for file in &files {
+        let source = std::fs::read_to_string(file)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", file.display()));
+        for permission in admin_permission_constants(&source) {
+            assert!(
+                ADMIN_PERMISSIONS.contains(&permission.as_str()),
+                "{permission}, declared in {}, is missing from ADMIN_PERMISSIONS",
+                file.display()
+            );
+            declared.insert(permission);
+        }
+    }
+    let registry: BTreeSet<String> = ADMIN_PERMISSIONS
+        .iter()
+        .map(|permission| (*permission).to_owned())
+        .collect();
+    assert_eq!(registry.len(), ADMIN_PERMISSIONS.len(), "no duplicates");
+    assert_eq!(registry, declared);
+    assert!(!registry.contains("admin:mcp:use"));
 }

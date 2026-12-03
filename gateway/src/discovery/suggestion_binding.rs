@@ -53,7 +53,7 @@ pub(crate) const MAX_BINDING_COMPONENTS_BYTES: usize = 4096;
 
 /// The resource components a binding compares, in the order their reason
 /// codes are reported. The cluster security revision is not one of them.
-const COMPARED_COMPONENTS: [(&str, &str); 6] = [
+pub(crate) const COMPARED_COMPONENTS: [(&str, &str); 6] = [
     ("gateway_build", "gateway_build_changed"),
     ("evaluator", "evaluator_changed"),
     ("configuration", "configuration_changed"),

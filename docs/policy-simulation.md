@@ -346,6 +346,20 @@ plus `empty_simulation`, `empty_edits`, `too_many_edits`,
     "egress_controls_digest": "sha256:...",
     "global_rate_lanes": "configured"
   },
+  "resource_snapshot": {
+    "schema_version": "1.0.0",
+    "digest": "sha256:...",
+    "complete": true,
+    "components": {
+      "gateway_build": "1.0.1",
+      "evaluator": { "http": "gg-http-alias-v1", "http_context": 3, "...": "..." },
+      "configuration": "sha256:...",
+      "egress": "sha256:...",
+      "tools": "sha256:...",
+      "connections": "\"...\""
+    }
+  },
+  "resource_freshness": { "status": "current", "reasons": [] },
   "base": { "source": "active", "etag": "\"sha256:...\"" },
   "candidate": { "source": "edits", "etag": "\"sha256:...\"", "edits": 2 },
   "trace": { "level": "matched", "max_stages": 4096, "stages_truncated": false },
@@ -416,6 +430,38 @@ plus `empty_simulation`, `empty_edits`, `too_many_edits`,
 - `synthetic_resources` names what egress cases and rate sequences were
   decided by: the digest of the egress controls (never a host, port or range)
   and whether the global rate lanes' configured limits were available.
+- `resource_snapshot` is the policy resource snapshot read just before the
+  cases were evaluated, in the form `POST /v1{ADMIN_PREFIX}/policy/validate`
+  reports it (see `resource_snapshot` in
+  [the configuration reference](configuration.md#policy_file)): its
+  `components`, `complete`, `unavailable` when a component could not be read,
+  and `digest`. The same resources give the same snapshot, so two identical
+  requests report the same one.
+- `resource_freshness` is `{"status", "reasons"}`, the form suggestions use
+  (#835). After evaluation the gateway reads the snapshot again and names a
+  reason for each component that differs, in this order:
+  `gateway_build_changed`, `evaluator_changed`, `configuration_changed`,
+  `egress_changed`, `tools_changed`, `connections_changed`; then
+  `resource_snapshot_incomplete` when either read is not complete. The status
+  is `current` when there is no reason, otherwise `stale`. The cluster
+  security revision alone never makes a result stale. A stale result is
+  reported, never refused: it is still a `200`.
+
+`resource_freshness` says only whether the policy resources changed while this
+request was evaluated, or that one of the two reads was incomplete. A gateway
+whose resources cannot be read completely reports `stale` with
+`resource_snapshot_incomplete` on every request, even when nothing changed.
+Within one gateway only tools and Connections can
+change, and synthetic evaluation reads neither, so `stale` never means the
+outcome differs. To check at use time, send `resource_snapshot.digest` as
+`X-GreenGateway-Resource-Snapshot` on the policy write. That compares the full
+digest, including the cluster security revision. In cluster mode
+`resource_snapshot.components.security_revision` is the revision of the
+snapshot this replica has installed, and can trail `base.security_revision`,
+which the policy authority reported. Both members are absent from answers of
+gateways before this version; treat absence as "not reported". During a
+rolling upgrade the digest differs between replicas on different versions
+(the `gateway_build` component).
 
 A result never contains a fixture value -- no path, host, subject, issuer,
 role, origin or tool name a case supplied -- only case ids and pointers, stable
@@ -519,8 +565,10 @@ the acting principal and the request envelope, `request_digest`, `base_etag`,
 number of `edits`, for a stored candidate its `candidate_draft_id` and
 `candidate_draft_revision` or its `candidate_version`, the `trace` level, the
 `projections`, the number of `cases`,
-the `summary` counts and the evaluator semantics versions. It never carries a
-case id, a fixture value, an edit, a matched element or policy content. A
+the `summary` counts, the evaluator semantics versions,
+`resource_snapshot_complete` and, when the snapshot has one,
+`resource_snapshot_digest`. It never carries a snapshot's components, its
+freshness, a case id, a fixture value, an edit, a matched element or policy content. A
 refused request (`4xx`) is not recorded as a simulation.
 
 ## Limits and what comes later
@@ -543,6 +591,10 @@ Not part of this slice, and not to be inferred from it:
   case's hypothetical list.
 - Historical replay over retained traffic, which is
   [its own job API](policy-replay.md#replay-jobs).
+- Refusing a stale result: `resource_freshness` is reported, never refused.
+  This endpoint does not read `X-GreenGateway-Resource-Snapshot`; only policy
+  writes do.
+- A draft's own resource snapshot pin, which is #243 item 9.
 
 The admin UI's Policy Studio has a Simulate view over this API (#243 slice
 18): it simulates the open draft's text, unsaved edits included, or the live

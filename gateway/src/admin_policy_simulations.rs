@@ -582,6 +582,8 @@ fn simulation_report(
     request: &SimulationRequest,
     binding: &SimulationBinding,
     resources: &policy_testing::synthetic::ResourceBinding,
+    resource_snapshot: Value,
+    resource_freshness: &rbac::policy_resources::ResourceFreshness,
     outcome: policy_simulation::run::SimulationOutcome,
 ) -> Value {
     let mut base = json!({ "source": "active", "etag": binding.base_etag });
@@ -608,6 +610,8 @@ fn simulation_report(
             "gateway_version": env!("CARGO_PKG_VERSION"),
         },
         "synthetic_resources": resources,
+        "resource_snapshot": resource_snapshot,
+        "resource_freshness": resource_freshness,
         "base": base,
         "candidate": candidate,
         "trace": {
@@ -632,6 +636,7 @@ fn emit_policy_simulation_run(
     principal: &auth::Principal,
     request: &SimulationRequest,
     binding: &SimulationBinding,
+    resource_snapshot: &rbac::policy_resources::PolicyResourceSnapshot,
     summary: &Value,
 ) {
     let request_id = client_ip::request_id(&parts.headers, &parts.extensions);
@@ -652,12 +657,16 @@ fn emit_policy_simulation_run(
         "cases": request.cases.len(),
         // Counts only: the summary holds no case id or value.
         "summary": summary,
+        "resource_snapshot_complete": resource_snapshot.is_complete(),
         "http_semantics_version": policy_eval::HTTP_SEMANTICS_VERSION,
         "tool_semantics_version": policy_eval::tools::TOOL_SEMANTICS_VERSION,
     });
     if let Some(payload) = payload.as_object_mut() {
         if let Some(revision) = binding.security_revision {
             payload.insert("security_revision".to_owned(), json!(revision));
+        }
+        if let Some(digest) = resource_snapshot.digest() {
+            payload.insert("resource_snapshot_digest".to_owned(), json!(digest));
         }
         // Which draft or history version, never its content.
         if let Some(stored) = &binding.stored {
@@ -810,6 +819,11 @@ async fn simulate_authorized(
         stored,
     };
 
+    // The policy resources this simulation is reported against, read as an
+    // analysis reads them. A second read after evaluation says only whether
+    // they changed meanwhile; the first is the one reported.
+    let resource_snapshot =
+        rbac::policy_resources::PolicyResourceSnapshot::of(&rbac_state.policy_resource_view());
     let resources = synthetic_resources(rbac_state);
     let resource_binding = resources.binding();
     let simulation = Arc::new(simulation);
@@ -871,9 +885,26 @@ async fn simulate_authorized(
             return internal_server_error("policy simulation failed");
         }
     };
+    let live_snapshot =
+        rbac::policy_resources::PolicyResourceSnapshot::of(&rbac_state.policy_resource_view());
+    let resource_freshness = resource_snapshot.freshness_against(&live_snapshot);
+    let reported_snapshot = match serde_json::to_value(&resource_snapshot) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            tracing::error!(error = %error, "failed to serialize the policy resource snapshot");
+            return internal_server_error("policy simulation result could not be rendered");
+        }
+    };
     let truncated = outcome.stages_truncated;
     let summary = outcome.summary.clone();
-    let report = simulation_report(&simulation, &binding, &resource_binding, outcome);
+    let report = simulation_report(
+        &simulation,
+        &binding,
+        &resource_binding,
+        reported_snapshot,
+        &resource_freshness,
+        outcome,
+    );
     let body = match serde_json::to_vec(&report) {
         Ok(body) => body,
         Err(error) => {
@@ -891,7 +922,15 @@ async fn simulate_authorized(
     if truncated {
         ::metrics::counter!(metrics::POLICY_SIMULATION_TRACES_TRUNCATED_TOTAL).increment(1);
     }
-    emit_policy_simulation_run(state, &parts, principal, &simulation, &binding, &summary);
+    emit_policy_simulation_run(
+        state,
+        &parts,
+        principal,
+        &simulation,
+        &binding,
+        &resource_snapshot,
+        &summary,
+    );
     (
         StatusCode::OK,
         [

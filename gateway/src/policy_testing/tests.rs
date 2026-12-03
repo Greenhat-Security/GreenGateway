@@ -11,7 +11,15 @@ use super::{
     RunError,
 };
 use crate::{
-    policy_eval::PolicyAuthority, policy_simulation::request::StoredCandidate, rbac::Policy,
+    policy_eval::PolicyAuthority,
+    policy_simulation::request::StoredCandidate,
+    rbac::{
+        policy_resources::{
+            AdminSurface, ClaimAllowlists, ConnectionInventory, PolicyResourceSnapshot,
+            PolicyResourceView, ToolInventory,
+        },
+        Policy,
+    },
 };
 
 /// Values a case supplies that no rendering may repeat. Each is unusual
@@ -1254,6 +1262,158 @@ fn every_rendering_names_the_stored_candidate_it_judged() {
         json!({ "source": "active", "etag": "\"sha256:test\"" })
     );
     assert!(!report::to_junit(&run_passing()).contains("policy_version"));
+}
+
+/// Every resource a snapshot reads, present, so its snapshot is complete.
+fn complete_resource_view(connections_etag: &str) -> PolicyResourceView {
+    PolicyResourceView {
+        configuration: Some("sha256:configuration".to_owned()),
+        egress: Some(std::sync::Arc::new(
+            crate::policy_eval::egress::CompiledEgressPolicy::new(
+                crate::policy_eval::egress::EgressControls {
+                    allowed_hosts: std::collections::HashSet::new(),
+                    allowed_host_globs: Vec::new(),
+                    allowed_ports: std::collections::HashSet::new(),
+                    deny_private_ips: true,
+                    nat64_prefixes: Vec::new(),
+                    private_ip_allow_cidrs: Vec::new(),
+                },
+            ),
+        )),
+        tools: Some(ToolInventory {
+            names: std::collections::BTreeSet::new(),
+            definitions: std::collections::BTreeMap::new(),
+            digest: "sha256:tools".to_owned(),
+        }),
+        connections: Some(ConnectionInventory {
+            etag: connections_etag.to_owned(),
+            endpoints: Vec::new(),
+        }),
+        admin: Some(AdminSurface {
+            policy_route: "/v1/admin/policy".to_owned(),
+            policy_route_exempt: false,
+        }),
+        security_revision: None,
+        verified_claims: ClaimAllowlists::default(),
+        principal_issuers: None,
+    }
+}
+
+fn junit_property_names(xml: &str) -> Vec<&str> {
+    xml.split("<property name=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect()
+}
+
+/// A run's report names the resource snapshot it was evaluated against and
+/// whether the resources changed during the run, in every rendering.
+#[test]
+fn a_report_with_resources_renders_them_in_every_format() {
+    let snapshot = PolicyResourceSnapshot::of(&complete_resource_view("\"connections\""));
+    let digest = snapshot.digest().expect("a complete snapshot has a digest");
+    let current = snapshot.freshness_against(&snapshot);
+    let mut report = run_passing().with_resources(snapshot.clone(), current);
+
+    let json = report::to_json(&report).expect("json");
+    assert_eq!(
+        json["resource_snapshot"],
+        serde_json::to_value(&snapshot).expect("snapshot serializes")
+    );
+    assert_eq!(json["resource_snapshot"]["complete"], json!(true));
+    assert_eq!(json["resource_snapshot"]["digest"], json!(digest));
+    assert_eq!(
+        json["resource_freshness"],
+        json!({ "status": "current", "reasons": [] })
+    );
+
+    let sarif = report::to_sarif(&report);
+    let properties = &sarif["runs"][0]["properties"];
+    assert_eq!(properties["resource_snapshot_complete"], json!(true));
+    assert_eq!(properties["resource_snapshot_digest"], json!(digest));
+    assert_eq!(properties["resource_freshness_status"], json!("current"));
+
+    // After the security revision, before a stored candidate's identifiers.
+    report.policy.security_revision = Some(7);
+    report.policy.source = PolicySource::Draft;
+    report.policy.stored = Some(StoredCandidate::Draft {
+        draft_id: "pd_0123456789abcdef0123456789abcdef".to_owned(),
+        revision: 2,
+    });
+    let xml = report::to_junit(&report);
+    assert_eq!(
+        junit_property_names(&xml),
+        [
+            "status",
+            "suite_digest",
+            "policy_source",
+            "policy_etag",
+            "gateway_version",
+            "http_semantics_version",
+            "tool_semantics_version",
+            "security_revision",
+            "resource_snapshot_complete",
+            "resource_snapshot_digest",
+            "resource_freshness_status",
+            "policy_draft_id",
+            "policy_draft_revision",
+        ]
+    );
+    assert!(xml.contains("<property name=\"resource_snapshot_complete\" value=\"true\"/>"));
+    assert!(xml.contains(&format!(
+        "<property name=\"resource_snapshot_digest\" value=\"{digest}\"/>"
+    )));
+    assert!(xml.contains("<property name=\"resource_freshness_status\" value=\"current\"/>"));
+
+    // Resources that changed during the run are named stale, and the run's
+    // own status does not change because of it.
+    let changed = PolicyResourceSnapshot::of(&complete_resource_view("\"connections:2\""));
+    let stale = snapshot.freshness_against(&changed);
+    let report = run_passing().with_resources(snapshot, stale);
+    assert_eq!(report.status, RunStatus::Passed);
+    let json = report::to_json(&report).expect("json");
+    assert_eq!(
+        json["resource_freshness"],
+        json!({ "status": "stale", "reasons": ["connections_changed"] })
+    );
+    assert_eq!(
+        report::to_sarif(&report)["runs"][0]["properties"]["resource_freshness_status"],
+        json!("stale")
+    );
+    assert!(report::to_junit(&report)
+        .contains("<property name=\"resource_freshness_status\" value=\"stale\"/>"));
+}
+
+/// A report no endpoint gave resources, as an evidence package builds it,
+/// renders exactly as it did before resources were reported.
+#[test]
+fn a_report_without_resources_renders_as_before() {
+    let report = run_passing();
+    let json = report::to_json(&report).expect("json");
+    assert!(json.get("resource_snapshot").is_none());
+    assert!(json.get("resource_freshness").is_none());
+    let sarif = report::to_sarif(&report);
+    let properties = &sarif["runs"][0]["properties"];
+    for name in [
+        "resource_snapshot_complete",
+        "resource_snapshot_digest",
+        "resource_freshness_status",
+    ] {
+        assert!(properties.get(name).is_none(), "{name}");
+    }
+    let xml = report::to_junit(&report);
+    assert_eq!(
+        junit_property_names(&xml),
+        [
+            "status",
+            "suite_digest",
+            "policy_source",
+            "policy_etag",
+            "gateway_version",
+            "http_semantics_version",
+            "tool_semantics_version",
+        ]
+    );
 }
 
 fn suite_schema() -> Value {
