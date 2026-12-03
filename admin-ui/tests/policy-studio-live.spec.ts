@@ -9,6 +9,8 @@ import {
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
+import { expectStudioAccessible } from './fixtures/accessibility';
+
 // The Policy Studio workbench against a real standalone gateway
 // (tests/fixtures/policy-studio-live-server.mjs), driving the admin UI the
 // gateway embeds and serves on its own origin. The gateway was built from
@@ -95,6 +97,7 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
       await expect(tests.getByRole('heading', { name: 'Stored suite changed' })).toBeVisible();
       await expect(tests.getByRole('button', { name: /Edit case watched-observed/ })).toBeVisible();
       await expect(tests.getByRole('button', { name: /Edit case case-2/ })).toBeVisible();
+      await expectStudioAccessible(page, 'live-test-view');
       await expect(tests.getByRole('button', { name: /Edit case theirs-1/ })).toHaveCount(0);
       await expect(tests.getByText(`Stored suite: version ${theirs.version}`, { exact: false })).toBeVisible();
       // Nothing was stored over the other writer's version.
@@ -307,6 +310,7 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
       const result = panel.getByRole('region', { name: 'Evidence package' });
       const link = result.getByRole('link', { name: 'Download canonical JSON' });
       await expect(link).toBeVisible({ timeout: 20_000 });
+      await expectStudioAccessible(page, 'live-evidence-package');
       const stored = result.getByText(/^Stored on the gateway as/);
       const runId = (await stored.locator('code').textContent()) ?? '';
       expect(runId).toMatch(/^evr_[0-9a-f]{32}$/);

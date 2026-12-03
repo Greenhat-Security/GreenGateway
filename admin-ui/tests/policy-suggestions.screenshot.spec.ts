@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
 
+import { expectStudioAccessible } from './fixtures/accessibility';
+
 const screenshotDir = path.join(process.cwd(), '.screenshots');
 const LIVE_ETAG = '"sha256:suggestions-live"';
 const DRAFT_ID = `pd_${'f'.repeat(32)}`;
@@ -323,6 +325,7 @@ test('captures the Policy Studio suggestions workspace and a suggestion under re
     await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) })),
   ).toEqual({ local: ['greengateway_admin_theme'], session: [] });
   await assertBasicAccessibility(page);
+  await expectStudioAccessible(page, 'suggestions-list');
   await page.screenshot({ path: path.join(screenshotDir, 'policy-suggestions-light.png'), fullPage: true });
 
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
@@ -335,6 +338,7 @@ test('captures the Policy Studio suggestions workspace and a suggestion under re
   await expect(review.getByText('✓ The suggested rule decides')).toBeVisible();
   await expect(review.getByText(/The analyzer reports nothing about the suggested rule/)).toBeVisible();
   await assertBasicAccessibility(page);
+  await expectStudioAccessible(page, 'suggestions-review');
   await page.screenshot({ path: path.join(screenshotDir, 'policy-suggestions-review-light.png'), fullPage: true });
 
   await page.getByRole('tab', { name: 'Suggestions' }).click();

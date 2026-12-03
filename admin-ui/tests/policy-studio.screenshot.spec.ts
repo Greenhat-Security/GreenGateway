@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
 
+import { expectStudioAccessible } from './fixtures/accessibility';
 import { routeStudio, STUDIO_DRAFT_ID as DRAFT_ID } from './fixtures/policy-studio-mocks';
 
 const screenshotDir = path.join(process.cwd(), '.screenshots');
@@ -48,6 +49,7 @@ test('captures the Policy Studio rule editor with live diagnostics', async ({ pa
   await page.getByRole('tab', { name: 'HTTP and MCP rules' }).click();
   await page.getByLabel('Path pattern').fill('billing/{id}');
   await expect(page.getByText('Invalid: 1 error.')).toBeVisible();
+  await expectStudioAccessible(page, 'edit-invalid-diagnostics');
   await expect(page.getByRole('button', { name: 'Publish draft' })).toBeDisabled();
 
   // Drafts and candidates never reach browser storage.
@@ -93,5 +95,6 @@ test('edits identity mappings by keyboard on a narrow screen', async ({ page }) 
   await roles.fill('support');
   await roles.press('Enter');
   await expect(page.getByRole('button', { name: 'Remove support from Granted roles' })).toBeVisible();
+  await expectStudioAccessible(page, 'identity-mappings-narrow');
   await page.screenshot({ path: path.join(screenshotDir, 'policy-identity-mappings-mobile.png'), fullPage: true });
 });
