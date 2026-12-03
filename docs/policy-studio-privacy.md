@@ -29,25 +29,31 @@ with an inline suite or an inline candidate.
   no-store`.
 - One audit event per completed request, `policy.simulation_run` or
   `policy.tests_run`, kept as [audit events](#audit-events-about-studio-actions)
-  are. It holds digests, counts, ETags and versions
-  ([simulation audit](policy-simulation.md#audit),
+  are. It holds digests, counts, ETags and versions, and whether the
+  resource snapshot was complete with its digest, never its components or
+  freshness ([simulation audit](policy-simulation.md#audit),
   [test-run audit](policy-tests.md#audit)).
 
 **Projected**
-- The result or report: decisions, codes, counts and digests. A simulation
-  result and a test report repeat no fixture value (paths, subjects, roles of
-  hypothetical callers).
+- The result or report: decisions, codes, counts and digests, with
+  `resource_snapshot` (the gateway build and evaluator versions, and the
+  digests of the configuration, egress controls, tools and Connections the
+  cases were judged against) and `resource_freshness` (`current` or `stale`
+  with stable reason codes). A simulation result and a test report repeat no
+  fixture value (paths, subjects, roles of hypothetical callers).
 
 **Excluded**
-- Credential-named members of a test case are refused as `forbidden_field`
-  without echoing the value (`FORBIDDEN_MEMBERS` in
-  `gateway/src/policy_testing/suite.rs`).
+- Credential-named members of a test case or a simulation case are refused
+  as `forbidden_field` without echoing the value (`FORBIDDEN_MEMBERS` in
+  `gateway/src/policy_testing/suite.rs`; simulation cases are parsed by the
+  same `parse_case_list` and `check_members`, from
+  `gateway/src/policy_simulation/request.rs`).
 - The live policy is not written by judging a candidate.
 - That no inline suite or candidate reaches any store is a property of the
   code paths, not a test: the tests check the live policy and the audit
   record, not every store.
 
-**Verified by:** `gateway/src/policy_simulation/tests.rs#results_never_repeat_a_fixture_value`; `gateway/src/policy_testing/tests.rs#reports_are_deterministic_and_carry_no_fixture_values`; `gateway/src/admin_policy_simulations_tests.rs#an_inline_candidate_is_validated_like_a_policy_write_and_never_stored`; `gateway/src/admin_policy_simulations_tests.rs#a_simulation_explains_both_projections_and_audits_digests_and_counts_only`; `gateway/src/admin_policy_test_runs_tests.rs#a_candidate_is_judged_without_being_written`; `gateway/src/admin_policy_test_runs_tests.rs#a_passing_run_answers_the_report_and_audits_digests_and_counts_only`; `gateway/src/policy_testing/tests.rs#credentials_have_no_field_and_naming_one_is_refused_without_echoing_it`
+**Verified by:** `gateway/src/policy_simulation/tests.rs#results_never_repeat_a_fixture_value`; `gateway/src/policy_testing/tests.rs#reports_are_deterministic_and_carry_no_fixture_values`; `gateway/src/admin_policy_simulations_tests.rs#an_inline_candidate_is_validated_like_a_policy_write_and_never_stored`; `gateway/src/admin_policy_simulations_tests.rs#a_simulation_explains_both_projections_and_audits_digests_and_counts_only`; `gateway/src/admin_policy_test_runs_tests.rs#a_candidate_is_judged_without_being_written`; `gateway/src/admin_policy_test_runs_tests.rs#a_passing_run_answers_the_report_and_audits_digests_and_counts_only`; `gateway/src/policy_testing/tests.rs#credentials_have_no_field_and_naming_one_is_refused_without_echoing_it`; `gateway/src/policy_simulation/tests.rs#cases_are_test_cases_without_an_expectation`; `gateway/src/policy_simulation/tests.rs#schema_dispatch_is_exact_and_unknown_or_credential_members_are_refused`; `gateway/src/admin_policy_simulations_tests.rs#a_simulation_reports_the_resource_snapshot_it_was_evaluated_against`; `gateway/src/admin_policy_test_runs_tests.rs#a_run_reports_the_resource_snapshot_in_every_format`
 
 ## Stored test suites (all versions)
 
@@ -112,8 +118,9 @@ Candidate policies saved on the server
   (`actor_user_id`, served as `actor`), time and diff summary: standalone in
   the `policy_versions` table of the policy history database, cluster as the
   immutable documents of `greengateway.policy_documents`.
-- No automatic expiry: `gateway/src/storage/policy_history.rs` has no delete
-  or prune path, and no code in `gateway/src/storage` deletes from
+- No automatic expiry: neither the `policy_versions` table and its SQL in
+  `gateway/src/rbac/policy_history.rs` nor the repository adapter in
+  `gateway/src/storage/policy_history.rs` has a delete or prune path, and no code in `gateway/src/storage` deletes from
   `greengateway.policy_documents`. History is the rollback source.
 
 **Projected**
@@ -197,8 +204,11 @@ audit records ([decision facts](policy-replay.md#decision-facts)).
 `policy.replay_interrupted`, `policy.analysis_run`,
 `policy.analysis_suppression_created`,
 `policy.analysis_suppression_refused`,
-`policy.analysis_suppression_withdrawn`, `policy.evidence_exported` and
-`policy.evidence_retrieved` (`gateway/src/audit/event.rs`), with the
+`policy.analysis_suppression_withdrawn`, `policy.evidence_exported`,
+`policy.evidence_retrieved` and `policy.publication_refused` (a policy
+write, draft publication included, that the cross-resource checks, the
+required suite or a stale resource snapshot refused; codes, the replaced policy's ETag and the resource
+snapshot digest only) (`gateway/src/audit/event.rs`), with the
 `policy.changed` a publication commits.
 
 **Retained**
@@ -310,9 +320,11 @@ retained audit records ([configuration](configuration.md#policy_file)).
 **Projected**
 - Hit counts: one count per rule (`admin:policy:read`).
 - Shadow review: each shadow rule's would-deny count, the distinct principals
-  it would have denied (user ID, issuer, authentication mode, roles and
-  email) and sample `authz.would_deny` events; it needs `admin:audit:read` as
-  well as `admin:policy:read`.
+  it would have denied (user ID, issuer, authentication mode and roles) and
+  sample `authz.would_deny` events (event id, time, method, path and the
+  recorded actor, which can carry an email); it needs `admin:audit:read` as
+  well as `admin:policy:read` (`ShadowRuleAffectedPrincipal` and
+  `ShadowRuleWouldDenySample` in `gateway/src/audit/query.rs`).
 - Preview: match and scan counts and up to 100 sample observations; it needs
   the same two permissions.
 

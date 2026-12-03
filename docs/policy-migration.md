@@ -101,7 +101,12 @@ operator reference. While a member lacks a capability:
   candidate;
 - `gateway import-standalone` refuses to carry a v1 policy or history across
   (`target_operation_refused`);
-- a rollback to a 0.x revision asks nothing of the roster.
+- a rollback to a 0.x revision asks nothing for the v1 format or for
+  conditions, but a 0.x revision that gives a role a `description` still
+  asks `policy.role_descriptions`, and is refused with `409`
+  `capability_not_advertised` while a live member lacks
+  `policy_role_descriptions` (`policy_document_operations` in
+  `gateway/src/admin_policy.rs`; not tested for a rollback).
 
 Verified by
 `gateway/src/storage/compatibility_tests.rs#policy_document_v1_waits_for_every_live_member_to_read_format_one`,
@@ -160,7 +165,15 @@ Steps:
    roles it grants, and any subject, organization, claimed-role or scope
    lists that narrow it.
 3. Validate the draft. Resolve every `policy_write_unreachable` and
-   `publisher_policy_write_lost` finding before going further.
+   `publisher_policy_write_lost` finding before going further, and read the
+   warnings: an `issuer_not_configured` warning at
+   `/identity_mappings/N/issuer` means no authentication source of this
+   gateway stamps that issuer, so the mapping grants nothing, and an
+   `admin_permission_unknown` warning means a role grants an `admin:`
+   permission nothing checks. Warnings do not block publication. Verified by
+   `gateway/src/rbac/policy_resources_tests.rs#issuers_no_provider_configures_are_reported_in_every_section`
+   and
+   `gateway/src/rbac/policy_resources_tests.rs#admin_permission_spellings_are_reported_only_when_nothing_checks_them`.
 4. Run the stored suite in the **Test** view ([policy tests](policy-tests.md)).
    Under `POLICY_TESTS_REQUIRED=true` a failing or incomplete run blocks
    publication (ledger row V-PUB-04).
@@ -186,8 +199,13 @@ binaries first therefore takes the gateway down.
 
 1. Make a 0.x document active, through a gateway of the current release:
    - by `POST /v1{ADMIN_PREFIX}/policy/rollback/{version}` to a 0.x revision.
-     In cluster mode this asks nothing of the roster and restores the
-     revision exactly, at its original ETag. Tested in cluster mode by
+     In cluster mode this asks nothing for the v1 format or for conditions
+     and restores the revision exactly, at its original ETag; a 0.x revision
+     that gives a role a `description` still needs every live member to
+     advertise `policy_role_descriptions`, and is refused with `409`
+     `capability_not_advertised` until it does, so prefer a revision without
+     role descriptions while members of an older build are live. The rollback
+     to a 0.x revision without role descriptions is tested in cluster mode by
      `gateway/src/admin_policy_app_tests.rs#cluster_policy_v1_documents_wait_for_every_live_member_to_read_them`
      and `gateway/src/storage/contract_tests.rs#policy_v1_documents_commit_read_and_serve_once_every_live_member_reads_them`
      (CI job `postgres-foundation-pg`). In standalone mode: **documented,
@@ -220,6 +238,10 @@ this guide neither promises nor tests one.
 
 - A standalone rollback from a live v1 policy to a 0.x revision.
 - A `PUT` of a 0.x document over a live v1 policy, in either mode.
+- A cluster rollback to a 0.x revision that gives a role a `description`,
+  which asks `policy.role_descriptions` (the code path is shared with every
+  policy write; `gateway/src/admin_policy_app_tests.rs#cluster_policy_role_descriptions_wait_for_every_live_member`
+  tests the gate, not through a rollback).
 - That a release predating v1 refuses a v1 document, refuses to start, or
   holds `security_revision_not_compiled`: no such release is in this
   repository.

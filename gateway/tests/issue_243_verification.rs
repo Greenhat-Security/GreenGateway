@@ -28,7 +28,11 @@
 //!   in `test`; Vitest runs in `admin-ui`; a Playwright spec runs in
 //!   `admin-ui` only if `admin-ui/playwright.issue240.config.ts` matches it;
 //!   a screenshot spec is never evidence; any other file needs a named job
-//!   whose workflow text names it.
+//!   whose workflow text names it. Every job a row names must run at least
+//!   one of the row's evidence items, by the same rules (`security-coverage`
+//!   runs only `gateway/src` and `ggctl` Rust tests, `ggctl` only `ggctl` and
+//!   `gateway-config` ones). A test ignored through `#[cfg_attr(..., ignore)]`
+//!   counts as ignored.
 //! - Every repository path in backticks, and every relative link, exists.
 //!
 //! `DOCS` lists the ledger, the Policy Studio privacy and threat documents
@@ -383,6 +387,23 @@ fn attributes<'a>(lines: &[&'a str], start: usize) -> Vec<&'a str> {
     collected
 }
 
+/// Whether an attribute block ignores its test: `#[ignore]`, or a
+/// `#[cfg_attr(..., ignore)]` (on one line or spread over several), which
+/// ignores it wherever its condition holds.
+fn is_ignored(attributes: &[&str]) -> bool {
+    let code: Vec<&str> = attributes
+        .iter()
+        .copied()
+        .filter(|line| !line.starts_with("//"))
+        .collect();
+    code.iter().any(|line| line.starts_with("#[ignore"))
+        || (code.iter().any(|line| line.contains("cfg_attr("))
+            && code.iter().any(|line| {
+                line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .any(|word| word == "ignore")
+            }))
+}
+
 /// What is known of a Rust test found by name.
 struct RustTest {
     ignored: bool,
@@ -422,7 +443,7 @@ fn rust_tests(source: &str, name: &str) -> Vec<RustTest> {
                 .iter()
                 .any(|line| line.starts_with("#[test]") || line.starts_with("#[tokio::test"));
             is_test.then(|| RustTest {
-                ignored: attributes.iter().any(|line| line.starts_with("#[ignore")),
+                ignored: is_ignored(&attributes),
                 postgres: block.body.contains("locator()")
                     || block.body.contains("GATEWAY_TEST_")
                     || calls(&block.body).iter().any(|call| gated.contains(call)),
@@ -455,6 +476,39 @@ fn js_has_test(source: &str, title: &str) -> bool {
             })
         })
     })
+}
+
+/// Whether CI job `job` (a `ci.yml` key, or `workflow.yml#job`) runs the
+/// evidence item at `path`, resolved as `cited`. A cited workflow job runs
+/// in itself. A Rust test that needs PostgreSQL runs only in a job that sets
+/// the database; any other Rust test runs in `test` (`cargo test
+/// --workspace`), in `security-coverage` when it is a `gateway` binary or
+/// `ggctl` test (`cargo llvm-cov -p gateway --bin gateway` and `-p ggctl`),
+/// and in `ggctl` when it is a `ggctl` or `gateway-config` test. A script
+/// under `admin-ui/` runs in `admin-ui`; any other script runs in a job whose
+/// workflow text names its file.
+fn job_runs(job: &str, path: &str, cited: &Cited) -> bool {
+    match cited {
+        Cited::Job { job: cited } => cited == job,
+        Cited::Rust { postgres: true } => POSTGRES_JOBS.contains(&job),
+        Cited::Rust { postgres: false } => match job {
+            "test" => true,
+            "security-coverage" => path.starts_with("gateway/src/") || path.starts_with("ggctl/"),
+            "ggctl" => path.starts_with("ggctl/") || path.starts_with("gateway-config/"),
+            _ => false,
+        },
+        Cited::Script { .. } if path.starts_with("admin-ui/") => job == "admin-ui",
+        Cited::Script { .. } => {
+            let file_name = path.rsplit('/').next().unwrap_or(path);
+            let (file, key) = job_workflow(job);
+            read_optional(&file).is_some_and(|text| {
+                job_block(&text, key)
+                    .iter()
+                    .any(|line| line.contains(file_name))
+            })
+        }
+        Cited::Document => false,
+    }
 }
 
 /// A cited reference, resolved.
@@ -733,6 +787,8 @@ fn every_named_ci_job_exists_and_runs_the_cited_tests() {
             }
         }
         let names = |job: &str| jobs.contains(&job);
+        let mut ran: BTreeSet<&str> = BTreeSet::new();
+        let mut all_resolved = true;
         for item in row.evidence_items() {
             if item
                 .split('#')
@@ -747,8 +803,15 @@ fn every_named_ci_job_exists_and_runs_the_cited_tests() {
             }
             let Ok(cited) = resolve(item, true) else {
                 // every_cited_test_exists_and_is_not_ignored reports it.
+                all_resolved = false;
                 continue;
             };
+            let path = item.split('#').next().unwrap_or(item);
+            ran.extend(
+                jobs.iter()
+                    .copied()
+                    .filter(|job| job_runs(job, path, &cited)),
+            );
             let rule = match cited {
                 Cited::Rust { postgres: true, .. }
                     if !POSTGRES_JOBS.iter().any(|job| names(job)) =>
@@ -797,11 +860,79 @@ fn every_named_ci_job_exists_and_runs_the_cited_tests() {
                 problems.push(format!("{LEDGER}: {id}: {item}: {rule}"));
             }
         }
+        if all_resolved {
+            for job in jobs.iter().filter(|job| !ran.contains(*job)) {
+                problems.push(format!(
+                    "{LEDGER}: {id}: {job}: no evidence item of this row runs in this job"
+                ));
+            }
+        }
     }
     assert_none(
         "every_named_ci_job_exists_and_runs_the_cited_tests",
         &problems,
     );
+}
+
+#[test]
+fn the_ignore_and_job_rules_bite_on_synthetic_input() {
+    assert!(is_ignored(&["#[test]", "#[ignore]"]));
+    assert!(is_ignored(&["#[test]", "#[cfg_attr(windows, ignore)]"]));
+    assert!(is_ignored(&[
+        "#[tokio::test]",
+        "#[cfg_attr(",
+        "not(feature = \"postgres\"),",
+        "ignore = \"needs a database\"",
+        ")]",
+    ]));
+    assert!(!is_ignored(&["#[test]", "// ignore this comment"]));
+    assert!(!is_ignored(&[
+        "#[test]",
+        "#[cfg_attr(windows, allow(unused))]"
+    ]));
+    let source = [
+        "#[test]",
+        "#[cfg_attr(windows, ignore)]",
+        "fn skipped_on_windows() {",
+        "}",
+        "",
+    ]
+    .join("\n");
+    let found = rust_tests(&source, "skipped_on_windows");
+    assert!(!found.is_empty() && found.iter().all(|test| test.ignored));
+
+    let rust = Cited::Rust { postgres: false };
+    let postgres = Cited::Rust { postgres: true };
+    for (job, path, cited, runs) in [
+        ("test", "gateway/src/a.rs", &rust, true),
+        ("test", "gateway/src/a.rs", &postgres, false),
+        (
+            "postgres-foundation-pg",
+            "gateway/src/a.rs",
+            &postgres,
+            true,
+        ),
+        ("postgres-foundation-pg", "gateway/src/a.rs", &rust, false),
+        ("security-coverage", "gateway/src/a.rs", &rust, true),
+        ("security-coverage", "ggctl/src/a.rs", &rust, true),
+        ("security-coverage", "gateway/tests/a.rs", &rust, false),
+        ("security-coverage", "gateway-config/src/a.rs", &rust, false),
+        ("ggctl", "gateway-config/src/a.rs", &rust, true),
+        ("ggctl", "gateway/src/a.rs", &rust, false),
+        ("fmt", "gateway/src/a.rs", &rust, false),
+    ] {
+        assert_eq!(job_runs(job, path, cited), runs, "{job} runs {path}");
+    }
+    let vitest = Cited::Script {
+        path: "admin-ui/src/a.test.ts".to_owned(),
+    };
+    assert!(job_runs("admin-ui", "admin-ui/src/a.test.ts", &vitest));
+    assert!(!job_runs("test", "admin-ui/src/a.test.ts", &vitest));
+    let fmt = Cited::Job {
+        job: "fmt".to_owned(),
+    };
+    assert!(job_runs("fmt", CI_WORKFLOW, &fmt));
+    assert!(!job_runs("clippy", CI_WORKFLOW, &fmt));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 # Issue #243 verification ledger
 
 Last evidence review: 2026-12-03
-Base commit: 314ff97e (main when this review was made)
+Base commit: 55347f69 (main when this review was made)
 Validator: `cargo test -p gateway --test issue_243_verification`
 
 > **Static evidence inventory, not a passing test manifest.** It maps each of
@@ -47,15 +47,23 @@ known gaps. Rows those touch carry them in Missing and are never `automated`.
 The [policy migration guide](../policy-migration.md#documented-not-tested)
 labels these steps documented, not tested: a standalone rollback from a live
 v1 policy to a 0.x revision; a `PUT` of a 0.x document over a live v1
-policy; a release predating v1 refusing a v1 document (no such release is in
+policy; a cluster rollback to a 0.x revision that gives a role a
+`description`, which asks `policy.role_descriptions`; a release predating v1 refusing a v1 document (no such release is in
 this repository); and a binary downgrade across database migrations. The
-cluster rollback to a 0.x revision is tested, in `postgres-foundation-pg`.
+cluster rollback to a 0.x revision without role descriptions is tested, in
+`postgres-foundation-pg`.
 
 `gateway/tests/issue_243_verification.rs` checks this file: the 40 IDs once
 each and in order, the status, evidence and Missing columns against each
-other, that every cited test exists and is not `#[ignore]`d, that every job
-exists and runs the tests cited with it, and that every repository path
-named in backticks exists. It does not check that a test exercises what its
+other, that every cited test exists and is not ignored (`#[ignore]` or
+`#[cfg_attr(..., ignore)]`), that every job exists, that each cited test
+is run by a job the row names (a PostgreSQL test by a job that sets the
+database, a Playwright spec by `admin-ui` only through the live
+configuration), that each job the row names runs at least one of its
+evidence items, and that every repository path named in backticks exists.
+It does not detect an `it(` inside a `describe.skip` block, and it checks
+the jobs of ledger rows only, not those named in the prose of the other
+documents. It does not check that a test exercises what its
 row claims; that is the reviewer's job.
 
 ## Evaluator correctness
@@ -105,7 +113,7 @@ row claims; that is the reviewer's job.
 | ID | Requirement | Status | Evidence | CI job | Missing |
 |---|---|---|---|---|---|
 | V-PUB-01 | Stale active/draft/resource/suggestion/evidence/risk bindings return the documented status without partial mutation. | partial | gateway/src/admin_policy_drafts_tests.rs#publishing_a_draft_whose_base_moved_is_refused_until_it_is_rebased; gateway/src/admin_policy_tests_tests.rs#a_write_needs_one_precondition_and_a_stale_one_writes_nothing; gateway/src/admin_policy_simulations_tests.rs#a_simulation_is_pinned_to_the_active_policy_it_was_written_against; gateway/src/admin_suggestion_acceptance_tests.rs#accept_refuses_a_stale_binding_with_409_and_writes_nothing; gateway/src/admin_suggestion_acceptance_tests.rs#accept_refuses_a_suggestion_bound_before_a_configuration_change; gateway/src/admin_policy_analysis_suppressions_tests.rs#expiring_a_suppression_is_compare_and_set_on_its_etag; admin-ui/src/views/PolicyStudioView.test.tsx#names the risks a publication carries and validates again when resources moved | test; admin-ui | Evidence is not bound to a resource snapshot and stale evidence is not refused (items 8 and 9, owner, item 20 close-out, https://github.com/Greenhat-Security/GreenGateway/issues/243#issuecomment-7361411666). No test was found that refuses a stale risk acknowledgement by status code. |
-| V-PUB-02 | Accept versus dismiss and duplicate retry have one compare-and-set winner. | automated | gateway/src/admin_observability_app_tests.rs#a_concurrent_dismiss_never_leaves_the_rule_installed_for_a_dismissed_suggestion; gateway/src/admin_suggestion_acceptance_tests.rs#an_acceptance_and_a_bound_publication_of_one_suggestion_have_one_winner; gateway/src/admin_policy_tests_tests.rs#concurrent_writes_under_one_etag_produce_exactly_one_winner; gateway/src/admin_observability_app_tests.rs#a_keyed_cluster_acceptance_is_answered_from_its_receipt_once_the_suggestion_is_closed | test; postgres-foundation-pg | n/a |
+| V-PUB-02 | Accept versus dismiss and duplicate retry have one compare-and-set winner. | automated | gateway/src/admin_observability_app_tests.rs#a_concurrent_dismiss_never_leaves_the_rule_installed_for_a_dismissed_suggestion; gateway/src/admin_suggestion_acceptance_tests.rs#an_acceptance_and_a_bound_publication_of_one_suggestion_have_one_winner; gateway/src/admin_policy_tests_tests.rs#concurrent_writes_under_one_etag_produce_exactly_one_winner; gateway/src/admin_suggestion_acceptance_tests.rs#a_repeated_accept_of_an_accepted_suggestion_is_409_not_open_whatever_its_preconditions_and_writes_nothing; gateway/src/admin_suggestion_acceptance_tests.rs#a_repeated_accept_while_its_intent_is_pending_settles_it_and_answers_not_open; gateway/src/admin_observability_app_tests.rs#a_keyed_cluster_acceptance_is_answered_from_its_receipt_once_the_suggestion_is_closed | test; postgres-foundation-pg | n/a |
 | V-PUB-03 | Standalone crash-injection and #241 transaction tests prove policy/history/suggestion/audit/outbox consistency. | partial | gateway/src/admin_suggestion_acceptance_tests.rs#an_acceptance_that_dies_before_its_policy_write_leaves_the_suggestion_open; gateway/src/admin_suggestion_acceptance_tests.rs#an_acceptance_that_dies_after_its_policy_write_is_accepted_at_restart; gateway/src/admin_suggestion_acceptance_tests.rs#a_bound_publication_that_dies_at_either_boundary_never_splits_the_rule_and_suggestion; gateway/src/storage/contract_tests.rs#a_crash_between_policy_write_and_transition_applies_neither; gateway/src/storage/contract_tests.rs#policy_control_plane_initialize_commits_version_revision_and_outbox_atomically | test; postgres-foundation-pg | The standalone crash points cited are injected in-process at the suggestion-acceptance and bound-publication boundaries; no crash-injection test was found for an unbound policy write or draft publication and its history and audit records. |
 | V-PUB-04 | Required tests and incomplete results block publication. | automated | gateway/src/admin_policy_test_gate_tests.rs#every_publication_path_is_refused_when_the_stored_suite_fails; gateway/src/admin_policy_test_gate_tests.rs#a_publication_with_no_stored_suite_is_refused; gateway/src/admin_policy_test_gate_tests.rs#incomplete_results_never_satisfy_the_gate; gateway/src/admin_observability_app_tests.rs#a_suggestion_acceptance_must_pass_the_required_policy_tests; admin-ui/tests/policy-studio-live.spec.ts#blocks a failing draft publication under POLICY_TESTS_REQUIRED and shows why | test; admin-ui | n/a |
 | V-PUB-05 | An ambiguous client response can be resolved by reading authoritative revision state without replaying the mutation. | partial | admin-ui/src/views/PolicyStudioView.test.tsx#treats a lost save answer as unknown and reads the draft instead of retrying; admin-ui/src/views/PolicyStudioSuggestions.test.tsx#after a lost answer reads the drafts again and never sends the request again; admin-ui/src/views/PolicyStudioSuggestions.test.tsx#dismisses at the revision read after confirmation, and checks a lost dismissal by reading; admin-ui/src/views/PolicyStudioWorkbench.test.tsx#Test resolves an ambiguous save by reading the stored suite, never by resending | admin-ui | Covered for draft saves, suggestion drafts and dismissals, and stored-suite saves; no test was found for a lost answer to a draft publication or a live policy write. |
