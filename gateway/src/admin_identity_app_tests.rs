@@ -301,7 +301,7 @@ async fn admin_oidc_login_enforces_peer_ip_limit_despite_untrusted_forwarding_he
     oidc.finish();
 }
 
-struct UnavailablePendingLoginBackend;
+pub(super) struct UnavailablePendingLoginBackend;
 
 fn unavailable_pending_login_store() -> auth::oidc_login::PendingLoginStoreError {
     auth::oidc_login::PendingLoginStoreError(storage::RepositoryError::new(
