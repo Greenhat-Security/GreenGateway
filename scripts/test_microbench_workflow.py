@@ -11,6 +11,8 @@ import unittest
 
 import yaml
 
+import microbench as bench
+
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPARE = (
@@ -105,6 +107,17 @@ def check_contract(ci):
 class MicrobenchWorkflow(unittest.TestCase):
     def test_repository_workflow_enforces_contract(self):
         check_contract(workflow())
+
+    def test_comparison_budgets_fit_inside_the_job_timeout(self):
+        self.assertEqual(
+            (bench.PURE_SECONDS, bench.BUILD_SECONDS, bench.RUN_SECONDS), (120, 300, 490))
+        self.assertTrue(bench.PURE_SECONDS < bench.BUILD_SECONDS <= bench.RUN_SECONDS)
+        # 108 s = 92 s, the largest time outside the comparison step measured on
+        # hosted runners from 2026-11-29 to 2026-12-03 (excluding the 175 s
+        # outlier, job 144155176983), + 1 s controller overrun + 15 s margin.
+        self.assertLessEqual(
+            bench.RUN_SECONDS + 108,
+            int(workflow()["jobs"]["microbench"]["timeout-minutes"]) * 60)
 
     def test_event_and_permission_bypasses_are_rejected(self):
         changes = [
