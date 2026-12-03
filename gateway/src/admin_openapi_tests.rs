@@ -87,14 +87,8 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     ("/v1{ADMIN_PREFIX}/auth/logout", Documented),
     ("/v1{ADMIN_PREFIX}/auth/config", Documented),
     // Legacy tool registration, which admin-connections.v1 does not cover.
-    (
-        "/v1{ADMIN_PREFIX}/tools/openapi/preview",
-        Pending("legacy tool registration"),
-    ),
-    (
-        "/v1{ADMIN_PREFIX}/tools/openapi/register",
-        Pending("legacy tool registration"),
-    ),
+    ("/v1{ADMIN_PREFIX}/tools/openapi/preview", Documented),
+    ("/v1{ADMIN_PREFIX}/tools/openapi/register", Documented),
     // Policy Studio and suggestions: their route suffixes wait on D11.
     ("/v1{ADMIN_PREFIX}/policy", Pending("policy (D11)")),
     ("/v1{ADMIN_PREFIX}/policy/history", Pending("policy (D11)")),
@@ -306,7 +300,7 @@ const ADMIN_ROUTER_BINDINGS: &[&str] = &[
 
 /// The route families later pull requests document, one at a time
 /// (spec s19, section 10).
-const PENDING_FAMILIES: [&str; 3] = ["observability", "legacy tool registration", "policy (D11)"];
+const PENDING_FAMILIES: [&str; 2] = ["observability", "policy (D11)"];
 
 /// `AdminRoutes` field names with their values.
 type RouteFields = Vec<(&'static str, String)>;
@@ -1148,17 +1142,18 @@ fn check_operation_permission(operation: &Value, at: &str) -> Result<(), String>
     Ok(())
 }
 
-/// The `security` every mutation tagged `MUTATION_SECURITY_TAG` must set,
+/// The `security` every mutation tagged with a `MUTATION_SECURITY_TAGS` tag must set,
 /// exactly as admin-connections.v1 sets it on its mutations: a bearer
 /// credential, or the session cookie with the double-submit CSRF cookie and
 /// header (spec s19d, owner decision 1).
 const MUTATION_SECURITY: &str =
     r#"[{"bearerAuth":[]},{"cookieAuth":[],"csrfCookie":[],"csrfHeader":[]}]"#;
 
-/// The tag whose mutations must set `MUTATION_SECURITY`. Every other
-/// operation inherits the document's security. A later family with
-/// mutations adds its own narrow exception.
-const MUTATION_SECURITY_TAG: &str = "Tokens";
+/// The tags whose mutations must set `MUTATION_SECURITY`: the service-token
+/// routes and the legacy tool-registration routes (spec s19f, owner
+/// decision 2). Every other operation inherits the document's security. A
+/// later family with mutations adds its own narrow exception.
+const MUTATION_SECURITY_TAGS: [&str; 2] = ["Tokens", "ToolsImport"];
 
 /// The methods that change state, and so need the CSRF schemes when a
 /// session cookie authenticates them.
@@ -1187,8 +1182,8 @@ const SIGN_IN_SECURITY: [(&str, &str); 5] = [
 ];
 
 /// Checks an operation's `security`: an operation tagged `SIGN_IN_TAG` must
-/// set exactly its `SIGN_IN_SECURITY` entry; a mutation tagged
-/// `MUTATION_SECURITY_TAG` must set exactly `MUTATION_SECURITY`, so none of
+/// set exactly its `SIGN_IN_SECURITY` entry; a mutation tagged with a
+/// `MUTATION_SECURITY_TAGS` tag must set exactly `MUTATION_SECURITY`, so none of
 /// them omits CSRF; any other operation must leave it out or repeat the
 /// document's.
 fn check_operation_security(
@@ -1219,10 +1214,14 @@ fn check_operation_security(
         }
         return Ok(());
     }
-    if tagged_with(MUTATION_SECURITY_TAG) && MUTATION_METHODS.contains(&method) {
+    if let Some(tag) = MUTATION_SECURITY_TAGS
+        .into_iter()
+        .find(|tag| tagged_with(tag))
+        .filter(|_| MUTATION_METHODS.contains(&method))
+    {
         if operation.get("security") != Some(&mutation_security()) {
             return Err(format!(
-                "{at} is a {MUTATION_SECURITY_TAG} mutation and must set security to {MUTATION_SECURITY}"
+                "{at} is a {tag} mutation and must set security to {MUTATION_SECURITY}"
             ));
         }
     } else if let Some(security) = operation.get("security") {
@@ -1247,6 +1246,21 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
     // Optional in the request, defaulting to bearer (spec s19e, owner
     // decision 3).
     ("#/components/schemas/AdminSignInCompletionRequest", "mode"),
+    // Omitted when the operation has none, or, for `property_name`, for
+    // every reason but `body_property_parameter_name_collision` (spec s19f,
+    // owner decision 3).
+    (
+        "#/components/schemas/OpenApiToolNameFallback",
+        "original_operation_id",
+    ),
+    (
+        "#/components/schemas/OpenApiSkippedOperation",
+        "original_operation_id",
+    ),
+    (
+        "#/components/schemas/OpenApiSkippedOperation",
+        "property_name",
+    ),
 ];
 
 /// Every object schema reachable in `value` (examples aside) rejects
@@ -1465,7 +1479,8 @@ fn admin_openapi_document_is_well_formed() {
     );
 
     // Mutation security is required on, and only on, the mutations tagged
-    // `Tokens`, and it is the value admin-connections.v1 sets.
+    // `Tokens` (or `ToolsImport`, below), and it is the value
+    // admin-connections.v1 sets.
     let connections = openapi_document(CONNECTIONS_DOCUMENT);
     assert_eq!(
         connections["paths"]["/v1/admin/connections"]["post"]["security"],
@@ -1510,6 +1525,57 @@ fn admin_openapi_document_is_well_formed() {
     assert!(
         check_operation_security("post", &untagged, top_level_security, "post").is_err(),
         "an untagged post with MUTATION_SECURITY is refused"
+    );
+
+    // The rule also covers the mutations tagged `ToolsImport`, and no other
+    // tag (spec s19f, owner decision 2).
+    let tools_register = &document["paths"]["/v1/admin/tools/openapi/register"]["post"];
+    let tools_preview = &document["paths"]["/v1/admin/tools/openapi/preview"]["post"];
+    for tools_post in [tools_register, tools_preview] {
+        assert_eq!(tools_post["tags"], json!(["ToolsImport"]));
+        assert!(check_operation_security("post", tools_post, top_level_security, "post").is_ok());
+    }
+    let mut unsecured_tools_post = tools_register.clone();
+    unsecured_tools_post
+        .as_object_mut()
+        .expect("operation")
+        .remove("security");
+    assert!(
+        check_operation_security("post", &unsecured_tools_post, top_level_security, "post")
+            .is_err(),
+        "a ToolsImport post without MUTATION_SECURITY is refused"
+    );
+    let mut cookie_only_csrf_tools_post = tools_register.clone();
+    cookie_only_csrf_tools_post["security"] =
+        json!([{"bearerAuth": []}, {"cookieAuth": [], "csrfCookie": []}]);
+    assert!(
+        check_operation_security(
+            "post",
+            &cookie_only_csrf_tools_post,
+            top_level_security,
+            "post"
+        )
+        .is_err(),
+        "a ToolsImport post with only csrfCookie is refused"
+    );
+    let mut retagged_tools_post = tools_register.clone();
+    retagged_tools_post["tags"] = json!(["Status"]);
+    assert!(
+        check_operation_security("post", &retagged_tools_post, top_level_security, "post").is_err(),
+        "a post with MUTATION_SECURITY under another tag is still refused"
+    );
+    let mut secured_tools_get = tools_register.clone();
+    assert!(
+        check_operation_security("get", &secured_tools_get, top_level_security, "get").is_err(),
+        "a ToolsImport get with MUTATION_SECURITY is refused"
+    );
+    secured_tools_get
+        .as_object_mut()
+        .expect("operation")
+        .remove("security");
+    assert!(
+        check_operation_security("get", &secured_tools_get, top_level_security, "get").is_ok(),
+        "a ToolsImport get inherits the document's security"
     );
 
     // Each sign-in operation sets exactly its own security, and no other
@@ -1630,5 +1696,59 @@ fn admin_openapi_document_is_well_formed() {
     assert!(
         check_object_schemas_are_closed(&elsewhere, "#").is_err(),
         "a member listed for one schema is not optional at another"
+    );
+
+    // The tools-import members are optional exactly where they are listed
+    // (spec s19f, owner decision 3).
+    let tools_import_optional: Vec<(&str, &str)> = OPTIONAL_MEMBERS
+        .iter()
+        .copied()
+        .filter(|(pointer, _)| pointer.starts_with("#/components/schemas/OpenApi"))
+        .collect();
+    assert_eq!(
+        tools_import_optional,
+        [
+            (
+                "#/components/schemas/OpenApiToolNameFallback",
+                "original_operation_id"
+            ),
+            (
+                "#/components/schemas/OpenApiSkippedOperation",
+                "original_operation_id"
+            ),
+            (
+                "#/components/schemas/OpenApiSkippedOperation",
+                "property_name"
+            ),
+        ]
+    );
+    for (schema, member) in [
+        ("OpenApiToolNameFallback", "generated_name"),
+        ("OpenApiSkippedOperation", "reason"),
+    ] {
+        let mut omitted = document.clone();
+        omitted
+            .pointer_mut(&format!("/components/schemas/{schema}/required"))
+            .and_then(Value::as_array_mut)
+            .expect("required")
+            .retain(|name| name != member);
+        assert!(
+            check_object_schemas_are_closed(&omitted, "#").is_err(),
+            "{schema} leaving the unlisted {member} unrequired is refused"
+        );
+    }
+    let mut skipped_property_elsewhere = document.clone();
+    skipped_property_elsewhere["components"]["schemas"]["OpenApiToolNameFallback"]["properties"]
+        ["property_name"] = json!({"type": "string"});
+    assert!(
+        check_object_schemas_are_closed(&skipped_property_elsewhere, "#").is_err(),
+        "property_name is optional at OpenApiSkippedOperation only"
+    );
+    let mut copied_skip = document.clone();
+    copied_skip["components"]["schemas"]["CopiedSkip"] =
+        document["components"]["schemas"]["OpenApiSkippedOperation"].clone();
+    assert!(
+        check_object_schemas_are_closed(&copied_skip, "#").is_err(),
+        "OpenApiSkippedOperation's optional members are not optional at a copy"
     );
 }
