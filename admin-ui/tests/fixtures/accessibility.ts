@@ -48,7 +48,9 @@ export type StudioAccessibilityAllowlistEntry = {
    * The element key every check reports (see studioElementsInPage): the
    * nearest labelled ancestor, then the element's tag, stable id, role,
    * data-testid and component classes, then its name, for example
-   * `ol "Cases" > button.workbench-case-button "Edit case case-1"`.
+   * `ol "Cases" > button.workbench-case-button "Edit case case-1"`. For
+   * `axe-incomplete` it ends with axe's cause in parentheses, for example
+   * ` (shortTextContent)`, so the entry allows that cause only.
    */
   readonly element: string;
   /** How many elements in the scan share this rule and key. Any other number fails. */
@@ -70,7 +72,8 @@ export type StudioAccessibilityAllowlistEntry = {
 // the element is named by what a person can recognise, its labelled context
 // (a useId in aria-labelledby is resolved to the label's text), its component
 // classes (state classes such as is-open are left out) and its accessible
-// name, so renumbering or reordering unrelated UI leaves the entries valid.
+// name, with a leading ordinal in a label (a rule card's `#1 `) written as
+// `#<n> `, so renumbering or reordering unrelated UI leaves the entries valid.
 
 // Reasons shared by the entries below.
 const R_PRIMARY_LIGHT =
@@ -163,12 +166,12 @@ export const STUDIO_ACCESSIBILITY_ALLOWLIST: ReadonlyArray<StudioAccessibilityAl
   { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'dl "Draft revisions" > span.badge.success "Current"', count: 1, reason: R_GREEN_TEXT_DARK },
   { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Publish draft"', count: 1, reason: R_PRIMARY_DARK },
   { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.rule-danger-button "Delete draft"', count: 1, reason: R_DANGER_DARK },
-  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'article "#1 watch-billing-exports" > span.badge.success "Enabled"', count: 1, reason: R_GREEN_TEXT_DARK },
-  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'article "#1 watch-billing-exports" > button.rule-danger-button "Remove rule watch-billing-exports"', count: 1, reason: R_DANGER_DARK },
+  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'article "#<n> watch-billing-exports" > span.badge.success "Enabled"', count: 1, reason: R_GREEN_TEXT_DARK },
+  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'article "#<n> watch-billing-exports" > button.rule-danger-button "Remove rule watch-billing-exports"', count: 1, reason: R_DANGER_DARK },
   { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'div "Methods values" > span.rule-chip', count: 1, reason: R_GREEN_TEXT_DARK },
   { scan: 'dark-edit-rules', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'dark-edit-rules', check: 'axe', rule: 'label-content-name-mismatch', element: 'div "Policy sections" > button#policy-studio-tab-overview[role="tab"].rule-workspace-tab "Overview, 1 problem"', count: 1, reason: R_SECTION_TAB_NAME },
-  { scan: 'dark-edit-rules', check: 'axe-incomplete', rule: 'color-contrast', element: 'div "Methods values" > button "Remove GET from Methods"', count: 1, reason: R_INCOMPLETE_SHORT },
+  { scan: 'dark-edit-rules', check: 'axe-incomplete', rule: 'color-contrast', element: 'div "Methods values" > button "Remove GET from Methods" (shortTextContent)', count: 1, reason: R_INCOMPLETE_SHORT },
   // dark-simulate-result
   { scan: 'dark-simulate-result', check: 'axe', rule: 'color-contrast', element: 'ul "Your policy drafts" > span.badge.success "Open"', count: 1, reason: R_GREEN_TEXT_DARK },
   { scan: 'dark-simulate-result', check: 'axe', rule: 'color-contrast', element: 'article "Case case-1" > button.rule-danger-button "Remove case"', count: 1, reason: R_DANGER_DARK },
@@ -385,14 +388,17 @@ type AxeNode = {
 };
 type AxeResults = Awaited<ReturnType<AxeBuilder['analyze']>>;
 
-// Why axe left a result undecided (for example `shortTextContent` or
-// `bgOverlap`), for the failure message; empty for a decided violation.
+// Why axe left a result undecided (its messageKey, for example
+// `shortTextContent` or `bgOverlap`), or `no cause` when axe gives none. It
+// is part of an incomplete result's element key, so an entry allows one cause
+// only: the same element undecided for another reason (a scanning artefact
+// such as overlap) is unlisted, and the entry goes stale.
 function axeCause(node: AxeNode): string {
   for (const check of node.any ?? []) {
     const key = (check.data as { messageKey?: unknown } | null | undefined)?.messageKey;
-    if (typeof key === 'string') return `(${key}) `;
+    if (typeof key === 'string' && key !== '') return key;
   }
-  return '';
+  return 'no cause';
 }
 
 type ElementQuery =
@@ -411,7 +417,8 @@ type ElementQuery =
  * Names are cut at 60 characters. React useId values (`_r_…_`, `«r…»`, `:r…:`)
  * are never used as ids; in text, useId values become `_r_*_` and UUIDs and
  * runs of 16 or more hex digits become `<id>`, so a draft the live gateway
- * creates has the same key in every run. No part is positional. For `axe` it resolves each axe target (a selector, or a path
+ * creates has the same key in every run, and a leading ordinal `#<number> `
+ * becomes `#<n> `. No part is positional. For `axe` it resolves each axe target (a selector, or a path
  * through shadow roots) and keys that element; a target in a frame or one
  * that no longer resolves gets an `unresolved` key, which no entry lists.
  * For `reflow` and `clip` it finds the elements (see collectOverflowTargets).
@@ -419,11 +426,14 @@ type ElementQuery =
 function studioElementsInPage(query: ElementQuery): { elements: string[]; scrollWidth: number; clientWidth: number } {
   const generatedId = /^_r_|^«r|^:r/;
   // Collapses white space and replaces generated identifiers in text: React
-  // useId values, UUIDs and runs of 16 or more hex digits (a gateway draft id).
+  // useId values, UUIDs and runs of 16 or more hex digits (a gateway draft id),
+  // and a leading ordinal such as the `#1 ` of a rule card's label, which is
+  // its position in the policy.
   const clean = (text: string | null | undefined) =>
     (text ?? '')
       .replace(/\s+/g, ' ')
       .trim()
+      .replace(/^#\d+ /, '#<n> ')
       .replace(/_r_[0-9a-z]*_/g, '_r_*_')
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')
       .replace(/[0-9a-f]{16,}/gi, '<id>');
@@ -532,7 +542,7 @@ export async function collectStudioAxeFindings(
     ...results.incomplete
       .filter((result) => result.id === 'color-contrast')
       .flatMap((result) =>
-        result.nodes.map((node) => ({ kind: 'incomplete' as const, rule: result.id, detail: `${axeCause(node)}${result.help}`, node })),
+        result.nodes.map((node) => ({ kind: 'incomplete' as const, rule: result.id, detail: result.help, cause: axeCause(node), node })),
       ),
   ];
   const { elements } = await page.evaluate(studioElementsInPage, {
@@ -541,7 +551,11 @@ export async function collectStudioAxeFindings(
     targets: reported.map(({ node }) => node.target as AxeNode['target']),
   } satisfies ElementQuery);
   const findings = { axe: [] as StudioFinding[], incomplete: [] as StudioFinding[] };
-  reported.forEach(({ kind, rule, detail }, index) => findings[kind].push({ rule, element: elements[index], detail }));
+  reported.forEach((found, index) => {
+    // An undecided result's key ends with its cause in parentheses.
+    const element = found.kind === 'incomplete' ? `${elements[index]} (${found.cause})` : elements[index];
+    findings[found.kind].push({ rule: found.rule, element, detail: found.detail });
+  });
   return findings;
 }
 
@@ -596,7 +610,7 @@ type FocusRing = {
   borderColor: string;
 };
 
-type FocusStop = { description: string; focused: FocusRing; unfocused: FocusRing };
+type FocusStop = { description: string; focused: FocusRing; unfocused: FocusRing; pointer: boolean };
 
 // Reads the focused element's style and, in the same evaluation, the style
 // the same element has without focus. A deep clone (form values and
@@ -605,7 +619,9 @@ type FocusStop = { description: string; focused: FocusRing; unfocused: FocusRing
 // and removed again before the page's scripts can run: the clone matches the
 // same rules (same classes, attributes and parent, and the element's
 // position among its siblings) except the focus pseudo-classes. Focus does
-// not move and no key is pressed. Returns null when <body> has focus.
+// not move and no key is pressed. `pointer` says whether the element matches
+// :hover or :active, which the clone never does. Returns null when <body> has
+// focus.
 async function focusStop(page: Page): Promise<FocusStop | null> {
   return page.evaluate(() => {
     const element = document.activeElement;
@@ -663,6 +679,7 @@ async function focusStop(page: Page): Promise<FocusStop | null> {
       description: `<${element.tagName.toLowerCase()}${element.id ? ` id="${element.id}"` : ''}${role ? ` role="${role}"` : ''}> "${name}"`,
       focused,
       unfocused,
+      pointer: element.matches(':hover, :active'),
     };
   });
 }
@@ -677,13 +694,18 @@ async function focusStop(page: Page): Promise<FocusStop | null> {
  * that is not transparent and differs from the unfocused outline counts, as
  * does a box-shadow or border colour that differs. A transparent outline is
  * not a visible change, even though it differs from the unfocused element's.
+ * The pointer is parked first, as before a scan, and the check fails if the
+ * element is still hovered or active: a hover style (a border colour, say)
+ * would otherwise pass for a focus indicator, since the clone is not hovered.
  */
 export async function expectVisibleFocus(page: Page, { forcedColors }: { forcedColors: boolean }): Promise<void> {
   await disableMotion(page);
+  await page.mouse.move(0, 0);
   const stop = await focusStop(page);
   expect(stop, 'an element other than <body> has focus').not.toBeNull();
   if (!stop) return;
-  const { description, focused, unfocused } = stop;
+  const { description, focused, unfocused, pointer } = stop;
+  expect(pointer, `${description} is not hovered or active when its focus style is read`).toBe(false);
   const outlineChanged = focused.outline !== unfocused.outline;
   const states = `focused outline ${focused.outline}, unfocused outline ${unfocused.outline}`;
   if (forcedColors) {

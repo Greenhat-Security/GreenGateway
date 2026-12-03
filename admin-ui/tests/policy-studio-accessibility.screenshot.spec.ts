@@ -309,6 +309,13 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
       expect(entry.element, `element of allowlist entry ${key} has no positional selector`).not.toMatch(
         /:(nth-child|nth-of-type|nth-last-child|nth-last-of-type|first-child|last-child|first-of-type|last-of-type|only-child|only-of-type)\b/,
       );
+      expect(entry.element, `element of allowlist entry ${key} has no ordinal label such as "#1 "`).not.toMatch(/"#\d+ /);
+      if (entry.check === 'axe-incomplete') {
+        expect(entry.element, `element of allowlist entry ${key} names the cause axe gave`).toMatch(/ \([A-Za-z]+\)$/);
+        expect(entry.element, `element of allowlist entry ${key} is not undecided because of overlap`).not.toMatch(
+          /\((bgOverlap|elmPartiallyObscured|elmPartiallyObscuring|outsideViewport|no cause)\)$/,
+        );
+      }
       expect(Number.isInteger(entry.count) && entry.count >= 1, `count of allowlist entry ${key} is a whole number of elements`).toBe(true);
       expect(seen.has(key), `duplicate allowlist entry ${key}`).toBe(false);
       seen.add(key);
@@ -416,6 +423,24 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
     await expectVisibleFocus(page, { forcedColors: true });
   });
 
+  // A hover style is not a focus indicator: the clone the check compares with
+  // is never hovered, so the check parks the pointer before reading.
+  test('focus-visible self-test is not fooled by a hover style under the pointer', async ({ page }) => {
+    await page.setContent(`
+      <style>
+        input { outline: none; border: 2px solid #333; box-shadow: none; }
+        input:hover { border-color: #c00; }
+      </style>
+      <label>Hover style only <input id="hover-only"></label>
+    `);
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#hover-only')).toBeFocused();
+    await page.locator('#hover-only').hover();
+    await expect(page.locator('#hover-only')).toHaveCSS('border-top-color', 'rgb(204, 0, 0)');
+    await expect(expectVisibleFocus(page, { forcedColors: false })).rejects.toThrow(/no visible focus indicator/);
+    await expect(page.locator('#hover-only')).toBeFocused();
+  });
+
   // Overflow findings are keyed like axe findings (a labelled context and the
   // element), and a key shared by several elements is counted, so a new
   // overflowing element fails even when it looks like an allowlisted one.
@@ -482,6 +507,45 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
       { rule: 'color-contrast', element: 'section "Results" > button.faint "Run"' },
     ]);
     expect(findings.incomplete).toEqual([]);
+  });
+
+  // A rule card's label starts with its position (`#1 `), which the key
+  // writes as `#<n> `; an undecided result's key ends with axe's cause, so an
+  // entry for one cause does not cover the same element undecided for another.
+  test('axe findings are keyed without ordinals and with the cause of an undecided result', async ({ page }) => {
+    await page.setContent(`
+      <style>body { background: #fff; } .faint { color: #aaa; background: #fff; }</style>
+      <main class="policy-studio-page">
+        <article aria-labelledby="_r_5_">
+          <h3 id="_r_5_">#2 watch-billing-exports</h3>
+          <button class="faint" aria-label="Remove GET">X</button>
+        </article>
+      </main>
+    `);
+    const { results } = await runStudioAxe(page);
+    const findings = await collectStudioAxeFindings(page, results);
+    expect(findings.axe).toEqual([]);
+    expect(findings.incomplete.map(({ rule, element }) => ({ rule, element }))).toEqual([
+      { rule: 'color-contrast', element: 'article "#<n> watch-billing-exports" > button.faint "Remove GET" (shortTextContent)' },
+    ]);
+
+    const entry = (element: string): StudioAccessibilityAllowlistEntry => ({
+      scan: 'dark-edit-rules',
+      check: 'axe-incomplete',
+      rule: 'color-contrast',
+      element,
+      count: 1,
+      reason: 'self-test',
+    });
+    const at = 'article "#<n> watch-billing-exports" > button.faint "Remove GET"';
+    expect(matchAllowlist([entry(`${at} (shortTextContent)`)], 'axe-incomplete', findings.incomplete)).toEqual([]);
+    // The same element undecided because something overlaps it is unlisted,
+    // and the entry for the other cause is stale.
+    const overlapped = [{ rule: 'color-contrast', element: `${at} (bgOverlap)`, detail: 'overlap' }];
+    expect(matchAllowlist([entry(`${at} (shortTextContent)`)], 'axe-incomplete', overlapped)).toEqual([
+      `axe-incomplete color-contrast at ${at} (bgOverlap): overlap`,
+      `stale accessibility allowlist entry: axe-incomplete color-contrast at ${at} (shortTextContent) (1 element)`,
+    ]);
   });
 
   // The Studio scan must not depend on where it scrolled: text a sticky bar

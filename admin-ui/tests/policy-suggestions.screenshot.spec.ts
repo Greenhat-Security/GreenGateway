@@ -318,6 +318,8 @@ test('captures the Policy Studio suggestions workspace and a suggestion under re
   const row = panel.getByRole('listitem', { name: 'GET /billing/{id}' });
   await expect(row.getByText('Traffic baseline from the audit history')).toBeVisible();
   await expect(row.getByRole('button', { name: 'Review in draft' })).toBeEnabled();
+  // The scan judges both rows' buttons (axe skips a disabled one).
+  await expect(panel.getByRole('listitem', { name: 'GET /exports/{id}' }).getByRole('button', { name: 'Review in draft' })).toBeEnabled();
   await expect(panel.getByRole('button', { name: /accept|apply/i })).toHaveCount(0);
 
   // Suggestions, drafts and candidates never reach browser storage.
