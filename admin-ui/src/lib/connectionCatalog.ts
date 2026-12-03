@@ -1,4 +1,8 @@
-import { adminFetchResource, type AdminResource } from './api';
+import {
+  adminFetchResource,
+  type AdminResource,
+  type CallerOperationIntent,
+} from './api';
 import { adminApiUrl } from './config';
 import {
   ConnectionContractError,
@@ -304,12 +308,13 @@ export async function registerConnectionCatalog(
   id: string,
   request: ConnectionCatalogRegisterRequest,
   previewEtag: string,
+  intent: CallerOperationIntent,
   signal?: AbortSignal,
 ): Promise<AdminResource<ConnectionCatalogPublishResult>> {
   const body = canonicalRegisterRequest(request);
-  const resource = await adminFetchResource<unknown>(
-    `${connectionUrl(id)}/openapi/register`,
-    {
+  const url = `${connectionUrl(id)}/openapi/register`;
+  try {
+    const resource = await adminFetchResource<unknown>(url, {
       method: 'POST',
       signal,
       headers: {
@@ -317,20 +322,27 @@ export async function registerConnectionCatalog(
         'If-Match': previewEtag,
       },
       body: JSON.stringify(body),
-    },
-  );
-  // The catalog may already be published: a response this page cannot
-  // verify requires a reload, not a retry.
-  let value: ConnectionCatalogPublishResult;
-  try {
-    value = projectConnectionCatalogPublishResult(resource.value, id);
-  } catch {
-    throw ambiguousRegistrationResponse();
+      idempotencyKey: intent.keyFor(
+        JSON.stringify(['POST', url, previewEtag, body]),
+      ),
+    });
+    // The catalog may already be published: a response this page cannot
+    // verify requires a reload, not a retry.
+    let value: ConnectionCatalogPublishResult;
+    try {
+      value = projectConnectionCatalogPublishResult(resource.value, id);
+    } catch {
+      throw ambiguousRegistrationResponse();
+    }
+    if (resource.etag !== previewEtag || value.spec_digest !== body.spec_digest) {
+      throw ambiguousRegistrationResponse();
+    }
+    intent.settle();
+    return { ...resource, value };
+  } catch (error) {
+    intent.settle(error);
+    throw error;
   }
-  if (resource.etag !== previewEtag || value.spec_digest !== body.spec_digest) {
-    throw ambiguousRegistrationResponse();
-  }
-  return { ...resource, value };
 }
 
 /** The UTF-8 size of a document, as the gateway measures its limit. */

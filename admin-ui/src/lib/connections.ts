@@ -1,4 +1,8 @@
-import { adminFetchResource, type AdminResource } from './api';
+import {
+  adminFetchResource,
+  type AdminResource,
+  type CallerOperationIntent,
+} from './api';
 import { adminApiUrl } from './config';
 
 export type ConnectionKind = 'http_api' | 'mcp_streamable_http';
@@ -582,56 +586,73 @@ export async function getConnection(
 export async function createConnection(
   write: ConnectionCreateWrite,
   collectionEtag: string,
+  intent: CallerOperationIntent,
   signal?: AbortSignal,
 ): Promise<AdminResource<ConnectionDetail>> {
-  const resource = await adminFetchResource<unknown>(
-    adminApiUrl('/connections'),
-    {
+  const url = adminApiUrl('/connections');
+  try {
+    const resource = await adminFetchResource<unknown>(url, {
       method: 'POST',
       signal,
       headers: jsonMutationHeaders(collectionEtag),
       body: JSON.stringify(write),
-    },
-  );
-  const value = projectConnectionMutationResponse('create', () =>
-    projectConnectionDetail(resource.value),
-  );
-  if (
-    resource.etag === null ||
-    resource.collectionEtag === null ||
-    resource.collectionEtag === collectionEtag ||
-    resource.etag === resource.collectionEtag
-  ) {
-    throw ambiguousConnectionMutationResponse('create');
+      idempotencyKey: intent.keyFor(
+        JSON.stringify(['POST', url, collectionEtag, write]),
+      ),
+    });
+    const value = projectConnectionMutationResponse('create', () =>
+      projectConnectionDetail(resource.value),
+    );
+    if (
+      resource.etag === null ||
+      resource.collectionEtag === null ||
+      resource.collectionEtag === collectionEtag ||
+      resource.etag === resource.collectionEtag
+    ) {
+      throw ambiguousConnectionMutationResponse('create');
+    }
+    intent.settle();
+    return {
+      ...resource,
+      value,
+    };
+  } catch (error) {
+    intent.settle(error);
+    throw error;
   }
-  return {
-    ...resource,
-    value,
-  };
 }
 
 export async function updateConnection(
   id: string,
   write: ConnectionWrite,
   etag: string,
+  intent: CallerOperationIntent,
   signal?: AbortSignal,
 ): Promise<AdminResource<ConnectionDetail>> {
-  const resource = await adminFetchResource<unknown>(connectionUrl(id), {
-    method: 'PUT',
-    signal,
-    headers: jsonMutationHeaders(etag),
-    body: JSON.stringify(write),
-  });
-  const value = projectConnectionMutationResponse('update', () =>
-    projectConnectionDetail(resource.value, id),
-  );
-  if (resource.etag === null) {
-    throw ambiguousConnectionMutationResponse('update');
+  const url = connectionUrl(id);
+  try {
+    const resource = await adminFetchResource<unknown>(url, {
+      method: 'PUT',
+      signal,
+      headers: jsonMutationHeaders(etag),
+      body: JSON.stringify(write),
+      idempotencyKey: intent.keyFor(JSON.stringify(['PUT', url, etag, write])),
+    });
+    const value = projectConnectionMutationResponse('update', () =>
+      projectConnectionDetail(resource.value, id),
+    );
+    if (resource.etag === null) {
+      throw ambiguousConnectionMutationResponse('update');
+    }
+    intent.settle();
+    return {
+      ...resource,
+      value,
+    };
+  } catch (error) {
+    intent.settle(error);
+    throw error;
   }
-  return {
-    ...resource,
-    value,
-  };
 }
 
 export async function deleteConnection(
@@ -675,23 +696,29 @@ export async function testConnection(
 export async function refreshConnection(
   id: string,
   etag: string,
+  intent: CallerOperationIntent,
   signal?: AbortSignal,
 ): Promise<AdminResource<ConnectionCatalogRefreshResult>> {
-  const resource = await adminFetchResource<unknown>(
-    `${connectionUrl(id)}/refresh`,
-    {
+  const url = `${connectionUrl(id)}/refresh`;
+  try {
+    const resource = await adminFetchResource<unknown>(url, {
       method: 'POST',
       signal,
       headers: jsonMutationHeaders(etag),
-    },
-  );
-  const value = projectConnectionMutationResponse('refresh', () =>
-    projectConnectionCatalogRefreshResult(resource.value, id),
-  );
-  if (resource.etag !== etag) {
-    throw ambiguousConnectionMutationResponse('refresh');
+      idempotencyKey: intent.keyFor(JSON.stringify(['POST', url, etag, null])),
+    });
+    const value = projectConnectionMutationResponse('refresh', () =>
+      projectConnectionCatalogRefreshResult(resource.value, id),
+    );
+    if (resource.etag !== etag) {
+      throw ambiguousConnectionMutationResponse('refresh');
+    }
+    intent.settle();
+    return { ...resource, value };
+  } catch (error) {
+    intent.settle(error);
+    throw error;
   }
-  return { ...resource, value };
 }
 
 function connectionUrl(id: string): string {
