@@ -1439,6 +1439,12 @@ fn configured_issuers(client_certificate_auth: bool) -> PrincipalIssuers {
                 AuthProviderType::Jwt,
                 &[],
             ),
+            jwt_provider(
+                "edge",
+                Some("https://edge.example.test"),
+                AuthProviderType::Jwt,
+                &[],
+            ),
             jwt_provider("partners", None, AuthProviderType::Jwt, &[]),
             jwt_provider("sessions", None, AuthProviderType::CookieSession, &[]),
         ],
@@ -1447,7 +1453,9 @@ fn configured_issuers(client_certificate_auth: bool) -> PrincipalIssuers {
 }
 
 /// Every issuer form a configured provider stamps is found: a JWT issuer
-/// however the policy writes its trailing slash, the label of a JWT provider
+/// however the configuration and the policy write its trailing slash (`corp`
+/// is configured with one and named without, `edge` the reverse, and the
+/// condition names `corp` with one), the label of a JWT provider
 /// without an issuer and of a cookie-session provider, and the client
 /// certificate label while client certificates are on.
 #[test]
@@ -1459,7 +1467,8 @@ fn configured_issuers_and_provider_labels_are_not_reported() {
             "partner": {
                 "permissions": ["data:read"],
                 "issuers": [
-                    "https://idp.example.test/",
+                    "https://idp.example.test",
+                    "https://edge.example.test/",
                     "provider:partners",
                     "provider:sessions",
                     "provider:client-certificate"
@@ -1591,41 +1600,113 @@ fn admin_permission_spellings_are_reported_only_when_nothing_checks_them() {
     assert!(!unrouted.blocks_publication());
 }
 
-/// The `admin:` string literals of every `const` statement in `source`
-/// outside one marked `#[cfg(test)]`. A statement runs to its `;`, across
+/// The `admin:` string literals of every `const` or `static` item in
+/// `source`, skipping any item whose attributes include `#[cfg(test)]`
+/// (an in-file test module included) and `const fn`. An item runs across
 /// the line breaks rustfmt puts in long ones.
 fn admin_permission_constants(source: &str) -> Vec<String> {
     let mut found = Vec::new();
-    let mut previous = String::new();
+    // Whether the run of attribute lines directly above holds `#[cfg(test)]`.
+    let mut test_only = false;
     let mut lines = source.lines();
     while let Some(line) = lines.next() {
         let trimmed = line.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || trimmed.starts_with("//") {
             continue;
         }
-        let is_const = trimmed.split_once("const ").is_some_and(|(visibility, _)| {
-            visibility.is_empty() || visibility.trim_end().starts_with("pub")
-        });
-        if is_const {
-            let mut statement = trimmed.to_owned();
-            while !statement.contains(';') {
-                let Some(next) = lines.next() else {
-                    break;
-                };
-                statement.push_str(next.trim());
-            }
-            if previous != "#[cfg(test)]" {
-                for (index, literal) in statement.split('"').enumerate() {
-                    // Odd pieces are inside quotes.
-                    if index % 2 == 1 && literal.starts_with("admin:") {
-                        found.push(literal.to_owned());
-                    }
-                }
-            }
+        if trimmed.starts_with("#[") {
+            test_only |= trimmed == "#[cfg(test)]";
+            continue;
         }
-        previous = trimmed.to_owned();
+        if std::mem::take(&mut test_only) {
+            // Read the test-only item to its end and drop it.
+            item_literals(trimmed, &mut lines);
+        } else if declares_constant(trimmed) {
+            found.extend(
+                item_literals(trimmed, &mut lines)
+                    .into_iter()
+                    .filter(|literal| literal.starts_with("admin:")),
+            );
+        }
     }
     found
+}
+
+/// Whether `line` begins a `const` or `static` item, as opposed to a
+/// `const fn` or anything else.
+fn declares_constant(line: &str) -> bool {
+    let rest = if let Some(after) = line.strip_prefix("pub(") {
+        after.split_once(") ").map_or("", |(_, rest)| rest)
+    } else {
+        line.strip_prefix("pub ").unwrap_or(line)
+    };
+    rest.strip_prefix("const ")
+        .or_else(|| rest.strip_prefix("static "))
+        .is_some_and(|item| {
+            !["fn ", "unsafe ", "async ", "extern "]
+                .iter()
+                .any(|keyword| item.starts_with(keyword))
+        })
+}
+
+/// The string literals of the item that begins on `first`, read up to its
+/// `;` at bracket depth 0 or the `}` that closes its outermost block, across
+/// line breaks. Quotes and brackets inside string literals, character
+/// literals and `//` comments do not count.
+fn item_literals<'a>(first: &'a str, lines: &mut impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut literals = Vec::new();
+    let mut depth = 0_usize;
+    let mut literal: Option<String> = None;
+    let mut line = first;
+    loop {
+        let chars: Vec<char> = line.chars().collect();
+        let mut index = 0;
+        while index < chars.len() {
+            let character = chars[index];
+            if let Some(text) = literal.as_mut() {
+                match character {
+                    '\\' => {
+                        text.push(character);
+                        if let Some(&escaped) = chars.get(index + 1) {
+                            text.push(escaped);
+                            index += 1;
+                        }
+                    }
+                    '"' => literals.extend(literal.take()),
+                    _ => text.push(character),
+                }
+            } else {
+                match character {
+                    '"' => literal = Some(String::new()),
+                    '/' if chars.get(index + 1) == Some(&'/') => break,
+                    '\'' if chars.get(index + 1) == Some(&'\\') => {
+                        // An escaped character literal: skip to its closing quote.
+                        index += 2;
+                        while index < chars.len() && chars[index] != '\'' {
+                            index += 1;
+                        }
+                    }
+                    // A plain character literal; any other quote opens a lifetime.
+                    '\'' if chars.get(index + 2) == Some(&'\'') => index += 2,
+                    '(' | '[' | '{' => depth += 1,
+                    ')' | ']' => depth = depth.saturating_sub(1),
+                    '}' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            return literals;
+                        }
+                    }
+                    ';' if depth == 0 => return literals,
+                    _ => {}
+                }
+            }
+            index += 1;
+        }
+        let Some(next) = lines.next() else {
+            return literals;
+        };
+        line = next;
+    }
 }
 
 fn rust_sources(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
@@ -1654,17 +1735,43 @@ fn rust_sources(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
 /// kept in it after its constant goes would never be.
 #[test]
 fn admin_permission_registry_holds_every_declared_admin_permission() {
-    // The scanner reads wrapped and single-line statements, and skips a
-    // test-only one and anything that is not a constant.
-    let sample = "pub(super) const WRAPPED: &str =\n    \"admin:wrapped:read\";\n\
-                  const SINGLE: &str = \"admin:single:read\";\n\
-                  #[cfg(test)]\npub(super) const TESTING: &str = \"admin:testing:use\";\n\
-                  let local = \"admin:local:read\";\n";
+    // The scanner reads wrapped, single-line and array items, constants and
+    // statics alike, and skips test-only items (an in-file test module
+    // included), `const fn` and anything that is not a constant.
+    let sample = r#"
+pub(super) const WRAPPED: &str =
+    "admin:wrapped:read";
+const SINGLE: &str = "admin:single:read";
+pub(crate) const LIST: [&str; 2] = [
+    "admin:first:read",
+    "admin:second:read",
+];
+static STATIC: &str = "admin:static:read";
+#[cfg(test)]
+#[allow(dead_code)]
+pub(super) const TESTING: &str = "admin:testing:use";
+pub const fn helper() -> &'static str {
+    "admin:helper:read"
+}
+fn body() {
+    let local = "admin:local:read";
+}
+#[cfg(test)]
+mod tests {
+    const BRACE: char = '{';
+    const IN_TEST: &str = "admin:in-test:read";
+}
+const AFTER: &str = "admin:after:read";
+"#;
     assert_eq!(
         admin_permission_constants(sample),
-        vec![
-            "admin:wrapped:read".to_owned(),
-            "admin:single:read".to_owned()
+        [
+            "admin:wrapped:read",
+            "admin:single:read",
+            "admin:first:read",
+            "admin:second:read",
+            "admin:static:read",
+            "admin:after:read",
         ]
     );
 

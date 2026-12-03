@@ -790,8 +790,9 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
     // (issue #243, slice 8): the live tool registry and Connection control
     // plane, the egress lane the egress client decides by, and this
     // process's configuration fingerprint, the claims each JWT provider's
-    // validation captures, and the issuers its authentication sources stamp. Attached before any admin state takes
-    // its copy of the RBAC state.
+    // validation captures, and the issuers this process's authentication
+    // sources stamp on principals. Attached before any admin state takes its
+    // copy of the RBAC state.
     let rbac_state = rbac_state.map(|state| {
         state.with_policy_resources(rbac::policy_resources::PolicyResourceSources {
             tools: tool_registry.clone(),
