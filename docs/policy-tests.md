@@ -565,10 +565,17 @@ Diagnostic codes: `invalid_type`, `missing_field`, `unknown_field`,
   policy under test's own section when it differs from the running one. A
   `candidate` binding adds `candidate_egress: "egress_change_requires_restart"`:
   the run's egress verdicts need a restart with that policy and are not what
-  the running gateway enforces. A candidate section the lane cannot build
-  leaves no controls, and its egress cases are `incomplete` with
-  `missing_egress_controls`. Both members are absent without egress controls,
-  as in a report embedded in an [evidence package](policy-evidence.md).
+  the running gateway enforces. Only the JSON report carries `egress_section`
+  and `candidate_egress`: the [SARIF](#sarif) and [JUnit](#junit) reports and
+  the `policy.tests_run` audit event do not. A candidate is validated like a
+  policy write before any case runs, so a section that does not parse is
+  refused first; if a candidate's section still could not be layered, the
+  run has no egress controls (`egress_controls_digest` is `null` and
+  `egress_section` is absent), keeps `candidate_egress`, and its egress cases
+  are `incomplete` with `missing_egress_controls`, never decided another way.
+  Both members are absent for a run with no candidate section and no egress
+  controls, as in a report embedded in an
+  [evidence package](policy-evidence.md).
 - `resource_snapshot` is the policy resource snapshot read just before the
   run, in the form `POST /v1{ADMIN_PREFIX}/policy/validate` reports it (see
   `resource_snapshot` in
@@ -621,7 +628,10 @@ digest, the policy source and ETag (with `policy_draft_id` and
 summary and `not_evaluated`, so an all-passing file is distinguishable from an
 empty one. They also carry `resource_snapshot_complete` (a boolean),
 `resource_snapshot_digest` when the snapshot has one, and
-`resource_freshness_status` (`current` or `stale`).
+`resource_freshness_status` (`current` or `stale`). They do not carry the
+egress members of `synthetic_resources`, so a candidate whose own `egress`
+section decided its egress cases is marked restart-required only in the JSON
+report.
 
 ### JUnit
 
@@ -634,7 +644,8 @@ cluster `security_revision`, then `resource_snapshot_complete` (`true` or
 `false`), `resource_snapshot_digest` when the snapshot has one and
 `resource_freshness_status` (`current` or `stale`), and last, for a stored
 candidate, `policy_draft_id` and `policy_draft_revision` or
-`policy_version`.
+`policy_version`. Like SARIF, they do not carry `egress_section` or
+`candidate_egress`; only the JSON report does.
 
 ### In a pipeline
 

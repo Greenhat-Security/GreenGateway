@@ -140,7 +140,7 @@ impl SyntheticResources {
                 )
             }),
             egress_section: self.egress_section_label(),
-            candidate_egress: (self.egress_section_label() == Some("candidate"))
+            candidate_egress: matches!(self.egress_section, EgressSection::Candidate)
                 .then(|| FindingCode::EgressChangeRequiresRestart.as_str()),
             global_rate_lanes: if self.global_rate_lanes.is_some() {
                 "configured"
@@ -162,9 +162,11 @@ pub(crate) struct ResourceBinding {
     /// `process`); omitted when the run had no egress controls.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) egress_section: Option<&'static str>,
-    /// `egress_change_requires_restart` when the egress controls are a
-    /// candidate section's: its egress answers are what a restart with it
-    /// would enforce, never what the running gateway enforces. Omitted
+    /// `egress_change_requires_restart` when the run was judged by a
+    /// candidate's own section: its egress answers are what a restart with it
+    /// would enforce, never what the running gateway enforces. Present even
+    /// when that section left no lane (its egress cases are then incomplete),
+    /// so the reader can tell the candidate's section caused them. Omitted
     /// otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) candidate_egress: Option<&'static str>,
@@ -597,7 +599,8 @@ mod tests {
         );
 
         // A section startup would refuse leaves no lane: its egress cases
-        // are incomplete, never decided by another lane.
+        // are incomplete, never decided by another lane, and the binding
+        // still says a candidate's section decided them.
         let invalid = judged.for_section(&EgressPolicy {
             cidrs: vec!["not-a-cidr".to_owned()],
             ..EgressPolicy::default()
@@ -616,7 +619,16 @@ mod tests {
         let binding = refused.binding();
         assert_eq!(binding.egress_controls_digest, None);
         assert_eq!(binding.egress_section, None);
-        assert_eq!(binding.candidate_egress, None);
+        assert_eq!(
+            binding.candidate_egress,
+            Some("egress_change_requires_restart")
+        );
+        let value = serde_json::to_value(&binding).expect("binding serializes");
+        assert!(value.get("egress_section").is_none());
+        assert_eq!(
+            value["candidate_egress"],
+            serde_json::json!("egress_change_requires_restart")
+        );
     }
 
     /// A lane whose section is not known is never rebuilt: hand-built test

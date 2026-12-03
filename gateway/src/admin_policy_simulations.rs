@@ -15,8 +15,10 @@
 //! and a deadline, and nothing about it touches a rate bucket, tool permit,
 //! resolver or upstream. An isolated rate sequence runs on a fresh synthetic
 //! bucket built from the selected lane's configured limits, and an egress case
-//! is judged by the egress client's static egress lane over the case's own
-//! hypothetical addresses: both read configuration, never live state.
+//! is judged over the case's own hypothetical addresses by the egress client's
+//! static egress lane or, on the side of a candidate whose `egress` section
+//! differs, by that lane rebuilt with the candidate's section (see
+//! `synthetic_resources`): both read configuration, never live state.
 //!
 //! The concurrency bound, [`PolicyEvaluationLimiter`], is shared with policy
 //! test runs, historical replay jobs and policy analyses: each endpoint admits
@@ -563,6 +565,12 @@ async fn simulation_candidate(
 /// with it would build them, and its answers are marked
 /// `egress_change_requires_restart`: a policy write cannot change egress
 /// without a restart, so they are never what the running gateway enforces.
+///
+/// The section is this replica's, while in cluster mode the simulation base
+/// and the required-test gate read the authority's active document. The two
+/// are equal because reconciliation refuses an authority document whose
+/// section differs from the running one; the claims that edits-only
+/// simulations and gate verdicts are unchanged rest on that.
 pub(super) fn synthetic_resources(
     rbac_state: &middleware::rbac::RbacState,
 ) -> policy_testing::synthetic::SyntheticResources {

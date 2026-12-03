@@ -573,9 +573,20 @@ way in both modes. Either way, egress changes are not applied by a policy
 write and need a restart, and the result says so:
 `synthetic_resources.candidate_egress` is `egress_change_requires_restart`
 whenever the candidate's section decided its answers -- never a claim of live
-activation. A candidate section the lane cannot build (for example a CIDR
-that does not parse) leaves the candidate's egress cases `incomplete` with
-`missing_egress_controls`; they are never decided another way.
+activation. A candidate is validated like a policy write before any case
+runs, so a section that does not parse is refused first. If a candidate's
+section still could not be layered, the candidate's egress cases are
+`incomplete` with `missing_egress_controls`, never decided another way, and
+the result still carries `candidate_egress` (with no
+`candidate_egress_controls_digest`). The `policy.simulation_run` audit event
+records neither member.
+
+The running section these answers compare against is this replica's. In
+cluster mode the simulation base is the authority's active document; the two
+sections are equal because reconciliation refuses an authority document whose
+`egress` section differs from the one a replica runs, so an edits-only
+candidate, which keeps the base's section, is judged by the running
+controls.
 
 Each egress case view carries `egress_section`, the controls it was decided
 by: `active` (the running controls) or `candidate` (the candidate's section

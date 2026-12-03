@@ -1861,6 +1861,56 @@ fn a_candidate_with_the_active_egress_section_changes_no_egress_answer() {
     assert_eq!(active.candidate_egress, None);
 }
 
+/// A candidate section the lane cannot layer -- validation refuses one
+/// before any request reaches a simulation, so this is built past it --
+/// leaves the candidate side's egress cases incomplete, never decided by
+/// another lane, and the outcome still marks the candidate's section as
+/// what decided them.
+#[test]
+fn a_candidate_egress_section_that_cannot_be_layered_is_still_marked() {
+    let resources = active_resources();
+    let request = parse(&with_cases(
+        json!({ "source": "active" }),
+        "matched",
+        json!(["as_authored"]),
+        egress_cases(),
+    ))
+    .unwrap_or_else(|diagnostics| panic!("request parses: {:?}", codes(&diagnostics)));
+    let base = base();
+    let mut candidate = base.clone();
+    candidate.egress.cidrs = vec!["not-a-cidr".to_owned()];
+    let pairs = compile_pairs(
+        &base,
+        PolicyAuthority::Standalone,
+        Some(&candidate),
+        &request.projections,
+    )
+    .expect("policies compile");
+    let outcome = simulate(
+        &pairs,
+        &request.cases,
+        request.trace,
+        &resources,
+        Instant::now() + Duration::from_secs(30),
+    )
+    .expect("simulation completes");
+    for entry in &outcome.cases {
+        let result = &entry["results"][0];
+        assert_eq!(result["base"]["egress_section"], json!("active"));
+        assert_eq!(result["candidate"]["logical"], json!("indeterminate"));
+        assert_eq!(
+            result["candidate"]["limitation"],
+            json!("missing_egress_controls")
+        );
+        assert!(result["candidate"].get("egress_section").is_none());
+    }
+    assert_eq!(outcome.candidate_egress_controls_digest, None);
+    assert_eq!(
+        outcome.candidate_egress,
+        Some("egress_change_requires_restart")
+    );
+}
+
 /// An isolated sequence runs on a fresh bucket for the selected lane and
 /// reports each step. A candidate that changes the selected override's
 /// limits changes the comparison.

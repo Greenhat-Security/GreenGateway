@@ -184,10 +184,12 @@ pub(crate) struct SimulationOutcome {
     pub(crate) stages_truncated: bool,
     /// `sha256:<hex>` of the egress controls the candidate side's egress
     /// cases were decided by, when the candidate's own `egress` section
-    /// decided them; `None` when both sides meet the same lane.
+    /// decided them; `None` when both sides meet the same lane, or when the
+    /// candidate's section left no lane.
     pub(crate) candidate_egress_controls_digest: Option<String>,
     /// `egress_change_requires_restart` when the candidate's own `egress`
-    /// section decided its egress cases, as the report binding says it.
+    /// section decided its egress cases, even when that section left no lane
+    /// and they are incomplete, as the report binding says it.
     pub(crate) candidate_egress: Option<&'static str>,
 }
 
