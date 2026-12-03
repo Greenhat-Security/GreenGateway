@@ -7,11 +7,14 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { STUDIO_SECTIONS } from '../src/views/policy-studio/model';
 import {
   collectOverflowTargets,
+  collectStudioAxeFindings,
   expectNoClippedContent,
   expectNoPageHorizontalScroll,
   expectStudioAccessible,
   expectVisibleFocus,
+  matchAllowlist,
   runStudioAxe,
+  type StudioAccessibilityAllowlistEntry,
   STUDIO_ACCESSIBILITY_ALLOWLIST,
   STUDIO_ACCESSIBILITY_SCANS,
   tabTo,
@@ -294,12 +297,19 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
     const scans: readonly string[] = STUDIO_ACCESSIBILITY_SCANS;
     const seen = new Set<string>();
     for (const entry of STUDIO_ACCESSIBILITY_ALLOWLIST) {
-      const key = JSON.stringify([entry.scan, entry.check, entry.rule, entry.target]);
+      const key = JSON.stringify([entry.scan, entry.check, entry.rule, entry.element]);
       for (const [field, value] of Object.entries(entry)) {
         expect(String(value).trim(), `${field} of allowlist entry ${key}`).not.toBe('');
       }
       expect(['axe', 'axe-incomplete', 'reflow', 'clip'], `check of ${key}`).toContain(entry.check);
       expect(scans, `scan of allowlist entry ${key}`).toContain(entry.scan);
+      // Stable keys: no React useId value and no position, so that unrelated
+      // UI cannot renumber or move an entry out of date.
+      expect(entry.element, `element of allowlist entry ${key} has no React useId value`).not.toMatch(/_r_[0-9a-z]+_|«r|:r[0-9a-z]+:/);
+      expect(entry.element, `element of allowlist entry ${key} has no positional selector`).not.toMatch(
+        /:(nth-child|nth-of-type|nth-last-child|nth-last-of-type|first-child|last-child|first-of-type|last-of-type|only-child|only-of-type)\b/,
+      );
+      expect(Number.isInteger(entry.count) && entry.count >= 1, `count of allowlist entry ${key} is a whole number of elements`).toBe(true);
       expect(seen.has(key), `duplicate allowlist entry ${key}`).toBe(false);
       seen.add(key);
     }
@@ -374,28 +384,104 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
     await expect(expectVisibleFocus(page, { forcedColors: true })).rejects.toThrow(/no visible focus indicator under forced colours/);
   });
 
-  test('overflow self-test names each overflowing element uniquely', async ({ page }) => {
+  // An outline painted whether or not the control has focus does not show
+  // where focus is: the check compares the focused style with the unfocused
+  // style of the same element, without moving focus.
+  test('focus-visible self-test rejects an outline that is always painted', async ({ page }) => {
+    await page.setContent(`
+      <style>
+        input { outline: 2px solid #000; outline-offset: 0; border: 2px solid #333; }
+        input:invalid { border-color: #c00; }
+        #changed:focus { outline-offset: 2px; }
+      </style>
+      <label>Always outlined <input id="always" required></label>
+      <label>Outline moves on focus <input id="changed"></label>
+    `);
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#always')).toBeFocused();
+    await page.keyboard.type('typed');
+    await expect(expectVisibleFocus(page, { forcedColors: false })).rejects.toThrow(/#always|Always outlined/);
+    await expect(expectVisibleFocus(page, { forcedColors: false })).rejects.toThrow(/no visible focus indicator/);
+    // (Not under forced colours: Chromium then paints a focused control's
+    // outline in a different system colour, which is a visible change.)
+    // The check left focus, the value and the document as they were.
+    await expect(page.locator('#always')).toBeFocused();
+    await expect(page.locator('#always')).toHaveValue('typed');
+    await expect(page.locator('input')).toHaveCount(2);
+
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#changed')).toBeFocused();
+    await expectVisibleFocus(page, { forcedColors: false });
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expectVisibleFocus(page, { forcedColors: true });
+  });
+
+  // Overflow findings are keyed like axe findings (a labelled context and the
+  // element), and a key shared by several elements is counted, so a new
+  // overflowing element fails even when it looks like an allowlisted one.
+  test('overflow self-test keys overflowing elements and counts repeats', async ({ page }) => {
     await page.setViewportSize({ width: 640, height: 360 });
     await page.setContent(`
       <style>body { margin: 0; } .wide { width: 900px; } .clip { overflow-x: hidden; width: 100px; }</style>
       <main class="policy-studio-page">
-        <section><p class="wide">One</p></section>
-        <section><p class="wide">Two</p><p class="wide">Three</p></section>
+        <section aria-label="One"><p class="wide">One</p></section>
+        <section aria-labelledby="_r_7_"><h2 id="_r_7_">Two</h2><p class="wide">Two</p><p class="wide">Two</p></section>
         <div class="clip"><p class="wide">Clipped</p></div>
         <div class="clip"><p class="wide">Clipped too</p></div>
       </main>
     `);
     const reflow = await collectOverflowTargets(page, 'reflow');
-    expect(reflow.targets).toEqual([
-      'main.policy-studio-page > section:nth-of-type(1) > p.wide',
-      'main.policy-studio-page > section:nth-of-type(2) > p.wide:nth-of-type(1)',
-      'main.policy-studio-page > section:nth-of-type(2) > p.wide:nth-of-type(2)',
-    ]);
+    expect(reflow.targets).toEqual(['section "One" > p.wide "One"', 'section "Two" > p.wide "Two"', 'section "Two" > p.wide "Two"']);
     const clip = await collectOverflowTargets(page, 'clip');
-    expect(clip.targets).toEqual([
-      'main.policy-studio-page > div.clip:nth-of-type(1)',
-      'main.policy-studio-page > div.clip:nth-of-type(2)',
+    expect(clip.targets).toEqual(['div.clip', 'div.clip']);
+
+    const entry = (element: string, count: number): StudioAccessibilityAllowlistEntry => ({
+      scan: 'zoom-edit-rules',
+      check: 'reflow',
+      rule: 'page-horizontal-scroll',
+      element,
+      count,
+      reason: 'self-test',
+    });
+    const findings = (targets: string[]) => targets.map((element) => ({ rule: 'page-horizontal-scroll', element, detail: 'past the viewport' }));
+    const entries = [entry('section "One" > p.wide "One"', 1), entry('section "Two" > p.wide "Two"', 2)];
+    expect(matchAllowlist(entries, 'reflow', findings(reflow.targets))).toEqual([]);
+
+    // One more element with the same key: the count no longer matches.
+    await page.locator('section[aria-labelledby]').evaluate((node) => node.insertAdjacentHTML('beforeend', '<p class="wide">Two</p>'));
+    const grown = await collectOverflowTargets(page, 'reflow');
+    expect(matchAllowlist(entries, 'reflow', findings(grown.targets))).toEqual([
+      'reflow page-horizontal-scroll at section "Two" > p.wide "Two": the allowlist entry covers 2 elements, the scan found 3',
     ]);
+    // An unlisted key fails, and an entry nothing matches is stale.
+    expect(matchAllowlist([entry('section "Gone" > p.wide', 1)], 'reflow', findings(['section "One" > p.wide "One"']))).toEqual([
+      'reflow page-horizontal-scroll at section "One" > p.wide "One": past the viewport',
+      'stale accessibility allowlist entry: reflow page-horizontal-scroll at section "Gone" > p.wide (1 element)',
+    ]);
+  });
+
+  // axe names elements by React useId values and positions; the gate keys
+  // them by a labelled context and the element instead, and counts elements
+  // that share a key.
+  test('axe findings are keyed without generated ids or positions', async ({ page }) => {
+    await page.setContent(`
+      <style>body { background: #fff; } .faint { color: #aaa; background: #fff; }</style>
+      <main class="policy-studio-page">
+        <section aria-labelledby="_r_3_">
+          <h2 id="_r_3_">Results</h2>
+          <ul><li><button class="faint is-selected">Run</button></li><li><button class="faint">Run</button></li></ul>
+        </section>
+      </main>
+    `);
+    const { results } = await runStudioAxe(page);
+    const raw = (results.violations.find((violation) => violation.id === 'color-contrast')?.nodes ?? []).map((node) => node.target.join(' '));
+    expect(raw.length, 'axe reports both buttons').toBe(2);
+    const findings = await collectStudioAxeFindings(page, results);
+    expect(findings.axe.map(({ rule, element }) => ({ rule, element }))).toEqual([
+      { rule: 'color-contrast', element: 'section "Results" > button.faint "Run"' },
+      { rule: 'color-contrast', element: 'section "Results" > button.faint "Run"' },
+    ]);
+    expect(findings.incomplete).toEqual([]);
   });
 
   // The Studio scan must not depend on where it scrolled: text a sticky bar
