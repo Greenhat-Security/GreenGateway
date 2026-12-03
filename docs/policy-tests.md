@@ -498,6 +498,13 @@ Diagnostic codes: `invalid_type`, `missing_field`, `unknown_field`,
     "egress_controls_digest": "sha256:...",
     "global_rate_lanes": "configured"
   },
+  "resource_snapshot": {
+    "schema_version": "1.0.0",
+    "digest": "sha256:...",
+    "complete": true,
+    "components": { "gateway_build": "1.0.1", "...": "..." }
+  },
+  "resource_freshness": { "status": "current", "reasons": [] },
   "gateway_version": "1.0.1",
   "not_evaluated": ["authentication", "csrf", "..."],
   "summary": { "total": 4, "passed": 3, "failed": 1, "incomplete": 0, "errors": 0 },
@@ -542,9 +549,39 @@ Diagnostic codes: `invalid_type`, `missing_field`, `unknown_field`,
   outcomes are `expected.steps` and `actual.steps`.
 - `synthetic_resources` binds the egress controls egress cases were decided by
   by digest, and says whether the global rate lanes were available.
+- `resource_snapshot` is the policy resource snapshot read just before the
+  run, in the form `POST /v1{ADMIN_PREFIX}/policy/validate` reports it (see
+  `resource_snapshot` in
+  [the configuration reference](configuration.md#policy_file)): its
+  `components`, `complete`, `unavailable` when a component could not be read,
+  and `digest`.
+- `resource_freshness` is `{"status", "reasons"}`, the form suggestions use
+  (#835). After the run the gateway reads the snapshot again and names a
+  reason for each component that differs, in this order:
+  `gateway_build_changed`, `evaluator_changed`, `configuration_changed`,
+  `egress_changed`, `tools_changed`, `connections_changed`; then
+  `resource_snapshot_incomplete` when either read is not complete. The status
+  is `current` when there is no reason, otherwise `stale`. The cluster
+  security revision alone never makes a report stale. A stale report is
+  reported, never refused: the answer is still a `200`, and neither the run's
+  `status` nor `x-greengateway-policy-tests-status` changes because of it.
+
+`resource_freshness` says only whether the policy resources changed while this
+request was evaluated. Within one gateway only tools and Connections can
+change, and synthetic evaluation reads neither, so `stale` never means the
+outcome differs. To check at use time, send `resource_snapshot.digest` as
+`X-GreenGateway-Resource-Snapshot` on the policy write. That compares the full
+digest, including the cluster security revision. In cluster mode
+`resource_snapshot.components.security_revision` is the revision of the
+snapshot this replica has installed, and can trail `policy.security_revision`,
+which the policy authority reported. Both members are absent from answers of
+gateways before this version; treat absence as "not reported". During a
+rolling upgrade the digest differs between replicas on different versions
+(the `gateway_build` component).
 
 The report is deterministic: it has no timestamp or duration, so the same
-policy and suite give the same bytes. It never contains a fixture value -- no
+policy and suite give the same bytes, and the same resources give the same
+`resource_snapshot`. It never contains a fixture value -- no
 path, host, address, subject, issuer, role or tool name a case supplied -- only case
 ids, expectations, stable codes and the matched rule id or route position.
 
@@ -559,7 +596,9 @@ means every case passed; the run's `properties` carry `status`, the suite
 digest, the policy source and ETag (with `policy_draft_id` and
 `policy_draft_revision`, or `policy_version`, for a stored candidate), the
 summary and `not_evaluated`, so an all-passing file is distinguishable from an
-empty one.
+empty one. They also carry `resource_snapshot_complete` (a boolean),
+`resource_snapshot_digest` when the snapshot has one, and
+`resource_freshness_status` (`current` or `stale`).
 
 ### JUnit
 
@@ -567,8 +606,11 @@ empty one.
 `policy-tests.v1` with a `testcase` per case (`classname` `policy.<kind>`,
 `name` the case id). A failed or incomplete case carries a `failure`, a refused
 one an `error`; nothing is ever `skipped`. The suite `properties` carry the run
-status, suite digest, policy source and ETag, the evaluator versions and, for a
-stored candidate, `policy_draft_id` and `policy_draft_revision` or
+status, suite digest, policy source and ETag, the evaluator versions, the
+cluster `security_revision`, then `resource_snapshot_complete` (`true` or
+`false`), `resource_snapshot_digest` when the snapshot has one and
+`resource_freshness_status` (`current` or `stale`), and last, for a stored
+candidate, `policy_draft_id` and `policy_draft_revision` or
 `policy_version`.
 
 ### In a pipeline
@@ -595,8 +637,10 @@ principal and the request envelope, `policy_source`, `policy_etag`,
 `security_revision` (cluster mode), for a stored candidate its
 `policy_draft_id` and `policy_draft_revision` or its `policy_version`,
 `suite_source` (`inline` or `stored`), `suite_version` (stored suites only),
-`suite_digest`, `status`, the five summary counts and the evaluator semantics
-versions. It never carries a case id, a fixture value, a matched rule or
+`suite_digest`, `status`, the five summary counts, the evaluator semantics
+versions, `resource_snapshot_complete` and, when the snapshot has one,
+`resource_snapshot_digest`. It never carries a snapshot's components, its
+freshness, a case id, a fixture value, a matched rule or
 policy content. Refused requests (`4xx`) are not recorded as runs.
 
 Each stored or replaced suite emits one `policy.tests_changed` event with the
