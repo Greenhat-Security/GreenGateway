@@ -27,6 +27,8 @@ mod admin_suggestion_acceptance_tests;
 mod admin_suggestion_drafts_tests;
 #[path = "admin_tokens_app_tests.rs"]
 mod admin_tokens_app_tests;
+#[path = "admin_tokens_openapi_tests.rs"]
+mod admin_tokens_openapi_tests;
 #[path = "admin_tools_app_tests.rs"]
 mod admin_tools_app_tests;
 #[path = "audit_durability_app_tests.rs"]
