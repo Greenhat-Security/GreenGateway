@@ -668,6 +668,8 @@ docs/configuration.md
 docs/configuration-catalog.md
 ```
 
+To keep a configuration bundle in Git and check each change offline in CI with `ggctl`, see [docs/gitops.md](docs/gitops.md).
+
 Provider-specific auth recipes for Keycloak, Auth0, Microsoft Entra ID, and Okta live in:
 
 ```text
