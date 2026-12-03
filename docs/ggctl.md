@@ -476,6 +476,8 @@ Sends the `policy-tests.v1` suite in `SUITE` to `POST <server>/policy/tests/runs
 
 Exit codes: `0` when every case passed; `3` when any case failed, was left undecided or was refused (`policy.tests_not_passed`), so an incomplete or erroring run never passes; and the statuses above. A JUnit report is still written when the suite did not pass.
 
+A `--candidate` file (or draft) whose `egress` section differs from the running one has its `egress` cases judged by that section layered on the gateway's own egress controls, as a restart with it would build them, and the report marks them restart-required (`synthetic_resources.egress_section` is `candidate`, `candidate_egress` is `egress_change_requires_restart`; see [policy tests](policy-tests.md#json-report)). Earlier versions judged every egress case by the running controls, so for such a file the exit code can differ from theirs: `0` where it was `3`, or the reverse. In cluster mode no path applies a candidate's `egress` section, so those verdicts describe a configuration no replica enforces.
+
 ```sh
 ggctl policy test deploy/policy-tests.v1.json --candidate deploy/bundle/policy.json \
   --server https://gateway.example.test/v1/admin --token-file ~/.config/gg/token \
@@ -485,6 +487,8 @@ ggctl policy test deploy/policy-tests.v1.json --candidate deploy/bundle/policy.j
 #### `policy explain`
 
 Sends the `policy-simulation.v1` request in `CASES`, byte for byte, to `POST <server>/policy/simulations` and explains each case: for every projection, what the policy decided (`logical`), whether a denial is `enforced` or only `shadowed`, what the request would meet (`effective_action`), the stable `reason` and, where the candidate is not the base, the base's answer when it differs. The request names its own `base_etag`, candidate, trace level and projections, as the [simulation reference](policy-simulation.md#the-request) describes; a shadowed deny is reported as `deny ... shadowed would_forward`, never as an allow. `--format json` repeats the gateway's result document in `result.results`. Nothing is stored or activated, and no live state is read or charged.
+
+An inline candidate (or draft or history version) whose `egress` section differs from the running one has its `egress` cases answered by that section layered on the gateway's own egress controls, so its egress answers can differ from the base's; the result marks them restart-required (`synthetic_resources.candidate_egress`, see [egress cases](policy-simulation.md#egress-cases)).
 
 Exit codes: `0` when the simulation completed, `5` for a stale `base_etag` or draft, `3` when the gateway refused the request, and the statuses above.
 

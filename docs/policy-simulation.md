@@ -344,6 +344,7 @@ plus `empty_simulation`, `empty_edits`, `too_many_edits`,
   },
   "synthetic_resources": {
     "egress_controls_digest": "sha256:...",
+    "egress_section": "active",
     "global_rate_lanes": "configured"
   },
   "resource_snapshot": {
@@ -428,8 +429,17 @@ plus `empty_simulation`, `empty_edits`, `too_many_edits`,
   HTTP and tool cases, the shadowed denials, the rate selections, the egress
   verdicts and the cases that changed from the base.
 - `synthetic_resources` names what egress cases and rate sequences were
-  decided by: the digest of the egress controls (never a host, port or range)
-  and whether the global rate lanes' configured limits were available.
+  decided by: the digest of the egress controls (never a host, port or range),
+  `egress_section` (`active`: the controls layer the running policy's `egress`
+  section; absent when no egress controls were available) and whether the
+  global rate lanes' configured limits were available. When the candidate's
+  own `egress` section differs from the running one and decided its egress
+  cases (see [Egress cases](#egress-cases)), two more members appear:
+  `candidate_egress_controls_digest`, the digest of the controls the
+  candidate side was decided by, and `candidate_egress:
+  "egress_change_requires_restart"`, which marks those answers as needing a
+  restart: they are not what the running gateway enforces. Both are absent
+  otherwise.
 - `resource_snapshot` is the policy resource snapshot read just before the
   cases were evaluated, in the form `POST /v1{ADMIN_PREFIX}/policy/validate`
   reports it (see `resource_snapshot` in
@@ -545,14 +555,34 @@ admit, with no `resolution`, is `indeterminate` with the limitation
 fallback. With hypothetical addresses the verdict is `allowed`, or
 `unexpected_resolved_port`, `empty_resolution` or `non_global_address`.
 
-The controls are this process's effective egress controls -- `EGRESS_ALLOWED_HOSTS`,
-auto-seeded infrastructure hosts, the live policy's `egress` section and the
-non-global switch -- never a candidate's `egress` section: egress changes are
-not applied by a policy write and need a restart
-(`egress_change_requires_restart`), so these are the controls any published
-candidate would meet. An egress case's base and candidate answers are
-therefore always the same. The result binds the controls by
-`synthetic_resources.egress_controls_digest`, and never repeats a host, scheme
+The base side, and a candidate whose `egress` section equals the running one,
+are decided by this process's effective egress controls --
+`EGRESS_ALLOWED_HOSTS`, auto-seeded infrastructure hosts, the running policy's
+`egress` section and the non-global switch. A candidate whose `egress` section
+differs from the running one (an inline `policy`, a draft or a history
+version; edits never touch `egress`) is decided by this replica's environment
+controls with the candidate's section layered on them in place of the running
+one, exactly as startup layers a policy's section. Its base and candidate
+answers can therefore differ, and such a candidate's `changed`,
+`changed_from_base` and egress counts can too. In standalone mode those are
+the controls a restart with that candidate as `POLICY_FILE` would enforce. In
+cluster mode no API, reload or restart path applies a candidate's `egress`
+section (a policy write that changes it is refused with `409`), so they
+describe controls no replica would enforce; the answers are computed the same
+way in both modes. Either way, egress changes are not applied by a policy
+write and need a restart, and the result says so:
+`synthetic_resources.candidate_egress` is `egress_change_requires_restart`
+whenever the candidate's section decided its answers -- never a claim of live
+activation. A candidate section the lane cannot build (for example a CIDR
+that does not parse) leaves the candidate's egress cases `incomplete` with
+`missing_egress_controls`; they are never decided another way.
+
+Each egress case view carries `egress_section`, the controls it was decided
+by: `active` (the running controls) or `candidate` (the candidate's section
+layered on this replica's controls). It is absent when no egress controls were
+available. The result binds the controls by
+`synthetic_resources.egress_controls_digest` and, for a candidate's own
+section, `candidate_egress_controls_digest`, and never repeats a host, scheme
 or address. An egress allow says the destination would be admitted and its
 first answer pinned; it is no promise that a connection is made, that TLS
 succeeds or that the upstream answers.
@@ -585,8 +615,7 @@ the base.
 Not part of this slice, and not to be inferred from it:
 
 - Routing derived server-side from the pinned configuration snapshot.
-- Egress for a candidate `egress` section, and egress evaluated as part of an
-  HTTP or tool case's upstream.
+- Egress evaluated as part of an HTTP or tool case's upstream.
 - Trusted, pinned resolution evidence: the only resolution input today is a
   case's hypothetical list.
 - Historical replay over retained traffic, which is

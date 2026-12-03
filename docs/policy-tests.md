@@ -156,7 +156,17 @@ and byte rather than character lengths.
   `resolution.hypothetical_addresses` list of up to 16 IP socket addresses.
   Without it, a destination the static checks admit is undecided
   (`incomplete`, `missing_resolution_evidence`); no DNS lookup ever runs and
-  there is no fallback. An egress case has no `principal`. See
+  there is no fallback. An egress case has no `principal`. The controls
+  follow the policy under test: the active policy, and a candidate whose
+  `egress` section equals the running one, are judged by this process's
+  effective egress controls; a candidate whose `egress` section differs is
+  judged by this replica's environment controls with the candidate's section
+  layered on them in place of the running one, as startup layers it. In
+  standalone mode that is what a restart with the candidate as `POLICY_FILE`
+  would enforce; in cluster mode no API, reload or restart path applies a
+  candidate's `egress` section, and the run is judged the same way. Such a
+  report is marked restart-required (`candidate_egress`, below), so its
+  egress verdicts are never what the running gateway enforces. See
   [egress cases](policy-simulation.md#egress-cases).
 
 There is no member for a token, cookie, body or any other credential or
@@ -496,6 +506,7 @@ Diagnostic codes: `invalid_type`, `missing_field`, `unknown_field`,
   },
   "synthetic_resources": {
     "egress_controls_digest": "sha256:...",
+    "egress_section": "active",
     "global_rate_lanes": "configured"
   },
   "resource_snapshot": {
@@ -548,7 +559,16 @@ Diagnostic codes: `invalid_type`, `missing_field`, `unknown_field`,
   and for an evaluator refusal its stable `error` code. A sequence's step
   outcomes are `expected.steps` and `actual.steps`.
 - `synthetic_resources` binds the egress controls egress cases were decided by
-  by digest, and says whether the global rate lanes were available.
+  by digest, and says whether the global rate lanes were available. With
+  egress controls it also says which `egress` section they layer
+  (`egress_section`): `active`, the running policy's, or `candidate`, the
+  policy under test's own section when it differs from the running one. A
+  `candidate` binding adds `candidate_egress: "egress_change_requires_restart"`:
+  the run's egress verdicts need a restart with that policy and are not what
+  the running gateway enforces. A candidate section the lane cannot build
+  leaves no controls, and its egress cases are `incomplete` with
+  `missing_egress_controls`. Both members are absent without egress controls,
+  as in a report embedded in an [evidence package](policy-evidence.md).
 - `resource_snapshot` is the policy resource snapshot read just before the
   run, in the form `POST /v1{ADMIN_PREFIX}/policy/validate` reports it (see
   `resource_snapshot` in
