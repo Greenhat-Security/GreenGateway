@@ -532,6 +532,69 @@ async fn a_simulation_is_pinned_to_the_active_policy_it_was_written_against() {
 }
 
 #[tokio::test]
+async fn a_simulation_reports_the_resource_snapshot_it_was_evaluated_against() {
+    let harness = harness();
+    let (etag, document) = current_policy(&harness.router).await;
+    let validated = harness
+        .router
+        .clone()
+        .oneshot(policy_admin_request(
+            Method::POST,
+            POLICY_VALIDATE_ADMIN_ROUTE,
+            simulator(),
+            Some(document.to_string()),
+            None,
+        ))
+        .await
+        .expect("policy validate should complete");
+    assert_eq!(validated.status(), StatusCode::OK);
+    let validated = json_body(validated).await;
+    let validated_digest = validated["resource_snapshot"]["digest"].clone();
+    assert!(validated_digest.is_string(), "{validated}");
+
+    let request = simulation(&etag, lockdown_edits(), side_effect_cases("pool:x")).to_string();
+    let response = simulate_request(&harness, simulator(), request.clone()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let report = json_body(response).await;
+    let snapshot = &report["resource_snapshot"];
+    assert_eq!(snapshot["complete"], json!(true), "{snapshot}");
+    assert_eq!(snapshot["digest"], validated_digest);
+    assert!(snapshot.get("unavailable").is_none());
+    assert_eq!(
+        report["resource_freshness"],
+        json!({ "status": "current", "reasons": [] })
+    );
+
+    let simulated = simulation_run_events(&harness);
+    assert_eq!(simulated.len(), 1);
+    let payload = &simulated[0].payload;
+    assert_eq!(payload["resource_snapshot_complete"], json!(true));
+    assert_eq!(payload["resource_snapshot_digest"], validated_digest);
+    assert!(payload.get("resource_freshness").is_none());
+    assert!(payload.get("resource_snapshot").is_none());
+
+    // The same request on the same resources reports the same snapshot.
+    let again = simulate_request(&harness, simulator(), request).await;
+    assert_eq!(again.status(), StatusCode::OK);
+    let again = json_body(again).await;
+    assert_eq!(again["resource_snapshot"], report["resource_snapshot"]);
+    assert_eq!(again["resource_freshness"], report["resource_freshness"]);
+
+    // A refusal reports no snapshot.
+    let stale = simulation(
+        "\"sha256:0000\"",
+        json!({ "source": "active" }),
+        side_effect_cases("pool:x"),
+    );
+    let response = simulate_request(&harness, simulator(), stale.to_string()).await;
+    assert_eq!(response.status(), StatusCode::PRECONDITION_FAILED);
+    let body = json_body(response).await;
+    assert_eq!(body["reason"], json!("policy_simulation_base_stale"));
+    assert!(body.get("resource_snapshot").is_none());
+    assert!(body.get("resource_freshness").is_none());
+}
+
+#[tokio::test]
 async fn a_simulation_explains_both_projections_and_audits_digests_and_counts_only() {
     let harness = harness();
     let before = fs::read_to_string(&harness.policy.path).expect("policy reads");
