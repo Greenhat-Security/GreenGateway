@@ -110,6 +110,24 @@ export const STUDIO_ACCESSIBILITY_ALLOWLIST: ReadonlyArray<StudioAccessibilityAl
     reason:
       'The disabled "Open now" button is named "Open draft <id>", and fixing it changes an accessible name the Studio tests rely on.',
   },
+  // Live gateway: Evidence view, incomplete contrast results (CI run
+  // 47078278828, axe messageKey bgOverlap).
+  {
+    scan: 'live-evidence-package',
+    check: 'axe-incomplete',
+    rule: 'color-contrast',
+    target: '.workbench-options:nth-child(1) > legend',
+    reason:
+      'axe cannot read the background of the Evidence source legend because the sticky top bar overlaps it at the scroll position the scan runs in; its colours are design tokens.',
+  },
+  {
+    scan: 'live-evidence-package',
+    check: 'axe-incomplete',
+    rule: 'color-contrast',
+    target: '.workbench-options:nth-child(1) > .rule-field > .field-label',
+    reason:
+      'axe cannot read the background of the Candidate field label because the sticky top bar overlaps it at the scroll position the scan runs in; its colours are design tokens.',
+  },
 ];
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
