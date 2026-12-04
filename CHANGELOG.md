@@ -233,6 +233,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - The standalone audit sink's event insert is now idempotent: `event_id` is enforced as the storage-level idempotency key via `ON CONFLICT(event_id) DO NOTHING` on the single insert path shared by the flusher and the repository adapter. The schema already declared `event_id` UNIQUE; previously a replayed batch — an ambiguous flush retry, for instance — was an error. Retried batches now store exactly once, the at-least-once contract the HA state model requires of every event store. Observable behavior for a healthy sink is unchanged.
 
+- The configuration catalog reference names the five provenance source kinds the compiler records, the compiler contract describes all five, and `docs/ggctl.md` has a note on going back to an earlier `ggctl` covering existing version refusals; README's #242 status row labels the shipped pieces alpha (part of #242).
+
 ### Security
 
 - Mark the service-token create and rotation responses, which carry the token's secret, as `Cache-Control: no-store` (finding from #914). The `201` of `POST /v1{ADMIN_PREFIX}/tokens` and the `200` of a committed `POST /v1{ADMIN_PREFIX}/tokens/{id}/rotate` now set it in standalone and cluster mode, with or without an `Idempotency-Key`, as the retry receipts already did; the admin OpenAPI document declares it on both. Nothing else about these responses changes, and the list, get, `DELETE` and revoke answers still set no `Cache-Control`.
