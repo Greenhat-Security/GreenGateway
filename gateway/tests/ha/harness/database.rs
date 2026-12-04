@@ -278,9 +278,10 @@ fn audit_stream_lock_key() -> i64 {
 /// `storage/postgres_audit.rs::AUDIT_APPEND_IDLE_TIMEOUT`: how long the
 /// audit append's transaction may sit idle before PostgreSQL ends the
 /// session and with it the stream lock. A copy, because the product
-/// constant is `pub(crate)` in a crate with no lib target; the product's
-/// own unit test pins it at one second, so a change there that this copy
-/// missed fails that test first.
+/// constant is `pub(crate)` in a crate with no lib target. Nothing compares
+/// the two: the product's unit test pins the product value at one second,
+/// so changing it means editing that test, and that edit must update this
+/// copy by hand.
 pub const AUDIT_APPEND_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The backends holding the audit stream's advisory lock in this run's

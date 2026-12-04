@@ -137,6 +137,8 @@ const LOCK_STREAM_SQL: &str = "SELECT pg_advisory_xact_lock($1)";
 ///
 /// Pinned by
 /// `the_append_idle_bound_is_one_second_and_below_the_default_lock_and_durability_timeouts`.
+/// Copied in `gateway/tests/ha/harness/database.rs`, which cannot see this
+/// constant; that copy must change with it.
 pub(crate) const AUDIT_APPEND_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Sets [`AUDIT_APPEND_IDLE_TIMEOUT`] (`$1`, in milliseconds) for the rest of
@@ -1013,7 +1015,12 @@ mod tests {
 
     #[test]
     fn the_append_idle_bound_is_one_second_and_below_the_default_lock_and_durability_timeouts() {
-        assert_eq!(AUDIT_APPEND_IDLE_TIMEOUT, Duration::from_millis(1_000));
+        assert_eq!(
+            AUDIT_APPEND_IDLE_TIMEOUT,
+            Duration::from_millis(1_000),
+            "changing the bound also means changing its copy in \
+             gateway/tests/ha/harness/database.rs"
+        );
         let bound_ms =
             u64::try_from(AUDIT_APPEND_IDLE_TIMEOUT.as_millis()).expect("the bound fits a u64");
         assert!(
