@@ -83,6 +83,16 @@ A verified attestation shows that the file was built by this repository's releas
 
 Then extract the archive and put `ggctl` on your `PATH`. The man pages go in a `man1` directory on your `MANPATH` (for example `/usr/local/share/man/man1`), and the completion scripts where [`completion`](#completion) says.
 
+### Going back to an earlier ggctl
+
+No `ggctl` release has been tagged yet. To use an earlier `ggctl`, download and verify it as above and put it on your `PATH` in place of the newer one; `ggctl` has no self-updater and no command that downgrades itself.
+
+`ggctl` reads only the document versions it implements. A bundle whose `apiVersion` it does not implement is refused with `compat.unsupported_api_version` before any other member is read; a policy or tools resource whose `schema_version` it does not implement with `resource.unsupported_schema_version`; a member of the manifest or the deployment document that it does not define with `schema.unknown_member`; and a top-level member of a policy resource that it does not define with `resource.unknown_member`. Each is exit `3`, and `convert` then writes nothing. `ggctl schema --api-version` exits `3` with `schema.unsupported_api_version` for a version it does not publish.
+
+A configuration ledger in a format it does not implement is refused with `ledger.unsupported`, and `backup restore` refuses an archive in a newer format with `backup.unsupported_archive_version` or `backup.unsupported_manifest_version`, exit `7`, leaving the target state directory as it was. A gateway whose capability document version this `ggctl` does not implement is reported as `compat.unsupported_capabilities_version`.
+
+`convert` refuses a `--to` it does not implement with `convert.unsupported_version`, exit `3`, and writes nothing. The converter never converts to an earlier version on its ladder (`convert.downgrade_refused`). Today the ladder holds only `greengateway.dev/v1alpha1`, so no `ggctl` conversion reaches that refusal.
+
 ## Commands
 
 ```text
