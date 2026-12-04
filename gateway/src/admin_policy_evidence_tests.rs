@@ -1111,6 +1111,140 @@ async fn optimize_binds_owned_replay_observations_to_both_policies() {
     );
 }
 
+/// POST `analysis` as the admin and return the 200 report.
+async fn analysis_report(router: &Router, analysis: &Value) -> Value {
+    let response = send(
+        router,
+        policy_admin_request(
+            Method::POST,
+            POLICY_ANALYSES_ADMIN_ROUTE,
+            admin(),
+            Some(analysis.to_string()),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    json_body(response).await
+}
+
+/// The report for `analysis` with its replay attached, checked against the
+/// same request without one: the observations change nothing outside
+/// `observed_replay`, claim no reachability, and carry no retained content.
+async fn observed_beside_structural(router: &Router, analysis: &Value) -> Value {
+    let report = analysis_report(router, analysis).await;
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../docs/schemas/policy-analysis-results.v1.schema.json"
+    ))
+    .unwrap();
+    assert!(
+        jsonschema::validator_for(&schema)
+            .unwrap()
+            .validate(&report)
+            .is_ok(),
+        "the report validates against the result schema"
+    );
+    let mut structural_request = analysis.clone();
+    structural_request
+        .as_object_mut()
+        .expect("an analysis request is an object")
+        .remove("replay_job_id");
+    let structural = analysis_report(router, &structural_request).await;
+    assert!(structural.get("observed_replay").is_none());
+    for member in ["findings", "summary", "complete", "limitations"] {
+        assert_eq!(
+            report[member], structural[member],
+            "observations leave the report's {member} unchanged"
+        );
+    }
+    let findings = report["findings"].as_array().expect("findings");
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding["proof_basis"] != "bounded_replay"),
+        "no structural finding rests on the replay"
+    );
+    let observed = report["observed_replay"].clone();
+    let serialized = observed.to_string();
+    for absent in ["unreachable", "/orders", "/public", SUBJECT_CANARY] {
+        assert!(
+            !serialized.contains(absent),
+            "observed_replay names no {} content",
+            if absent == SUBJECT_CANARY {
+                "subject"
+            } else {
+                "reachability or path"
+            }
+        );
+    }
+    observed
+}
+
+#[tokio::test]
+async fn a_truncated_replay_keeps_its_limitations_and_adds_no_structural_finding() {
+    let harness = harness();
+    let router = &harness.router;
+    let initial = live_etag(router).await;
+    let base = put_policy(router, &second_document(), &initial).await;
+    {
+        // Scanned in id order: only the first row, the one whose decision the
+        // candidate changes, fits a one-record limit.
+        let mut db = rusqlite::Connection::open(&harness.audit_db.path).unwrap();
+        audit::sqlite_sink::write_events(
+            &mut db,
+            &[
+                retained("/orders/restricted"),
+                retained("/public/a"),
+                retained("/public/b"),
+            ],
+        )
+        .unwrap();
+    }
+    let candidate = json!({"source": "inline", "policy": first_document()});
+    let job =
+        finished_replay_with(router, &base, candidate.clone(), json!({"max_records": 1})).await;
+    let result = &job["result"];
+    assert_eq!(result["complete"], false);
+    assert_eq!(result["limitations"], json!(["scan_truncated"]));
+    assert_eq!(result["records"]["selected"], 3);
+    assert_eq!(result["records"]["scanned"], 1);
+
+    let analysis = json!({"schema_version": "policy-analysis.v1", "base_etag": base,
+        "candidate": candidate, "replay_job_id": job["job_id"]});
+    let observed = observed_beside_structural(router, &analysis).await;
+    assert_eq!(observed["complete"], false);
+    assert_eq!(observed["limitations"], json!(["scan_truncated"]));
+    assert_eq!(observed["proof_basis"], "bounded_replay");
+    assert_eq!(observed["max_records"], 1);
+    assert_eq!(observed["scanned"], 1);
+    assert_eq!(observed["cutoff"]["selected_records"], 3);
+    assert_eq!(observed["window"], job["window"]);
+    assert_eq!(
+        observed["findings"],
+        json!([
+            {"code":"newly_allowed","count":1,"lane":"http","projection":"as_authored"},
+            {"code":"newly_forwarded","count":1,"lane":"http","projection":"as_authored"}
+        ])
+    );
+
+    // Availability: a window with nothing retained is observed as no data,
+    // never as proof that nothing reaches the policy.
+    let empty = self::harness();
+    let router = &empty.router;
+    let initial = live_etag(router).await;
+    let base = put_policy(router, &second_document(), &initial).await;
+    let job = finished_replay_with(router, &base, candidate.clone(), json!({})).await;
+    assert_eq!(job["state"], "completed_incomplete");
+    assert_eq!(job["result"]["limitations"], json!(["no_data"]));
+    let analysis = json!({"schema_version": "policy-analysis.v1", "base_etag": base,
+        "candidate": candidate, "replay_job_id": job["job_id"]});
+    let observed = observed_beside_structural(router, &analysis).await;
+    assert_eq!(observed["complete"], false);
+    assert_eq!(observed["limitations"], json!(["no_data"]));
+    assert_eq!(observed["findings"], json!([]));
+    assert_eq!(observed["scanned"], 0);
+}
+
 /// Version 2 with a copy of its `public` rule after it: a rule the analyzer
 /// proves never decides a request.
 fn analyzed_document() -> Value {

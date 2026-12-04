@@ -25,7 +25,7 @@ use super::{
         SuppressionOutcome, SuppressionRead, SuppressionState,
     },
     AccessEffect, AnalysisLimitation, AnalysisOutcome, Finding, FindingCode, Lane, ProofBasis,
-    Section, Severity, MAX_FINDINGS,
+    Section, Severity, MAX_COMPARISONS, MAX_FINDINGS,
 };
 use crate::{
     auth::{AuthMethod, Principal},
@@ -1594,6 +1594,121 @@ fn findings_beyond_the_cap_truncate_the_result() {
     assert_eq!(outcome.findings.len(), MAX_FINDINGS);
     assert!(!outcome.complete);
     assert_eq!(outcome.limitations, [AnalysisLimitation::FindingsTruncated]);
+}
+
+/// The pointers of every finding with `code`, in report order.
+fn pointers(outcome: &AnalysisOutcome, code: FindingCode) -> Vec<&str> {
+    outcome
+        .findings
+        .iter()
+        .filter(|finding| finding.code == code)
+        .map(|finding| finding.element.pointer.as_str())
+        .collect()
+}
+
+/// A policy broad enough to spend the whole comparison budget comes back
+/// incomplete with `comparison_budget_exhausted`: the finding reached before
+/// the budget ran out stands, and nothing is said about the elements the
+/// analysis never reached, which a control analysis of just those elements
+/// shows it would otherwise have reported.
+#[test]
+fn a_broad_policy_exhausts_the_comparison_budget_and_withholds_what_it_did_not_reach() {
+    // Rule 1 is covered by rule 0 at its first comparison and spends one more
+    // on the duplicate check; every later rule i below `n` compares against
+    // all i rules before it. So n(n-1)/2 + 1 comparisons are attempted before
+    // rule n is reached, which is past the budget when n(n-1)/2 is.
+    let n: usize = 2001;
+    assert!(
+        n * (n - 1) / 2 >= MAX_COMPARISONS,
+        "a raised budget no longer runs out before rule {n}"
+    );
+    let path = |i: usize| match i {
+        1 => "/r0".to_owned(),
+        i if i == n => "/r0".to_owned(),
+        i => format!("/r{i}"),
+    };
+    let rules: Vec<Value> = (0..=n)
+        .map(|i| json!({ "path": path(i), "action": "deny" }))
+        .collect();
+    let route = json!({ "methods": ["GET"], "path_prefix": "/api", "permission": "api:read" });
+    let routes = json!([route.clone(), route.clone()]);
+    let broad = policy(base(json!(rules), routes.clone()));
+
+    let outcome = Resources::new(&[]).run(&broad, Instant::now() + Duration::from_secs(600));
+    assert!(!outcome.complete);
+    assert_eq!(
+        outcome.limitations,
+        [AnalysisLimitation::ComparisonBudgetExhausted]
+    );
+    assert_eq!(outcome.comparisons, MAX_COMPARISONS);
+    assert_eq!(
+        pointers(&outcome, FindingCode::RuleUnreachable),
+        ["/rules/1"]
+    );
+    let reached = only(&outcome, FindingCode::RuleUnreachable);
+    assert_eq!(reached.proof_basis, ProofBasis::Proven);
+    let late = format!("/rules/{n}");
+    assert!(
+        outcome
+            .findings
+            .iter()
+            .all(|finding| finding.element.pointer != late),
+        "nothing is said about rule {n}: {:?}",
+        codes(&outcome)
+    );
+    assert!(
+        pointers(&outcome, FindingCode::RouteUnreachable).is_empty(),
+        "nothing is said about the routes: {:?}",
+        codes(&outcome)
+    );
+
+    // The same early and late duplicates and the same routes, alone: every
+    // finding withheld above is found.
+    let control = run(&policy(base(
+        json!([
+            { "path": path(0), "action": "deny" },
+            { "path": path(1), "action": "deny" },
+            { "path": path(n), "action": "deny" }
+        ]),
+        routes,
+    )));
+    assert!(control.complete, "{:?}", control.limitations);
+    assert_eq!(
+        pointers(&control, FindingCode::RuleUnreachable),
+        ["/rules/1", "/rules/2"]
+    );
+    assert_eq!(
+        pointers(&control, FindingCode::RouteUnreachable),
+        ["/routes/1"]
+    );
+
+    // Both renderings say the result is incomplete and why.
+    let digest = format!("sha256:{}", "0".repeat(64));
+    let snapshot = unread_snapshot();
+    let none = no_suppressions(&outcome);
+    let bound = binding(&digest, "\"sha256:etag\"", &snapshot);
+    let report = to_json(&outcome, &bound, &none).expect("renders");
+    assert_eq!(report["complete"], json!(false));
+    assert_eq!(
+        report["limitations"],
+        json!(["comparison_budget_exhausted"])
+    );
+    assert_eq!(report["budget"]["comparisons"], json!(2_000_000));
+    assert_eq!(report["budget"]["max_comparisons"], json!(2_000_000));
+    let schema = results_schema();
+    let validator = jsonschema::validator_for(&schema).expect("the schema compiles");
+    let errors: Vec<String> = validator
+        .iter_errors(&report)
+        .map(|error| format!("{} at {}", error, error.instance_path()))
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let sarif = to_sarif(&outcome, &bound, &none).expect("renders");
+    let properties = &sarif["runs"][0]["properties"];
+    assert_eq!(properties["complete"], json!(false));
+    assert_eq!(
+        properties["limitations"],
+        json!(["comparison_budget_exhausted"])
+    );
 }
 
 #[test]
