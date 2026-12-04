@@ -112,6 +112,8 @@
 //! this API. Principal inputs contain only policy facts, never credentials.
 
 pub(crate) mod analysis;
+#[cfg(test)]
+mod condition_properties;
 pub(crate) mod egress;
 pub(crate) mod input;
 #[cfg(test)]
