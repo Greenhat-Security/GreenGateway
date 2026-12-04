@@ -3096,6 +3096,53 @@ fn an_invalid_admin_login_with_client_members_reports_this_diagnostic_list() {
             "{case}"
         );
     }
+
+    // A usable jwt provider with an incomplete client. The client now joins
+    // the provider's entry and is compiled, with or without a reference, so
+    // the compiler's unusable-provider refusal joins the dedicated stage's
+    // missing-member diagnostic at its own pointer.
+    let partial = [
+        (
+            "no client_secret",
+            concat!(
+                "    client_id: greengateway-admin\n",
+                "    redirect_uri: https://gateway.example.test/v1/admin/auth/callback\n",
+            ),
+            "/spec/admin_login/client_secret",
+        ),
+        (
+            "no client_id",
+            concat!(
+                "    client_secret: { secret: zqcanary-login }\n",
+                "    redirect_uri: https://gateway.example.test/v1/admin/auth/callback\n",
+            ),
+            "/spec/admin_login/client_id",
+        ),
+    ];
+    for (case, client, missing) in partial {
+        let text = deployment_with(&format!(
+            "{providers}  admin_login:\n    provider: corporate\n{client}"
+        ));
+        let report = production_report(&text);
+        assert!(report.bundle.is_none(), "{case}");
+        let found: Vec<_> = report
+            .diagnostics
+            .iter()
+            .map(|issue| (issue.code, issue.pointer.to_string()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (Code::InvalidAdminLogin, missing.to_owned()),
+                (
+                    Code::InvalidDeploymentSetting,
+                    "/spec/admin_login/provider".to_owned()
+                ),
+            ],
+            "{case}"
+        );
+        assert!(!format!("{:?}", report.diagnostics).contains(CANARY));
+    }
 }
 
 #[test]

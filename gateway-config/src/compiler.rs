@@ -3460,8 +3460,9 @@ fn validate_upstream_routes(
                         "{endpoint_name}.id duplicates {route_name}.upstreams[{previous_index}].id"
                     ));
                 }
-                let endpoint_url = format!("/{index}/upstreams/{endpoint_index}/url");
-                let url = if slots.contains(name, &endpoint_url) {
+                let endpoint_referenced =
+                    slots.contains(name, &format!("/{index}/upstreams/{endpoint_index}/url"));
+                let url = if endpoint_referenced {
                     String::new()
                 } else {
                     validate_pool_endpoint_url(
@@ -3486,7 +3487,11 @@ fn validate_upstream_routes(
                     endpoint.client_identity_pem_path,
                     problems,
                 );
-                if client_identity_pem_path.is_some()
+                // A referenced endpoint's scheme is unknown until it is
+                // resolved, so this clause is skipped for it here and must be
+                // checked with the resolved value before serving.
+                if !endpoint_referenced
+                    && client_identity_pem_path.is_some()
                     && url::Url::parse(&url).is_ok_and(|url| url.scheme() != "https")
                 {
                     problems.push(format!(

@@ -194,6 +194,36 @@ fn a_referenced_route_url_is_the_routes_one_destination() {
 }
 
 #[test]
+fn a_referenced_route_url_skips_only_the_body_limit_destination() {
+    const BODY_LIMIT: &str = "body_limit_profile requires the greenpm-owned cookie-session route";
+    let route = |id: &str, url: &str| {
+        format!(
+            r#"[{{"id":"{id}","path_prefix":"/api/greenpm-owned","upstream_url":"{url}","forward_cookie_session":true,"body_limit_profile":"greenpm_research_v1"}}]"#
+        )
+    };
+    let slot = [(UPSTREAM_ROUTES, "/0/upstream_url")];
+
+    // The destination is unknown, so only its comparison is skipped.
+    let referenced = route("greenpm-owned", "");
+    let (_, report) = compiled_with_slots(&[(UPSTREAM_ROUTES, referenced.as_str())], &slot);
+    assert!(
+        !refused_with(&report, BODY_LIMIT),
+        "{:?}",
+        report.problems()
+    );
+
+    // The route's other conditions still apply to a referenced URL.
+    let renamed = route("unrelated", "");
+    let (_, report) = compiled_with_slots(&[(UPSTREAM_ROUTES, renamed.as_str())], &slot);
+    assert!(refused_with(&report, BODY_LIMIT), "{:?}", report.problems());
+
+    // A literal URL is still compared.
+    let literal = route("greenpm-owned", "https://other.example.test");
+    let (_, report) = compiled_with_slots(&[(UPSTREAM_ROUTES, literal.as_str())], &[]);
+    assert!(refused_with(&report, BODY_LIMIT), "{:?}", report.problems());
+}
+
+#[test]
 fn referenced_pool_and_mcp_urls_skip_only_their_url_rules() {
     let (plan, report) = compiled_with_slots(
         &[
@@ -211,6 +241,28 @@ fn referenced_pool_and_mcp_urls_skip_only_their_url_rules() {
     assert!(report.is_empty(), "{:?}", report.problems());
     assert_eq!(plan.proxy.upstream_routes[0].upstreams.len(), 1);
     assert_eq!(plan.proxy.mcp_upstream_servers.len(), 1);
+
+    // A client identity needs an https endpoint: a referenced endpoint's
+    // scheme is unknown, so the clause is skipped for it alone.
+    const CLIENT_IDENTITY: &str = "client_identity_pem_path requires an https endpoint URL";
+    let with_identity = |url: &str| {
+        format!(
+            r#"[{{"id":"billing","path_prefix":"/billing","upstreams":[{{"id":"primary","url":"{url}","client_identity_pem_path":"/run/secrets/client.pem"}}]}}]"#
+        )
+    };
+    let referenced = with_identity("");
+    let (_, report) = compiled_with_slots(
+        &[(UPSTREAM_ROUTES, referenced.as_str())],
+        &[(UPSTREAM_ROUTES, "/0/upstreams/0/url")],
+    );
+    assert!(report.is_empty(), "{:?}", report.problems());
+    let literal = with_identity("http://billing.example.test");
+    let (_, report) = compiled_with_slots(&[(UPSTREAM_ROUTES, literal.as_str())], &[]);
+    assert!(
+        refused_with(&report, CLIENT_IDENTITY),
+        "{:?}",
+        report.problems()
+    );
 
     let (_, report) = compiled_with_slots(
         &[(
@@ -283,29 +335,50 @@ fn the_login_client_secret_slot_follows_the_provider_name() {
 
 #[test]
 fn a_slot_never_receives_a_value() {
-    let providers = format!("[{LOGIN_PROVIDER}]");
+    // Every input that is not a slot carries the canary; every slot is empty.
+    let providers = LOGIN_PROVIDER
+        .replace("issuer.example.test", "issuer.example.test/zqcanary")
+        .replace(r#""admin-ui""#, r#""zqcanary-admin""#)
+        .replace("management.example.test", "zqcanary.example.test");
+    let providers = format!("[{providers}]");
     let fixture = [
         (UPSTREAM_URL, ""),
+        (
+            UPSTREAM_ROUTES,
+            r#"[{"id":"billing","path_prefix":"/billing","upstream_url":""},{"id":"zqcanary-orders","path_prefix":"/zqcanary","upstream_url":"https://zqcanary.example.test"}]"#,
+        ),
         (AUTH_PROVIDERS, providers.as_str()),
         (ADMIN_LOGIN_PROVIDER, "primary"),
         (
             MCP_UPSTREAM_SERVERS,
-            r#"[{"name":"docs","url":""},{"name":"search","url":"https://mcp.example.test/mcp?label=zqcanary"}]"#,
+            r#"[{"name":"docs","url":""},{"name":"zqcanary-search","url":"https://zqcanary.example.test/mcp?label=zqcanary"}]"#,
         ),
         // A refusal elsewhere, so that problems and diagnostics are made.
         (TRUST_PROXY_HEADERS, "true"),
     ];
     let slots = [
         (UPSTREAM_URL, ""),
+        (UPSTREAM_ROUTES, "/0/upstream_url"),
         (AUTH_PROVIDERS, "/0/client_secret"),
         (MCP_UPSTREAM_SERVERS, "/0/url"),
     ];
 
     let (plan, report) = compiled_with_slots(&fixture, &slots);
     assert!(!report.is_empty());
+    // The non-slot inputs were read...
+    assert!(plan.proxy.upstream_routes[1]
+        .upstream_url
+        .contains("zqcanary"));
+    assert!(plan.proxy.mcp_upstream_servers[1].url.contains("zqcanary"));
+    assert!(plan.identity.auth_providers[0]
+        .client_id
+        .as_deref()
+        .is_some_and(|id| id.contains("zqcanary")));
+    // ...and no slot received a value from any of them.
+    assert_eq!(plan.proxy.upstream_url.as_deref(), Some(""));
+    assert_eq!(plan.proxy.upstream_routes[0].upstream_url, "");
     assert_eq!(plan.proxy.mcp_upstream_servers[0].url, "");
     assert_eq!(plan.identity.auth_providers[0].client_secret, None);
-    assert!(!format!("{plan:?}").contains("zqcanary"));
 
     let slots = slots_of(&slots);
     let error = plan::compile_source(|name| fixture_value(&fixture, name), false, &slots)

@@ -338,8 +338,10 @@ The bundle front end passes each such reference to the compiler as a typed
 slot (`SecretSlots`): the setting and the pointer into its value, holding no
 value and never the alias. A slot counts as present and its value is never
 read, so the rules that need the value (URL checks, the route's body-limit
-destination and the HTTPS clause of `forward_cookie_session`) are skipped for
-that slot, and every other rule runs. A login client secret slot satisfies
+destination, the HTTPS clause of `forward_cookie_session` and a pool
+endpoint's `client_identity_pem_path` HTTPS clause) are skipped for that slot,
+and every other rule runs. Serving must check those skipped rules with the
+resolved value. A login client secret slot satisfies
 the admin-login rule only on the provider entry whose trimmed name
 `admin_login.provider` names. The compile returns the bundle's references
 beside the plan, unchanged, and no plan built with a slot is retained or
