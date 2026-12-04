@@ -1,9 +1,12 @@
 //! The admin OpenAPI document's observability operations (issue #242,
 //! PR 12, spec s19g): the seven read routes `GET /v1{ADMIN_PREFIX}/schema/coverage`,
 //! `.../schema/inferred`, `.../signals`, `.../traffic/endpoints`,
-//! `.../traffic/endpoint`, `.../principals` and `.../principal` (19g-A). The
-//! ledger and the document's own shape are held in `admin_openapi_tests.rs`;
-//! the tests below hold what the document claims about these routes.
+//! `.../traffic/endpoint`, `.../principals` and `.../principal` (19g-A), and
+//! the four mutations `POST .../signals/{id}/acknowledge`,
+//! `.../signals/{id}/dismiss`, `.../traffic/endpoints/review` and
+//! `.../principal/delegated-tokens/revoke` (19g-B). The ledger and the
+//! document's own shape are held in `admin_openapi_tests.rs`; the tests below
+//! hold what the document claims about these routes.
 use super::admin_observability_app_tests::{
     create_principal_schema, emit_observed_events_to_discovery_and_audit,
     insert_principal_directory_row, insert_principal_endpoint_signal, insert_signal,
@@ -18,8 +21,9 @@ use super::cluster_app_tests::{
 use super::*;
 use std::collections::BTreeSet;
 
-/// Every component schema this family adds (spec s19g section 4.2).
-pub(super) const OBSERVABILITY_FAMILY_SCHEMAS: [&str; 33] = [
+/// Every component schema this family adds: the read schemas of spec s19g
+/// section 4.2 first, then the mutation schemas of section 4.5.
+pub(super) const OBSERVABILITY_FAMILY_SCHEMAS: [&str; 40] = [
     "SchemaCoverageReport",
     "SchemaObservedEndpoint",
     "SchemaOpenApiOperation",
@@ -53,7 +57,24 @@ pub(super) const OBSERVABILITY_FAMILY_SCHEMAS: [&str; 33] = [
     "PrincipalRecord",
     "PrincipalDetail",
     "PrincipalEndpointTouch",
+    // 19g-B: the four mutations.
+    "SignalTransitionConflict",
+    "TrafficEndpointReviewRequest",
+    "TrafficEndpointReview",
+    "TrafficEndpointReviewConflict",
+    "DelegatedTokensRevokeRequest",
+    "DelegatedTokensPurged",
+    "DelegatedTokenPurgeNotRecorded",
 ];
+
+/// How many of `OBSERVABILITY_FAMILY_SCHEMAS` the read routes add (19g-A).
+const OBSERVABILITY_READ_SCHEMA_COUNT: usize = 33;
+
+/// The read schemas of `OBSERVABILITY_FAMILY_SCHEMAS` (spec s19g section
+/// 4.2), whose bodies the read tests below cover.
+fn observability_read_schemas() -> &'static [&'static str] {
+    &OBSERVABILITY_FAMILY_SCHEMAS[..OBSERVABILITY_READ_SCHEMA_COUNT]
+}
 
 /// The seven read paths this family documents, spelled with
 /// `ADMIN_PREFIX=/admin`.
@@ -67,17 +88,40 @@ pub(super) const OBSERVABILITY_READ_PATHS: [&str; 7] = [
     PRINCIPAL_ADMIN_ROUTE,
 ];
 
-/// The component schemas other families own that an observability operation
-/// may reach as well: the shared error body.
-const SHARED_SCHEMAS: [&str; 1] = ["AdminError"];
+/// The four mutation paths this family documents, each as `POST`, spelled
+/// with `ADMIN_PREFIX=/admin` (19g-B).
+pub(super) const OBSERVABILITY_MUTATION_PATHS: [&str; 4] = [
+    SIGNAL_ACKNOWLEDGE_ADMIN_ROUTE,
+    SIGNAL_DISMISS_ADMIN_ROUTE,
+    TRAFFIC_ENDPOINT_REVIEW_ADMIN_ROUTE,
+    PRINCIPAL_DELEGATED_TOKENS_REVOKE_ADMIN_ROUTE,
+];
 
-/// Every component schema the observability read operations reach, through
-/// their parameters, responses and the components those name, less the
-/// `SHARED_SCHEMAS`.
-fn observability_schemas_reached(document: &Value) -> BTreeSet<String> {
-    let mut pending: Vec<&Value> = OBSERVABILITY_READ_PATHS
+/// The eleven observability operations: each read path's `GET` and each
+/// mutation path's `POST`.
+fn observability_operations(document: &Value) -> Vec<(String, &Value)> {
+    OBSERVABILITY_READ_PATHS
         .iter()
-        .map(|path| &document["paths"][path]["get"])
+        .map(|path| (format!("GET {path}"), &document["paths"][path]["get"]))
+        .chain(
+            OBSERVABILITY_MUTATION_PATHS
+                .iter()
+                .map(|path| (format!("POST {path}"), &document["paths"][path]["post"])),
+        )
+        .collect()
+}
+
+/// The component schemas other families own that an observability operation
+/// may reach as well: the shared error bodies and the body-limit answer.
+const SHARED_SCHEMAS: [&str; 3] = ["AdminError", "AdminReasonedError", "PayloadTooLarge"];
+
+/// Every component schema the observability operations reach, through
+/// their parameters, request bodies, responses and the components those
+/// name, less the `SHARED_SCHEMAS`.
+fn observability_schemas_reached(document: &Value) -> BTreeSet<String> {
+    let mut pending: Vec<&Value> = observability_operations(document)
+        .into_iter()
+        .map(|(_, operation)| operation)
         .collect();
     let mut seen_references = BTreeSet::new();
     let mut schemas = BTreeSet::new();
@@ -115,11 +159,12 @@ fn observability_schemas_reached(document: &Value) -> BTreeSet<String> {
 }
 
 /// The family's schema list is exactly what its operations reach, each
-/// listed schema exists, and the read paths are documented as `GET` only,
-/// tagged `Observability`, with that tag appended last to the document's
-/// tags (spec s19g sections 4.1 and 4.3).
+/// listed schema exists, the read paths are documented as `GET` only and
+/// the mutation paths as `POST` only, all tagged `Observability`, with that
+/// tag appended last to the document's tags (spec s19g sections 4.1, 4.3
+/// and 4.5).
 #[test]
-fn the_admin_openapi_observability_family_schemas_are_the_ones_its_reads_reach() {
+fn the_admin_openapi_observability_family_schemas_are_the_ones_its_operations_reach() {
     let document = admin_openapi_document();
     let schemas = &document["components"]["schemas"];
     for schema_name in OBSERVABILITY_FAMILY_SCHEMAS {
@@ -134,7 +179,7 @@ fn the_admin_openapi_observability_family_schemas_are_the_ones_its_reads_reach()
             .iter()
             .map(|name| (*name).to_owned())
             .collect::<BTreeSet<_>>(),
-        "the observability schemas and what the read operations reach differ"
+        "the observability schemas and what the operations reach differ"
     );
 
     for path in OBSERVABILITY_READ_PATHS {
@@ -147,6 +192,21 @@ fn the_admin_openapi_observability_family_schemas_are_the_ones_its_reads_reach()
             "{path} documents GET only"
         );
         assert_eq!(item["get"]["tags"], json!(["Observability"]), "GET {path}");
+    }
+    for path in OBSERVABILITY_MUTATION_PATHS {
+        let item = document["paths"][path]
+            .as_object()
+            .unwrap_or_else(|| panic!("{path} is not documented"));
+        assert_eq!(
+            item.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["post"],
+            "{path} documents POST only"
+        );
+        assert_eq!(
+            item["post"]["tags"],
+            json!(["Observability"]),
+            "POST {path}"
+        );
     }
     assert_eq!(
         document["tags"]
@@ -2462,7 +2522,7 @@ async fn the_admin_openapi_observability_read_schemas_accept_every_body_the_rout
         ),
     ];
     let mut numeric_properties = BTreeSet::new();
-    for schema_name in OBSERVABILITY_FAMILY_SCHEMAS {
+    for &schema_name in observability_read_schemas() {
         for (field, property) in schemas[schema_name]["properties"]
             .as_object()
             .into_iter()
@@ -2534,13 +2594,8 @@ fn observability_examples(document: &Value) -> Vec<(String, Value)> {
         }
     }
     let mut found = Vec::new();
-    for path in OBSERVABILITY_READ_PATHS {
-        collect(
-            document,
-            &document["paths"][path]["get"],
-            &format!("GET {path}"),
-            &mut found,
-        );
+    for (at, operation) in observability_operations(document) {
+        collect(document, operation, &at, &mut found);
     }
     for schema_name in OBSERVABILITY_FAMILY_SCHEMAS {
         collect(
