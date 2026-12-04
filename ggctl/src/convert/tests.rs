@@ -139,6 +139,51 @@ fn an_unknown_target_is_refused_without_echoing_it_and_nothing_is_written() {
     }
 }
 
+/// `docs/ggctl.md`, Going back to an earlier ggctl: a bundle whose
+/// `apiVersion` this build does not implement is refused by `validate` and by
+/// `convert`, which writes nothing.
+#[test]
+fn a_bundle_of_an_unknown_document_version_is_refused_and_not_converted() {
+    let source = Fixture::valid();
+    // Only the manifest names the unknown version; the deployment document
+    // keeps its own apiVersion line.
+    source.write(
+        "bundle.yaml",
+        &fs::read_to_string(source.root.join("bundle.yaml"))
+            .expect("read")
+            .replacen(V1ALPHA1, "greengateway.dev/v1alpha2", 1),
+    );
+
+    let (exit, captured) = run(&["validate", source.path(), "--format", "json"]);
+    assert_eq!(exit, Exit::Invalid, "{}", captured.stderr());
+    let found = report(&captured);
+    assert!(
+        codes(&found).contains(&"compat.unsupported_api_version".to_owned()),
+        "{found}"
+    );
+
+    let parent = Fixture::empty();
+    let output = parent.root.join("out");
+    let (exit, captured) = run(&[
+        "convert",
+        source.path(),
+        "--to",
+        V1ALPHA1,
+        "--output",
+        output.to_str().expect("UTF-8"),
+        "--format",
+        "json",
+    ]);
+    assert_eq!(exit, Exit::Invalid, "{}", captured.stderr());
+    let found = report(&captured);
+    assert!(
+        codes(&found).contains(&"compat.unsupported_api_version".to_owned()),
+        "{found}"
+    );
+    assert_eq!(found["result"]["written"], false);
+    assert!(!output.exists());
+}
+
 #[test]
 fn an_invalid_bundle_is_not_converted() {
     let source = Fixture::with(
