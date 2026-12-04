@@ -54,6 +54,7 @@ pub(super) const SUMMARY_COLUMNS: &str = "r.run_id, r.idempotency_key, r.candida
      r.publication_version, r.draft_id, r.draft_revision, r.policy_etag, r.request_digest, \
      r.report_digest, r.complete, r.tests_included, r.simulation_included, \
      r.analysis_included, r.replay_included, r.package_schema_version, r.package_digest, \
+     r.resource_snapshot_digest, r.resource_snapshot_complete, \
      octet_length(r.package)::bigint, \
      floor(extract(epoch FROM r.created_at))::bigint, \
      floor(extract(epoch FROM r.expires_at))::bigint, \
@@ -150,14 +151,15 @@ impl PostgresPolicyEvidenceRunStore {
                             policy_etag, request_digest, report_digest, complete,
                             tests_included, simulation_included, analysis_included,
                             replay_included, package_schema_version, package_digest,
-                            created_at, expires_at, package
+                            created_at, expires_at, resource_snapshot_digest,
+                            resource_snapshot_complete, package
                         )
                         SELECT $1::text, $2::text, $3::text, $4::text, $5::text,
                                $6::bigint, $7::text, $8::bigint, $9::text, $10::text,
                                $11::text, $12::boolean, $13::boolean, $14::boolean,
                                $15::boolean, $16::boolean, $17::text, $18::text,
                                c.now, c.now + make_interval(secs => $19::float8),
-                               $20::bytea
+                               $21::text, $22::boolean, $20::bytea
                         FROM c
                         RETURNING *
                     )
@@ -185,6 +187,8 @@ impl PostgresPolicyEvidenceRunStore {
                     &digest,
                     &self.ttl_secs(),
                     &run.package,
+                    &run.resource_snapshot_digest,
+                    &run.resource_snapshot_complete,
                 ],
             )
             .await
@@ -273,7 +277,7 @@ impl PolicyEvidenceRunStore for PostgresPolicyEvidenceRunStore {
                 return Ok(None);
             };
             let summary = summary_from_row(&row, OPERATION_GET)?;
-            let package: Vec<u8> = row.try_get(20).map_err(|_| invalid_data(OPERATION_GET))?;
+            let package: Vec<u8> = row.try_get(22).map_err(|_| invalid_data(OPERATION_GET))?;
             check_package_digest(&package, &summary.package_digest, OPERATION_GET)?;
             Ok(Some(PolicyEvidenceRunRecord { summary, package }))
         })
@@ -553,10 +557,12 @@ fn summary_from_row(
         },
         package_schema_version: row.try_get(14).map_err(invalid)?,
         package_digest: row.try_get(15).map_err(invalid)?,
-        package_bytes: row.try_get(16).map_err(invalid)?,
-        created_at: row.try_get(17).map_err(invalid)?,
-        expires_at: row.try_get(18).map_err(invalid)?,
-        expired: row.try_get(19).map_err(invalid)?,
+        resource_snapshot_digest: row.try_get(16).map_err(invalid)?,
+        resource_snapshot_complete: row.try_get(17).map_err(invalid)?,
+        package_bytes: row.try_get(18).map_err(invalid)?,
+        created_at: row.try_get(19).map_err(invalid)?,
+        expires_at: row.try_get(20).map_err(invalid)?,
+        expired: row.try_get(21).map_err(invalid)?,
     })
 }
 

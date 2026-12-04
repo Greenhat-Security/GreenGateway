@@ -72,6 +72,8 @@ impl Spec {
             complete: true,
             sections: EvidenceRunSections::default(),
             package_schema_version: SCHEMA,
+            resource_snapshot_digest: None,
+            resource_snapshot_complete: None,
             package: &self.package,
         }
     }
@@ -95,6 +97,59 @@ fn ids(summaries: &[PolicyEvidenceRunSummary]) -> Vec<&str> {
 
 fn counts(owner: u64, deployment: u64) -> PolicyEvidenceRunCounts {
     PolicyEvidenceRunCounts { owner, deployment }
+}
+
+/// The resource-snapshot pin round trip: every pair migration 38's check
+/// accepts is written by an insert and returned unchanged by the insert's
+/// summary, `get` and `list`. Each run is deleted before the next, so the
+/// contract stays inside [`CONTRACT_EVIDENCE_RUN_LIMITS`].
+pub(crate) async fn policy_evidence_run_snapshot_pin_contract(store: &dyn PolicyEvidenceRunStore) {
+    let alice = owner("alice");
+    let pairs = [
+        (None, None),
+        (None, Some(false)),
+        (Some(REQUEST), Some(false)),
+        (Some(REQUEST), Some(true)),
+    ];
+    for (n, (digest, complete)) in (1_u128..).zip(pairs) {
+        let s = spec(n);
+        let run = NewPolicyEvidenceRun {
+            resource_snapshot_digest: digest,
+            resource_snapshot_complete: complete,
+            ..s.run(&alice, None)
+        };
+        let expected = (digest.map(str::to_owned), complete);
+        let pin = |summary: &PolicyEvidenceRunSummary| {
+            (
+                summary.resource_snapshot_digest.clone(),
+                summary.resource_snapshot_complete,
+            )
+        };
+        let (summary, _) = inserted(
+            store
+                .insert(run, EvidenceRunAtCap::Refuse)
+                .await
+                .expect("insert a pinned run"),
+        );
+        assert_eq!(pin(&summary), expected, "insert {n}");
+        let record = store
+            .get(&alice, &s.run_id)
+            .await
+            .expect("get a pinned run")
+            .expect("the pinned run exists");
+        assert_eq!(pin(&record.summary), expected, "get {n}");
+        assert_eq!(record.summary, summary, "get {n}");
+        let listed = store.list(&alice).await.expect("list pinned runs");
+        assert_eq!(ids(&listed), [s.run_id.as_str()], "list {n}");
+        assert_eq!(pin(&listed[0]), expected, "list {n}");
+        assert!(
+            store
+                .delete(&alice, &s.run_id)
+                .await
+                .expect("delete a pinned run"),
+            "delete {n}"
+        );
+    }
 }
 
 pub(crate) async fn policy_evidence_run_store_contract(
@@ -573,6 +628,30 @@ pub(crate) async fn policy_evidence_run_store_contract(
                 ..base
             },
         ),
+        (
+            "resource_snapshot_digest",
+            NewPolicyEvidenceRun {
+                resource_snapshot_digest: Some(ETAG),
+                resource_snapshot_complete: Some(false),
+                ..base
+            },
+        ),
+        (
+            "resource_snapshot_complete",
+            NewPolicyEvidenceRun {
+                resource_snapshot_digest: None,
+                resource_snapshot_complete: Some(true),
+                ..base
+            },
+        ),
+        (
+            "resource_snapshot_complete",
+            NewPolicyEvidenceRun {
+                resource_snapshot_digest: Some(REQUEST),
+                resource_snapshot_complete: None,
+                ..base
+            },
+        ),
     ];
     for (parameter, run) in refused {
         let error = store
@@ -678,6 +757,15 @@ async fn sqlite_policy_evidence_run_store_satisfies_the_contract() {
         },
     )
     .await;
+}
+
+#[tokio::test]
+async fn sqlite_policy_evidence_runs_record_the_resource_snapshot_pin() {
+    let db = TempPath::new("snapshot-pin");
+    let store = SqlitePolicyEvidenceRunStore::open(&db.path)
+        .expect("evidence run store should open")
+        .with_limits(CONTRACT_EVIDENCE_RUN_LIMITS);
+    policy_evidence_run_snapshot_pin_contract(&store).await;
 }
 
 #[tokio::test]
@@ -895,9 +983,9 @@ fn forbidden_rows(dialect: &Dialect) -> Vec<(&'static str, String)> {
 }
 
 /// The snapshot states the checks accept besides the base row's (NULL,
-/// NULL), although the store never writes one yet: no digest and
-/// incomplete, a well-formed digest and incomplete, and a well-formed digest
-/// and complete.
+/// NULL), which the store now writes from the package's
+/// `validation.resource_snapshot`: no digest and incomplete, a well-formed
+/// digest and incomplete, and a well-formed digest and complete.
 fn snapshot_pinned_rows(dialect: &Dialect) -> Vec<(&'static str, String)> {
     let digest = format!("'{REQUEST}'");
     vec![
@@ -1215,6 +1303,21 @@ mod postgres {
             count(&pool, "SELECT count(*) FROM greengateway.security_outbox").await,
             0
         );
+    }
+
+    #[tokio::test]
+    async fn postgres_policy_evidence_runs_record_the_resource_snapshot_pin() {
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let _guard = DATABASE.lock().await;
+        let database = create_test_database(&admin_dsn).await;
+        let pool = migrated_pool(&database, None).await;
+        let runs = PostgresPolicyStore::new(pool)
+            .evidence_run_store()
+            .with_limits(CONTRACT_EVIDENCE_RUN_LIMITS);
+        policy_evidence_run_snapshot_pin_contract(&runs).await;
     }
 
     #[tokio::test]
