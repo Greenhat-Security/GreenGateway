@@ -1282,6 +1282,270 @@ async fn admin_ui_real_embedded_javascript_asset_is_served() {
     assert!(!body.is_empty());
 }
 
+/// The admin UI's Content-Security-Policy, spelled out here rather than read
+/// from `ADMIN_UI_CONTENT_SECURITY_POLICY`, so that loosening the constant
+/// fails this file too. Tightening it later means editing this literal.
+const STRICT_ADMIN_UI_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; \
+     style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; \
+     frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+/// Asserts a response carries exactly one CSP value and that it is the
+/// strict literal.
+fn assert_admin_ui_csp_is_the_strict_literal(what: &str, headers: &HeaderMap) {
+    let values: Vec<_> = headers
+        .get_all(header::CONTENT_SECURITY_POLICY)
+        .iter()
+        .collect();
+    assert_eq!(
+        values.len(),
+        1,
+        "{what}: exactly one content-security-policy"
+    );
+    assert_eq!(
+        values[0], STRICT_ADMIN_UI_CONTENT_SECURITY_POLICY,
+        "{what}: content-security-policy"
+    );
+}
+
+/// Checks each directive of `policy` on its own. Every source must be
+/// `'self'` or `'none'`, apart from `data:` in `img-src`: that allow-list
+/// rejects `'unsafe-inline'`, `'unsafe-eval'`, `'wasm-unsafe-eval'`,
+/// `'unsafe-hashes'`, `'strict-dynamic'`, nonce and hash sources, `*`,
+/// schemes such as `http:` and `https:`, and every host.
+fn assert_admin_ui_csp_directives_are_strict(policy: &str) {
+    let mut names = HashSet::new();
+    for directive in policy.split("; ") {
+        let mut parts = directive.split(' ');
+        let name = parts.next().unwrap_or_default();
+        let sources: Vec<&str> = parts.collect();
+        assert!(names.insert(name), "directive {name} appears twice");
+        assert!(!sources.is_empty(), "directive {name} names no source");
+        assert!(
+            !matches!(name, "script-src-elem" | "script-src-attr" | "object-src"),
+            "directive {name} must be absent"
+        );
+        match name {
+            "default-src" | "base-uri" | "frame-ancestors" | "form-action" => {
+                assert_eq!(sources, ["'none'"], "directive {name}");
+            }
+            "script-src" => assert_eq!(sources, ["'self'"], "directive {name}"),
+            _ => {}
+        }
+        for source in sources {
+            let allowed = match source {
+                "'self'" | "'none'" => true,
+                "data:" => name == "img-src",
+                _ => false,
+            };
+            assert!(allowed, "directive {name} allows {source}");
+        }
+    }
+    for required in [
+        "default-src",
+        "script-src",
+        "frame-ancestors",
+        "base-uri",
+        "form-action",
+    ] {
+        assert!(names.contains(required), "directive {required} is missing");
+    }
+}
+
+#[tokio::test]
+async fn admin_ui_content_security_policy_is_the_strict_literal() {
+    assert_eq!(
+        ADMIN_UI_CONTENT_SECURITY_POLICY,
+        STRICT_ADMIN_UI_CONTENT_SECURITY_POLICY
+    );
+    assert_admin_ui_csp_directives_are_strict(STRICT_ADMIN_UI_CONTENT_SECURITY_POLICY);
+
+    let asset_path = AdminUiAssets::iter()
+        .find(|path| path.starts_with("assets/") && path.ends_with(".js"))
+        .expect("Vite build should embed a JavaScript asset")
+        .to_string();
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let router = app(
+        test_config(Vec::new()),
+        recorder.handle(),
+        test_audit_log(),
+        test_audit_event_sender(),
+    )
+    .expect("app should build");
+
+    for uri in ["/admin".to_owned(), format!("/admin/{asset_path}")] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(&uri)
+                    .body(Body::empty())
+                    .expect("request should build"),
+            )
+            .await
+            .expect("request should complete");
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        assert_admin_ui_csp_is_the_strict_literal(&uri, response.headers());
+    }
+}
+
+/// One tag of an HTML document: its lowercased name, its attributes as
+/// (lowercased name, value) pairs, and the text that follows its `>`.
+struct ScannedHtmlTag<'a> {
+    name: String,
+    attributes: Vec<(String, String)>,
+    rest: &'a str,
+}
+
+/// A small hand-written scan of the start tags in `html`. It skips comments,
+/// the doctype and end tags, and reads quoted and unquoted attribute values.
+/// It is only meant for the gateway's own built `index.html`.
+fn scan_html_start_tags(html: &str) -> Vec<ScannedHtmlTag<'_>> {
+    let mut tags = Vec::new();
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        rest = &rest[open + 1..];
+        if let Some(comment) = rest.strip_prefix("!--") {
+            let end = comment.find("-->").expect("HTML comment should close");
+            rest = &comment[end + 3..];
+            continue;
+        }
+        if rest.starts_with('!') || rest.starts_with('/') || rest.starts_with('?') {
+            let end = rest.find('>').expect("HTML declaration should close");
+            rest = &rest[end + 1..];
+            continue;
+        }
+        let name_end = rest
+            .find(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
+            .expect("HTML tag name should end");
+        let name = rest[..name_end].to_ascii_lowercase();
+        rest = &rest[name_end..];
+        let mut attributes = Vec::new();
+        loop {
+            rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
+            if let Some(after) = rest.strip_prefix('>') {
+                rest = after;
+                break;
+            }
+            assert!(!rest.is_empty(), "HTML tag <{name}> should close");
+            let attribute_end = rest
+                .find(|c: char| c.is_ascii_whitespace() || c == '=' || c == '>' || c == '/')
+                .unwrap_or(rest.len());
+            let attribute = rest[..attribute_end].to_ascii_lowercase();
+            rest = &rest[attribute_end..];
+            let mut value = String::new();
+            if let Some(after) = rest.trim_start().strip_prefix('=') {
+                let after = after.trim_start();
+                if let Some(quote) = after.chars().next().filter(|c| *c == '"' || *c == '\'') {
+                    let quoted = &after[1..];
+                    let end = quoted
+                        .find(quote)
+                        .expect("quoted HTML attribute should close");
+                    value = quoted[..end].to_owned();
+                    rest = &quoted[end + 1..];
+                } else {
+                    let end = after
+                        .find(|c: char| c.is_ascii_whitespace() || c == '>')
+                        .unwrap_or(after.len());
+                    value = after[..end].to_owned();
+                    rest = &after[end..];
+                }
+            }
+            attributes.push((attribute, value));
+        }
+        tags.push(ScannedHtmlTag {
+            name,
+            attributes,
+            rest,
+        });
+    }
+    tags
+}
+
+/// Asserts an admin UI HTML document loads script only from the UI's own
+/// base and holds no inline script, style element, event handler or
+/// `javascript:` URL. Returns how many `<script` tags it checked.
+fn assert_admin_ui_html_has_no_inline_script(what: &str, html: &str) -> usize {
+    assert!(
+        !html.to_ascii_lowercase().contains("javascript:"),
+        "{what}: javascript: URL"
+    );
+    let mut scripts = 0;
+    for tag in scan_html_start_tags(html) {
+        assert_ne!(tag.name, "style", "{what}: <style> element");
+        for (attribute, value) in &tag.attributes {
+            assert!(
+                !attribute.starts_with("on"),
+                "{what}: <{}> has event handler attribute {attribute}",
+                tag.name
+            );
+            if attribute == "src" {
+                assert!(
+                    value.starts_with("/admin/"),
+                    "{what}: <{}> loads {value} from outside the admin UI",
+                    tag.name
+                );
+            }
+        }
+        if tag.name == "script" {
+            scripts += 1;
+            assert!(
+                tag.attributes
+                    .iter()
+                    .any(|(attribute, value)| attribute == "src" && value.starts_with("/admin/")),
+                "{what}: <script> without an admin UI src"
+            );
+            assert!(
+                tag.rest.to_ascii_lowercase().starts_with("</script>"),
+                "{what}: <script> has inline content"
+            );
+        }
+    }
+    scripts
+}
+
+#[tokio::test]
+async fn admin_ui_embedded_html_has_no_inline_script_or_handlers() {
+    let html_paths: Vec<String> = AdminUiAssets::iter()
+        .filter(|path| path.ends_with(".html"))
+        .map(|path| path.to_string())
+        .collect();
+    assert!(
+        html_paths.iter().any(|path| path == "index.html"),
+        "Vite build should embed index.html"
+    );
+    for path in &html_paths {
+        let asset = AdminUiAssets::get(path).expect("listed asset should load");
+        let html = std::str::from_utf8(&asset.data).expect("embedded HTML should be UTF-8");
+        assert!(
+            assert_admin_ui_html_has_no_inline_script(path, html) >= 1,
+            "{path}: no <script> tag to check"
+        );
+    }
+
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let response = app(
+        test_config(Vec::new()),
+        recorder.handle(),
+        test_audit_log(),
+        test_audit_event_sender(),
+    )
+    .expect("app should build")
+    .oneshot(
+        Request::builder()
+            .uri("/admin")
+            .body(Body::empty())
+            .expect("request should build"),
+    )
+    .await
+    .expect("request should complete");
+    assert_eq!(response.status(), StatusCode::OK);
+    let served = body_string(response).await;
+    assert!(
+        assert_admin_ui_html_has_no_inline_script("GET /admin", &served) >= 1,
+        "GET /admin: no <script> tag to check"
+    );
+}
+
 #[tokio::test]
 async fn admin_ui_client_routes_fall_back_to_index() {
     let recorder = PrometheusBuilder::new().build_recorder();
