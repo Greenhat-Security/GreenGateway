@@ -11455,6 +11455,252 @@ pub(crate) mod postgres_audit_tests {
         drop(blocker);
     }
 
+    /// The audit append's idle bound is transaction-scoped and only ever
+    /// tightens: inside the transaction the session's idle-in-transaction
+    /// timeout becomes the smaller of the bound and the session's own value
+    /// (0 meaning unset), and after COMMIT the session's own value is back.
+    /// The 900 ms session value is below the 1 s bound, so it shows the
+    /// clamp; the round trips here are local and stay well under it.
+    #[tokio::test]
+    async fn postgres_audit_the_idle_bound_tightens_and_never_loosens_the_session_setting() {
+        use crate::storage::postgres_audit::{AUDIT_APPEND_IDLE_TIMEOUT, BOUND_APPEND_IDLE_SQL};
+        use crate::storage::postgres_session::tests::observer;
+
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let _guard = DATABASE.lock().await;
+        let database = create_test_database(&admin_dsn).await;
+        let observer = observer(&database.dsn).await;
+        let bound_ms =
+            i64::try_from(AUDIT_APPEND_IDLE_TIMEOUT.as_millis()).expect("the bound fits an i64");
+        let bound = observer
+            .prepare(BOUND_APPEND_IDLE_SQL)
+            .await
+            .expect("the bound statement prepares");
+
+        for (session, inside, after) in [
+            ("30000", "1s", "30s"),
+            ("900", "900ms", "900ms"),
+            ("0", "1s", "0"),
+        ] {
+            observer
+                .batch_execute(&format!(
+                    "SET idle_in_transaction_session_timeout = {session}"
+                ))
+                .await
+                .expect("the observer sets its session value");
+            observer
+                .batch_execute("BEGIN")
+                .await
+                .expect("the transaction opens");
+            observer
+                .execute(&bound, &[&bound_ms])
+                .await
+                .expect("the bound applies");
+            let shown: String = observer
+                .query_one("SHOW idle_in_transaction_session_timeout", &[])
+                .await
+                .expect("the setting reads inside the transaction")
+                .get(0);
+            observer
+                .batch_execute("COMMIT")
+                .await
+                .expect("the transaction commits");
+            let restored: String = observer
+                .query_one("SHOW idle_in_transaction_session_timeout", &[])
+                .await
+                .expect("the setting reads after the transaction")
+                .get(0);
+            assert_eq!(
+                shown, inside,
+                "with a session value of {session} ms the append's transaction must run under \
+                 the smaller of it and the bound"
+            );
+            assert_eq!(
+                restored, after,
+                "the bound must end with its transaction and leave the session value of \
+                 {session} ms in place"
+            );
+        }
+    }
+
+    /// A replica frozen while its audit append holds the stream lock must
+    /// not hold it for longer than the append's idle bound: PostgreSQL ends
+    /// the frozen session and the lock goes with it, so every other replica
+    /// writes again within about a second, not after the session-level idle
+    /// timeout (30 s by default; none at all on this test's pool).
+    ///
+    /// The "frozen client" is the reply gate: the batch's statements are all
+    /// cached by a warm batch on the same connection, so each is one
+    /// `Bind`/`Execute`/`Sync`, and the third `Sync` after arming is the lock
+    /// statement (the bound, the INSERT, the lock). The server grants the
+    /// lock and answers; the client never hears it and never sends the
+    /// append, exactly as a process stopped between the two would.
+    #[tokio::test]
+    async fn postgres_audit_a_frozen_append_releases_the_stream_lock_within_the_idle_bound() {
+        use crate::storage::postgres_audit::{AUDIT_APPEND_IDLE_TIMEOUT, AUDIT_STREAM_LOCK_KEY};
+        use crate::storage::postgres_session::tests::{
+            gated_pool, holders, observer, ReplyGate, ANSWER_BUDGET, SYNC,
+        };
+
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let _guard = DATABASE.lock().await;
+        let database = create_test_database(&admin_dsn).await;
+        // Migrates the schema, and is the other replica's ordinary pool.
+        let replica_b = migrated_store(&database).await;
+        let observer = observer(&database.dsn).await;
+        let key = *AUDIT_STREAM_LOCK_KEY;
+
+        // Replica a's pool sits behind the gate and carries no session idle
+        // timeout, so only the append's own bound can end its session.
+        let gate = ReplyGate::new();
+        let gated = gated_pool(&database.dsn, &gate);
+        let replica_a = Arc::new(PostgresAuditEventStore::new(gated.clone(), None));
+        let mut held = replica_a
+            .checkout_for_insert()
+            .await
+            .expect("replica a checks out a connection");
+        replica_a
+            .insert_events_on(
+                &mut held,
+                &[contract_event("warm", "audit.frozen", json!({}))],
+            )
+            .await
+            .expect("the warm batch commits and fills the statement cache");
+
+        gate.hold_replies_from_nth(SYNC, 3);
+        let frozen = tokio::spawn({
+            let replica_a = Arc::clone(&replica_a);
+            async move {
+                let result = replica_a
+                    .insert_events_on(
+                        &mut held,
+                        &[
+                            contract_event("frozen-1", "audit.frozen", json!({})),
+                            contract_event("frozen-2", "audit.frozen", json!({})),
+                        ],
+                    )
+                    .await;
+                (result, held)
+            }
+        });
+        tokio::time::timeout(ANSWER_BUDGET, gate.answered())
+            .await
+            .expect("the server answers the frozen batch's lock statement");
+        let answered = std::time::Instant::now();
+
+        // The gate stopped the batch holding the lock and idle, not
+        // anywhere else: a miscounted gate fails here, not vacuously later.
+        let held_by = holders(&observer, key).await;
+        assert!(
+            held_by.len() == 1 && held_by[0].contains("state=idle in transaction"),
+            "exactly one backend, idle in transaction, must hold the stream lock once the frozen \
+             batch's lock statement is answered; the server says: {held_by:?}"
+        );
+
+        // The key is free within 3 s of the answer, asked the way the next
+        // writer asks: by waiting for it.
+        let budget = Duration::from_secs(3);
+        let remaining = budget.saturating_sub(answered.elapsed());
+        observer
+            .batch_execute(&format!(
+                "SET lock_timeout = {}",
+                remaining.as_millis().max(1)
+            ))
+            .await
+            .expect("the observer bounds its wait");
+        let granted = observer
+            .execute("SELECT pg_advisory_lock($1)", &[&key])
+            .await;
+        let freed = answered.elapsed();
+        if let Err(error) = granted {
+            let refusal = error.as_db_error().map_or_else(
+                || error.to_string(),
+                |db| format!("{}: {}", db.code().code(), db.message()),
+            );
+            let held_by = holders(&observer, key).await;
+            panic!(
+                "the stream lock was still held {freed:?} after the frozen batch's lock \
+                 statement was answered ({refusal}); nothing ended the frozen session within \
+                 {budget:?}. The server says: {held_by:?}"
+            );
+        }
+        observer
+            .execute("SELECT pg_advisory_unlock($1)", &[&key])
+            .await
+            .expect("the observer gives the key back");
+        observer
+            .batch_execute("SET lock_timeout = 0")
+            .await
+            .expect("the observer drops its bound");
+        eprintln!("the frozen batch's stream lock was free {freed:?} after its lock was answered");
+        assert!(
+            freed <= budget,
+            "the stream lock must be free within {budget:?} of the answer, took {freed:?}"
+        );
+        assert!(
+            freed >= AUDIT_APPEND_IDLE_TIMEOUT / 2,
+            "the stream lock was free {freed:?} after the answer, sooner than half the idle \
+             bound ({AUDIT_APPEND_IDLE_TIMEOUT:?}): something other than the bound ended the session"
+        );
+
+        // The other replica writes promptly.
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            replica_b.insert_events(&[contract_event("survivor", "audit.frozen", json!({}))]),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            panic!("replica b's batch waited more than 3 s for the stream lock after the freeze")
+        })
+        .expect("replica b's batch should commit");
+
+        // The frozen client hears everything at last; its session is gone,
+        // so its batch fails and leaves nothing behind.
+        gate.open();
+        let (result, held) = tokio::time::timeout(ANSWER_BUDGET, frozen)
+            .await
+            .expect("the frozen batch returns once the gate opens")
+            .expect("the frozen batch's task");
+        assert!(
+            result.is_err(),
+            "the frozen batch's session was ended, so its batch cannot have committed: {result:?}"
+        );
+        drop(held);
+        let frozen_ids = vec!["frozen-1", "frozen-2"];
+        for table in ["audit_events", "audit_stream"] {
+            let left: i64 = observer
+                .query_one(
+                    &format!(
+                        "SELECT count(*)::bigint FROM greengateway.{table} \
+                         WHERE event_id = ANY($1)"
+                    ),
+                    &[&frozen_ids],
+                )
+                .await
+                .expect("the table counts")
+                .get(0);
+            assert_eq!(left, 0, "the frozen batch must leave no row in {table}");
+        }
+        let walked = replica_b
+            .stream_after(0, 100)
+            .await
+            .expect("stream should walk");
+        assert_eq!(
+            walked
+                .iter()
+                .map(|(position, event)| (*position, event.event_id.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(1, "warm"), (2, "survivor")],
+            "the frozen batch must consume no position, and the stream stays contiguous"
+        );
+    }
+
     #[tokio::test]
     async fn postgres_audit_positions_survive_retention_restart() {
         let Some(admin_dsn) = locator() else {

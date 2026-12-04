@@ -416,6 +416,15 @@ pub struct ClusterOptions {
     /// The binary that applies the schema before any replica boots, when
     /// it is not [`gateway_binary`]: the release a deployment already runs.
     pub migrator_binary: Option<PathBuf>,
+    /// Give each replica its own DSN file carrying
+    /// `application_name=greengateway-<name>`, so a backend seen in
+    /// `pg_stat_activity` can be traced to the replica that owns it.
+    ///
+    /// Off by default: every other suite shares one DSN file, and the
+    /// gateway's own default name is what they see. The audit-stream lock
+    /// row turns it on, because it has to pause the replica whose backend
+    /// holds the lock, and both replicas connect as the same role.
+    pub distinct_application_names: bool,
 }
 
 impl Default for ClusterOptions {
@@ -439,8 +448,29 @@ impl Default for ClusterOptions {
             upstream_required_for_readiness: false,
             replica_binaries: Vec::new(),
             migrator_binary: None,
+            distinct_application_names: false,
         }
     }
+}
+
+/// The DSN file replica `name` reads: the shared one, or, with
+/// [`ClusterOptions::distinct_application_names`], its own copy of the
+/// runtime DSN naming it as `greengateway-<name>`.
+fn replica_dsn_file(
+    files: &TempDir,
+    shared_dsn_file: &std::path::Path,
+    runtime_dsn: &str,
+    name: &str,
+    options: &ClusterOptions,
+) -> PathBuf {
+    if !options.distinct_application_names {
+        return shared_dsn_file.to_path_buf();
+    }
+    let separator = if runtime_dsn.contains('?') { '&' } else { '?' };
+    files.write_private(
+        &format!("database-url-{name}"),
+        format!("{runtime_dsn}{separator}application_name=greengateway-{name}\n").as_bytes(),
+    )
 }
 
 /// Two (or more) real gateway processes, a balancer, an issuer, an
@@ -610,14 +640,15 @@ impl Cluster {
         for index in 0..options.replicas {
             let name = replica_name(index);
             let audit_path = files.path().join(format!("audit-{name}.jsonl"));
-            let env = replica_environment(
-                &shared,
-                &name,
+            let dsn_file = replica_dsn_file(
+                &files,
                 &runtime_dsn_file,
-                &audit_path,
-                &upstream,
+                &database.runtime_dsn,
+                &name,
                 &options,
             );
+            let env =
+                replica_environment(&shared, &name, &dsn_file, &audit_path, &upstream, &options);
             let replica_binary = options
                 .replica_binaries
                 .get(index)
@@ -679,10 +710,17 @@ impl Cluster {
     pub async fn add_replica_running(&mut self, binary: &std::path::Path) -> String {
         let name = replica_name(self.replicas.len());
         let audit_path = self.files.path().join(format!("audit-{name}.jsonl"));
+        let dsn_file = replica_dsn_file(
+            &self.files,
+            &self.runtime_dsn_file,
+            &self.database.runtime_dsn,
+            &name,
+            &self.options,
+        );
         let env = replica_environment(
             &self.shared,
             &name,
-            &self.runtime_dsn_file,
+            &dsn_file,
             &audit_path,
             &self.upstream,
             &self.options,
