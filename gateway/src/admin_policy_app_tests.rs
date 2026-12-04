@@ -8114,9 +8114,13 @@ mod cluster_policy_tests {
 
     /// A cluster publication stopped after its control-plane commit and
     /// before its draft is marked (a parked draft store) cannot publish
-    /// again: a new router whose cached revision is the one before the
-    /// commit still checks the draft's base against the control plane and
-    /// refuses with `409 policy_draft_base_stale`, writing nothing.
+    /// again: a new router refuses the same publication with
+    /// `409 policy_draft_base_stale` and writes no second version, both when
+    /// the retry carries the ETag from before the commit and when it carries
+    /// the live ETag, so only the draft's pinned-base check stops it. The
+    /// router's revision gate refreshes any cached revision before the
+    /// handler runs, so this does not show which source the base check
+    /// reads.
     #[tokio::test]
     async fn cluster_a_draft_publication_that_dies_after_its_commit_cannot_publish_again() {
         use super::super::admin_policy_drafts_tests::{
@@ -8162,6 +8166,8 @@ mod cluster_policy_tests {
 
         let (router, rbac_state) =
             cluster_policy_router_with(store.clone(), None, test_audit_log());
+        // The admin revision gate brings this pre-commit revision up to date
+        // before any handler runs, so the handler never sees it stale.
         rbac_state
             .install_revision_snapshot(active.policy.clone(), active.security_revision)
             .await
@@ -8170,6 +8176,21 @@ mod cluster_policy_tests {
             router
                 .clone()
                 .oneshot(cluster_publish_request(&draft, &active.etag))
+                .await
+                .expect("publish should complete"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{}", body["reason"]);
+        assert_eq!(body["reason"], "policy_draft_base_stale");
+        assert_eq!(policy_version_count(&pool).await, versions_before + 1);
+        assert_eq!(live_cluster_etag(&store).await, draft.candidate_etag);
+
+        // A retry whose If-Match is the live ETag passes the precondition,
+        // so the pinned-base check alone has to stop a second publication.
+        let (status, body) = refusal_of(
+            router
+                .clone()
+                .oneshot(cluster_publish_request(&draft, &draft.candidate_etag))
                 .await
                 .expect("publish should complete"),
         )

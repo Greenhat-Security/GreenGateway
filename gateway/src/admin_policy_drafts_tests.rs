@@ -1723,6 +1723,11 @@ impl storage::PolicyDraftStore for ParkedDraftStore {
 }
 
 /// A request parked at its stop, on a router the test no longer holds.
+///
+/// Only `release` waits for the parked task. If an assertion fails first,
+/// the task is still holding the policy history files when the test's
+/// `TempPolicyFile` is dropped, so on Windows a failing test may leave its
+/// history files behind in the temp directory. A passing test does not.
 pub(super) struct StoppedRequest {
     task: tokio::task::JoinHandle<Result<Response, std::convert::Infallible>>,
     release: tokio::sync::oneshot::Sender<()>,
