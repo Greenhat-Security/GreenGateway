@@ -492,9 +492,10 @@ fn the_reference_legends_repeat_the_catalog_documentation() {
 #[test]
 fn the_provenance_legend_repeats_the_compiler_documentation() {
     // The provenance legend names every compiler::stage::Source variant, in
-    // declaration order, and describes each with that variant's documentation,
-    // so adding a variant or editing its documentation without the reference
-    // fails here rather than leaving the published legend stale.
+    // declaration order, and describes each with the start of that variant's
+    // own documentation, so adding, reordering or redocumenting a variant, or
+    // giving one variant another's description, fails here rather than
+    // leaving the published legend stale.
     let stage = repository_text("gateway-config/src/compiler/stage.rs");
     let source_enum: Vec<&str> = stage
         .lines()
@@ -507,17 +508,21 @@ fn the_provenance_legend_repeats_the_compiler_documentation() {
         !source_enum.is_empty(),
         "stage.rs declares `pub enum Source`"
     );
-    let variants: Vec<&str> = source_enum
-        .iter()
-        .filter(|line| !line.starts_with("///"))
-        .filter_map(|line| line.strip_suffix(','))
-        .collect();
-    let documentation = source_enum
-        .iter()
-        .filter_map(|line| line.strip_prefix("///"))
-        .map(str::trim)
-        .collect::<Vec<_>>()
-        .join(" ");
+    // Each variant with the `///` lines that precede it, joined with one space.
+    let mut variants: Vec<(&str, String)> = Vec::new();
+    let mut documentation: Vec<&str> = Vec::new();
+    for line in &source_enum {
+        if let Some(doc) = line.strip_prefix("///") {
+            documentation.push(doc.trim());
+        } else if let Some(variant) = line.strip_suffix(',') {
+            variants.push((variant, documentation.join(" ")));
+            documentation.clear();
+        }
+    }
+    assert!(
+        documentation.is_empty(),
+        "no documentation follows the last Source variant"
+    );
 
     let reference = render_reference();
     let sources = reference
@@ -534,15 +539,15 @@ fn the_provenance_legend_repeats_the_compiler_documentation() {
         .iter()
         .map(|cells| cells[0].trim_matches('`'))
         .collect();
+    let variant_names: Vec<&str> = variants.iter().map(|(name, _)| *name).collect();
     assert_eq!(
-        names, variants,
+        names, variant_names,
         "the provenance legend names every Source variant in declaration order"
     );
-    for cells in &entries {
+    for (cells, (variant, documentation)) in entries.iter().zip(&variants) {
         assert!(
-            documentation.contains(cells[1]),
-            "{}: {:?} is not the variant's documentation in stage.rs",
-            cells[0],
+            !cells[1].is_empty() && documentation.starts_with(cells[1]),
+            "{variant}: {:?} does not begin the variant's own documentation in stage.rs",
             cells[1]
         );
     }
