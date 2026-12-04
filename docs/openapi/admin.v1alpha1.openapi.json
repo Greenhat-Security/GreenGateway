@@ -1118,7 +1118,7 @@
           "Observability"
         ],
         "summary": "Compare observed traffic with the configured OpenAPI documents",
-        "description": "Requires admin:schema:read. Compares the observed endpoint inventory with the operations of the configured OpenAPI documents (OPENAPI_SPEC_PATH or UPSTREAM_ROUTES[].openapi_spec_path): the observed endpoints no operation documents, and the documented operations never observed. Read-only and not paginated. Without a configured OpenAPI document it answers 404; without a discovery store, 503. Cluster mode reads the PostgreSQL discovery store and answers the same bodies. Without a POLICY_FILE it answers 403, not the 404 the other observability reads answer. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. Observed endpoints are returned as stored, including their routing host, path prefix and upstream origin; nothing is redacted.",
+        "description": "Requires admin:schema:read. Compares the observed endpoint inventory with the operations of the configured OpenAPI documents (OPENAPI_SPEC_PATH or UPSTREAM_ROUTES[].openapi_spec_path): the observed endpoints no operation documents, and the documented operations never observed. Read-only and not paginated. Without a configured OpenAPI document it answers 404; without a discovery store, 503. Cluster mode reads the PostgreSQL discovery store and answers the same bodies. Without a POLICY_FILE it answers 403, not the 404 the other observability reads answer. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. Observed endpoints are returned as stored (method and endpoint template), nothing redacted; the comparison drops their routing context.",
         "x-greengateway-permission": "admin:schema:read",
         "responses": {
           "200": {
@@ -1134,9 +1134,7 @@
                   "undocumented_endpoints": [
                     {
                       "method": "GET",
-                      "endpoint_template": "/users/{id}",
-                      "route_path_prefix": "/",
-                      "routing_context_known_since": "2026-01-01T00:00:00Z"
+                      "endpoint_template": "/users/{id}"
                     }
                   ],
                   "unused_operations": [
@@ -5455,7 +5453,7 @@
       },
       "SchemaObservedEndpoint": {
         "type": "object",
-        "description": "An observed endpoint, as stored, not redacted, with the routing context it was observed under when one was recorded.",
+        "description": "An observed endpoint, as stored, not redacted. The four routing members belong to the stored type, but the coverage comparison drops the routing context, so this release never sends them.",
         "additionalProperties": false,
         "required": [
           "method",
@@ -5472,19 +5470,19 @@
           },
           "route_host": {
             "type": "string",
-            "description": "The host of the upstream route the endpoint was observed under, as stored, not redacted. Omitted when unset."
+            "description": "The host of the upstream route the endpoint was observed under, as stored, not redacted. Omitted when unset. Never sent by this release."
           },
           "route_path_prefix": {
             "type": "string",
-            "description": "The path prefix of that upstream route, as stored, not redacted. Omitted when unset."
+            "description": "The path prefix of that upstream route, as stored, not redacted. Omitted when unset. Never sent by this release."
           },
           "upstream_origin": {
             "type": "string",
-            "description": "The origin of that route's upstream, as stored, not redacted. Omitted when unset."
+            "description": "The origin of that route's upstream, as stored, not redacted. Omitted when unset. Never sent by this release."
           },
           "routing_context_known_since": {
             "type": "string",
-            "description": "Since when the endpoint's routing context is known, an RFC 3339 timestamp. Omitted when unset."
+            "description": "Since when the endpoint's routing context is known, an RFC 3339 timestamp. Omitted when unset. Never sent by this release."
           }
         }
       },
