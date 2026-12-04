@@ -10,7 +10,10 @@
 //! allows: TLS private keys and the database URL file as `SecretLocator`s,
 //! and the Connections aliases, keyrings and providers in types that print
 //! them redacted. The one secret value is the OIDC client secret the legacy
-//! `AUTH_PROVIDERS` document holds inline, which its `Debug` redacts. Nothing
+//! `AUTH_PROVIDERS` document holds inline, which its `Debug` redacts. A
+//! bundle's `{ secret: <alias-id> }` references reach this compiler only as
+//! [`SecretSlots`]: the setting and the pointer of each, never the alias or
+//! a value. A slot counts as present and its value is never read. Nothing
 //! here or in the stages opens a file, resolves a name or reaches a store, a
 //! provider or the network; preflight and activation stay with startup, which
 //! runs them as stages of their own after this compiler has returned
@@ -21,7 +24,7 @@
 //! behaviour has not changed. The contract this module keeps is documented
 //! in `docs/architecture/configuration-compiler.md`.
 
-use std::env::VarError;
+use std::{collections::BTreeSet, env::VarError};
 
 use super::{
     authority_events::AuthorityEventInputs,
@@ -64,7 +67,38 @@ pub struct ConfigPlan {
 pub fn compile(
     get_var: impl FnMut(&str) -> Result<String, VarError>,
 ) -> Result<ConfigPlan, ConfigError> {
-    compile_source(get_var, false)
+    compile_source(get_var, false, &SecretSlots::default())
+}
+
+/// Where a bundle holds a secret reference instead of a value: each slot is
+/// a setting and an RFC 6901 pointer into that setting's environment form,
+/// `""` for the whole value. It holds no alias and no value.
+///
+/// The compiler treats a slot as present and never reads what its input
+/// holds there. A rule that needs the value is skipped for that slot and
+/// produces nothing; every other rule still runs. The environment has no
+/// slots.
+#[derive(Debug, Default)]
+pub(crate) struct SecretSlots(BTreeSet<(&'static str, String)>);
+
+impl SecretSlots {
+    pub(crate) fn insert(&mut self, setting: &'static str, pointer: String) {
+        self.0.insert((setting, pointer));
+    }
+
+    /// Whether `setting` holds a reference at `pointer`.
+    pub(super) fn contains(&self, setting: &str, pointer: &str) -> bool {
+        self.0
+            .iter()
+            .any(|(slot_setting, slot_pointer)| *slot_setting == setting && slot_pointer == pointer)
+    }
+
+    /// Whether `setting` holds any reference.
+    pub(super) fn holds(&self, setting: &str) -> bool {
+        self.0
+            .iter()
+            .any(|(slot_setting, _)| *slot_setting == setting)
+    }
 }
 
 /// A validated bundle can supply policy bytes from its pinned resource.
@@ -72,6 +106,7 @@ pub fn compile(
 pub(crate) fn compile_source(
     mut get_var: impl FnMut(&str) -> Result<String, VarError>,
     bundle_policy: bool,
+    slots: &SecretSlots,
 ) -> Result<ConfigPlan, ConfigError> {
     // How each lookup came back -- unset, empty, not Unicode, or set, never
     // the value -- is remembered so a refusal can also be reported as
@@ -85,6 +120,7 @@ pub(crate) fn compile_source(
             value
         },
         bundle_policy,
+        slots,
     );
     if report.is_empty() {
         Ok(plan)
@@ -105,6 +141,7 @@ pub(crate) fn compile_source(
 pub(super) fn compile_blocks(
     mut get_var: impl FnMut(&str) -> Result<String, VarError>,
     bundle_policy: bool,
+    slots: &SecretSlots,
 ) -> (ConfigPlan, Report) {
     let mut report = Report::default();
 
@@ -153,6 +190,7 @@ pub(super) fn compile_blocks(
         admin_surface,
         rbac_exemptions,
         authentication,
+        slots,
     )
     .report(&mut report);
     let proxy = proxy::compile(
@@ -160,6 +198,7 @@ pub(super) fn compile_blocks(
         trusted_proxy,
         &identity,
         documents.policy_file_configured() || bundle_policy,
+        slots,
     )
     .report(&mut report);
     let egress = egress::compile(EgressInputs::read(&mut get_var)).report(&mut report);

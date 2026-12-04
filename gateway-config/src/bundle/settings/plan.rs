@@ -1,19 +1,53 @@
 //! Compile a deployment when its inputs are available offline. The mounted
 //! resources stay with the bundle. The compiler only needs to know whether
 //! its host-routing policy requirement is satisfied.
+//!
+//! A secret reference reaches the compiler as a typed slot: an empty input
+//! and the slot's setting and pointer, never the alias or a value. The
+//! compile returns the bundle's references beside the plan, unchanged, and
+//! its callers retain no plan that holds one: only serving resolves them.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     env::VarError,
 };
 
-use super::{at_setting, SettingValue, Settings, StandaloneStore, ACKNOWLEDGED_PATH, STORES_PATH};
+use super::{
+    at_setting, structured::SecretSlot, SettingValue, Settings, StandaloneStore, ACKNOWLEDGED_PATH,
+    STORES_PATH,
+};
 use crate::{
     bundle::{syntax::Node, BundleDiagnostic, Code, FileName, Profile},
     catalog::{self, Field, Sensitivity},
-    compiler::{self, ConfigPlan},
+    compiler::{self, plan::SecretSlots, ConfigPlan},
     state_dir::StateDirectory,
 };
+
+/// The compiler's inputs for one document: the environment-form values, the
+/// slots where a secret reference stands, and the bundle's references.
+pub(in crate::bundle) struct CompilerInputs {
+    pub(in crate::bundle) values: BTreeMap<&'static str, String>,
+    /// Pointers only: the compiler never sees an alias.
+    pub(in crate::bundle) slots: SecretSlots,
+    pub(in crate::bundle) references: Vec<(&'static str, SecretSlot)>,
+    bootstrap: BTreeSet<&'static str>,
+    development_listen_default: bool,
+}
+
+/// A deployment's compiled plan, with the secret references the compile held
+/// as slots: each with its setting and the bundle's slot, unchanged.
+pub(in crate::bundle) struct Compiled {
+    pub(in crate::bundle) plan: Box<ConfigPlan>,
+    pub(in crate::bundle) references: Vec<(&'static str, SecretSlot)>,
+}
+
+impl Compiled {
+    /// The plan, when it holds no secret reference. A plan with references
+    /// is never retained or bound: only serving resolves them.
+    pub(in crate::bundle) fn into_retained(self) -> Option<Box<ConfigPlan>> {
+        self.references.is_empty().then_some(self.plan)
+    }
+}
 
 impl Settings {
     pub(in crate::bundle) fn compile_plan(
@@ -24,7 +58,76 @@ impl Settings {
         file: &FileName,
         bound_stores: Option<(&StateDirectory, &[StandaloneStore])>,
         listener_bootstrap: Option<BTreeMap<&'static str, String>>,
-    ) -> Result<Option<Box<ConfigPlan>>, Vec<BundleDiagnostic>> {
+    ) -> Result<Option<Compiled>, Vec<BundleDiagnostic>> {
+        let Some(CompilerInputs {
+            values: mut inputs,
+            slots,
+            references,
+            bootstrap,
+            development_listen_default,
+        }) = self.compiler_inputs(profile, document, file, bound_stores, listener_bootstrap)?
+        else {
+            return Ok(None);
+        };
+        let compiled = compiler::plan::compile_source(
+            |name| inputs.remove(name).ok_or(VarError::NotPresent),
+            bundled_policy,
+            &slots,
+        );
+        let mut diagnostics = Vec::new();
+        let mut refuse = |field: Option<&'static Field>| {
+            let path =
+                if let Some(bound) = field.filter(|field| bootstrap.contains(field.environment)) {
+                    super::listeners::mount_path(bound.environment).unwrap_or(STORES_PATH)
+                } else {
+                    field.and_then(Field::document_path).unwrap_or("/spec")
+                };
+            let diagnostic = at_setting(
+                Code::InvalidDeploymentSetting,
+                file,
+                document,
+                path.split('/').skip(1),
+            );
+            if !diagnostics.contains(&diagnostic) {
+                diagnostics.push(diagnostic);
+            }
+        };
+        for name in inputs.into_keys() {
+            refuse(catalog::field(name));
+        }
+        let mut plan = match compiled {
+            Ok(plan) => plan,
+            Err(error) => {
+                if error.diagnostics().is_empty() {
+                    refuse(None);
+                }
+                for issue in error.diagnostics() {
+                    refuse(issue.variable.and_then(catalog::field));
+                }
+                return Err(diagnostics);
+            }
+        };
+        if diagnostics.is_empty() {
+            plan.mark_bundle_sources(development_listen_default, &bootstrap);
+            Ok(Some(Compiled {
+                plan: Box::new(plan),
+                references,
+            }))
+        } else {
+            Err(diagnostics)
+        }
+    }
+
+    /// The compiler's inputs, or `None` when the document needs something
+    /// offline compilation cannot supply.
+    pub(in crate::bundle) fn compiler_inputs(
+        &self,
+        profile: Profile,
+        document: &Node,
+        file: &FileName,
+        bound_stores: Option<(&StateDirectory, &[StandaloneStore])>,
+        listener_bootstrap: Option<BTreeMap<&'static str, String>>,
+    ) -> Result<Option<CompilerInputs>, Vec<BundleDiagnostic>> {
         let unsupported = |path: &'static str| {
             vec![at_setting(
                 Code::NotRepresentable,
@@ -88,6 +191,8 @@ impl Settings {
             }
         }
         let bootstrap: BTreeSet<_> = inputs.keys().copied().collect();
+        let mut slots = SecretSlots::default();
+        let mut references = Vec::new();
         for setting in &self.values {
             let name = setting.field.environment;
             let value = match (&setting.value, setting.field.sensitivity) {
@@ -100,6 +205,21 @@ impl Settings {
                     if structured.secrets.is_empty() =>
                 {
                     structured.environment.to_string()
+                }
+                // The upstream is a reference for its whole value: present
+                // to the compiler, which never reads what the slot holds.
+                (SettingValue::Secret(reference), Sensitivity::MayCarrySecret)
+                    if name == compiler::UPSTREAM_URL =>
+                {
+                    slots.insert(name, String::new());
+                    references.push((
+                        name,
+                        SecretSlot {
+                            pointer: String::new(),
+                            reference: reference.clone(),
+                        },
+                    ));
+                    String::new()
                 }
                 (
                     SettingValue::Secret(_) | SettingValue::Structured(_),
@@ -129,48 +249,12 @@ impl Settings {
                 compiler::listeners::DEVELOPMENT_LISTEN_ADDR.to_owned(),
             );
         }
-        let compiled = compiler::plan::compile_source(
-            |name| inputs.remove(name).ok_or(VarError::NotPresent),
-            bundled_policy,
-        );
-        let mut diagnostics = Vec::new();
-        let mut refuse = |field: Option<&'static Field>| {
-            let path =
-                if let Some(bound) = field.filter(|field| bootstrap.contains(field.environment)) {
-                    super::listeners::mount_path(bound.environment).unwrap_or(STORES_PATH)
-                } else {
-                    field.and_then(Field::document_path).unwrap_or("/spec")
-                };
-            let diagnostic = at_setting(
-                Code::InvalidDeploymentSetting,
-                file,
-                document,
-                path.split('/').skip(1),
-            );
-            if !diagnostics.contains(&diagnostic) {
-                diagnostics.push(diagnostic);
-            }
-        };
-        for name in inputs.into_keys() {
-            refuse(catalog::field(name));
-        }
-        let mut plan = match compiled {
-            Ok(plan) => plan,
-            Err(error) => {
-                if error.diagnostics().is_empty() {
-                    refuse(None);
-                }
-                for issue in error.diagnostics() {
-                    refuse(issue.variable.and_then(catalog::field));
-                }
-                return Err(diagnostics);
-            }
-        };
-        if diagnostics.is_empty() {
-            plan.mark_bundle_sources(development_listen_default, &bootstrap);
-            Ok(Some(Box::new(plan)))
-        } else {
-            Err(diagnostics)
-        }
+        Ok(Some(CompilerInputs {
+            values: inputs,
+            slots,
+            references,
+            bootstrap,
+            development_listen_default,
+        }))
     }
 }

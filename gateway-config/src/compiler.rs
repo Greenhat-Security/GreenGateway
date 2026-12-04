@@ -2215,16 +2215,29 @@ fn validate_auth_providers(
     validated
 }
 
+/// `client_secret_referenced` says a bundle holds a secret reference for the
+/// named provider's client secret, which is then present though its value is
+/// never read.
 fn validate_admin_login_provider(
     admin_login_provider: Option<&str>,
     providers: &[AuthProviderConfig],
+    client_secret_referenced: bool,
     problems: &mut Vec<String>,
 ) {
     let Some(provider_name) = admin_login_provider else {
         return;
     };
 
-    for refusal in admin_login_refusals(provider_name, providers, None) {
+    let document_client = providers
+        .iter()
+        .find(|provider| provider.name == provider_name)
+        .filter(|_| client_secret_referenced)
+        .map(|provider| AdminClientPresence {
+            client_id: supplied(&provider.client_id),
+            client_secret: true,
+            redirect_uri: supplied(&provider.redirect_uri),
+        });
+    for refusal in admin_login_refusals(provider_name, providers, document_client) {
         let message = match refusal {
             AdminLoginRefusal::Unknown => {
                 format!("{ADMIN_LOGIN_PROVIDER} references unknown auth provider '{provider_name}'")
@@ -2274,11 +2287,10 @@ fn admin_login_refusals(
     if provider.provider_type != AuthProviderType::Jwt {
         refused.push(AdminLoginRefusal::Type);
     }
-    let present = |value: &Option<String>| value.as_deref().is_some_and(|value| !value.is_empty());
     let client = document_client.unwrap_or_else(|| AdminClientPresence {
-        client_id: present(&provider.client_id),
-        client_secret: present(&provider.client_secret),
-        redirect_uri: present(&provider.redirect_uri),
+        client_id: supplied(&provider.client_id),
+        client_secret: supplied(&provider.client_secret),
+        redirect_uri: supplied(&provider.redirect_uri),
     });
     for (field, supplied) in [
         ("client_id", client.client_id),
@@ -2289,10 +2301,41 @@ fn admin_login_refusals(
             refused.push(AdminLoginRefusal::Client(field));
         }
     }
-    if !present(&provider.issuer) {
+    if !supplied(&provider.issuer) {
         refused.push(AdminLoginRefusal::Issuer);
     }
     refused
+}
+
+fn supplied(value: &Option<String>) -> bool {
+    value.as_deref().is_some_and(|value| !value.is_empty())
+}
+
+/// Whether a bundle holds a secret reference for the client secret of the
+/// `AUTH_PROVIDERS` entry the admin login names: the entry, as the setting
+/// gives it, whose trimmed name is `login`. It is never matched by its
+/// position among the validated providers.
+fn login_client_secret_referenced(
+    providers: Result<String, VarError>,
+    login: &str,
+    slots: &plan::SecretSlots,
+) -> bool {
+    if !slots.holds(AUTH_PROVIDERS) {
+        return false;
+    }
+    let Ok(providers) = providers else {
+        return false;
+    };
+    let Ok(entries) = serde_json::from_str::<Vec<serde_json::Value>>(providers.trim()) else {
+        return false;
+    };
+    entries.iter().enumerate().any(|(index, entry)| {
+        entry
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|name| name.trim() == login)
+            && slots.contains(AUTH_PROVIDERS, &format!("/{index}/client_secret"))
+    })
 }
 
 /// Run the environment compiler's provider and admin login rules on typed
@@ -3188,6 +3231,7 @@ fn parse_optional_secret_root(
 fn parse_upstream_routes(
     name: &str,
     value: Result<String, VarError>,
+    slots: &plan::SecretSlots,
     problems: &mut Vec<String>,
 ) -> Vec<UpstreamRouteConfig> {
     let value = match value {
@@ -3214,12 +3258,13 @@ fn parse_upstream_routes(
         }
     };
 
-    validate_upstream_routes(name, routes, problems)
+    validate_upstream_routes(name, routes, slots, problems)
 }
 
 fn parse_mcp_upstream_servers(
     name: &str,
     value: Result<String, VarError>,
+    slots: &plan::SecretSlots,
     problems: &mut Vec<String>,
 ) -> Vec<McpUpstreamServerConfig> {
     let value = match value {
@@ -3246,12 +3291,15 @@ fn parse_mcp_upstream_servers(
         }
     };
 
-    validate_mcp_upstream_servers(name, servers, problems)
+    validate_mcp_upstream_servers(name, servers, slots, problems)
 }
 
+/// A server whose `url` is a bundle's secret reference has no URL to check
+/// until the reference is resolved; every other rule still applies.
 fn validate_mcp_upstream_servers(
     name: &str,
     servers: Vec<McpUpstreamServerConfig>,
+    slots: &plan::SecretSlots,
     problems: &mut Vec<String>,
 ) -> Vec<McpUpstreamServerConfig> {
     let mut validated = Vec::with_capacity(servers.len());
@@ -3269,8 +3317,12 @@ fn validate_mcp_upstream_servers(
             ));
         }
 
-        let url = validate_upstream_url(&format!("{server_name}.url"), &server.url, problems)
-            .unwrap_or_else(|| server.url.trim().to_owned());
+        let url = if slots.contains(name, &format!("/{index}/url")) {
+            String::new()
+        } else {
+            validate_upstream_url(&format!("{server_name}.url"), &server.url, problems)
+                .unwrap_or_else(|| server.url.trim().to_owned())
+        };
         validate_optional_positive_duration(
             &format!("{server_name}.timeout_ms"),
             server.timeout_ms,
@@ -3305,9 +3357,13 @@ fn validate_optional_positive_duration(name: &str, value: Option<u64>, problems:
     }
 }
 
+/// A route `upstream_url` or pool endpoint `url` that is a bundle's secret
+/// reference is present, but has no value to check until the reference is
+/// resolved: only the rules that read the URL itself are skipped for it.
 fn validate_upstream_routes(
     name: &str,
     routes: Vec<UpstreamRouteConfig>,
+    slots: &plan::SecretSlots,
     problems: &mut Vec<String>,
 ) -> Vec<UpstreamRouteConfig> {
     const MAX_UPSTREAM_ROUTES: usize = 128;
@@ -3352,7 +3408,8 @@ fn validate_upstream_routes(
             )
         });
         let has_connection = connection_id.is_some();
-        let has_legacy_url = !route.upstream_url.trim().is_empty();
+        let url_referenced = slots.contains(name, &format!("/{index}/upstream_url"));
+        let has_legacy_url = url_referenced || !route.upstream_url.trim().is_empty();
         let has_pool = !route.upstreams.is_empty();
         if usize::from(has_connection) + usize::from(has_legacy_url) + usize::from(has_pool) != 1 {
             problems.push(format!(
@@ -3370,7 +3427,9 @@ fn validate_upstream_routes(
             ));
         }
 
-        let upstream_url = if has_legacy_url {
+        let upstream_url = if url_referenced {
+            String::new()
+        } else if has_legacy_url {
             let url_name = format!("{route_name}.upstream_url");
             // Delegation names an exact origin. The legacy proxy discards a
             // configured base path, so accepting one here would misstate the
@@ -3401,12 +3460,17 @@ fn validate_upstream_routes(
                         "{endpoint_name}.id duplicates {route_name}.upstreams[{previous_index}].id"
                     ));
                 }
-                let url = validate_pool_endpoint_url(
-                    &format!("{endpoint_name}.url"),
-                    &endpoint.url,
-                    problems,
-                )
-                .unwrap_or_else(|| endpoint.url.trim().to_owned());
+                let endpoint_url = format!("/{index}/upstreams/{endpoint_index}/url");
+                let url = if slots.contains(name, &endpoint_url) {
+                    String::new()
+                } else {
+                    validate_pool_endpoint_url(
+                        &format!("{endpoint_name}.url"),
+                        &endpoint.url,
+                        problems,
+                    )
+                    .unwrap_or_else(|| endpoint.url.trim().to_owned())
+                };
                 if endpoint.weight == 0 || endpoint.weight > MAX_ENDPOINT_WEIGHT {
                     problems.push(format!(
                         "{endpoint_name}.weight must be between 1 and {MAX_ENDPOINT_WEIGHT}"
@@ -3452,7 +3516,8 @@ fn validate_upstream_routes(
         if route.body_limit_profile.is_some()
             && (id.as_deref() != Some("greenpm-owned")
                 || path_prefix.as_deref() != Some("/api/greenpm-owned")
-                || upstream_url.trim_end_matches('/') != "https://greenpm-api.fly.dev"
+                || (!url_referenced
+                    && upstream_url.trim_end_matches('/') != "https://greenpm-api.fly.dev")
                 || !route.forward_cookie_session)
         {
             problems.push(format!(
@@ -3468,7 +3533,8 @@ fn validate_upstream_routes(
             }
             if has_connection
                 || has_pool
-                || !url::Url::parse(&upstream_url).is_ok_and(|url| url.scheme() == "https")
+                || (!url_referenced
+                    && !url::Url::parse(&upstream_url).is_ok_and(|url| url.scheme() == "https"))
             {
                 problems.push(format!(
                     "{setting} requires a single HTTPS upstream_url without connection_id or upstreams"

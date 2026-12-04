@@ -27,6 +27,7 @@ use super::{
     identity::IdentityPlan,
     parse_comma_separated_cidrs, parse_mcp_upstream_servers, parse_optional_upstream_url,
     parse_optional_var, parse_upstream_routes, parse_var,
+    plan::SecretSlots,
     stage::{Checked, Findings, Provenance, RawInput},
     validate_optional_positive_timeout_ms, AuthMode, McpUpstreamServerConfig, UpstreamRouteConfig,
     AUTH_COOKIE_NAME, AUTH_ENABLED, AUTH_EXEMPT_PATHS, AUTH_MODE, CSRF_COOKIE_NAME, CSRF_ENABLED,
@@ -203,16 +204,20 @@ struct ParsedRouting {
 /// Parses upstream routing, then checks the rules between it, the identity
 /// plan and the policy file, and builds the proxy plan.
 pub(super) fn compile(
-    inputs: RoutingInputs,
+    mut inputs: RoutingInputs,
     trusted: TrustedProxy,
     identity: &IdentityPlan,
     policy_file_configured: bool,
+    slots: &SecretSlots,
 ) -> Checked<ProxyPlan> {
+    if slots.contains(UPSTREAM_URL, "") {
+        inputs.upstream_url.mark_reference();
+    }
     let mut findings = Findings::default();
     let mut provenance = trusted.provenance;
     provenance.extend(inputs.provenance());
 
-    let parsed = parse_routing(&inputs, &mut findings);
+    let parsed = parse_routing(&inputs, slots, &mut findings);
     validate_cookie_session_delegation(&parsed.upstream_routes, identity, &mut findings);
     if parsed.upstream_url.is_some() && !parsed.upstream_routes.is_empty() {
         findings.refuse(
@@ -262,17 +267,33 @@ pub(super) fn compile(
     )
 }
 
-fn parse_routing(inputs: &RoutingInputs, findings: &mut Findings) -> ParsedRouting {
+fn parse_routing(
+    inputs: &RoutingInputs,
+    slots: &SecretSlots,
+    findings: &mut Findings,
+) -> ParsedRouting {
     let upstream_url = findings.input(UPSTREAM_URL, |problems| {
-        parse_optional_upstream_url(UPSTREAM_URL, inputs.upstream_url.value(), problems)
+        // A secret reference is the upstream, present without a value. Its
+        // URL is checked only once it is resolved, where it is served.
+        if inputs.upstream_url.holds_reference() {
+            Some(String::new())
+        } else {
+            parse_optional_upstream_url(UPSTREAM_URL, inputs.upstream_url.value(), problems)
+        }
     });
     let upstream_routes = findings.input(UPSTREAM_ROUTES, |problems| {
-        parse_upstream_routes(UPSTREAM_ROUTES, inputs.upstream_routes.value(), problems)
+        parse_upstream_routes(
+            UPSTREAM_ROUTES,
+            inputs.upstream_routes.value(),
+            slots,
+            problems,
+        )
     });
     let mcp_upstream_servers = findings.input(MCP_UPSTREAM_SERVERS, |problems| {
         parse_mcp_upstream_servers(
             MCP_UPSTREAM_SERVERS,
             inputs.mcp_upstream_servers.value(),
+            slots,
             problems,
         )
     });
