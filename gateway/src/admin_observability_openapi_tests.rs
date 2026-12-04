@@ -3018,20 +3018,32 @@ fn cluster_purge_state(
 /// The placeholder purge, by a writer, answered by the handler called
 /// directly with `state`.
 async fn direct_purge(state: PrincipalAdminState) -> Answer {
+    direct_purge_as(state, WRITERS, purge_body()).await
+}
+
+/// `body` posted to the purge as `roles`, answered by the handler called
+/// directly with `state`.
+async fn direct_purge_as(state: PrincipalAdminState, roles: &[&str], body: String) -> Answer {
     answer_of(
         principal_delegated_tokens_revoke_endpoint(
             State(state),
-            mutation_request(
-                Method::POST,
-                PURGE,
-                Some(WRITERS),
-                bearer_json(&[]),
-                purge_body(),
-            ),
+            mutation_request(Method::POST, PURGE, Some(roles), bearer_json(&[]), body),
         )
         .await,
     )
     .await
+}
+
+/// The `Cache-Control` header the document declares on the purge's
+/// `status` answer, following a response `$ref`; `Value::Null` when none.
+fn documented_purge_cache_control(document: &Value, status: &str) -> Value {
+    let listed = &document["paths"][PURGE]["post"]["responses"][status];
+    assert!(listed.is_object(), "POST {PURGE} documents no {status}");
+    let direct = &listed["headers"]["Cache-Control"];
+    if !direct.is_null() {
+        return direct.clone();
+    }
+    resolve_local_ref(document, listed)["headers"]["Cache-Control"].clone()
 }
 
 /// Request bodies the handlers refuse: path, body, whether the documented
@@ -3273,6 +3285,7 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
             signal_uri(ACKNOWLEDGE, &signal_id(9)),
             String::new(),
             StatusCode::NOT_FOUND,
+            Some("signal was not found"),
             "signals API requires POLICY_FILE to be configured",
             Some("signals API requires DISCOVERY_SQLITE_PATH to be configured"),
         ),
@@ -3281,6 +3294,7 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
             signal_uri(DISMISS, &signal_id(9)),
             String::new(),
             StatusCode::NOT_FOUND,
+            Some("signal was not found"),
             "signals API requires POLICY_FILE to be configured",
             Some("signals API requires DISCOVERY_SQLITE_PATH to be configured"),
         ),
@@ -3289,6 +3303,7 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
             REVIEW.to_owned(),
             review_body("GET", "/unknown/{id}", true),
             StatusCode::NOT_FOUND,
+            Some("traffic endpoint was not found"),
             "traffic endpoint inventory requires POLICY_FILE to be configured",
             Some("traffic endpoint inventory requires DISCOVERY_SQLITE_PATH to be configured"),
         ),
@@ -3297,14 +3312,19 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
             PURGE.to_owned(),
             purge_body(),
             StatusCode::OK,
+            None,
             "principal directory requires POLICY_FILE to be configured",
             None,
         ),
     ];
-    for (path, uri, body, writer_status, policy_message, store_message) in &harmless {
+    for (path, uri, body, writer_status, writer_message, policy_message, store_message) in &harmless
+    {
         // A writer: 404 for the unknown signal or endpoint, 200 purge.
         let answer = post(&router, uri, Some(WRITERS), &[], body).await;
         assert_mutation_answer(&document, path, &answer, *writer_status, None);
+        if let Some(message) = writer_message {
+            assert_eq!(answer.body, json!({"error": message}), "POST {path}");
+        }
 
         // 401: no principal.
         let answer = post(&router, uri, None, &[], body).await;
@@ -3395,6 +3415,50 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
                 assert_eq!(answer.body, json!({"error": message}), "POST {path}");
             }
             None => assert_mutation_answer(&document, path, &answer, StatusCode::OK, None),
+        }
+
+        // Orderings: the CSRF check before the Idempotency-Key guard, the
+        // guard before the POLICY_FILE 404, and the store check before
+        // If-Match is parsed.
+        let mut keyed_cookie = cookie(false);
+        keyed_cookie
+            .headers_mut()
+            .insert("idempotency-key", header::HeaderValue::from_static("key-1"));
+        let answer = respond(&router, keyed_cookie).await;
+        assert_mutation_answer(&document, path, &answer, StatusCode::FORBIDDEN, None);
+        assert_eq!(
+            answer.body,
+            json!({"error": "csrf token missing or invalid"}),
+            "a keyed POST {path} without CSRF"
+        );
+        let answer = post(
+            &no_policy,
+            uri,
+            Some(WRITERS),
+            &[("idempotency-key", "key-1")],
+            body,
+        )
+        .await;
+        assert_mutation_answer(
+            &document,
+            path,
+            &answer,
+            StatusCode::BAD_REQUEST,
+            Some("AdminReasonedError"),
+        );
+        assert_eq!(
+            answer.body["reason"],
+            json!("idempotency_key_unsupported"),
+            "a keyed POST {path} without a POLICY_FILE"
+        );
+        if let Some(message) = store_message {
+            let answer = post(&no_stores, uri, Some(WRITERS), &[("if-match", "x")], body).await;
+            assert_mutation_answer(&document, path, &answer, StatusCode::NOT_FOUND, None);
+            assert_eq!(
+                answer.body,
+                json!({"error": message}),
+                "POST {path} If-Match: x without a store"
+            );
         }
 
         // 405 for every other method.
@@ -3521,6 +3585,8 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
             Some("AdminError"),
         );
         assert_eq!(answer.body, json!({"error": message}), "POST {path}");
+        // The purge sets no-store only once it has run.
+        assert_eq!(answer.cache_control, None, "POST {path} 400");
     }
     for (path, message) in [
         (REVIEW, "invalid traffic endpoint review request body"),
@@ -3535,6 +3601,7 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
             Some("AdminError"),
         );
         assert_eq!(answer.body, json!({"error": message}), "POST {path}");
+        assert_eq!(answer.cache_control, None, "POST {path} 400");
     }
 
     // 415: a bodyless transition still needs an allowed Content-Type.
@@ -3613,6 +3680,26 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
         Some("AdminError"),
     );
     assert_eq!(answer.cache_control, None);
+    // Before the body is read: a body the handler would refuse, or one
+    // over the state's 1,024-byte limit, still gets the same 409.
+    let early_body = answer.body.clone();
+    for body in ["not json".to_owned(), " ".repeat(2_048)] {
+        let answer = direct_purge_as(cluster_purge_state(None), WRITERS, body).await;
+        assert_mutation_answer(
+            &document,
+            PURGE,
+            &answer,
+            StatusCode::CONFLICT,
+            Some("AdminError"),
+        );
+        assert_eq!(answer.body, early_body, "the 409 comes before the body");
+        assert_eq!(answer.cache_control, None);
+    }
+    // After the permission check: a principal without the write
+    // permission is refused 403, not 409.
+    let answer = direct_purge_as(cluster_purge_state(None), READERS, purge_body()).await;
+    assert_mutation_answer(&document, PURGE, &answer, StatusCode::FORBIDDEN, None);
+    assert_eq!(answer.body, json!({"error": "forbidden"}));
 
     // 413: a body over MAX_BODY_SIZE, refused by the handler while it
     // reads it, and a declared Content-Length over it, refused by the
@@ -3629,6 +3716,7 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
             StatusCode::PAYLOAD_TOO_LARGE,
             None,
         );
+        assert_eq!(answer.cache_control, None, "POST {path} 413");
         let answer = post(
             &router,
             path,
@@ -3643,6 +3731,52 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
             &answer,
             StatusCode::PAYLOAD_TOO_LARGE,
             None,
+        );
+        assert_eq!(answer.cache_control, None, "POST {path} 413");
+    }
+
+    // The request pipeline answers before the CSRF check: a keyed cookie
+    // POST with neither the CSRF header nor a Content-Type is 415, and
+    // the same with a declared Content-Length over MAX_BODY_SIZE is 413.
+    for (path, uri) in [
+        (ACKNOWLEDGE, signal_uri(ACKNOWLEDGE, &signal_id(3))),
+        (REVIEW, REVIEW.to_owned()),
+        (PURGE, PURGE.to_owned()),
+    ] {
+        let unchecked = |extra: Option<(&'static str, String)>| {
+            let mut headers: Headers = vec![
+                (
+                    "cookie",
+                    header::HeaderValue::from_static("csrf_token=token-openapi-csrf"),
+                ),
+                ("idempotency-key", header::HeaderValue::from_static("key-1")),
+            ];
+            if let Some((name, value)) = extra {
+                headers.push((
+                    name,
+                    header::HeaderValue::from_str(&value).expect("the header value is ASCII"),
+                ));
+            }
+            mutation_request(Method::POST, &uri, None, headers, String::new())
+        };
+        let answer = respond(&router, unchecked(None)).await;
+        assert_eq!(
+            answer.status,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "POST {path}"
+        );
+        let answer = respond(
+            &router,
+            unchecked(Some(("content-length", declared.clone()))),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::PAYLOAD_TOO_LARGE, "POST {path}");
+        assert!(
+            document["paths"][path]["post"]["description"]
+                .as_str()
+                .is_some_and(|text| text
+                    .contains("The request pipeline answers first, before the CSRF check")),
+            "POST {path} states that the pipeline answers first"
         );
     }
 }
@@ -3920,6 +4054,38 @@ async fn the_admin_openapi_observability_mutation_schemas_accept_every_body_the_
             "{reason}"
         );
         seen.push((PURGE, status, "DelegatedTokenPurgeNotRecorded", answer.body));
+    }
+
+    // What the document declares for Cache-Control on each purge answer
+    // matches what the handler sends: the always-present NoStore on the
+    // 200, the optional inline header on the 409 and 503 (sent with the
+    // not-recorded answer only, never the early 409 or the gate's 503),
+    // and none on any answer given before the purge runs.
+    assert_eq!(
+        documented_purge_cache_control(&document, "200"),
+        json!({"$ref": "#/components/headers/NoStore"})
+    );
+    assert_eq!(
+        document["components"]["headers"]["NoStore"]["schema"]["const"].as_str(),
+        purged.cache_control.as_deref()
+    );
+    for status in ["409", "503"] {
+        assert_eq!(
+            documented_purge_cache_control(&document, status),
+            json!({
+                "description": "Sent with the not-recorded answer only.",
+                "required": false,
+                "schema": {"type": "string", "const": "no-store"}
+            }),
+            "POST {PURGE} {status}"
+        );
+    }
+    for status in ["400", "401", "403", "404", "413"] {
+        assert_eq!(
+            documented_purge_cache_control(&document, status),
+            Value::Null,
+            "POST {PURGE} {status} declares no Cache-Control"
+        );
     }
 
     // Every documented property is one the Rust type or the handler's
