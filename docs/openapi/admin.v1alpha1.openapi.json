@@ -718,7 +718,12 @@
             }
           },
           "201": {
-            "description": "Issued: the only answer that carries the secret; this response sets no Cache-Control header.",
+            "description": "Issued: the only answer that carries the secret; this response sets Cache-Control: no-store.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1043,15 +1048,10 @@
         ],
         "responses": {
           "200": {
-            "description": "Rotated (`CreatedServiceToken`, the only answer that carries the new secret, with no Cache-Control header), or an exact retry under the same Idempotency-Key (`ServiceTokenOperationReceipt`, never the secret, with Cache-Control: no-store).",
+            "description": "Rotated (`CreatedServiceToken`, the only answer that carries the new secret), or an exact retry under the same Idempotency-Key (`ServiceTokenOperationReceipt`, never the secret). Every 200 sets Cache-Control: no-store.",
             "headers": {
               "Cache-Control": {
-                "description": "Sent with the retry receipt only.",
-                "required": false,
-                "schema": {
-                  "type": "string",
-                  "const": "no-store"
-                }
+                "$ref": "#/components/headers/NoStore"
               }
             },
             "content": {

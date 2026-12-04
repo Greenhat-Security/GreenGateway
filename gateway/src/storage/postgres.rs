@@ -750,8 +750,14 @@ fn verified_tls_connector(
 /// Server-side session settings every pooled connection carries, plus the
 /// client-side connect bound. The statement, idle-in-transaction, and lock
 /// timeouts are startup parameters, so they apply to every statement on every
-/// connection the pool ever hands out -- including a recycled one -- and no
-/// code path in this crate can `SET` them back.
+/// connection the pool ever hands out -- including a recycled one. No code
+/// path sets them at session level: a session `SET` would survive the
+/// `ROLLBACK` recycle below and reach the next borrower. A transaction may
+/// change one only with `SET LOCAL` or `set_config(…, true)`, which ends with
+/// it: the audit append tightens its idle-in-transaction bound
+/// (`postgres_audit.rs`), a policy replay tightens its statement and lock
+/// timeouts (`postgres_audit_replay.rs`), and each migration transaction sets
+/// its own statement and lock timeouts (`migrations.rs`).
 fn apply_session_settings(config: &mut PgConfig, settings: &DatabaseSettings) {
     // `pg_catalog` leads the search path on purpose: naming it explicitly
     // after a user schema would disable PostgreSQL's implicit catalog-first
