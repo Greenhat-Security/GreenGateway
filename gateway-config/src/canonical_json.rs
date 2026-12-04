@@ -562,3 +562,7 @@ mod tests {
     const SOURCE_DIGEST_VECTOR: &str =
         "sha256:f617734214f1fe485e45f01f36000685233f8e82c0c327cc1099d8cdf1d89c6f";
 }
+
+#[cfg(test)]
+#[path = "canonical_json_properties.rs"]
+mod properties;
