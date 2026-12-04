@@ -8504,9 +8504,9 @@
         "network-or-process-reference"
       ],
       "scope": "gateway_config::compiler::validate_admin_login_provider#1",
-      "sha256": "c0574d589c8569908da1688f33e5956c3100af92583da834a11e175ecb534eb6",
+      "sha256": "026c6607c624b927ce5e4d82a161a947c9b08725a88ba4feae3e611b0dc738b5",
       "owner": "GreenGateway maintainers",
-      "purpose": "Reviewed for #242: formats typed provider refusals, including missing client fields, into the existing environment diagnostics using only the supplied input."
+      "purpose": "Reviewed for #242: formats typed provider refusals, including missing client fields, into the existing environment diagnostics using only the supplied input. A bundle's client secret reference for the named provider counts as present; its value is never read."
     },
     {
       "file": "gateway-config/src/compiler.rs",
@@ -8514,7 +8514,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway_config::compiler::admin_login_refusals#1",
-      "sha256": "8f18c0eff83cfb64d370a00b84a102b52aed3bc1670841c6bb666eb5d9c11811",
+      "sha256": "3e6980a9bb9406794744ffb886440816d9b9fbf4184a6e29ae897431d2d569a4",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed for #242: records a missing admin client field as the Client variant of the validation result. The function checks presence, provider type and issuer using the supplied configuration."
     },

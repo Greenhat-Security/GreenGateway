@@ -158,6 +158,10 @@ For a valid bundle, `result.bundle.deployment.offlineCompiler` reports
 deployment plan. It reports `not_checked` when building the full plan needs
 host bindings, such as a secret reference, TLS files, a state directory or
 PostgreSQL bootstrap settings. The available domain checks still run.
+On a deployment with secret references the compiler's other rules still run
+and can refuse it; the references themselves stay `not_checked`. For a
+deployment that declares standalone stores, required listener TLS or
+PostgreSQL, validate and plain doctor do not build the plan offline.
 `doctor` reports the same status, except that `doctor BUNDLE --state-dir DIR`
 reports `compiled` when binding the deployment's declared stores to DIR, under
 the directory's lock, completes the plan. It still reports `not_checked` for a

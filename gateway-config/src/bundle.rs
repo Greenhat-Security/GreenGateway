@@ -285,14 +285,16 @@ impl ProductionBundle {
         let listeners = get_var
             .map(|get| settings.listener_bootstrap(profile, &node, &source.name, get))
             .transpose()?;
-        settings.compile_plan(
+        let compiled = settings.compile_plan(
             profile,
             pinned_policy,
             &node,
             &source.name,
             directory.map(|dir| (dir, stores.as_slice())),
             listeners,
-        )
+        )?;
+        // A plan holding a secret reference is never bound for serving.
+        Ok(compiled.and_then(|compiled| compiled.into_retained()))
     }
 }
 
@@ -458,8 +460,10 @@ pub struct DeploymentDocument {
 
 impl DeploymentDocument {
     /// The shared compiler's plan when the document supplied every required
-    /// setting offline. Resource authority, profile checks and activation
-    /// still belong to their own stages.
+    /// setting offline and holds no secret reference: a deployment with one
+    /// is still compiled, and its refusals reported, but its plan is never
+    /// retained. Resource authority, profile checks and activation still
+    /// belong to their own stages.
     pub fn offline_plan(&self) -> Option<&crate::compiler::ConfigPlan> {
         self.plan.as_deref()
     }
@@ -767,7 +771,8 @@ fn read_deployment(
     diagnostics.extend(settings.provider_diagnostics(&node, &reference.file));
     let plan =
         match settings.compile_plan(profile, bundled_policy, &node, &reference.file, None, None) {
-            Ok(plan) => plan,
+            // A plan holding a secret reference is never retained.
+            Ok(compiled) => compiled.and_then(|compiled| compiled.into_retained()),
             Err(found) => {
                 // Keep the dedicated stage's more specific code at a pointer it
                 // already refused, and also return independent cross-domain findings.
