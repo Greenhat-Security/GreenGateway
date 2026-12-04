@@ -310,6 +310,80 @@ describe('Policy Studio workbench', () => {
     }
   });
 
+  it('answers each refused evidence request with fixed text and sends it once', async () => {
+    const EVIDENCE_PATH = '/v1/admin/policy/evidence';
+    const PRIVATE = /private upstream text|opaque_example/;
+    const changed = 'The candidate or replay binding changed. Review your selection and try again.';
+    // The text `evidenceFailure` (EvidencePanel.tsx) returns for each status.
+    const rows: Array<[number | null, string]> = [
+      [409, changed],
+      [412, changed],
+      [413, 'The gateway could not release the evidence package (HTTP 413).'],
+      [422, 'The gateway could not generate a package from these inputs. Review the candidate and optional evidence.'],
+      [428, 'The gateway could not release the evidence package (HTTP 428).'],
+      [429, 'The gateway is busy generating evidence, or the limit of stored evidence packages (kept for one hour) is reached. Try again later.'],
+      [503, 'The gateway could not release the evidence package (HTTP 503).'],
+      [null, 'The package could not be read for this candidate.'],
+    ];
+    for (const [status, text] of rows) {
+      cleanup();
+      clearMemoryToken();
+      const gateway = fakeGateway({ permissions: [READ, EVIDENCE] });
+      gateway.evidence = () => jsonResponse(status ?? 500, { error: 'private upstream text', reason: 'opaque_example' });
+      if (status === null) {
+        gateway.failNext('POST', EVIDENCE_PATH, new TypeError('Failed to fetch'));
+      }
+      renderStudio(gateway);
+      await studioLoaded();
+      openView('Evidence');
+      generatePublication();
+      await waitFor(
+        () => expect(within(viewPanel('Evidence')).getByRole('alert').textContent, String(status)).toBe(text),
+        WAIT,
+      );
+      await waitFor(() => expect(gateway.requests('POST', EVIDENCE_PATH)).toHaveLength(1), WAIT);
+      expect(document.body.textContent).not.toMatch(PRIVATE);
+    }
+
+    // A 401 or 403 also changes the session's capabilities, which unmounts
+    // the panel and aborts the request, so `evidenceFailure`'s own 401 and
+    // 403 texts are never shown.
+    for (const status of [401, 403]) {
+      cleanup();
+      clearMemoryToken();
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const gateway = fakeGateway({ permissions: [READ, EVIDENCE] });
+        gateway.evidence = () => jsonResponse(status, { error: 'private upstream text', reason: 'opaque_example' });
+        renderStudio(gateway);
+        await studioLoaded();
+        openView('Evidence');
+        generatePublication();
+        await waitFor(() => expect(gateway.requests('POST', EVIDENCE_PATH)).toHaveLength(1), WAIT);
+        if (status === 401) {
+          // The ended session leaves the Studio asking for a sign-in; no
+          // Evidence panel remains to show a refusal.
+          await screen.findByRole('button', { name: 'Retry permissions' }, WAIT);
+        } else {
+          const capabilityReads = gateway.requests('GET', '/v1/admin/capabilities').length;
+          await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+          await waitFor(
+            () => expect(gateway.requests('GET', '/v1/admin/capabilities').length).toBeGreaterThan(capabilityReads),
+            WAIT,
+          );
+          const region = await screen.findByRole('region', { name: 'Stored packages' }, WAIT);
+          expect(within(viewPanel('Evidence')).queryByRole('alert')).toBeNull();
+          expect(region).toBeTruthy();
+        }
+        expect(gateway.requests('POST', EVIDENCE_PATH)).toHaveLength(1);
+        expect(document.body.textContent).not.toMatch(PRIVATE);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+    // Ten renders, one per row, and a throttled capability reload.
+  }, 30_000);
+
   it('a refused list is not requested again until the operator asks', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

@@ -484,6 +484,73 @@ describe('PolicyStudioView', () => {
     }
   });
 
+  it('answers each refused publication as its code says and never sends it again', async () => {
+    const PUBLISH = `/v1/admin/policy/drafts/${DRAFT_ID}/publish`;
+    // Each row in its own render, as for draft saves. 503 and 500 are
+    // covered by the test above.
+    const rows: Array<{ status: number | null; body?: Record<string, unknown>; shows: string; hides: string[] }> = [
+      { status: 403, body: { error: 'x5 forbidden' }, shows: 'Policy write permission required', hides: ['x5 forbidden'] },
+      { status: 409, body: { error: 'x5 conflict' }, shows: 'x5 conflict', hides: [] },
+      {
+        status: 412,
+        body: { reason: 'policy_draft_etag_mismatch' },
+        shows:
+          'The draft changed in another tab or session since it was opened here, so it was not published. Load the saved draft and review it first.',
+        hides: [],
+      },
+      { status: 413, body: { error: 'x5 too large' }, shows: 'The candidate is larger than a draft may be.', hides: ['x5 too large'] },
+      { status: 422, body: { error: 'x5 unprocessable' }, shows: 'x5 unprocessable', hides: [] },
+      {
+        status: 428,
+        body: { error: 'x5 revision required' },
+        shows: 'The request lacked the revision it is bound to. Reload the Policy Studio.',
+        hides: ['x5 revision required'],
+      },
+      { status: 429, body: { error: 'x5 busy' }, shows: 'x5 busy', hides: [] },
+      { status: null, shows: 'did not confirm the publication', hides: [] },
+    ];
+    for (const { status, body, shows, hides } of rows) {
+      cleanup();
+      clearMemoryToken();
+      const gateway = fakeGateway();
+      if (status === null) {
+        // Only the publication's answer is lost; every other request is answered.
+        const fetchNormally = gateway.fetch.getMockImplementation()!;
+        gateway.fetch.mockImplementation((input, init) => {
+          const path = new URL(String(input), 'http://localhost').pathname;
+          if (init?.method === 'POST' && path === PUBLISH) {
+            gateway.log.push({ method: 'POST', path, headers: new Headers(init.headers), body: null });
+            return Promise.reject(new TypeError('Failed to fetch'));
+          }
+          return fetchNormally(input, init);
+        });
+      }
+      renderStudio(gateway);
+      await publishRefusedWith(gateway, jsonResponse(status ?? 500, body ?? {}));
+
+      if (status === null) {
+        expect(await screen.findByText(new RegExp(shows), undefined, WAIT)).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Check the draft on the gateway' })).toBeTruthy();
+      } else {
+        expect(await screen.findByText(shows, undefined, WAIT)).toBeTruthy();
+      }
+      await waitFor(() => expect(gateway.requests('POST', PUBLISH)).toHaveLength(1), WAIT);
+      for (const hidden of hides) {
+        expect(document.body.textContent, `${status} ${hidden}`).not.toContain(hidden);
+      }
+    }
+
+    // A 401 ends the session, and the admin shell replaces the Studio.
+    cleanup();
+    clearMemoryToken();
+    const gateway = fakeGateway();
+    renderShell(gateway);
+    await publishRefusedWith(gateway, jsonResponse(401, { error: 'unauthorized' }));
+    expect(await screen.findByRole('heading', { name: 'Admin session expired' }, WAIT)).toBeTruthy();
+    await waitFor(() => expect(gateway.requests('POST', PUBLISH)).toHaveLength(1), WAIT);
+    // Nine renders, each saving and publishing a draft.
+  }, 30_000);
+
   it('withdraws a publish confirmation when the draft changes and publishes only what was reviewed', async () => {
     const gateway = fakeGateway();
     gateway.drafts.get(DRAFT_ID)!.policy = { ...draftPolicy(), default_action: 'allow' };
@@ -611,6 +678,65 @@ describe('PolicyStudioView', () => {
     expect(await screen.findByText('Draft not saved', undefined, WAIT)).toBeTruthy();
     expect(gateway.requests('PATCH', `/v1/admin/policy/drafts/${DRAFT_ID}`)).toHaveLength(1);
     expect((screen.getByLabelText('Policy id') as HTMLInputElement).value).toBe('lost');
+  });
+
+  it('answers each refused draft save as its code says and never sends it again', async () => {
+    // Each row in its own render: a 403 leaves writes refused for the life
+    // of the view and empties the capabilities. 401, a lost answer and 412
+    // are covered by their own tests above and below.
+    const rows: Array<{ status: number; body: Record<string, unknown>; shows: string; hides: string[] }> = [
+      { status: 403, body: { error: 'x5 forbidden' }, shows: 'Policy write permission required', hides: ['x5 forbidden'] },
+      { status: 409, body: { error: '<b>x5 conflict</b>' }, shows: '<b>x5 conflict</b>', hides: [] },
+      { status: 413, body: { error: 'x5 too large' }, shows: 'The candidate is larger than a draft may be.', hides: ['x5 too large'] },
+      { status: 422, body: { error: 'x5 unprocessable' }, shows: 'x5 unprocessable', hides: [] },
+      {
+        status: 428,
+        body: { error: 'x5 revision required' },
+        shows: 'The request lacked the revision it is bound to. Reload the Policy Studio.',
+        hides: ['x5 revision required'],
+      },
+      { status: 429, body: { error: 'x5 busy' }, shows: 'x5 busy', hides: [] },
+      {
+        status: 503,
+        body: { reason: 'policy_drafts_unavailable', error: 'x5 drafts down' },
+        shows: 'x5 drafts down',
+        hides: ['Outcome unknown'],
+      },
+      {
+        status: 503,
+        body: { error: 'x5 unavailable' },
+        shows:
+          'The gateway did not confirm the save, so it may or may not have been written. Your edits are kept here. Check the draft before saving again.',
+        hides: ['x5 unavailable'],
+      },
+    ];
+    for (const { status, body, shows, hides } of rows) {
+      cleanup();
+      clearMemoryToken();
+      const gateway = fakeGateway();
+      renderStudio(gateway);
+      await openDraft();
+      fireEvent.change(screen.getByLabelText('Policy id'), { target: { value: 'x5-edit' } });
+      gateway.answerNext('PATCH', jsonResponse(status, body));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+
+      expect(await screen.findByText(shows, undefined, WAIT)).toBeTruthy();
+      await waitFor(
+        () => expect(gateway.requests('PATCH', `/v1/admin/policy/drafts/${DRAFT_ID}`)).toHaveLength(1),
+        WAIT,
+      );
+      for (const hidden of hides) {
+        expect(document.body.textContent, `${status} ${hidden}`).not.toContain(hidden);
+      }
+      // Server text is text, never markup.
+      expect(document.querySelector('b')).toBeNull();
+      if (status !== 403) {
+        // A 403 empties the capabilities, which hides the editor until the
+        // throttled reload; every other refusal keeps the edit on screen.
+        expect((screen.getByLabelText('Policy id') as HTMLInputElement).value, String(status)).toBe('x5-edit');
+      }
+    }
   });
 
   it('keeps the edits of an expired draft and saves them as a new draft only when asked', async () => {
