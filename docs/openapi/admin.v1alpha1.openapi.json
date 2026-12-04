@@ -1720,7 +1720,7 @@
           },
           "500": {
             "$ref": "#/components/responses/ToolsStoreFailed",
-            "description": "The tools store failed. Standalone only, and nothing was changed: `tools file read failed` and `tools file ETag computation failed` (reading the current file), and `tools file persist failed` (the file could not be written; the in-memory registry is restored). Both modes: `tools file merge failed`, before anything is written, so nothing was changed; and `tools file ETag computation failed` after the registration is committed (computing the new ETag), when the change is durable and `tool_registry_changed` has been emitted: re-read the ETag with a preview before the next registration. The handler defects `the caller operation could not be bound` and `the keyed change could not be admitted` also answer 500."
+            "description": "The tools store failed. Standalone only: `tools file read failed` and `tools file ETag computation failed` (reading the current file), where nothing was changed, and `tools file persist failed` (the file could not be written; the gateway then puts the previous tools back into the in-memory registry, and logs an error if that fails). Both modes: `tools file merge failed`, before anything is written, so nothing was changed; and `tools file ETag computation failed` after the registration is committed (computing the new ETag), when the change is durable and `tool_registry_changed` has been emitted: re-read the ETag with a preview before the next registration. The handler defects `the caller operation could not be bound` and `the keyed change could not be admitted` also answer 500."
           },
           "503": {
             "$ref": "#/components/responses/ToolsChangeUnavailable"
