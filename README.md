@@ -708,6 +708,9 @@ Connection setup, safe migration, and control-plane operation are documented in:
 - [Authority-change evidence inventory and proposed contract](docs/authority-evidence.md)
 - [Load-sensitive tests](docs/testing/load-sensitive-tests.md)
 
+Working with policy in the Policy Studio, from a draft to a published version,
+is described in the [Policy Studio operator guide](docs/policy-studio-guide.md).
+
 ## Repository Structure
 
 ```text
