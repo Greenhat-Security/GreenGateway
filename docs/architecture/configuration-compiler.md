@@ -333,8 +333,19 @@ holds it inline; making it a reference is an input-format change for #242's
 bundle format, not a change to this stage. The deployment document already
 takes it only as a secret reference (`admin_login.client_secret`), and the
 URLs and static headers above only as references or not at all
-([structured settings](../configuration-bundles.md#structured-settings)); the
-identity and proxy stages still require a deployment-document front end.
+([structured settings](../configuration-bundles.md#structured-settings)).
+The bundle front end passes each such reference to the compiler as a typed
+slot (`SecretSlots`): the setting and the pointer into its value, holding no
+value and never the alias. A slot counts as present and its value is never
+read, so the rules that need the value (URL checks, the route's body-limit
+destination, the HTTPS clause of `forward_cookie_session` and a pool
+endpoint's `client_identity_pem_path` HTTPS clause) are skipped for that slot,
+and every other rule runs. Serving must check those skipped rules with the
+resolved value. A login client secret slot satisfies
+the admin-login rule only on the provider entry whose trimmed name
+`admin_login.provider` names. The compile returns the bundle's references
+beside the plan, unchanged, and no plan built with a slot is retained or
+bound.
 
 What the contract covers, and what holds it:
 
@@ -348,6 +359,13 @@ What the contract covers, and what holds it:
   about**, in its problems, its `Debug`, or its diagnostics
   (`stage_tests::a_refusal_reports_no_secret_or_locator`). A problem may still
   quote the value it refuses.
+- **A secret reference slot never receives a value, and no alias reaches the
+  compiler or its outputs.** The compiler's inputs and slots hold pointers
+  only; the plan's `Debug`, its problems and diagnostics, the deployment's
+  `Debug`, and `ggctl validate`, `doctor` and `diff` output in every format
+  carry no alias (`tests::a_slot_never_receives_a_value`,
+  `bundle::tests::no_alias_reaches_the_compiler_or_its_outputs`, and ggctl's
+  `validate::tests::no_validate_doctor_or_diff_output_carries_a_reference_alias`).
 - **The static-configuration fingerprint does not depend on secrets or their
   locators.** Two configurations that differ only in them get the same
   fingerprint
@@ -527,8 +545,11 @@ When a deployment supplies all inputs offline, the reader runs the shared
 values have their own provenance. A mounted policy satisfies the host-route
 requirement by presence, and the plan carries no writable policy path for it.
 The reader retains the plan with its pinned deployment. A deployment that
-needs external bindings, including secret references or local store paths,
-can be validated offline only for the stages whose inputs are available.
+holds secret references is compiled with each reference as a typed slot that
+holds no value, and the compile's refusals are reported, but its plan is
+never retained. A deployment that needs other external bindings, such as
+local store paths, required listener TLS files or PostgreSQL, can be
+validated offline only for the stages whose inputs are available.
 
 Native preflight binds the public and admin listener certificate, key, CA and
 CRL locators to the pinned deployment's requested TLS and client-certificate
@@ -542,7 +563,9 @@ receives `state_dir.locked` while the plan exists. A compilation refusal or
 pending host input releases the lock without opening a store.
 
 Serving from a mounted bundle still requires profile enforcement, resource
-ownership checks, secret resolution and activation.
+ownership checks, secret resolution and activation. A compile with secret
+references is never bound: standalone and mounted binding report its
+refusals and return no plan for it.
 
 ### Reports
 

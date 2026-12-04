@@ -1,19 +1,58 @@
 //! Compile a deployment when its inputs are available offline. The mounted
 //! resources stay with the bundle. The compiler only needs to know whether
 //! its host-routing policy requirement is satisfied.
+//!
+//! A secret reference reaches the compiler as a typed slot: an empty input
+//! and the slot's setting and pointer, never the alias or a value. The
+//! compile returns the bundle's references beside the plan, unchanged, and
+//! its callers retain no plan that holds one: only serving resolves them.
+//! The `spec.admin_login` client joins the `AUTH_PROVIDERS` entry the login
+//! names, found by its trimmed name and never by position.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     env::VarError,
 };
 
-use super::{at_setting, SettingValue, Settings, StandaloneStore, ACKNOWLEDGED_PATH, STORES_PATH};
+use super::{
+    at_setting, structured::SecretSlot, SettingValue, Settings, StandaloneStore, ACKNOWLEDGED_PATH,
+    STORES_PATH,
+};
 use crate::{
-    bundle::{syntax::Node, BundleDiagnostic, Code, FileName, Profile},
+    bundle::{syntax::Node, value::SecretReference, BundleDiagnostic, Code, FileName, Profile},
     catalog::{self, Field, Sensitivity},
-    compiler::{self, ConfigPlan},
+    compiler::{self, plan::SecretSlots, ConfigPlan},
     state_dir::StateDirectory,
 };
+
+/// The compiler's inputs for one document: the environment-form values, the
+/// slots where a secret reference stands, and the bundle's references.
+pub(in crate::bundle) struct CompilerInputs {
+    pub(in crate::bundle) values: BTreeMap<&'static str, String>,
+    /// Pointers only: the compiler never sees an alias.
+    pub(in crate::bundle) slots: SecretSlots,
+    pub(in crate::bundle) references: Vec<(&'static str, SecretSlot)>,
+    bootstrap: BTreeSet<&'static str>,
+    development_listen_default: bool,
+    /// False when `spec.admin_login` sets a client member but no
+    /// `AUTH_PROVIDERS` entry has the login's provider name.
+    login_placed: bool,
+}
+
+/// A deployment's compiled plan, with the secret references the compile held
+/// as slots: each with its setting and the bundle's slot, unchanged.
+pub(in crate::bundle) struct Compiled {
+    pub(in crate::bundle) plan: Box<ConfigPlan>,
+    pub(in crate::bundle) references: Vec<(&'static str, SecretSlot)>,
+}
+
+impl Compiled {
+    /// The plan, when it holds no secret reference. A plan with references
+    /// is never retained or bound: only serving resolves them.
+    pub(in crate::bundle) fn into_retained(self) -> Option<Box<ConfigPlan>> {
+        self.references.is_empty().then_some(self.plan)
+    }
+}
 
 impl Settings {
     pub(in crate::bundle) fn compile_plan(
@@ -24,7 +63,82 @@ impl Settings {
         file: &FileName,
         bound_stores: Option<(&StateDirectory, &[StandaloneStore])>,
         listener_bootstrap: Option<BTreeMap<&'static str, String>>,
-    ) -> Result<Option<Box<ConfigPlan>>, Vec<BundleDiagnostic>> {
+    ) -> Result<Option<Compiled>, Vec<BundleDiagnostic>> {
+        let Some(CompilerInputs {
+            values: mut inputs,
+            slots,
+            references,
+            bootstrap,
+            development_listen_default,
+            login_placed,
+        }) = self.compiler_inputs(profile, document, file, bound_stores, listener_bootstrap)?
+        else {
+            return Ok(None);
+        };
+        let compiled = compiler::plan::compile_source(
+            |name| inputs.remove(name).ok_or(VarError::NotPresent),
+            bundled_policy,
+            &slots,
+        );
+        let mut diagnostics = Vec::new();
+        let mut refuse = |field: Option<&'static Field>| {
+            let path =
+                if let Some(bound) = field.filter(|field| bootstrap.contains(field.environment)) {
+                    super::listeners::mount_path(bound.environment).unwrap_or(STORES_PATH)
+                } else {
+                    field.and_then(Field::document_path).unwrap_or("/spec")
+                };
+            let diagnostic = at_setting(
+                Code::InvalidDeploymentSetting,
+                file,
+                document,
+                path.split('/').skip(1),
+            );
+            if !diagnostics.contains(&diagnostic) {
+                diagnostics.push(diagnostic);
+            }
+        };
+        // A login client that joined no provider entry makes the login's
+        // provider unusable, refused where the compiler reports that rule.
+        if !login_placed {
+            refuse(catalog::field(compiler::ADMIN_LOGIN_PROVIDER));
+        }
+        for name in inputs.into_keys() {
+            refuse(catalog::field(name));
+        }
+        let mut plan = match compiled {
+            Ok(plan) => plan,
+            Err(error) => {
+                if error.diagnostics().is_empty() {
+                    refuse(None);
+                }
+                for issue in error.diagnostics() {
+                    refuse(issue.variable.and_then(catalog::field));
+                }
+                return Err(diagnostics);
+            }
+        };
+        if diagnostics.is_empty() {
+            plan.mark_bundle_sources(development_listen_default, &bootstrap);
+            Ok(Some(Compiled {
+                plan: Box::new(plan),
+                references,
+            }))
+        } else {
+            Err(diagnostics)
+        }
+    }
+
+    /// The compiler's inputs, or `None` when the document needs something
+    /// offline compilation cannot supply.
+    pub(in crate::bundle) fn compiler_inputs(
+        &self,
+        profile: Profile,
+        document: &Node,
+        file: &FileName,
+        bound_stores: Option<(&StateDirectory, &[StandaloneStore])>,
+        listener_bootstrap: Option<BTreeMap<&'static str, String>>,
+    ) -> Result<Option<CompilerInputs>, Vec<BundleDiagnostic>> {
         let unsupported = |path: &'static str| {
             vec![at_setting(
                 Code::NotRepresentable,
@@ -35,6 +149,7 @@ impl Settings {
         };
         let listeners_bound = listener_bootstrap.is_some();
         let mut inputs = listener_bootstrap.unwrap_or_default();
+        let mut login = LoginClient::default();
         for setting in &self.own {
             match (setting.member.path, &setting.value) {
                 // The profile stage handles acknowledgements separately.
@@ -72,12 +187,17 @@ impl Settings {
                     | "/spec/listeners/admin/client_certificate_crl",
                     SettingValue::Word("required"),
                 ) if listeners_bound => {}
+                // The admin login client joins its provider's entry below.
+                ("/spec/admin_login/client_id", SettingValue::Text(value)) => {
+                    login.client_id = Some(value);
+                }
+                ("/spec/admin_login/redirect_uri", SettingValue::Text(value)) => {
+                    login.redirect_uri = Some(value);
+                }
+                ("/spec/admin_login/client_secret", SettingValue::Secret(reference)) => {
+                    login.client_secret = Some(reference);
+                }
                 (
-                    "/spec/admin_login/client_id" | "/spec/admin_login/redirect_uri",
-                    SettingValue::Text(_),
-                )
-                | ("/spec/admin_login/client_secret", SettingValue::Secret(_))
-                | (
                     "/spec/listeners/public/tls"
                     | "/spec/listeners/admin/tls"
                     | "/spec/listeners/public/client_certificate_crl"
@@ -88,23 +208,53 @@ impl Settings {
             }
         }
         let bootstrap: BTreeSet<_> = inputs.keys().copied().collect();
+        let mut slots = SecretSlots::default();
+        let mut references = Vec::new();
+        // A login client with no provider entry to join is refused below.
+        let mut login_placed = !login.is_set();
         for setting in &self.values {
             let name = setting.field.environment;
             let value = match (&setting.value, setting.field.sensitivity) {
                 (SettingValue::Word("postgres"), _) if name == compiler::STATE_BACKEND => {
                     return Ok(None);
                 }
-                // The empty slots of a structured document must never be
-                // handed to the compiler as resolved values.
-                (SettingValue::Structured(structured), Sensitivity::MayCarrySecret)
-                    if structured.secrets.is_empty() =>
-                {
-                    structured.environment.to_string()
+                // Each secret member is an empty string in the environment
+                // form and a slot at its pointer: present to the compiler,
+                // which never reads what the slot holds.
+                (SettingValue::Structured(structured), Sensitivity::MayCarrySecret) => {
+                    for secret in &structured.secrets {
+                        slots.insert(name, secret.pointer.clone());
+                        references.push((name, secret.clone()));
+                    }
+                    if name == compiler::AUTH_PROVIDERS && login.is_set() {
+                        let mut environment = structured.environment.clone();
+                        login_placed = login.merge(
+                            &mut environment,
+                            self.login_provider(),
+                            &mut slots,
+                            &mut references,
+                        );
+                        environment.to_string()
+                    } else {
+                        structured.environment.to_string()
+                    }
                 }
-                (
-                    SettingValue::Secret(_) | SettingValue::Structured(_),
-                    Sensitivity::MayCarrySecret,
-                ) => return Ok(None),
+                // The upstream is a reference for its whole value: present
+                // to the compiler, which never reads what the slot holds.
+                (SettingValue::Secret(reference), Sensitivity::MayCarrySecret)
+                    if name == compiler::UPSTREAM_URL =>
+                {
+                    slots.insert(name, String::new());
+                    references.push((
+                        name,
+                        SecretSlot {
+                            pointer: String::new(),
+                            reference: reference.clone(),
+                        },
+                    ));
+                    String::new()
+                }
+                (SettingValue::Secret(_), Sensitivity::MayCarrySecret) => return Ok(None),
                 (value, Sensitivity::Public) => {
                     let Some(text) = value.public_input() else {
                         return Err(unsupported(
@@ -129,48 +279,96 @@ impl Settings {
                 compiler::listeners::DEVELOPMENT_LISTEN_ADDR.to_owned(),
             );
         }
-        let compiled = compiler::plan::compile_source(
-            |name| inputs.remove(name).ok_or(VarError::NotPresent),
-            bundled_policy,
-        );
-        let mut diagnostics = Vec::new();
-        let mut refuse = |field: Option<&'static Field>| {
-            let path =
-                if let Some(bound) = field.filter(|field| bootstrap.contains(field.environment)) {
-                    super::listeners::mount_path(bound.environment).unwrap_or(STORES_PATH)
-                } else {
-                    field.and_then(Field::document_path).unwrap_or("/spec")
-                };
-            let diagnostic = at_setting(
-                Code::InvalidDeploymentSetting,
-                file,
-                document,
-                path.split('/').skip(1),
+        Ok(Some(CompilerInputs {
+            values: inputs,
+            slots,
+            references,
+            bootstrap,
+            development_listen_default,
+            login_placed,
+        }))
+    }
+
+    /// The provider name `admin_login.provider` gives, when it is set.
+    fn login_provider(&self) -> Option<&str> {
+        self.values
+            .iter()
+            .find(|setting| setting.field.environment == compiler::ADMIN_LOGIN_PROVIDER)
+            .and_then(|setting| match &setting.value {
+                SettingValue::Text(name) => Some(name.as_str()),
+                _ => None,
+            })
+    }
+}
+
+/// The `spec.admin_login` client members, which belong to the
+/// `AUTH_PROVIDERS` entry the login names.
+#[derive(Default)]
+struct LoginClient<'s> {
+    client_id: Option<&'s String>,
+    redirect_uri: Option<&'s String>,
+    client_secret: Option<&'s SecretReference>,
+}
+
+impl LoginClient<'_> {
+    fn is_set(&self) -> bool {
+        self.client_id.is_some() || self.redirect_uri.is_some() || self.client_secret.is_some()
+    }
+
+    /// Merges the client into the entry of `providers` whose trimmed name is
+    /// the trimmed `provider`, found by name and never by position. The
+    /// client secret becomes an empty member and a slot at its pointer.
+    /// Returns whether such an entry exists.
+    fn merge(
+        &self,
+        providers: &mut serde_json::Value,
+        provider: Option<&str>,
+        slots: &mut SecretSlots,
+        references: &mut Vec<(&'static str, SecretSlot)>,
+    ) -> bool {
+        let Some(provider) = provider.map(str::trim) else {
+            return false;
+        };
+        let Some((index, entry)) = providers
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .find(|(_, entry)| {
+                entry
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|name| name.trim() == provider)
+            })
+        else {
+            return false;
+        };
+        let Some(entry) = entry.as_object_mut() else {
+            return false;
+        };
+        for (member, value) in [
+            ("client_id", self.client_id),
+            ("redirect_uri", self.redirect_uri),
+        ] {
+            if let Some(value) = value {
+                entry.insert(member.to_owned(), serde_json::Value::String(value.clone()));
+            }
+        }
+        if let Some(reference) = self.client_secret {
+            let pointer = format!("/{index}/client_secret");
+            entry.insert(
+                "client_secret".to_owned(),
+                serde_json::Value::String(String::new()),
             );
-            if !diagnostics.contains(&diagnostic) {
-                diagnostics.push(diagnostic);
-            }
-        };
-        for name in inputs.into_keys() {
-            refuse(catalog::field(name));
+            slots.insert(compiler::AUTH_PROVIDERS, pointer.clone());
+            references.push((
+                compiler::AUTH_PROVIDERS,
+                SecretSlot {
+                    pointer,
+                    reference: reference.clone(),
+                },
+            ));
         }
-        let mut plan = match compiled {
-            Ok(plan) => plan,
-            Err(error) => {
-                if error.diagnostics().is_empty() {
-                    refuse(None);
-                }
-                for issue in error.diagnostics() {
-                    refuse(issue.variable.and_then(catalog::field));
-                }
-                return Err(diagnostics);
-            }
-        };
-        if diagnostics.is_empty() {
-            plan.mark_bundle_sources(development_listen_default, &bootstrap);
-            Ok(Some(Box::new(plan)))
-        } else {
-            Err(diagnostics)
-        }
+        true
     }
 }
