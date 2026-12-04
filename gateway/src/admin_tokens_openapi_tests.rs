@@ -2221,7 +2221,7 @@ async fn the_admin_openapi_token_request_schemas_match_what_the_handlers_accept(
     let admin = keyed_token_admin(&["superadmin"]);
 
     for (what, body, error, schema_refuses) in refused_create_bodies() {
-        let (status, refused) = answer(
+        let (status, cache_control, refused) = token_exchange(
             &router,
             token_request(
                 Method::POST,
@@ -2233,6 +2233,9 @@ async fn the_admin_openapi_token_request_schemas_match_what_the_handlers_accept(
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{what}");
+        // An error carries no secret and sets no Cache-Control.
+        assert_eq!(cache_control, None, "{what}");
+        assert_token_cache_control(&document, TOKENS_ADMIN_ROUTE, "post", status, None);
         assert!(
             refused["error"]
                 .as_str()
@@ -2409,6 +2412,7 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(cache_control, None, "a first page sets no Cache-Control");
+    assert_token_cache_control(&document, TOKENS_ADMIN_ROUTE, "get", status, None);
     assert_token_answer(&document, TOKENS_ADMIN_ROUTE, "get", status, &first, None);
     let cursor = first["next_cursor"]
         .as_str()
@@ -2427,6 +2431,7 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(cache_control, None, "a later page sets no Cache-Control");
+    assert_token_cache_control(&document, TOKENS_ADMIN_ROUTE, "get", status, None);
     assert_token_answer(&document, TOKENS_ADMIN_ROUTE, "get", status, &second, None);
     assert_eq!(second["tokens"].as_array().map(Vec::len), Some(1));
     other_bodies.push(first);
@@ -2664,6 +2669,24 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
     }
     assert_eq!(receipts[0], receipts[1], "a retry answers the same body");
     other_bodies.extend(receipts);
+
+    // Rotating the revoked token is refused, and the refusal, which carries
+    // no secret, sets no Cache-Control.
+    let (status, cache_control, refused) = token_exchange(
+        &router,
+        token_request(
+            Method::POST,
+            &on(TOKEN_ROTATE_ADMIN_ROUTE, &issued_id),
+            Some(admin.clone()),
+            None,
+            &[],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(cache_control, None, "an error sets no Cache-Control");
+    assert_token_cache_control(&document, TOKEN_ROTATE_ADMIN_ROUTE, "post", status, None);
+    other_bodies.push(refused);
 
     // The secret is in the create 201 and the committed rotation only.
     let secrets: Vec<String> = secret_bodies

@@ -715,7 +715,7 @@
             }
           },
           "201": {
-            "description": "Issued: the only answer that carries the secret, so it is not to be stored: this response sets Cache-Control: no-store.",
+            "description": "Issued: the only answer that carries the secret; this response sets Cache-Control: no-store.",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/NoStore"
