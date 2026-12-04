@@ -39,6 +39,13 @@
 //!   ledger is not read twice. Drift never fails the doctor, and the active
 //!   revision is not compared.
 //!
+//! Last, still under the lock, a `BUNDLE` whose deployment declares
+//! standalone stores, and whose plan the reader therefore could not
+//! compile, is compiled with those stores bound to the directory
+//! ([`ProductionBundle::bind_standalone_stores`]). That is no check: it
+//! decides only whether the bundle summary reports its plan `compiled`, and
+//! a compile that refuses the deployment is not reported.
+//!
 //! Nothing in a store is written and nothing is copied; the lock file is
 //! created if it is missing, and SQLite may create a write-ahead store's
 //! `-wal` and `-shm` files to read it, as any reader does. No check makes a
@@ -53,6 +60,7 @@ use std::{
 
 use gateway_config::{
     backup::{self, StoreCheck},
+    bundle::ProductionBundle,
     ledger::RevisionLedger,
     state_dir::{FilesystemKind, StateDirectory, StateFile},
 };
@@ -95,8 +103,8 @@ pub(crate) enum Compared<'a> {
     NotSupplied,
     /// A `BUNDLE` the reader did not accept.
     NotAccepted,
-    /// The source digest of the `BUNDLE` the reader accepted.
-    Accepted(&'a str),
+    /// The `BUNDLE` the reader accepted.
+    Accepted(&'a ProductionBundle),
 }
 
 /// What the store checks found that the directory's advice depends on.
@@ -133,15 +141,17 @@ fn store_check_id(store: StateFile) -> &'static str {
     }
 }
 
-/// Every check of the state directory at `path`, in [`CHECKS`] order, and
-/// the diagnostics they found. `argument` is the position of `--state-dir`,
-/// which locates a diagnostic about the directory or one of its stores;
-/// `compared` is the bundle the ledger is compared with.
+/// Every check of the state directory at `path`, in [`CHECKS`] order, the
+/// diagnostics they found, and whether the accepted bundle's plan compiled
+/// with its standalone stores bound to the directory (`binds`).
+/// `argument` is the position of `--state-dir`, which locates a diagnostic
+/// about the directory or one of its stores; `compared` is the bundle the
+/// ledger is compared with.
 pub(crate) fn checks(
     path: &Path,
     argument: usize,
     compared: Compared<'_>,
-) -> (Vec<CheckRecord>, Vec<ReportDiagnostic>) {
+) -> (Vec<CheckRecord>, Vec<ReportDiagnostic>, bool) {
     let started = Instant::now();
     let held = match StateDirectory::acquire(path) {
         Ok(held) => held,
@@ -163,7 +173,7 @@ pub(crate) fn checks(
                     Duration::ZERO,
                 )
             }));
-            return (checks, vec![refused]);
+            return (checks, vec![refused], false);
         }
     };
     let mut diagnostics = Vec::new();
@@ -258,7 +268,30 @@ pub(crate) fn checks(
         reason,
         started.elapsed(),
     ));
-    (checks, diagnostics)
+
+    // Every check above ran under the lock; binding takes it last, and its
+    // plan releases it before this returns.
+    let compiled = match compared {
+        Compared::Accepted(bundle) => binds(bundle, held),
+        Compared::NotSupplied | Compared::NotAccepted => false,
+    };
+    (checks, diagnostics, compiled)
+}
+
+/// Whether `bundle`, whose deployment declares standalone stores and so had
+/// no offline plan, compiles once they are bound to the locked directory
+/// `held`. Only a complete plan counts: a plan that still waits on another
+/// host requirement (a secret value, TLS files, admin login, PostgreSQL)
+/// does not, and neither does a compile that refuses the deployment, whose
+/// diagnostics are dropped so that no check or exit code depends on them.
+/// A deployment that declares no store, or that already compiled, is not
+/// bound. The plan owns the lock and is dropped here.
+fn binds(bundle: &ProductionBundle, held: StateDirectory) -> bool {
+    let deployment = &bundle.deployment;
+    if deployment.offline_plan().is_some() || deployment.standalone_stores.is_empty() {
+        return false;
+    }
+    matches!(bundle.bind_standalone_stores(held), Ok(Some(_)))
 }
 
 /// `state_dir.free_space` for a directory that holds a store (`present`)
@@ -293,7 +326,7 @@ fn ledger_drift(compared: Compared<'_>, ledger: &Ledger) -> (Status, Reason) {
     let digest = match compared {
         Compared::NotSupplied => return (Status::Skipped, Reason::BundleNotSupplied),
         Compared::NotAccepted => return (Status::Skipped, Reason::Incomplete),
-        Compared::Accepted(digest) => digest,
+        Compared::Accepted(bundle) => &bundle.source_digest,
     };
     match ledger {
         Ledger::Absent => (Status::Skipped, Reason::NotPresent),

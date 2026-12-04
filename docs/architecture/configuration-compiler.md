@@ -202,17 +202,25 @@ per domain: `listeners`, `identity`, `proxy`, `storage`, `connections`,
 ```rust
 pub struct Provenance {
     pub setting: &'static str,
-    pub source: Source, // Default | Environment
+    pub source: Source, // Default | Environment | Bundle | Profile | Bootstrap
 }
 ```
 
-`setting` is an inventory name and `source` says whether the default applied
-or the environment set the value. A blank value that means unset is
-`Default`; a blank value that clears a list is `Environment`. Both fields are
-fixed text chosen by the gateway, so provenance cannot carry a value or a
-locator however it is printed. `ConfigPlan::provenance` returns every input's
-record in inventory order, but no production path reports it yet; the stage
-tests read it.
+`setting` is an inventory name and `source` is one of five kinds
+(`stage::Source`): `Default` when the documented default applied,
+`Environment` when the process environment set the value, `Bundle` when a
+field of the pinned deployment document set it, `Profile` when the selected
+bundle profile supplied its default, and `Bootstrap` when a validated host
+bootstrap locator supplied it. Environment mode records only `Default` and
+`Environment`. When the bundle reader compiles a deployment,
+`ConfigPlan::mark_bundle_sources` re-marks each `Environment` record as
+`Bootstrap` for a bootstrap input, `Profile` for the development
+`LISTEN_ADDR` default and `Bundle` otherwise. In environment mode a blank
+value that means unset is `Default` and a blank value that clears a list is
+`Environment`. Both fields are fixed text chosen by the gateway, so
+provenance cannot carry a value or a locator however it is printed.
+`ConfigPlan::provenance` returns every input's record in inventory order, but
+no report or admin API carries it yet; only tests read it.
 
 The gateway's `config::into_config` consumes the plan and returns the legacy
 `Config` that startup and the one-shot commands build from. It moves every
