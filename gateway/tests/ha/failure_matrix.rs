@@ -119,7 +119,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use harness::{
-    replica::Replica, AuthShape, Cluster, ClusterOptions, FakeOidcIssuer, ADMIN_API_PREFIX,
+    database::AUDIT_APPEND_IDLE_TIMEOUT, replica::Replica, AuthShape, Cluster, ClusterOptions,
+    FakeOidcIssuer, ADMIN_API_PREFIX,
 };
 
 // ---------------------------------------------------------------------
@@ -1764,6 +1765,185 @@ async fn a_paused_replica_stops_answering_while_the_deployment_holds_its_roster(
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
+
+    cluster.shutdown();
+}
+
+/// **State-model row: "member stops heartbeating", the case the
+/// paused-replica row reaches only by chance — a member frozen while its
+/// audit append holds the stream lock.**
+///
+/// Every audit append takes one deployment-wide advisory lock and holds it
+/// across client round trips until `COMMIT`. A replica frozen inside that
+/// gap would keep the lock, and every replica's audited requests with it,
+/// until PostgreSQL ended its session. The append's transaction carries an
+/// idle bound ([`AUDIT_APPEND_IDLE_TIMEOUT`]) so that end comes about a
+/// second after the frozen member's last statement finished.
+///
+/// The row makes the freeze land in the gap every time. It holds the
+/// stream table, so the append blocks *after* taking the lock; finds that
+/// backend and the replica it belongs to by `application_name`; freezes
+/// that replica; then releases the table. The append finishes on the
+/// server, the frozen client never sends `COMMIT`, and the idle timer —
+/// armed only at the `ReadyForQuery` after that append — is the one thing
+/// that can free the lock. So the bound is measured from the release.
+///
+/// `DATABASE_LOCK_TIMEOUT_MS` is raised to 10 s for this row only. The
+/// holder's append waits on the table lock as a running statement under
+/// the gateway's `lock_timeout` (5 s by default); a cancelled wait aborts
+/// the transaction, which releases the lock and reverts the bound, and the
+/// row would then pass without exercising the bound at all. 10 s stays
+/// below the 15 s statement timeout and far above the bound.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_frozen_holder_of_the_audit_stream_lock_is_released_within_the_idle_bound() {
+    let mut options = ClusterOptions {
+        distinct_application_names: true,
+        ..matrix_options()
+    };
+    options
+        .shared_env
+        .push(("DATABASE_LOCK_TIMEOUT_MS".to_owned(), "10000".to_owned()));
+    let Some(mut cluster) = start_matrix_cluster(options).await else {
+        return skipped();
+    };
+    let admin = admin_token(&cluster.oidc, "admin@ha.test");
+
+    // Stall the append after the lock: hold the stream table, then send
+    // one audited request whose batch will take the lock and block.
+    let table = cluster.database.hold_audit_stream_exclusively().await;
+    let stalled = tokio::spawn(cluster.get("a", PROXIED_PATH).bearer(&admin).send());
+    let (holder, detected) = cluster
+        .database
+        .wait_for_audit_stream_holder(AUTHORITY_BUDGET)
+        .await;
+
+    let holder_name = match holder.application_name.strip_prefix("greengateway-") {
+        Some(name @ ("a" | "b")) => name.to_owned(),
+        _ => panic!(
+            "the stream lock holder is not a replica of this cluster: {holder:?}; \
+             distinct_application_names should have named it greengateway-<replica>"
+        ),
+    };
+    let survivor = if holder_name == "a" { "b" } else { "a" };
+
+    if !cluster.replica(&holder_name).pause() {
+        eprintln!(
+            "skipping the frozen-holder row: this platform has no SIGSTOP, so the holder \
+             cannot be frozen here"
+        );
+        table.release().await;
+        stalled.abort();
+        cluster.shutdown();
+        return;
+    }
+
+    // The holder must still be the state the row is about when the table
+    // goes: holding the stream lock and blocked on the table, inside its
+    // lock_timeout. Anything else and the release would test nothing.
+    let holders = cluster.database.audit_stream_holders().await;
+    let since_detection = detected.elapsed();
+    assert!(
+        holders.iter().any(|current| current.pid == holder.pid
+            && current.wait_event_type == "Lock"
+            && current.wait_event == "relation"),
+        "before releasing the stream table: pid {} no longer holds the stream lock while \
+         blocked on the table, {since_detection:?} after it was found; holders now: {holders:?}",
+        holder.pid
+    );
+    assert!(
+        since_detection < Duration::from_secs(8),
+        "before releasing the stream table: {since_detection:?} passed since the holder was \
+         found, too close to its 10 s lock_timeout for the release to be the thing that \
+         unblocks it"
+    );
+    table.release().await;
+    let released = Instant::now();
+
+    // Right after the release: watch for the frozen holder's session to
+    // end while the survivor serves one audited request. One request, no
+    // retry: it may wait up to the bound for the lock, inside its
+    // durability deadline.
+    let gone = async {
+        let deadline = released + AUDIT_APPEND_IDLE_TIMEOUT + Duration::from_secs(10);
+        loop {
+            if !cluster.database.backend_is_connected(holder.pid).await {
+                return Some(released.elapsed());
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    cluster.upstream.clear();
+    let served = async {
+        let started = Instant::now();
+        let (status, body) = cluster
+            .get(survivor, PROXIED_PATH)
+            .bearer(&admin)
+            .send()
+            .await;
+        (status, body, started.elapsed())
+    };
+    let (gone, (status, body, served_in)) = tokio::join!(gone, served);
+    eprintln!(
+        "frozen holder {holder:?} on replica {holder_name}: session gone {gone:?} after the \
+         table was released; survivor {survivor} answered {status} in {served_in:?}"
+    );
+    assert_eq!(
+        status, 200,
+        "the surviving replica must serve an audited request while a frozen sibling holds \
+         the stream lock: {body}"
+    );
+    let gone = gone.unwrap_or_else(|| {
+        panic!(
+            "the frozen holder's session (pid {}) was still connected {:?} after the table \
+             was released; nothing ended it",
+            holder.pid,
+            released.elapsed()
+        )
+    });
+    assert!(
+        gone <= AUDIT_APPEND_IDLE_TIMEOUT + Duration::from_secs(2),
+        "the frozen holder's session ended {gone:?} after the release, later than the idle \
+         bound {AUDIT_APPEND_IDLE_TIMEOUT:?} plus 2 s"
+    );
+    assert!(
+        gone >= AUDIT_APPEND_IDLE_TIMEOUT / 2,
+        "the frozen holder's session ended {gone:?} after the release, sooner than half the \
+         idle bound: something other than the bound ended it"
+    );
+
+    // Recovery: the holder resumes. Its own request finishes however it
+    // finishes (its session is gone and its deadline passed while it was
+    // frozen); only the stream's shape is asserted.
+    assert!(
+        cluster.replica(&holder_name).resume(),
+        "SIGCONT should be delivered"
+    );
+    match tokio::time::timeout(AUTHORITY_BUDGET, stalled).await {
+        Ok(Ok((status, _))) => {
+            eprintln!("the frozen holder's own request finished {status} after it resumed")
+        }
+        Ok(Err(error)) => panic!("the frozen holder's request task failed: {error}"),
+        Err(_) => panic!("the frozen holder's own request never finished after it resumed"),
+    }
+
+    let rows = cluster
+        .database
+        .count("SELECT count(*)::bigint FROM greengateway.audit_stream")
+        .await;
+    let span = cluster
+        .database
+        .count(
+            "SELECT coalesce(max(position) - min(position) + 1, 0)::bigint \
+             FROM greengateway.audit_stream",
+        )
+        .await;
+    assert_eq!(
+        rows, span,
+        "audit stream positions must stay gapless across the frozen holder's session ending"
+    );
 
     cluster.shutdown();
 }

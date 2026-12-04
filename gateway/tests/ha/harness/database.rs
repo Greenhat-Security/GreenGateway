@@ -275,6 +275,43 @@ fn audit_stream_lock_key() -> i64 {
     i64::from_be_bytes(value)
 }
 
+/// `storage/postgres_audit.rs::AUDIT_APPEND_IDLE_TIMEOUT`: how long the
+/// audit append's transaction may sit idle before PostgreSQL ends the
+/// session and with it the stream lock. A copy, because the product
+/// constant is `pub(crate)` in a crate with no lib target; the product's
+/// own unit test pins it at one second, so a change there that this copy
+/// missed fails that test first.
+pub const AUDIT_APPEND_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The backends holding the audit stream's advisory lock in this run's
+/// database, with their `application_name` and what each is waiting on.
+///
+/// The `pg_locks` query of `storage/postgres_session.rs`'s test helper
+/// `advisory_backends` (a `cfg(test)` function of the gateway binary, so
+/// out of reach here), joined to `pg_stat_activity` for the columns this
+/// harness needs. The bigint form of an advisory lock is stored split
+/// across `classid` (high half) and `objid` (low half), with
+/// `objsubid = 1`, and belongs to one database.
+const AUDIT_STREAM_HOLDERS_SQL: &str = "SELECT l.pid, \
+            coalesce(a.application_name, '<none>'), \
+            coalesce(a.wait_event_type, '<none>'), \
+            coalesce(a.wait_event, '<none>') \
+     FROM pg_locks l LEFT JOIN pg_stat_activity a ON a.pid = l.pid \
+     WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1 \
+       AND l.database = (SELECT oid FROM pg_database \
+                         WHERE datname = current_database()) \
+       AND ((l.classid::bigint << 32) | l.objid::bigint) = $1";
+
+/// One backend holding the audit stream's advisory lock; see
+/// [`Database::audit_stream_holders`].
+#[derive(Debug, Clone)]
+pub struct AuditStreamHolder {
+    pub pid: i32,
+    pub application_name: String,
+    pub wait_event_type: String,
+    pub wait_event: String,
+}
+
 /// `storage/postgres_audit.rs::INSERT_EVENTS_SQL`, verbatim.
 const INSERT_EVENTS_SQL: &str = r#"
 INSERT INTO greengateway.audit_events (
@@ -1073,10 +1110,109 @@ impl Database {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
+
+    /// Hold `ACCESS EXCLUSIVE` on `greengateway.audit_stream` until the
+    /// returned guard is released or dropped.
+    ///
+    /// [`Self::hold_audit_events_exclusively`] on the stream table instead.
+    /// The difference is where it stops a writer: the append takes the
+    /// stream's advisory lock first and only then touches
+    /// `audit_stream`, so a batch stalled here is stalled *holding* the
+    /// lock, which is the state the frozen-holder row needs to pause.
+    pub async fn hold_audit_stream_exclusively(&self) -> AuditTableLock {
+        let (client, connection) = tokio_postgres::connect(&self.migrator_dsn, NoTls)
+            .await
+            .unwrap_or_else(|error| panic!("the locking session should establish: {error}"));
+        let pump = tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        client
+            .batch_execute("BEGIN; LOCK TABLE greengateway.audit_stream IN ACCESS EXCLUSIVE MODE")
+            .await
+            .unwrap_or_else(|error| panic!("the audit stream table should lock: {error}"));
+        AuditTableLock {
+            client: Some(client),
+            pump: Some(pump),
+        }
+    }
+
+    /// Every backend holding the audit stream's advisory lock right now,
+    /// read as the admin role.
+    pub async fn audit_stream_holders(&self) -> Vec<AuditStreamHolder> {
+        let client = self
+            .run_pool
+            .get()
+            .await
+            .expect("harness run-database connection should establish");
+        client
+            .query(AUDIT_STREAM_HOLDERS_SQL, &[&audit_stream_lock_key()])
+            .await
+            .unwrap_or_else(|error| panic!("pg_locks should be readable: {error}"))
+            .iter()
+            .map(|row| AuditStreamHolder {
+                pid: row.get(0),
+                application_name: row.get(1),
+                wait_event_type: row.get(2),
+                wait_event: row.get(3),
+            })
+            .collect()
+    }
+
+    /// Poll until a backend holds the audit stream's advisory lock while
+    /// waiting on a lock of its own, and answer it with the instant it was
+    /// first seen; fail after `budget`.
+    ///
+    /// Behind [`Self::hold_audit_stream_exclusively`] that is an append
+    /// that took the stream lock and is now blocked on the table: the
+    /// holder the frozen-holder row pauses. A holder that is not waiting
+    /// (a batch committing normally) does not count, because pausing it
+    /// would race the commit it is about to send.
+    pub async fn wait_for_audit_stream_holder(
+        &self,
+        budget: Duration,
+    ) -> (AuditStreamHolder, std::time::Instant) {
+        let deadline = std::time::Instant::now() + budget;
+        loop {
+            if let Some(holder) = self
+                .audit_stream_holders()
+                .await
+                .into_iter()
+                .find(|holder| holder.wait_event_type == "Lock")
+            {
+                return (holder, std::time::Instant::now());
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no backend held the audit stream lock while blocked on the held stream table \
+                 within {budget:?}; no append reached the lock, so pausing a replica would test \
+                 nothing"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Is a backend with this pid still connected to the server?
+    pub async fn backend_is_connected(&self, pid: i32) -> bool {
+        let client = self
+            .run_pool
+            .get()
+            .await
+            .expect("harness run-database connection should establish");
+        let count: i64 = client
+            .query_one(
+                "SELECT count(*)::bigint FROM pg_stat_activity WHERE pid = $1",
+                &[&pid],
+            )
+            .await
+            .unwrap_or_else(|error| panic!("pg_stat_activity should be readable: {error}"))
+            .get(0);
+        count > 0
+    }
 }
 
-/// An open transaction holding `ACCESS EXCLUSIVE` on the audit table; see
-/// [`Database::hold_audit_events_exclusively`].
+/// An open transaction holding `ACCESS EXCLUSIVE` on an audit table; see
+/// [`Database::hold_audit_events_exclusively`] and
+/// [`Database::hold_audit_stream_exclusively`].
 pub struct AuditTableLock {
     client: Option<tokio_postgres::Client>,
     pump: Option<tokio::task::JoinHandle<()>>,
