@@ -1093,7 +1093,9 @@ async fn a_post_whose_connection_was_refused_is_never_retried_and_never_sent() {
 /// every status it interprets, and the members and types it reads) against
 /// the admin API document, which is read from disk and never written. The
 /// gateway's side of the same document is held by the gateway's own OpenAPI
-/// tests; this test holds the client's.
+/// tests; this test holds the client's. The members are those the sample
+/// serializes, so a new member skipped when unset (`skip_serializing_if`)
+/// would get past the key-set check; build the sample with it set.
 #[test]
 fn the_capabilities_handshake_matches_the_admin_openapi_document() {
     use std::collections::BTreeSet;

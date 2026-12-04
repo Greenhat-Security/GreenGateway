@@ -215,7 +215,8 @@ mod tests {
     /// (`report.rs`, `diagnostic.rs`, `input.rs`, `output.rs`, `sarif.rs`,
     /// `cli.rs`) name the remote error codes and `std::process`
     /// legitimately and are not scanned; the scan is per file and does not
-    /// follow calls.
+    /// follow calls. A new non-test submodule of an offline command must be
+    /// added here, or it is not scanned.
     const OFFLINE_MODULES: &[(&str, &str)] = &[
         ("validate.rs", include_str!("validate.rs")),
         ("doctor.rs", include_str!("doctor.rs")),
@@ -259,8 +260,18 @@ mod tests {
     /// The first network capability or remote-client name `source` names,
     /// comments included. The client crate's name is assembled, so that no
     /// file but the remote client names it (scripts/check-egress-only.sh).
+    /// The modules that reach the network (`policy` and `version` through
+    /// `--server`, `credential`) are matched by path, since a bare `policy`
+    /// names policy documents. This is a tripwire, not a proof: a grouped
+    /// import such as `use crate::{cli, policy}` gets past it.
     fn network_capability(source: &str) -> Option<&'static str> {
         [
+            "crate::policy",
+            "crate::version",
+            "crate::credential",
+            "super::policy",
+            "super::version",
+            "super::credential",
             "remote",
             concat!("req", "west"),
             "tokio",
@@ -269,6 +280,7 @@ mod tests {
             "TcpStream",
             "TcpListener",
             "UdpSocket",
+            "UnixStream",
             "to_socket_addrs",
             "lookup_host",
             "std::process",
@@ -285,6 +297,10 @@ mod tests {
     #[test]
     fn the_offline_commands_name_no_network_capability() {
         assert_eq!(network_capability("use crate::remote;"), Some("remote"));
+        assert_eq!(
+            network_capability("crate::version::run(words)"),
+            Some("crate::version")
+        );
         for (file, source) in OFFLINE_MODULES {
             if let Some(name) = network_capability(source) {
                 panic!("{file} names `{name}`; an offline command must make no network request");

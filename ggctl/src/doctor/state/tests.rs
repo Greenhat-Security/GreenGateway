@@ -873,9 +873,14 @@ fn binding_never_changes_a_check_or_the_exit_code() {
     // A directory that holds no store fails as it does alone; binding opens
     // no store, so the deployment still compiles.
     let state = State::new("bound-empty");
+    let before = state.contents();
     let (exit, found, _) = doctor_beside(&bundle, &state);
     assert_eq!(exit, Exit::Invalid, "{found}");
     assert_eq!(offline_compiler(&found), "compiled", "{found}");
+    // Binding created no store: the only directory where a created store
+    // would show up as a new file.
+    assert!(before.is_empty());
+    assert_eq!(state.contents(), before);
     assert_bundle_as_plain(&found, &plain, "compiled");
     let mut wanted = expected(&state.0, &[]);
     wanted[2] = (
@@ -897,6 +902,14 @@ fn binding_never_changes_a_check_or_the_exit_code() {
     assert_eq!(statuses(&found)[bundle_checks()..], wanted);
     let (alone_exit, alone, _) = doctor(&state);
     assert_eq!(alone_exit, Exit::Invalid);
+    // Every state row but drift is the directory's alone; alone, drift has
+    // no bundle to compare.
+    let alone_rows = statuses(&alone);
+    assert_eq!(
+        statuses(&found)[bundle_checks()..][..CHECKS.len() - 1],
+        alone_rows[..CHECKS.len() - 1]
+    );
+    assert_eq!(alone_rows.len(), CHECKS.len());
     assert_eq!(codes(&found), codes(&alone));
     assert_eq!(codes(&found), ["doctor.required_check_failed"]);
 
@@ -923,6 +936,7 @@ fn binding_never_changes_a_check_or_the_exit_code() {
         .all(|(_, status, reason)| status == "skipped" && reason == "doctor.incomplete"));
     let (alone_exit, alone, _) = doctor(&state);
     assert_eq!(alone_exit, Exit::Conflict);
+    assert_eq!(statuses(&found)[bundle_checks()..], statuses(&alone)[..]);
     assert_eq!(codes(&found), codes(&alone));
     drop(held);
 }
