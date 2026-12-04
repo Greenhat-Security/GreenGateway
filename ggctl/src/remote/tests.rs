@@ -1088,3 +1088,139 @@ async fn a_post_whose_connection_was_refused_is_never_retried_and_never_sent() {
         .await;
     assert_eq!(outcome.map(|_| ()), Err(Code::ConnectFailed));
 }
+
+/// ggctl's capabilities handshake (the path it builds, the method it sends,
+/// every status it interprets, and the members and types it reads) against
+/// the admin API document, which is read from disk and never written. The
+/// gateway's side of the same document is held by the gateway's own OpenAPI
+/// tests; this test holds the client's.
+#[test]
+fn the_capabilities_handshake_matches_the_admin_openapi_document() {
+    use std::collections::BTreeSet;
+
+    use gateway_config::{
+        capabilities::{DocumentVersion, SourceMode, MAX_DOCUMENTS, MAX_OPERATIONS},
+        documents::{published_schema, API_VERSION_V1ALPHA1, CAPABILITIES_KIND},
+    };
+    use serde_json::Value;
+
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../docs/openapi/admin.v1alpha1.openapi.json"
+    ))
+    .expect("the admin OpenAPI document");
+    let document: Value = serde_json::from_str(&text).expect("the admin document is JSON");
+
+    // The path ggctl builds below an admin base, and the method it sends
+    // (`Exchange::get`, pinned by
+    // `the_handshake_reads_the_capability_document_with_the_bearer_token_only`).
+    let server = ServerUrl::parse("https://gateway.example.test/v1/admin").expect("server");
+    let path = server.endpoint(CAPABILITIES_PATH).path().to_owned();
+    let operation = &document["paths"][path.as_str()]["get"];
+    assert!(operation.is_object(), "the document has no GET {path}");
+    assert_eq!(operation["x-greengateway-permission"], "admin:config:read");
+
+    // Every status ggctl interprets for this operation is one the document
+    // lists: 200 (read), 503 (`get_json`), 401 and 403 (`send`), and each
+    // refusal `handshake` maps.
+    let responses = operation["responses"].as_object().expect("responses");
+    for status in [200, 401, 403, 503]
+        .into_iter()
+        .chain(CAPABILITIES_REFUSALS.iter().map(|(status, _)| *status))
+    {
+        assert!(
+            responses.contains_key(&status.to_string()),
+            "GET {path} lists no {status} response"
+        );
+    }
+    let published = published_schema(API_VERSION_V1ALPHA1, CAPABILITIES_KIND)
+        .expect("the capabilities schema is published");
+    assert_eq!(
+        responses["200"]["content"]["application/json"]["schema"]["$ref"],
+        format!("../schemas/{}", published.file_name)
+    );
+
+    // The members and types ggctl reads, against that published schema.
+    let schema: Value = serde_json::from_str(published.json).expect("the schema is JSON");
+    let sample = GatewayCapabilities {
+        documents: vec![DocumentVersion {
+            api_version: API_VERSION_V1ALPHA1.to_owned(),
+            kind: CAPABILITIES_KIND.to_owned(),
+        }],
+        operations: vec!["sample_operation".to_owned()],
+        ..GatewayCapabilities::environment("1.2.3")
+    };
+    let value = serde_json::to_value(&sample).expect("the sample serialises");
+    let keys = |object: &Value| -> BTreeSet<String> {
+        object
+            .as_object()
+            .expect("an object")
+            .keys()
+            .cloned()
+            .collect()
+    };
+    let names = |list: &Value| -> BTreeSet<String> {
+        list.as_array()
+            .expect("a list")
+            .iter()
+            .map(|name| name.as_str().expect("a name").to_owned())
+            .collect()
+    };
+    let members: BTreeSet<String> = [
+        "apiVersion",
+        "kind",
+        "gatewayVersion",
+        "sourceMode",
+        "documents",
+        "operations",
+    ]
+    .map(str::to_owned)
+    .into();
+    assert_eq!(keys(&schema["properties"]), members);
+    assert_eq!(names(&schema["required"]), members);
+    assert_eq!(keys(&value), members);
+    let item = &schema["properties"]["documents"]["items"];
+    assert_eq!(schema["additionalProperties"], false);
+    assert_eq!(item["additionalProperties"], false);
+    assert_eq!(keys(&item["properties"]), keys(&value["documents"][0]));
+    assert_eq!(names(&item["required"]), keys(&value["documents"][0]));
+
+    let is_string = |property: &Value| {
+        property["type"] == "string"
+            || property["const"].is_string()
+            || property["enum"]
+                .as_array()
+                .is_some_and(|choices| choices.iter().all(Value::is_string))
+    };
+    for (properties, object) in [
+        (&schema["properties"], &value),
+        (&item["properties"], &value["documents"][0]),
+    ] {
+        for (name, member) in object.as_object().expect("an object") {
+            let property = &properties[name.as_str()];
+            match member {
+                Value::String(_) => assert!(is_string(property), "{name} is not a schema string"),
+                Value::Array(_) => assert_eq!(property["type"], "array", "{name}"),
+                other => panic!("{name} serialises as {other}"),
+            }
+        }
+    }
+    assert_eq!(
+        schema["properties"]["operations"]["items"]["type"],
+        "string"
+    );
+    assert_eq!(
+        schema["properties"]["sourceMode"]["enum"],
+        serde_json::json!([SourceMode::Environment.as_str()])
+    );
+    assert_eq!(schema["properties"]["documents"]["maxItems"], MAX_DOCUMENTS);
+    assert_eq!(
+        schema["properties"]["operations"]["maxItems"],
+        MAX_OPERATIONS
+    );
+
+    let validator = jsonschema::validator_for(&schema).expect("the schema compiles");
+    assert!(validator.is_valid(&value), "the sample fails the schema");
+    let bytes = serde_json::to_vec(&value).expect("the sample serialises");
+    assert_eq!(capabilities::read(&bytes), Ok(sample));
+}
