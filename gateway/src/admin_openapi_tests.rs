@@ -45,16 +45,12 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     ("/v1{ADMIN_PREFIX}/tokens/{id}", Documented),
     ("/v1{ADMIN_PREFIX}/tokens/{id}/revoke", Documented),
     ("/v1{ADMIN_PREFIX}/tokens/{id}/rotate", Documented),
-    // Observability: schema, signals, traffic and principals.
-    (
-        "/v1{ADMIN_PREFIX}/schema/coverage",
-        Pending("observability"),
-    ),
-    (
-        "/v1{ADMIN_PREFIX}/schema/inferred",
-        Pending("observability"),
-    ),
-    ("/v1{ADMIN_PREFIX}/signals", Pending("observability")),
+    // Observability: schema, signals, traffic and principals. The seven
+    // read routes are documented (spec s19g, 19g-A); the four mutations
+    // follow in 19g-B.
+    ("/v1{ADMIN_PREFIX}/schema/coverage", Documented),
+    ("/v1{ADMIN_PREFIX}/schema/inferred", Documented),
+    ("/v1{ADMIN_PREFIX}/signals", Documented),
     (
         "/v1{ADMIN_PREFIX}/signals/{id}/acknowledge",
         Pending("observability"),
@@ -63,20 +59,14 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
         "/v1{ADMIN_PREFIX}/signals/{id}/dismiss",
         Pending("observability"),
     ),
-    (
-        "/v1{ADMIN_PREFIX}/traffic/endpoints",
-        Pending("observability"),
-    ),
-    (
-        "/v1{ADMIN_PREFIX}/traffic/endpoint",
-        Pending("observability"),
-    ),
+    ("/v1{ADMIN_PREFIX}/traffic/endpoints", Documented),
+    ("/v1{ADMIN_PREFIX}/traffic/endpoint", Documented),
     (
         "/v1{ADMIN_PREFIX}/traffic/endpoints/review",
         Pending("observability"),
     ),
-    ("/v1{ADMIN_PREFIX}/principals", Pending("observability")),
-    ("/v1{ADMIN_PREFIX}/principal", Pending("observability")),
+    ("/v1{ADMIN_PREFIX}/principals", Documented),
+    ("/v1{ADMIN_PREFIX}/principal", Documented),
     (
         "/v1{ADMIN_PREFIX}/principal/delegated-tokens/revoke",
         Pending("observability"),
@@ -1261,6 +1251,62 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
         "#/components/schemas/OpenApiSkippedOperation",
         "property_name",
     ),
+    // The observability read bodies omit these when unset: routing context
+    // nobody recorded, an operation without operationId or summary, a field
+    // name kept only as its hash (or only as its name), `open_signals`
+    // without admin:signals:read, a principal without an issuer, and the
+    // recent-events cursor on the last page (spec s19g, owner decision 3).
+    ("#/components/schemas/SchemaObservedEndpoint", "route_host"),
+    (
+        "#/components/schemas/SchemaObservedEndpoint",
+        "route_path_prefix",
+    ),
+    (
+        "#/components/schemas/SchemaObservedEndpoint",
+        "upstream_origin",
+    ),
+    (
+        "#/components/schemas/SchemaObservedEndpoint",
+        "routing_context_known_since",
+    ),
+    (
+        "#/components/schemas/SchemaOpenApiOperation",
+        "operation_id",
+    ),
+    ("#/components/schemas/SchemaOpenApiOperation", "summary"),
+    ("#/components/schemas/InferredQueryParam", "name"),
+    ("#/components/schemas/InferredQueryParam", "name_hash"),
+    ("#/components/schemas/InferredJsonBodyKey", "name"),
+    ("#/components/schemas/InferredJsonBodyKey", "name_hash"),
+    (
+        "#/components/schemas/TrafficEndpointSummary",
+        "open_signals",
+    ),
+    ("#/components/schemas/TrafficEndpointDetail", "open_signals"),
+    ("#/components/schemas/TrafficRoutingContext", "route_host"),
+    (
+        "#/components/schemas/TrafficRoutingContext",
+        "route_path_prefix",
+    ),
+    ("#/components/schemas/TrafficEndpointPrincipal", "issuer"),
+    (
+        "#/components/schemas/TrafficEndpointAuditAvailable",
+        "recent_events_next_cursor",
+    ),
+];
+
+/// The observability schemas that hold `OPTIONAL_MEMBERS` entries (spec
+/// s19g, 19g-A).
+const OBSERVABILITY_OPTIONAL_SCHEMAS: [&str; 9] = [
+    "SchemaObservedEndpoint",
+    "SchemaOpenApiOperation",
+    "InferredQueryParam",
+    "InferredJsonBodyKey",
+    "TrafficEndpointSummary",
+    "TrafficEndpointDetail",
+    "TrafficRoutingContext",
+    "TrafficEndpointPrincipal",
+    "TrafficEndpointAuditAvailable",
 ];
 
 /// Every object schema reachable in `value` (examples aside) rejects
@@ -1750,5 +1796,103 @@ fn admin_openapi_document_is_well_formed() {
     assert!(
         check_object_schemas_are_closed(&copied_skip, "#").is_err(),
         "OpenApiSkippedOperation's optional members are not optional at a copy"
+    );
+
+    // The observability read members are optional exactly where they are
+    // listed, and nowhere else (spec s19g, owner decision 3).
+    let observability_optional: Vec<(&str, &str)> = OPTIONAL_MEMBERS
+        .iter()
+        .copied()
+        .filter(|(pointer, _)| {
+            pointer
+                .strip_prefix("#/components/schemas/")
+                .is_some_and(|name| OBSERVABILITY_OPTIONAL_SCHEMAS.contains(&name))
+        })
+        .collect();
+    assert_eq!(
+        observability_optional,
+        [
+            ("#/components/schemas/SchemaObservedEndpoint", "route_host"),
+            (
+                "#/components/schemas/SchemaObservedEndpoint",
+                "route_path_prefix"
+            ),
+            (
+                "#/components/schemas/SchemaObservedEndpoint",
+                "upstream_origin"
+            ),
+            (
+                "#/components/schemas/SchemaObservedEndpoint",
+                "routing_context_known_since"
+            ),
+            (
+                "#/components/schemas/SchemaOpenApiOperation",
+                "operation_id"
+            ),
+            ("#/components/schemas/SchemaOpenApiOperation", "summary"),
+            ("#/components/schemas/InferredQueryParam", "name"),
+            ("#/components/schemas/InferredQueryParam", "name_hash"),
+            ("#/components/schemas/InferredJsonBodyKey", "name"),
+            ("#/components/schemas/InferredJsonBodyKey", "name_hash"),
+            (
+                "#/components/schemas/TrafficEndpointSummary",
+                "open_signals"
+            ),
+            ("#/components/schemas/TrafficEndpointDetail", "open_signals"),
+            ("#/components/schemas/TrafficRoutingContext", "route_host"),
+            (
+                "#/components/schemas/TrafficRoutingContext",
+                "route_path_prefix"
+            ),
+            ("#/components/schemas/TrafficEndpointPrincipal", "issuer"),
+            (
+                "#/components/schemas/TrafficEndpointAuditAvailable",
+                "recent_events_next_cursor"
+            ),
+        ]
+    );
+    // A nullable member is not an optional one: `upstream_origin` is sent as
+    // null in a routing context, so it stays required there.
+    for (schema, member) in [
+        ("TrafficRoutingContext", "upstream_origin"),
+        ("TrafficEndpointSummary", "latency"),
+        ("TrafficEndpointPrincipal", "user_id"),
+        ("InferredQueryParam", "redacted"),
+        ("TrafficEndpointAuditAvailable", "recent_events"),
+    ] {
+        let mut omitted = document.clone();
+        omitted
+            .pointer_mut(&format!("/components/schemas/{schema}/required"))
+            .and_then(Value::as_array_mut)
+            .expect("required")
+            .retain(|name| name != member);
+        assert!(
+            check_object_schemas_are_closed(&omitted, "#").is_err(),
+            "{schema} leaving the unlisted {member} unrequired is refused"
+        );
+    }
+    let mut required_route_host = document.clone();
+    required_route_host
+        .pointer_mut("/components/schemas/SchemaObservedEndpoint/required")
+        .and_then(Value::as_array_mut)
+        .expect("required")
+        .push(json!("route_host"));
+    assert!(
+        check_object_schemas_are_closed(&required_route_host, "#").is_err(),
+        "requiring the listed SchemaObservedEndpoint.route_host is refused"
+    );
+    let mut cursor_when_omitted = document.clone();
+    cursor_when_omitted["components"]["schemas"]["TrafficEndpointAuditOmitted"]["properties"]
+        ["recent_events_next_cursor"] = json!({"type": "integer"});
+    assert!(
+        check_object_schemas_are_closed(&cursor_when_omitted, "#").is_err(),
+        "recent_events_next_cursor is optional at TrafficEndpointAuditAvailable only"
+    );
+    let mut copied_summary = document.clone();
+    copied_summary["components"]["schemas"]["CopiedSummary"] =
+        document["components"]["schemas"]["TrafficEndpointSummary"].clone();
+    assert!(
+        check_object_schemas_are_closed(&copied_summary, "#").is_err(),
+        "TrafficEndpointSummary's open_signals is not optional at a copy"
     );
 }
