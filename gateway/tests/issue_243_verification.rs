@@ -35,9 +35,11 @@
 //!   counts as ignored.
 //! - Every repository path in backticks, and every relative link, exists.
 //!
-//! `DOCS` lists the ledger, the Policy Studio privacy and threat documents
-//! and the policy migration guide. Their backticked `path#name` tokens,
-//! ledger IDs, paths and links are held to the same rules.
+//! `DOCS` lists the ledger, the Policy Studio privacy and threat documents,
+//! the policy migration guide and the operator guides (the Policy Studio
+//! guide, the recovery and lockout guide and the Docker Compose operating
+//! notes). Their backticked `path#name` tokens, ledger IDs, paths and links
+//! are held to the same rules.
 //!
 //! It needs no database: it reads files, so `cargo test --workspace` runs it
 //! on every pull request.
@@ -57,6 +59,9 @@ const DOCS: &[&str] = &[
     "docs/policy-studio-privacy.md",
     "docs/policy-studio-threats.md",
     "docs/policy-migration.md",
+    "docs/policy-studio-guide.md",
+    "docs/deployment/recovery-and-lockout.md",
+    "docs/deployment/compose-operating-notes.md",
 ];
 
 /// The workflow whose job keys the ledger's CI job column names.

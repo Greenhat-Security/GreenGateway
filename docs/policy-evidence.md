@@ -827,11 +827,12 @@ depends on it. Runs live in the policy history database's
 `policy_evidence_runs` table in standalone mode and in migration 38's table in
 cluster mode, so a run stored on one replica is fetched on any other. Each
 run's row also records the raw digest and completeness of its package's
-`validation.resource_snapshot` (both empty when the package has none, and for
-a run stored by an earlier build even when its package carries one; runs
-expire after one hour), even when the snapshot is incomplete, so a reader must check completeness before
-relying on the digest. They are not served and refuse nothing; a refusal of
-stale evidence is not part of this release. The
+`validation.resource_snapshot`, including when the snapshot is incomplete, so
+a reader must check completeness before relying on the digest. Both are
+empty when the package has none, and for a run stored by an earlier build
+even when its package carries one (runs expire after one hour). They are
+not served and refuse nothing; a refusal of stale evidence is not part of
+this release. The
 two-replica release gate stores a run on one replica, fetches the same
 package, digest and expiry on the other as its owner, and checks that another
 owner gets the same `404` as for an id nobody holds. In standalone mode the
