@@ -6,7 +6,7 @@ use std::{
 };
 
 use gateway_config::{
-    bundle::{read_bundle, PublishedSchemasOnly, ReadOptions},
+    bundle::{read_bundle, sha256_pin, ProductionBundle, PublishedSchemasOnly, ReadOptions},
     ledger::{LedgerActor, RevisionLedger},
     state_dir::{filesystem_kind, FilesystemKind, StateDirectory, StateFile},
 };
@@ -750,4 +750,243 @@ fn every_store_has_a_check_named_after_it() {
         Code::StateDirNetworkFilesystem.as_str(),
         gateway_config::state_dir::NETWORK_FILESYSTEM_CODE
     );
+}
+
+/// `ggctl init --profile production`'s bundle, run in-process: the
+/// standalone topology, whose deployment declares `backend: sqlite` and
+/// `stores: [audit]`, so the reader cannot compile its plan without a state
+/// directory. The second fixture is its parent, removed on drop.
+fn init_production() -> (Fixture, Fixture) {
+    let parent = Fixture::empty();
+    let root = parent.root.join("bundle");
+    let output = root.to_str().expect("UTF-8").to_owned();
+    let (exit, captured) = run(&["init", "--profile", "production", "--output", &output]);
+    assert_eq!(exit, Exit::Success, "{}", captured.stderr());
+    (Fixture { root }, parent)
+}
+
+/// Appends `extra` to the deployment of `bundle` and pins it again in the
+/// manifest, so the reader accepts the changed deployment.
+fn extend_deployment(bundle: &Fixture, extra: &str) {
+    let path = bundle.root.join("deployment.yaml");
+    let mut deployment = fs::read_to_string(&path).expect("the deployment");
+    let old = sha256_pin(deployment.as_bytes());
+    deployment.push_str(extra);
+    bundle.write("deployment.yaml", &deployment);
+    let manifest = fs::read_to_string(bundle.root.join("bundle.yaml")).expect("the manifest");
+    assert!(manifest.contains(&old), "{manifest}");
+    bundle.write(
+        "bundle.yaml",
+        &manifest.replace(&old, &sha256_pin(deployment.as_bytes())),
+    );
+}
+
+/// The accepted bundle at `bundle`.
+fn production(bundle: &Fixture) -> ProductionBundle {
+    crate::validate::read_path(bundle.root.as_os_str(), false)
+        .bundle
+        .expect("the bundle reads")
+}
+
+/// `doctor BUNDLE --format json`, which never binds a state directory.
+fn plain_doctor(bundle: &Fixture) -> (Exit, Value) {
+    let (exit, captured) = run(&["doctor", bundle.path(), "--format", "json"]);
+    assert_no_canary(&captured);
+    (exit, report(&captured))
+}
+
+fn offline_compiler(found: &Value) -> &Value {
+    &found["result"]["bundle"]["deployment"]["offlineCompiler"]
+}
+
+/// The bundle rows and summary `beside` (`doctor BUNDLE --state-dir DIR`)
+/// reports are those of `plain` (`doctor BUNDLE`), except that its
+/// `offlineCompiler` is `offline_compiler`.
+fn assert_bundle_as_plain(beside: &Value, plain: &Value, offline_compiler: &str) {
+    assert_eq!(statuses(beside)[..bundle_checks()], statuses(plain)[..]);
+    let mut bundle = plain["result"]["bundle"].clone();
+    bundle["deployment"]["offlineCompiler"] = Value::from(offline_compiler);
+    assert_eq!(beside["result"]["bundle"], bundle);
+}
+
+/// The state rows of `State::seeded` beside a bundle other than the one
+/// its ledger was seeded from.
+fn seeded_rows_with_drift(state: &State) -> Vec<(String, String, String)> {
+    let mut wanted = expected(
+        &state.0,
+        &[
+            (StateFile::Audit, "pass", "doctor.passed"),
+            (StateFile::ConfigLedger, "pass", "doctor.passed"),
+        ],
+    );
+    *wanted.last_mut().expect("the drift check") = (
+        "state_dir.ledger_drift".to_owned(),
+        "warning".to_owned(),
+        "doctor.ledger_drift".to_owned(),
+    );
+    wanted
+}
+
+#[test]
+fn the_doctor_compiles_a_standalone_bundle_against_the_locked_directory() {
+    let (bundle, _parent) = init_production();
+    // The init output is complete once its stores are bound: nothing but
+    // the state directory was missing.
+    let accepted = production(&bundle);
+    assert!(accepted.deployment.offline_plan().is_none());
+    assert!(!accepted.deployment.standalone_stores.is_empty());
+    let scratch = State::new("bindable");
+    let bound =
+        accepted.bind_standalone_stores(StateDirectory::acquire(&scratch.0).expect("locks"));
+    assert!(matches!(bound, Ok(Some(_))), "{bound:?}");
+    drop(bound);
+
+    let (exit, captured) = run(&["validate", bundle.path(), "--format", "json"]);
+    assert_eq!(exit, Exit::Success, "{}", captured.stdout());
+    assert_eq!(offline_compiler(&report(&captured)), "not_checked");
+    let (exit, plain) = plain_doctor(&bundle);
+    assert_eq!(exit, Exit::Success, "{plain}");
+    assert_eq!(offline_compiler(&plain), "not_checked");
+
+    let state = State::seeded("bound");
+    let before = (state.contents(), snapshot(&bundle.root));
+    let (exit, found, _) = doctor_beside(&bundle, &state);
+    assert_eq!(exit, Exit::Success, "{found}");
+    assert_eq!(offline_compiler(&found), "compiled", "{found}");
+    assert_bundle_as_plain(&found, &plain, "compiled");
+    assert_eq!(
+        statuses(&found)[bundle_checks()..],
+        seeded_rows_with_drift(&state)
+    );
+    // A drift warning adds no diagnostic.
+    assert!(codes(&found).is_empty(), "{found}");
+    // Binding opens no store, and its plan released the lock.
+    assert_eq!((state.contents(), snapshot(&bundle.root)), before);
+    drop(StateDirectory::acquire(&state.0).expect("the doctor released the lock"));
+}
+
+#[test]
+fn binding_never_changes_a_check_or_the_exit_code() {
+    let (bundle, _parent) = init_production();
+    let (_, plain) = plain_doctor(&bundle);
+
+    // A directory that holds no store fails as it does alone; binding opens
+    // no store, so the deployment still compiles.
+    let state = State::new("bound-empty");
+    let before = state.contents();
+    let (exit, found, _) = doctor_beside(&bundle, &state);
+    assert_eq!(exit, Exit::Invalid, "{found}");
+    assert_eq!(offline_compiler(&found), "compiled", "{found}");
+    // Binding created no store: the only directory where a created store
+    // would show up as a new file.
+    assert!(before.is_empty());
+    assert_eq!(state.contents(), before);
+    assert_bundle_as_plain(&found, &plain, "compiled");
+    let mut wanted = expected(&state.0, &[]);
+    wanted[2] = (
+        "state_dir.stores".to_owned(),
+        "fail".to_owned(),
+        "doctor.no_store".to_owned(),
+    );
+    // With no store, there is no size to judge the free space against.
+    wanted[10] = (
+        "state_dir.free_space".to_owned(),
+        "skipped".to_owned(),
+        "doctor.incomplete".to_owned(),
+    );
+    *wanted.last_mut().expect("the drift check") = (
+        "state_dir.ledger_drift".to_owned(),
+        "skipped".to_owned(),
+        "doctor.not_present".to_owned(),
+    );
+    assert_eq!(statuses(&found)[bundle_checks()..], wanted);
+    let (alone_exit, alone, _) = doctor(&state);
+    assert_eq!(alone_exit, Exit::Invalid);
+    // Every state row but drift is the directory's alone; alone, drift has
+    // no bundle to compare.
+    let alone_rows = statuses(&alone);
+    assert_eq!(
+        statuses(&found)[bundle_checks()..][..CHECKS.len() - 1],
+        alone_rows[..CHECKS.len() - 1]
+    );
+    assert_eq!(alone_rows.len(), CHECKS.len());
+    assert_eq!(codes(&found), codes(&alone));
+    assert_eq!(codes(&found), ["doctor.required_check_failed"]);
+
+    // A directory another process holds is never bound.
+    let state = State::seeded("bound-locked");
+    let held = StateDirectory::acquire(&state.0).expect("a gateway holds the lock");
+    let (exit, found, _) = doctor_beside(&bundle, &state);
+    assert_eq!(exit, Exit::Conflict, "{found}");
+    assert_eq!(offline_compiler(&found), "not_checked", "{found}");
+    assert_bundle_as_plain(&found, &plain, "not_checked");
+    let rows = statuses(&found);
+    let (lock, others) = rows[bundle_checks()..].split_first().expect("state rows");
+    assert_eq!(
+        lock,
+        &(
+            "state_dir.lock".to_owned(),
+            "fail".to_owned(),
+            "state_dir.locked".to_owned()
+        )
+    );
+    assert_eq!(others.len(), CHECKS.len() - 1);
+    assert!(others
+        .iter()
+        .all(|(_, status, reason)| status == "skipped" && reason == "doctor.incomplete"));
+    let (alone_exit, alone, _) = doctor(&state);
+    assert_eq!(alone_exit, Exit::Conflict);
+    assert_eq!(statuses(&found)[bundle_checks()..], statuses(&alone)[..]);
+    assert_eq!(codes(&found), codes(&alone));
+    drop(held);
+}
+
+#[test]
+fn bound_secret_references_and_refused_deployments_stay_not_checked() {
+    // A secret reference: binding completes no plan.
+    let (secret, _secret_parent) = init_production();
+    extend_deployment(&secret, "  upstream:\n    url: {\"secret\":\"pending\"}\n");
+    // Trusted headers with no CIDRs: the reader accepts the deployment and
+    // the bound compile refuses it, which the doctor does not report.
+    let (refused, _refused_parent) = init_production();
+    extend_deployment(&refused, "  trusted_proxies:\n    trust_headers: true\n");
+    let scratch = State::new("unbindable");
+    let bind = |bundle: &Fixture| {
+        production(bundle)
+            .bind_standalone_stores(StateDirectory::acquire(&scratch.0).expect("locks"))
+    };
+    let bound = bind(&secret);
+    assert!(matches!(bound, Ok(None)), "{bound:?}");
+    drop(bound);
+    let bound = bind(&refused);
+    assert!(bound.is_err(), "{bound:?}");
+    drop(bound);
+
+    for (bundle, label) in [(&secret, "bound-secret"), (&refused, "bound-refused")] {
+        let (exit, captured) = run(&["validate", bundle.path(), "--format", "json"]);
+        assert_eq!(exit, Exit::Success, "{label}: {}", captured.stdout());
+        let (exit, plain) = plain_doctor(bundle);
+        assert_eq!(exit, Exit::Success, "{label}: {plain}");
+        assert_eq!(offline_compiler(&plain), "not_checked");
+
+        let state = State::seeded(label);
+        let (exit, found, _) = doctor_beside(bundle, &state);
+        assert_eq!(exit, Exit::Success, "{label}: {found}");
+        assert_eq!(offline_compiler(&found), "not_checked", "{label}: {found}");
+        assert_bundle_as_plain(&found, &plain, "not_checked");
+        assert_eq!(
+            statuses(&found)[bundle_checks()..],
+            seeded_rows_with_drift(&state)
+        );
+        assert_eq!(codes(&found), codes(&plain), "{label}");
+        if label == "bound-secret" {
+            assert_eq!(
+                row(&found, "bundle.secret_references"),
+                pair("skipped", "doctor.secret_presence_unchecked")
+            );
+        } else {
+            assert!(codes(&found).is_empty(), "{found}");
+        }
+        drop(StateDirectory::acquire(&state.0).expect("the doctor released the lock"));
+    }
 }

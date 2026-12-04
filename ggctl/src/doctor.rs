@@ -593,11 +593,9 @@ fn run_state_dir(invocation: &Invocation, io: &mut Io<'_>, argument: usize, path
         Some(read) => read
             .bundle
             .as_ref()
-            .map_or(state::Compared::NotAccepted, |bundle| {
-                state::Compared::Accepted(&bundle.source_digest)
-            }),
+            .map_or(state::Compared::NotAccepted, state::Compared::Accepted),
     };
-    let bundle = read.as_ref().and_then(BundleRecord::of);
+    let mut bundle = read.as_ref().and_then(BundleRecord::of);
     let title = match (&read, &bundle) {
         (None, _) => "state directory".to_owned(),
         (Some(_), None) => "bundle and state directory".to_owned(),
@@ -607,7 +605,12 @@ fn run_state_dir(invocation: &Invocation, io: &mut Io<'_>, argument: usize, path
         || (Vec::new(), Vec::new()),
         |read| (checks(read, started.elapsed()), validate::diagnostics(read)),
     );
-    let (state_checks, state_diagnostics) = state::checks(path, argument, compared);
+    let (state_checks, state_diagnostics, compiled) = state::checks(path, argument, compared);
+    if compiled {
+        if let Some(bundle) = &mut bundle {
+            bundle.mark_compiled();
+        }
+    }
     checks.extend(state_checks);
     diagnostics.extend(state_diagnostics);
     let result = DoctorResult {

@@ -209,4 +209,116 @@ mod tests {
             assert!(captured.stdout().contains(marker), "{shell}");
         }
     }
+
+    /// The source files of the commands that take no remote option, except
+    /// `evidence verify`, which has its own scan. The shared helpers
+    /// (`report.rs`, `diagnostic.rs`, `input.rs`, `output.rs`, `sarif.rs`,
+    /// `cli.rs`) name the remote error codes and `std::process`
+    /// legitimately and are not scanned; the scan is per file and does not
+    /// follow calls. A new non-test submodule of an offline command must be
+    /// added here, or it is not scanned.
+    const OFFLINE_MODULES: &[(&str, &str)] = &[
+        ("validate.rs", include_str!("validate.rs")),
+        ("doctor.rs", include_str!("doctor.rs")),
+        (
+            "doctor/environment.rs",
+            include_str!("doctor/environment.rs"),
+        ),
+        ("doctor/state.rs", include_str!("doctor/state.rs")),
+        ("diff.rs", include_str!("diff.rs")),
+        ("init.rs", include_str!("init.rs")),
+        ("env.rs", include_str!("env.rs")),
+        ("convert.rs", include_str!("convert.rs")),
+        ("pin.rs", include_str!("pin.rs")),
+        ("ledger.rs", include_str!("ledger.rs")),
+        ("backup.rs", include_str!("backup.rs")),
+        ("schema.rs", include_str!("schema.rs")),
+        ("completion.rs", include_str!("completion.rs")),
+        ("help.rs", include_str!("help.rs")),
+        ("man.rs", include_str!("man.rs")),
+    ];
+
+    /// The commands those modules implement.
+    const OFFLINE_COMMANDS: &[&str] = &[
+        "init",
+        "validate",
+        "pin",
+        "convert",
+        "doctor",
+        "diff",
+        "ledger seed",
+        "ledger verify",
+        "ledger rollback",
+        "backup create",
+        "backup verify",
+        "backup restore",
+        "schema",
+        "completion",
+        "help",
+    ];
+
+    /// The first network capability or remote-client name `source` names,
+    /// comments included. The client crate's name is assembled, so that no
+    /// file but the remote client names it (scripts/check-egress-only.sh).
+    /// The modules that reach the network (`policy` and `version` through
+    /// `--server`, `credential`) are matched by path, since a bare `policy`
+    /// names policy documents. This is a tripwire, not a proof: a grouped
+    /// import such as `use crate::{cli, policy}` gets past it.
+    fn network_capability(source: &str) -> Option<&'static str> {
+        [
+            "crate::policy",
+            "crate::version",
+            "crate::credential",
+            "super::policy",
+            "super::version",
+            "super::credential",
+            "remote",
+            concat!("req", "west"),
+            "tokio",
+            "hyper",
+            "std::net",
+            "TcpStream",
+            "TcpListener",
+            "UdpSocket",
+            "UnixStream",
+            "to_socket_addrs",
+            "lookup_host",
+            "std::process",
+            "Command::",
+            "mcp_config",
+            "AdminClient",
+            "handshake",
+            "block_on",
+        ]
+        .into_iter()
+        .find(|name| source.contains(name))
+    }
+
+    #[test]
+    fn the_offline_commands_name_no_network_capability() {
+        assert_eq!(network_capability("use crate::remote;"), Some("remote"));
+        assert_eq!(
+            network_capability("crate::version::run(words)"),
+            Some("crate::version")
+        );
+        for (file, source) in OFFLINE_MODULES {
+            if let Some(name) = network_capability(source) {
+                panic!("{file} names `{name}`; an offline command must make no network request");
+            }
+        }
+        for name in OFFLINE_COMMANDS {
+            let command = crate::cli::COMMANDS
+                .iter()
+                .find(|command| command.name == *name)
+                .unwrap_or_else(|| panic!("{name} is a command"));
+            for option in command.options {
+                assert!(
+                    option.name != "--server"
+                        && !crate::remote::REMOTE_OPTIONS.contains(&option.name),
+                    "{name} takes the remote option {}",
+                    option.name
+                );
+            }
+        }
+    }
 }
