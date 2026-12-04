@@ -843,6 +843,303 @@ mod cluster_document_keys {
         assert_eq!(document_evidence_count(pool).await, evidence);
     }
 
+    /// The cluster answers of the legacy tools registration are the ones the
+    /// admin OpenAPI document gives (spec s19f): the capability refusal, the
+    /// preview and its ETag, a keyed commit, its replay, both kinds of
+    /// conflicting reuse of the key, a stale `If-Match`, and the keyed
+    /// refusals in the order the handler checks them. Bodies are checked by
+    /// member and schema location, never printed whole.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn postgres_tools_registration_answers_match_the_admin_openapi_document() {
+        use super::super::admin_openapi_tests::admin_openapi_document;
+        use super::super::admin_tokens_openapi_tests::assert_token_answer;
+        use super::super::admin_tools_import_openapi_tests::{
+            assert_preview_tools_are_tools_v0, tools_v0_validator,
+        };
+        const PREVIEW: &str = TOOLS_OPENAPI_PREVIEW_ADMIN_ROUTE;
+        const REGISTER: &str = TOOLS_OPENAPI_REGISTER_ADMIN_ROUTE;
+        const KEY_MALFORMED: &str = "Idempotency-Key must be one canonical lowercase UUIDv7";
+        const KEY_REPEATED: &str = "Idempotency-Key must occur exactly once";
+
+        let Some((_database, foundation)) = database().await else {
+            return;
+        };
+        let pool = foundation.pool();
+        let document = admin_openapi_document();
+        let (router, earlier) = keyed_replica(pool, true, test_audit_log(), |_| {}).await;
+        let admin = signed_token_with_issuer("operator", &["policy-admin"], CLUSTER_ISSUER);
+        let body = |names: &[&str]| {
+            json!({"spec": widget_openapi_spec(), "selected_tool_names": names}).to_string()
+        };
+        let seeded =
+            storage::ToolControlPlane::active_tools(&storage::PostgresToolStore::new(pool.clone()))
+                .await
+                .unwrap()
+                .unwrap()
+                .etag;
+
+        // 1. A live member lacks caller keys.
+        let (status, _, refused) = call(
+            &router,
+            Method::POST,
+            REGISTER,
+            &admin,
+            Some(body(&["createWidget"])),
+            &[("if-match", &seeded)],
+            Some(&caller_key(70)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{:?}", refused["error"]);
+        assert_eq!(refused["reason"], json!("capability_not_advertised"));
+        assert_token_answer(
+            &document,
+            REGISTER,
+            "post",
+            status,
+            &refused,
+            Some("AdminReasonedError"),
+        );
+
+        // 2. That member goes stale.
+        stale(pool, earlier).await;
+
+        // 3. The preview, sent as `application/json`, and its ETag.
+        let (status, headers, preview) = call(
+            &router,
+            Method::POST,
+            PREVIEW,
+            &admin,
+            Some(widget_openapi_spec().to_owned()),
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{:?}", preview["error"]);
+        assert_token_answer(&document, PREVIEW, "post", status, &preview, None);
+        assert_preview_tools_are_tools_v0(&tools_v0_validator(), &preview);
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        let etag = headers[header::ETAG].to_str().unwrap().to_owned();
+        assert_eq!(etag, seeded, "the preview names the current tools ETag");
+        let etag_schema =
+            jsonschema::validator_for(&document["components"]["headers"]["ToolsETag"]["schema"])
+                .unwrap();
+        assert!(etag_schema.is_valid(&json!(etag)));
+
+        // 4. A keyed commit, its replay, the key reused for another body and
+        // for another If-Match, and a stale unkeyed If-Match.
+        let key = caller_key(71);
+        let (status, headers, registered) = call(
+            &router,
+            Method::POST,
+            REGISTER,
+            &admin,
+            Some(body(&["createWidget"])),
+            &[("if-match", &etag)],
+            Some(&key),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{:?}", registered["error"]);
+        assert_token_answer(&document, REGISTER, "post", status, &registered, None);
+        let committed = headers[header::ETAG].to_str().unwrap().to_owned();
+        assert_ne!(committed, etag);
+        assert!(etag_schema.is_valid(&json!(committed)));
+
+        let (status, headers, receipt) = call(
+            &router,
+            Method::POST,
+            REGISTER,
+            &admin,
+            Some(body(&["createWidget"])),
+            &[("if-match", &etag)],
+            Some(&key),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{:?}", receipt["error"]);
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_receipt(&receipt, &key, "tools.publish", "tools");
+        assert_token_answer(&document, REGISTER, "post", status, &receipt, None);
+
+        for (what, sent, if_match) in [
+            ("another body", body(&["getWidget"]), etag.as_str()),
+            (
+                "another If-Match",
+                body(&["createWidget"]),
+                committed.as_str(),
+            ),
+        ] {
+            let (status, _, refused) = call(
+                &router,
+                Method::POST,
+                REGISTER,
+                &admin,
+                Some(sent),
+                &[("if-match", if_match)],
+                Some(&key),
+            )
+            .await;
+            assert_eq!(
+                status,
+                StatusCode::CONFLICT,
+                "{what}: {:?}",
+                refused["error"]
+            );
+            assert_eq!(
+                refused["reason"],
+                json!("caller_operation_conflict"),
+                "{what}"
+            );
+            assert_token_answer(
+                &document,
+                REGISTER,
+                "post",
+                status,
+                &refused,
+                Some("AdminReasonedError"),
+            );
+        }
+
+        let (status, _, refused) = call(
+            &router,
+            Method::POST,
+            REGISTER,
+            &admin,
+            Some(body(&["createWidget"])),
+            &[("if-match", &etag)],
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::PRECONDITION_FAILED,
+            "{:?}",
+            refused["error"]
+        );
+        assert_eq!(
+            refused,
+            json!({"error": "If-Match does not match the current tools ETag"})
+        );
+        assert_token_answer(&document, REGISTER, "post", status, &refused, None);
+
+        // 5. Keyed refusals: a malformed key, an uppercase key and two keys;
+        // a principal without an issuer; and a non-ASCII If-Match, which is
+        // bound before the key is read.
+        let uppercase = caller_key(72).to_uppercase();
+        let second = caller_key(73);
+        for (keys, message) in [
+            (vec!["not-a-uuid"], KEY_MALFORMED),
+            (vec![uppercase.as_str()], KEY_MALFORMED),
+            (vec![key.as_str(), second.as_str()], KEY_REPEATED),
+        ] {
+            let mut headers = vec![("if-match", committed.as_str())];
+            headers.extend(keys.iter().map(|key| ("idempotency-key", *key)));
+            let (status, _, refused) = call(
+                &router,
+                Method::POST,
+                REGISTER,
+                &admin,
+                Some(body(&["createWidget"])),
+                &headers,
+                None,
+            )
+            .await;
+            assert_eq!(
+                status,
+                StatusCode::BAD_REQUEST,
+                "{keys:?}: {:?}",
+                refused["error"]
+            );
+            assert_eq!(refused, json!({"error": message}), "{keys:?}");
+            assert_token_answer(
+                &document,
+                REGISTER,
+                "post",
+                status,
+                &refused,
+                Some("AdminError"),
+            );
+        }
+
+        // Every bearer principal of a provider carries an issuer (the
+        // provider's own when the token names none), so the principal
+        // without one is handed in directly, on a replica with
+        // AUTH_ENABLED=false, as the token family's tests do. The tools
+        // document it loads now holds a tool, which needs an upstream to
+        // build (it is never called).
+        let (issuerless_router, _) = keyed_replica(pool, false, test_audit_log(), |config| {
+            config.auth_enabled = false;
+            config.upstream_url = Some("http://127.0.0.1:65535".into());
+        })
+        .await;
+        let issuerless_register = |key: Option<String>| {
+            let mut request = Request::builder()
+                .method(Method::POST)
+                .uri(REGISTER)
+                .header(header::AUTHORIZATION, "Bearer test-token")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::IF_MATCH, committed.as_str());
+            if let Some(key) = key {
+                request = request.header("idempotency-key", key);
+            }
+            let mut request = request.body(Body::from(body(&["getWidget"]))).unwrap();
+            let principal = test_principal(&["policy-admin"]);
+            assert!(principal.issuer.is_none());
+            request.extensions_mut().insert(principal);
+            request
+        };
+        // The control: unkeyed, the same principal and body pass the policy
+        // stage and the handler's permission check and reach tool selection,
+        // which refuses the API-key-header tool. So the keyed 403 below is
+        // the key owner's missing issuer, not a permission refusal.
+        let response = issuerless_router
+            .clone()
+            .oneshot(issuerless_register(None))
+            .await
+            .unwrap();
+        let status = response.status();
+        let refused = json_body(response).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", refused["error"]);
+        assert_eq!(refused["unsupported_tool_names"], json!(["getWidget"]));
+        assert_token_answer(
+            &document,
+            REGISTER,
+            "post",
+            status,
+            &refused,
+            Some("UnsupportedToolAuthRequirements"),
+        );
+        let response = issuerless_router
+            .clone()
+            .oneshot(issuerless_register(Some(caller_key(74))))
+            .await
+            .unwrap();
+        let status = response.status();
+        let refused = json_body(response).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{:?}", refused["error"]);
+        assert_eq!(refused, json!({"error": "forbidden"}));
+        assert_token_answer(&document, REGISTER, "post", status, &refused, None);
+
+        let (status, _, refused) = call(
+            &router,
+            Method::POST,
+            REGISTER,
+            &admin,
+            Some(body(&["createWidget"])),
+            &[("if-match", "\"\u{e9}\"")],
+            Some("not-a-uuid"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", refused["error"]);
+        assert_eq!(refused, json!({"error": "invalid precondition header"}));
+        assert_token_answer(
+            &document,
+            REGISTER,
+            "post",
+            status,
+            &refused,
+            Some("AdminError"),
+        );
+    }
+
     /// One `PUT .../policy` on a fresh replica in required mode with the
     /// given delivery format and sink (`None`: the log sink), keyed or not.
     async fn required_mode_policy_put(

@@ -33,6 +33,8 @@ mod admin_tokens_app_tests;
 mod admin_tokens_openapi_tests;
 #[path = "admin_tools_app_tests.rs"]
 mod admin_tools_app_tests;
+#[path = "admin_tools_import_openapi_tests.rs"]
+mod admin_tools_import_openapi_tests;
 #[path = "audit_durability_app_tests.rs"]
 mod audit_durability_app_tests;
 #[path = "audit_stream_app_tests.rs"]

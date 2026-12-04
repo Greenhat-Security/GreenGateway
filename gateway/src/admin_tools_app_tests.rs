@@ -1637,11 +1637,11 @@ async fn tools_admin_harness_with_policy_and_upstream(
     .await
 }
 
-fn tools_openapi_preview_request(token: &str, spec: &str) -> Request<Body> {
+pub(super) fn tools_openapi_preview_request(token: &str, spec: &str) -> Request<Body> {
     tools_openapi_preview_request_with_content_type(token, spec, "text/plain; charset=utf-8")
 }
 
-fn tools_openapi_preview_request_with_content_type(
+pub(super) fn tools_openapi_preview_request_with_content_type(
     token: &str,
     spec: &str,
     content_type: &str,

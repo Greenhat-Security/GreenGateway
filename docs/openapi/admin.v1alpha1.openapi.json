@@ -3,7 +3,7 @@
   "info": {
     "title": "GreenGateway Admin API",
     "version": "0.1.0",
-    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the audit query and event stream routes, the service-token routes, and the admin sign-in routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
+    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, and the legacy tool registration (tools-file import) routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
   },
   "servers": [
     {
@@ -34,6 +34,9 @@
     },
     {
       "name": "SignIn"
+    },
+    {
+      "name": "ToolsImport"
     }
   ],
   "paths": {
@@ -1407,6 +1410,323 @@
           }
         }
       }
+    },
+    "/v1/admin/tools/openapi/preview": {
+      "post": {
+        "operationId": "previewOpenApiTools",
+        "tags": [
+          "ToolsImport"
+        ],
+        "summary": "Preview the tools an OpenAPI document would register",
+        "description": "Requires admin:tools:read. Generates tools from an OpenAPI 3.x document and reports them with the current tools document's ETag; nothing is written. This is the legacy tools-file import; managed OpenAPI Connections (`/connections/{id}/openapi/preview` and `/connections/{id}/openapi/register`, described in admin-connections.v1) are the other way to turn an OpenAPI document into tools. The OpenAPI document is sent inline: the gateway never fetches a URL or a non-local $ref named in it, and makes no request to the servers it describes. The route is a read, but it is a POST, so a cookie session still needs CSRF. An Idempotency-Key is refused before the handler runs (400 reason `idempotency_key_unsupported`). In order: no principal is 401; without a POLICY_FILE 404, and without admin:tools:read 403; without a tools store 404; the tools document is read (500 or 503 when it cannot be), before the body; the body is read (413 over MAX_BODY_SIZE); a body that is not UTF-8 is 400 `invalid OpenAPI spec UTF-8: ...`, and one tools cannot be generated from is 400 `invalid OpenAPI spec: ...`. Cluster mode reads the PostgreSQL tools document and answers with the same bodies. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "x-greengateway-permission": "admin:tools:read",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The OpenAPI document as text. The handler never reads the Content-Type, which only decides admission: `application/json` stands for the configured VALIDATION_ALLOWED_CONTENT_TYPES (default `application/json`), and this route alone also admits `text/plain`, `application/yaml` and `application/x-yaml`. Any other media type is refused with 415 before the handler runs.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "The OpenAPI 3.x document text (JSON or YAML; the gateway tries JSON, then YAML, whatever the Content-Type)."
+              }
+            },
+            "text/plain": {
+              "schema": {
+                "type": "string",
+                "description": "The OpenAPI 3.x document text (JSON or YAML; the gateway tries JSON, then YAML, whatever the Content-Type)."
+              }
+            },
+            "application/yaml": {
+              "schema": {
+                "type": "string",
+                "description": "The OpenAPI 3.x document text (JSON or YAML; the gateway tries JSON, then YAML, whatever the Content-Type)."
+              }
+            },
+            "application/x-yaml": {
+              "schema": {
+                "type": "string",
+                "description": "The OpenAPI 3.x document text (JSON or YAML; the gateway tries JSON, then YAML, whatever the Content-Type)."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The tools the document would register; nothing was written.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ToolsETag"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenApiToolsPreview"
+                },
+                "example": {
+                  "tools": [],
+                  "operation_id_fallbacks": [],
+                  "skipped_operations": [
+                    {
+                      "method": "TRACE",
+                      "path_template": "/widgets",
+                      "reason": "unsafe_trace_method"
+                    }
+                  ],
+                  "api_key_header_auth_requirements": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The document is not one tools can be generated from (`invalid OpenAPI spec UTF-8: ...` or `invalid OpenAPI spec: ...`), or an Idempotency-Key was sent (`this route does not honour an Idempotency-Key; nothing was changed`, reason `idempotency_key_unsupported`). Nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AdminError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AdminReasonedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden",
+            "description": "The request is forbidden: the principal does not hold admin:tools:read (`forbidden`), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`)."
+          },
+          "404": {
+            "$ref": "#/components/responses/ToolsNotFound"
+          },
+          "413": {
+            "description": "The request body exceeds MAX_BODY_SIZE; nothing was read further.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLarge"
+                },
+                "example": {
+                  "error": "payload too large",
+                  "max_body_size": 1048576
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ToolsStoreFailed",
+            "description": "The tools file could not be read; nothing was changed. Standalone only: `tools file read failed` or `tools file ETag computation failed`. Cluster mode never answers 500 here: a tools document it cannot read is 503 `tools control plane unavailable`."
+          },
+          "503": {
+            "$ref": "#/components/responses/ToolsUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/tools/openapi/register": {
+      "post": {
+        "operationId": "registerOpenApiTools",
+        "tags": [
+          "ToolsImport"
+        ],
+        "summary": "Register tools generated from an OpenAPI document",
+        "description": "Requires admin:tools:write. Generates tools from an OpenAPI 3.x document and adds the selected ones to the tools document. This is the legacy tools-file import; managed OpenAPI Connections (`/connections/{id}/openapi/preview` and `/connections/{id}/openapi/register`, described in admin-connections.v1) are the other way to turn an OpenAPI document into tools. The OpenAPI document is sent inline: the gateway never fetches a URL or a non-local $ref named in it, and makes no request to the servers it describes. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. The checks run in this order: no principal is 401; without a POLICY_FILE 404, and without admin:tools:write 403; without a tools store 404; the body is read (413 over MAX_BODY_SIZE); a body that is not an OpenApiToolsRegisterRequest is 400 `invalid OpenAPI tools register JSON: ...`, and an empty selection 400 `selected_tool_names must include at least one tool name`. Then the Idempotency-Key: standalone mode refuses any key with 400 `standalone_caller_key_unsupported`; cluster mode checks, in order, that If-Match is visible ASCII, the key, and the actor; then the authority-evidence gate (409 `authority_evidence_unsupported`), for a keyed request in cluster mode the operation gate, and the replay of an exact retry (200 with the first request's receipt; the same key bound to another request is 409 `caller_operation_conflict`). Then the specification is generated (400 `invalid OpenAPI spec: ...`) and the selection checked against it (400); then If-Match (428, 400, 412) and name collisions with the tools document (409); then the change is committed. A commit emits the audit event `tool_registry_changed`; a replay emits none and parses no specification. Cluster mode reads and commits the PostgreSQL tools document under a compare-and-swap on its ETag. In standalone mode with AUTHORITY_EVIDENCE_DURABILITY=required, an unkeyed registration is 409 authority_evidence_unsupported and a keyed one is 400 standalone_caller_key_unsupported, so the route registers nothing in that configuration.",
+        "x-greengateway-permission": "admin:tools:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ToolsIfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/ToolsIdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenApiToolsRegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Cluster mode only: an exact retry under the same key; nothing is registered again and no audit event is emitted.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolsOperationReceipt"
+                },
+                "example": {
+                  "operation_id": "00000000-0000-7000-8000-000000000001",
+                  "operation": "tools.publish",
+                  "resource_id": "tools",
+                  "revision": 1,
+                  "committed_at": "2026-01-01T00:00:00Z"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Registered: the selected tools were added to the tools document.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ToolsETag"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenApiToolsRegistration"
+                },
+                "example": {
+                  "registered_tool_names": [
+                    "createWidget"
+                  ],
+                  "tool_count": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed; nothing was changed. The body says how: `invalid OpenAPI tools register JSON: ...` (not JSON, a member of the wrong type, a missing member or an unknown member), `selected_tool_names must include at least one tool name`, standalone only `standalone mode records no Idempotency-Key for this change; nothing was changed` (reason `standalone_caller_key_unsupported`, for any key, malformed or not), cluster only `invalid precondition header`, `Idempotency-Key must be one canonical lowercase UUIDv7` or `Idempotency-Key must occur exactly once`, `invalid OpenAPI spec: ...`, `selected_tool_names contains duplicate names: ...`, `selected tool names were not generated: ...`, an UnsupportedToolAuthRequirements body (`cannot register selected OpenAPI tools: upstream API-key header injection is not yet supported; see issue #36's known limitation`, with the selected tools that need an API-key header in `unsupported_tool_names`), or `If-Match header must be valid ASCII`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AdminError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AdminReasonedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnsupportedToolAuthRequirements"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden",
+            "description": "The request is forbidden: the principal does not hold admin:tools:write (`forbidden`), or, in cluster mode, an Idempotency-Key was sent by a caller that cannot own one: a provider-authenticated principal without a canonical issuer, or an actor that cannot be recorded (`forbidden`), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`)."
+          },
+          "404": {
+            "$ref": "#/components/responses/ToolsNotFound"
+          },
+          "409": {
+            "description": "Nothing was registered: a selected name is already in the tools document (ToolNameConflict, `tool name collision`); the merged tools conflict with the active tool registry (`OpenAPI tools conflict with the active tool registry`, both modes); cluster only, the authority holds the name in another lane (`tool name '<name>' is already published by the <lane> lane (<owner>)`); the Idempotency-Key is bound to a different request (`reason` `caller_operation_conflict`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the registration (`reason` `authority_evidence_unsupported`, with `operation`); or, for a keyed request in cluster mode, the operation gate found a live member that does not advertise what the change needs (`{error, reason}`, for example reason `capability_not_advertised`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AdminError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AdminReasonedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AuthorityEvidenceUnsupported"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ToolNameConflict"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match names no current ETag (`If-Match does not match the current tools ETag`), or, in cluster mode, another writer committed first. Nothing was changed; read the ETag again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                "example": {
+                  "error": "If-Match does not match the current tools ETag"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds MAX_BODY_SIZE; nothing was read further.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLarge"
+                },
+                "example": {
+                  "error": "payload too large",
+                  "max_body_size": 1048576
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "No If-Match header was sent (`If-Match header is required`). Nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                "example": {
+                  "error": "If-Match header is required"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ToolsStoreFailed",
+            "description": "The tools store failed. Standalone only: `tools file read failed` and `tools file ETag computation failed` (reading the current file), where nothing was changed, and `tools file persist failed` (the file could not be written; the gateway then puts the previous tools back into the in-memory registry, and logs an error if that fails). Both modes: `tools file merge failed`, before anything is written, so nothing was changed; and `tools file ETag computation failed` after the registration is committed (computing the new ETag), when the change is durable and `tool_registry_changed` has been emitted: re-read the ETag with a preview before the next registration. The handler defects `the caller operation could not be bound` and `the keyed change could not be admitted` also answer 500."
+          },
+          "503": {
+            "$ref": "#/components/responses/ToolsChangeUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1483,6 +1803,25 @@
           "type": "string",
           "minLength": 1
         }
+      },
+      "ToolsIdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "description": "Optional caller key (issue #425), honoured in cluster mode only: one canonical lowercase UUIDv7, bound to the operation tools.publish, the caller (subject, issuer, kind and authentication method), the If-Match header values as sent and the canonical JSON body. In cluster mode a key is honoured only once every live replica advertises caller_operation_keys. Standalone mode records no key: once the request is authorized and its JSON body is well formed with a non-empty selected_tool_names, any Idempotency-Key, malformed or not, is refused with 400 reason `standalone_caller_key_unsupported` before the specification is processed or the tools file is read, and nothing is changed. Cluster mode checks, in order: an If-Match header that is not visible ASCII is 400 `invalid precondition header`; a malformed or non-v7 key is 400 `Idempotency-Key must be one canonical lowercase UUIDv7`; a repeated key is 400 `Idempotency-Key must occur exactly once`; a provider-authenticated principal without a canonical issuer, or an actor that cannot be recorded, cannot own one (403 `forbidden`). Without a key the registration goes ahead unkeyed.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        }
+      },
+      "ToolsIfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "description": "The ETag from the preview or from the last registration. Missing, it is 428 `If-Match header is required`; a value that is not visible ASCII is 400 `If-Match header must be valid ASCII`. One or more comma-separated entity tags are compared exactly with the current tools document's ETag; `*` is not special; when no tag is equal the answer is 412 `If-Match does not match the current tools ETag`.",
+        "schema": {
+          "type": "string"
+        }
       }
     },
     "headers": {
@@ -1515,6 +1854,13 @@
           "type": "string",
           "const": "no-referrer"
         }
+      },
+      "ToolsETag": {
+        "description": "The tools document's ETag; send it as If-Match. Its format is not pinned.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "\"sha256:0000000000000000000000000000000000000000000000000000000000000000\""
       }
     },
     "responses": {
@@ -2058,6 +2404,62 @@
             "example": {
               "error": "this route does not honour an Idempotency-Key; nothing was changed",
               "reason": "idempotency_key_unsupported"
+            }
+          }
+        }
+      },
+      "ToolsNotFound": {
+        "description": "The tools API is not configured: no POLICY_FILE (`tools API requires POLICY_FILE to be configured`, both modes) or, standalone only, no TOOLS_FILE (`tools API requires TOOLS_FILE to be configured`; cluster mode always has the tools control plane).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "tools API requires POLICY_FILE to be configured"
+            }
+          }
+        }
+      },
+      "ToolsStoreFailed": {
+        "description": "The tools store failed. The description beside each reference lists the messages that operation sends, the mode each comes from and whether anything was changed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "tools file read failed"
+            }
+          }
+        }
+      },
+      "ToolsUnavailable": {
+        "description": "Cluster mode could not read the tools document (`tools control plane unavailable`), the admin API could not prove a current policy revision (cluster mode's revision gate, body `{\"error\":\"policy state unavailable\"}`), or the request pipeline could not verify the credential or reach its rate limiter.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "tools control plane unavailable"
+            }
+          }
+        }
+      },
+      "ToolsChangeUnavailable": {
+        "description": "The registration could not be completed now. Cluster mode could not read the tools document (`tools control plane unavailable`) or commit the change (`tools mutation could not be committed`); the caller operation could not be read (`the caller operation could not be read`); the change task was cancelled (`the change could not be completed`); the admin API could not prove a current policy revision (cluster mode's revision gate, `policy state unavailable`), or the request pipeline could not verify the credential or reach its rate limiter; or, for a keyed request in cluster mode, the operation gate could not decide or this replica cannot perform the write now (`{error, reason}`, for example reason `migration_in_progress` or `contract_fenced`). In each of these cases nothing was changed, except one. Cluster only: `tools document committed but not activated locally` is answered after the commit, so the change is durable; a keyed request retried with the same key gets the receipt; an unkeyed caller re-reads the ETag.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                {
+                  "$ref": "#/components/schemas/AdminReasonedError"
+                }
+              ]
             }
           }
         }
@@ -3634,6 +4036,266 @@
             "type": "integer",
             "minimum": 0,
             "description": "The session lifetime in seconds: ADMIN_SESSION_TTL_SECS."
+          }
+        }
+      },
+      "OpenApiToolsPreview": {
+        "type": "object",
+        "description": "The tools an OpenAPI document would register, and what the generation did with each operation. Nothing is written.",
+        "additionalProperties": false,
+        "required": [
+          "tools",
+          "operation_id_fallbacks",
+          "skipped_operations",
+          "api_key_header_auth_requirements"
+        ],
+        "properties": {
+          "tools": {
+            "type": "array",
+            "description": "The generated tools.",
+            "items": {
+              "description": "A tool definition as in tools.v0.schema.json `$defs/tool_definition` (docs/schemas/tools.v0.schema.json); this document does not repeat that schema."
+            }
+          },
+          "operation_id_fallbacks": {
+            "type": "array",
+            "description": "The operations whose tool name was generated rather than taken from their operationId.",
+            "items": {
+              "$ref": "#/components/schemas/OpenApiToolNameFallback"
+            }
+          },
+          "skipped_operations": {
+            "type": "array",
+            "description": "The operations no tool was generated for.",
+            "items": {
+              "$ref": "#/components/schemas/OpenApiSkippedOperation"
+            }
+          },
+          "api_key_header_auth_requirements": {
+            "type": "array",
+            "description": "The generated tools whose operation requires an API key in a header, which registration refuses.",
+            "items": {
+              "$ref": "#/components/schemas/OpenApiApiKeyHeaderAuthRequirement"
+            }
+          }
+        }
+      },
+      "OpenApiToolNameFallback": {
+        "type": "object",
+        "description": "An operation whose tool name was generated. `original_operation_id` is omitted when the operation has none.",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "path_template",
+          "generated_name",
+          "reason"
+        ],
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "path_template": {
+            "type": "string"
+          },
+          "original_operation_id": {
+            "type": "string"
+          },
+          "generated_name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "missing_operation_id",
+              "invalid_operation_id",
+              "duplicate_tool_name"
+            ]
+          }
+        }
+      },
+      "OpenApiSkippedOperation": {
+        "type": "object",
+        "description": "An operation no tool was generated for. `original_operation_id` is omitted when the operation has none; `property_name` comes only with reason `body_property_parameter_name_collision`, naming the body property that collides with a parameter.",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "path_template",
+          "reason"
+        ],
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "path_template": {
+            "type": "string"
+          },
+          "original_operation_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "body_property_parameter_name_collision",
+              "unsafe_trace_method"
+            ]
+          },
+          "property_name": {
+            "type": "string"
+          }
+        }
+      },
+      "OpenApiApiKeyHeaderAuthRequirement": {
+        "type": "object",
+        "description": "A generated tool whose operation requires an API key in a header.",
+        "additionalProperties": false,
+        "required": [
+          "tool_name",
+          "method",
+          "path_template",
+          "scheme_name",
+          "header_name"
+        ],
+        "properties": {
+          "tool_name": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "path_template": {
+            "type": "string"
+          },
+          "scheme_name": {
+            "type": "string"
+          },
+          "header_name": {
+            "type": "string"
+          }
+        }
+      },
+      "OpenApiToolsRegisterRequest": {
+        "type": "object",
+        "description": "The OpenAPI document and the generated tools to register from it. The whole body is bounded by MAX_BODY_SIZE.",
+        "additionalProperties": false,
+        "required": [
+          "spec",
+          "selected_tool_names"
+        ],
+        "properties": {
+          "spec": {
+            "type": "string",
+            "description": "The OpenAPI 3.x document text, JSON or YAML (the gateway tries JSON, then YAML). Only OpenAPI 3.x is accepted; it may describe at most 4,096 operations, its references must be local (`#`) and at most 64 deep, and each schema expansion is bounded at 65,536 nodes and depth 256. A document outside these bounds is 400 `invalid OpenAPI spec: ...`."
+          },
+          "selected_tool_names": {
+            "type": "array",
+            "description": "The generated tool names to register. Each must be generated from `spec`, else 400.",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "OpenApiToolsRegistration": {
+        "type": "object",
+        "description": "A committed registration.",
+        "additionalProperties": false,
+        "required": [
+          "registered_tool_names",
+          "tool_count"
+        ],
+        "properties": {
+          "registered_tool_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tool_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The number of tools in the tools document after the change."
+          }
+        }
+      },
+      "ToolsOperationReceipt": {
+        "type": "object",
+        "description": "The receipt an exact retry of a keyed registration gets in cluster mode: what the first request committed, read from its evidence.",
+        "additionalProperties": false,
+        "required": [
+          "operation_id",
+          "operation",
+          "resource_id",
+          "revision",
+          "committed_at"
+        ],
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "The Idempotency-Key the change was committed under."
+          },
+          "operation": {
+            "type": "string",
+            "const": "tools.publish",
+            "description": "The committed operation."
+          },
+          "resource_id": {
+            "type": "string",
+            "const": "tools",
+            "description": "The tools document."
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The tools document's revision after the change, when the store records one."
+          },
+          "committed_at": {
+            "type": "string",
+            "description": "When the change was committed, an RFC 3339 timestamp."
+          }
+        }
+      },
+      "ToolNameConflict": {
+        "type": "object",
+        "description": "Selected tool names the tools document already holds (`tool name collision`). Nothing was changed.",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "conflicts"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "UnsupportedToolAuthRequirements": {
+        "type": "object",
+        "description": "Selected tools whose operation requires an API key in a header, which registration does not support (`cannot register selected OpenAPI tools: upstream API-key header injection is not yet supported; see issue #36's known limitation`). Nothing was changed.",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "unsupported_tool_names"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "unsupported_tool_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }
