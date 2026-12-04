@@ -5957,6 +5957,25 @@ mod cluster_policy_tests {
         audit: audit::AuditLog,
         policy_tests_required: bool,
     ) -> (Router, middleware::rbac::RbacState) {
+        let draft_store = Arc::new(store.draft_store()) as Arc<dyn storage::PolicyDraftStore>;
+        cluster_policy_router_with_draft_store(
+            store,
+            draft_store,
+            membership,
+            audit,
+            policy_tests_required,
+        )
+    }
+
+    /// [`cluster_policy_router_configured`] with the draft store given, so a
+    /// test can wrap the deployment's own (`store.draft_store()`).
+    fn cluster_policy_router_with_draft_store(
+        store: Arc<PostgresPolicyStore>,
+        draft_store: Arc<dyn storage::PolicyDraftStore>,
+        membership: Option<Arc<cluster_membership::ClusterMembership>>,
+        audit: audit::AuditLog,
+        policy_tests_required: bool,
+    ) -> (Router, middleware::rbac::RbacState) {
         let rbac_state = middleware::rbac::RbacState::new(
             cluster_policy("router-seed"),
             Vec::new(),
@@ -5973,7 +5992,7 @@ mod cluster_policy_tests {
             policy_file: None,
             rbac_state: Some(rbac_state.clone().with_revision_gate(gate.clone())),
             history_store: Some(store.clone() as Arc<dyn storage::PolicyHistory>),
-            draft_store: Some(Arc::new(store.draft_store()) as Arc<dyn storage::PolicyDraftStore>),
+            draft_store: Some(draft_store),
             evidence_run_store: None,
             test_suite_store: Some(
                 Arc::new(store.test_suite_store()) as Arc<dyn storage::PolicyTestSuiteStore>
@@ -7880,6 +7899,290 @@ mod cluster_policy_tests {
             event.event_type == audit::event::POLICY_DRAFT_PUBLISHED
                 || event.event_type == audit::event::POLICY_CHANGED
         }));
+    }
+
+    // Crash recovery of a cluster draft publication (V-PUB-03). Candidates
+    // carry a sentinel route only in their body; messages print ids, ETags,
+    // counts and reasons, never a body.
+
+    /// A draft created through `router`, by the admin principal.
+    struct ClusterDraft {
+        id: String,
+        etag: String,
+        candidate_etag: String,
+    }
+
+    /// [`cluster_policy_json`] with one route, at `sentinel`.
+    fn sentinel_cluster_policy(id: &str, sentinel: &str) -> Value {
+        let mut policy: Value =
+            serde_json::from_str(&cluster_policy_json(id)).expect("cluster policy JSON");
+        policy["routes"] = json!([{
+            "methods": ["GET"],
+            "path_prefix": sentinel,
+            "permission": "admin:policy:read"
+        }]);
+        policy
+    }
+
+    async fn create_cluster_draft(
+        router: &Router,
+        base_etag: &str,
+        candidate: &Value,
+    ) -> ClusterDraft {
+        let mut create = Request::builder()
+            .method(Method::POST)
+            .uri(POLICY_DRAFTS_ADMIN_ROUTE)
+            .header(header::IF_MATCH, base_etag)
+            .body(Body::from(json!({ "policy": candidate }).to_string()))
+            .expect("request should build");
+        create.extensions_mut().insert(admin_principal());
+        let created = router
+            .clone()
+            .oneshot(create)
+            .await
+            .expect("create should complete");
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let etag = created
+            .headers()
+            .get(header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .expect("draft ETag")
+            .to_owned();
+        let (_, body) = refusal_of(created).await;
+        ClusterDraft {
+            id: body["draft_id"].as_str().expect("draft id").to_owned(),
+            etag,
+            candidate_etag: body["candidate_etag"]
+                .as_str()
+                .expect("candidate ETag")
+                .to_owned(),
+        }
+    }
+
+    fn cluster_publish_request(draft: &ClusterDraft, if_match: &str) -> Request<Body> {
+        let mut publish = Request::builder()
+            .method(Method::POST)
+            .uri(format!("{POLICY_DRAFTS_ADMIN_ROUTE}/{}/publish", draft.id))
+            .header(POLICY_DRAFT_ETAG_HEADER, &draft.etag)
+            .header(header::IF_MATCH, if_match)
+            .body(Body::empty())
+            .expect("request should build");
+        publish.extensions_mut().insert(admin_principal());
+        publish
+    }
+
+    /// The draft's `state` and `base_etag`, and its ETag.
+    async fn cluster_draft_state(router: &Router, draft: &ClusterDraft) -> (Value, Value, String) {
+        let read = router
+            .clone()
+            .oneshot(admin_request(
+                Method::GET,
+                &format!("{POLICY_DRAFTS_ADMIN_ROUTE}/{}", draft.id),
+                None,
+            ))
+            .await
+            .expect("draft read should complete");
+        assert_eq!(read.status(), StatusCode::OK);
+        let etag = read
+            .headers()
+            .get(header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .expect("draft ETag")
+            .to_owned();
+        let (_, body) = refusal_of(read).await;
+        (body["state"].clone(), body["base_etag"].clone(), etag)
+    }
+
+    async fn live_cluster_etag(store: &PostgresPolicyStore) -> String {
+        store
+            .active()
+            .await
+            .expect("active read")
+            .expect("active document")
+            .etag
+    }
+
+    /// A cluster publication whose control-plane transaction aborts (a
+    /// failure trigger on the change evidence insert) is the `Store` arm's
+    /// `503 policy_commit_failed` refusal: no version, the base still live,
+    /// the draft open and unchanged. Once the trigger is gone the same
+    /// publication commits exactly once.
+    #[tokio::test]
+    async fn cluster_a_draft_publication_whose_commit_aborts_writes_nothing_and_keeps_the_draft() {
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let database = create_test_database(&admin_dsn).await;
+        let (store, pool) = migrated_policy_foundation(&database.dsn).await;
+        let active = initialize(&store, "x6-abort-init").await;
+        let capture = audit::sink::tests::CaptureSink::new();
+        let (router, rbac_state) = cluster_policy_router_with(
+            store.clone(),
+            None,
+            audit::AuditLog::new(Arc::new(capture.clone())),
+        );
+        rbac_state
+            .install_revision_snapshot(active.policy.clone(), active.security_revision)
+            .await
+            .expect("the authority's revision should install");
+        let sentinel = super::super::admin_policy_drafts_tests::sentinel_route("cluster-abort");
+        let draft = create_cluster_draft(
+            &router,
+            &active.etag,
+            &sentinel_cluster_policy("x6-abort", &sentinel),
+        )
+        .await;
+        let versions_before = policy_version_count(&pool).await;
+
+        let client = pool.get().await.expect("failure trigger checkout");
+        client
+            .batch_execute(
+                r#"
+                CREATE FUNCTION greengateway.fail_document_change_evidence()
+                RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    RAISE EXCEPTION 'injected evidence failure';
+                END;
+                $$;
+                CREATE TRIGGER fail_document_change_evidence
+                BEFORE INSERT ON greengateway.document_change_evidence
+                FOR EACH ROW EXECUTE FUNCTION greengateway.fail_document_change_evidence();
+                "#,
+            )
+            .await
+            .expect("failure trigger should install");
+        let (status, body) = refusal_of(
+            router
+                .clone()
+                .oneshot(cluster_publish_request(&draft, &active.etag))
+                .await
+                .expect("publish should complete"),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{}",
+            body["reason"]
+        );
+        assert_eq!(policy_version_count(&pool).await, versions_before);
+        assert_eq!(live_cluster_etag(&store).await, active.etag);
+        let (state, base_etag, draft_etag) = cluster_draft_state(&router, &draft).await;
+        assert_eq!(state, "open");
+        assert_eq!(base_etag, json!(active.etag));
+        assert_eq!(draft_etag, draft.etag);
+
+        let refused = |capture: &audit::sink::tests::CaptureSink| {
+            capture
+                .events()
+                .into_iter()
+                .filter(|event| event.event_type == audit::event::POLICY_DRAFT_PUBLISH_REFUSED)
+                .map(|event| event.payload)
+                .collect::<Vec<_>>()
+        };
+        assert_eventually(Duration::from_secs(1), || refused(&capture).len() == 1);
+        let refused = refused(&capture);
+        assert_eq!(refused[0]["draft_id"], json!(draft.id));
+        assert_eq!(refused[0]["reason"], "policy_commit_failed");
+
+        client
+            .batch_execute(
+                r#"
+                DROP TRIGGER fail_document_change_evidence
+                    ON greengateway.document_change_evidence;
+                DROP FUNCTION greengateway.fail_document_change_evidence();
+                "#,
+            )
+            .await
+            .expect("failure trigger should drop");
+        drop(client);
+        let published = router
+            .clone()
+            .oneshot(cluster_publish_request(&draft, &active.etag))
+            .await
+            .expect("publish should complete");
+        assert_eq!(etag_of(published).await, draft.candidate_etag);
+        assert_eq!(policy_version_count(&pool).await, versions_before + 1);
+        assert_eq!(live_cluster_etag(&store).await, draft.candidate_etag);
+
+        let leaked = capture.events().into_iter().any(|event| {
+            event.payload.get("policy").is_some() || event.payload.to_string().contains(&sentinel)
+        });
+        assert!(!leaked, "an audit payload carried a policy body");
+    }
+
+    /// A cluster publication stopped after its control-plane commit and
+    /// before its draft is marked (a parked draft store) cannot publish
+    /// again: a new router whose cached revision is the one before the
+    /// commit still checks the draft's base against the control plane and
+    /// refuses with `409 policy_draft_base_stale`, writing nothing.
+    #[tokio::test]
+    async fn cluster_a_draft_publication_that_dies_after_its_commit_cannot_publish_again() {
+        use super::super::admin_policy_drafts_tests::{
+            sentinel_route, stop_request_at, ParkedDraftStore,
+        };
+
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let database = create_test_database(&admin_dsn).await;
+        let (store, pool) = migrated_policy_foundation(&database.dsn).await;
+        let active = initialize(&store, "x6-parked-init").await;
+        let (parked, handle) = ParkedDraftStore::new(Arc::new(store.draft_store()));
+        let (router, rbac_state) = cluster_policy_router_with_draft_store(
+            store.clone(),
+            Arc::new(parked),
+            None,
+            test_audit_log(),
+            false,
+        );
+        rbac_state
+            .install_revision_snapshot(active.policy.clone(), active.security_revision)
+            .await
+            .expect("the authority's revision should install");
+        let sentinel = sentinel_route("cluster-after-commit");
+        let draft = create_cluster_draft(
+            &router,
+            &active.etag,
+            &sentinel_cluster_policy("x6-parked", &sentinel),
+        )
+        .await;
+        let versions_before = policy_version_count(&pool).await;
+
+        let stopped = stop_request_at(
+            router,
+            cluster_publish_request(&draft, &active.etag),
+            handle,
+        )
+        .await;
+        assert_eq!(policy_version_count(&pool).await, versions_before + 1);
+        assert_eq!(live_cluster_etag(&store).await, draft.candidate_etag);
+
+        let (router, rbac_state) =
+            cluster_policy_router_with(store.clone(), None, test_audit_log());
+        rbac_state
+            .install_revision_snapshot(active.policy.clone(), active.security_revision)
+            .await
+            .expect("the revision before the commit should install");
+        let (status, body) = refusal_of(
+            router
+                .clone()
+                .oneshot(cluster_publish_request(&draft, &active.etag))
+                .await
+                .expect("publish should complete"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{}", body["reason"]);
+        assert_eq!(body["reason"], "policy_draft_base_stale");
+        assert_eq!(policy_version_count(&pool).await, versions_before + 1);
+        assert_eq!(live_cluster_etag(&store).await, draft.candidate_etag);
+        let (state, base_etag, _) = cluster_draft_state(&router, &draft).await;
+        assert_eq!(state, "open");
+        assert_eq!(base_etag, json!(active.etag));
+
+        stopped.release().await;
     }
 
     /// Issue #443's registered operation through the managed OpenAPI
