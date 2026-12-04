@@ -9860,6 +9860,208 @@ mod cluster_discovery_tests {
         });
     }
 
+    /// The admin OpenAPI document's observability mutations hold in
+    /// cluster mode (issue #242, PR 12, spec s19g test 9): acknowledge,
+    /// dismiss and review write the PostgreSQL discovery store, as the two
+    /// cluster flows above do, and every 200 and 409 body they answer
+    /// validates against the document. Only placeholders are seeded.
+    #[tokio::test]
+    async fn postgres_observability_mutations_match_the_admin_openapi_document() {
+        use super::super::admin_openapi_tests::admin_openapi_document;
+        use super::super::admin_tokens_openapi_tests::assert_token_answer;
+
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let database = create_test_database(&admin_dsn).await;
+        let pool = migrated_pool(&database.dsn).await;
+        let document = admin_openapi_document();
+
+        let client = pool.get().await.expect("client");
+        client
+            .execute(
+                "INSERT INTO greengateway.discovery_signals
+                         (id, signal_type, target_kind, target_key, target_identity_json,
+                          explanation, evidence_json, state, created_at, updated_at)
+                     VALUES ('00000000-0000-4000-8000-000000000001', 'new_endpoint_seen',
+                             'endpoint', $1, $2, 'New endpoint observed.',
+                             '{\"initial_principal\":\"subject-1\"}', 'open',
+                             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                &[
+                    &discovery::signals::endpoint_target_key("GET", "/users/{id}"),
+                    &json!({"method": "GET", "endpoint_template": "/users/{id}"}).to_string(),
+                ],
+            )
+            .await
+            .expect("the open signal seeds");
+        client
+            .execute(
+                "INSERT INTO greengateway.discovery_endpoint_aggregates
+                         (method, endpoint_template, first_seen, last_seen, call_count,
+                          latency_count, latency_p50_ms, latency_p95_ms, latency_p99_ms,
+                          latency_samples_json, distinct_principal_count, updated_at)
+                     VALUES ('GET', '/users/{id}', '2026-01-01T00:00:00Z',
+                             '2026-01-01T01:00:00Z', 1, 1, 10, 10, 10, '[]', 0,
+                             '2026-01-01T01:00:00Z')",
+                &[],
+            )
+            .await
+            .expect("the aggregate seeds");
+        drop(client);
+
+        let rbac = |policy: String| {
+            Some(middleware::rbac::RbacState::new(
+                parse_policy_body(&axum::body::Bytes::from(policy)).expect("the policy parses"),
+                Vec::new(),
+                false,
+                test_audit_log(),
+            ))
+        };
+        let signals = Router::new()
+            .route(
+                SIGNAL_ACKNOWLEDGE_ADMIN_ROUTE,
+                post(signal_acknowledge_endpoint),
+            )
+            .route(SIGNAL_DISMISS_ADMIN_ROUTE, post(signal_dismiss_endpoint))
+            .with_state(SignalsAdminState {
+                discovery_store: Some(Arc::new(PostgresDiscoveryReadStore::new(pool.clone()))),
+                rbac_state: rbac(signals_policy_document_string()),
+                audit: test_audit_log(),
+                client_ip_policy: client_ip::ClientIpPolicy::default(),
+            });
+        let traffic = Router::new()
+            .route(
+                TRAFFIC_ENDPOINT_REVIEW_ADMIN_ROUTE,
+                post(traffic_endpoint_review_endpoint),
+            )
+            .with_state(TrafficAdminState {
+                discovery_store: Some(Arc::new(PostgresDiscoveryReadStore::new(pool.clone()))),
+                audit_query_store: None,
+                rbac_state: rbac(traffic_policy_document_string()),
+                audit: test_audit_log(),
+                client_ip_policy: client_ip::ClientIpPolicy::default(),
+                max_body_size: 64 * 1024,
+            });
+
+        let mutate = |router: &Router,
+                      uri: String,
+                      role: &'static str,
+                      if_match: Option<&'static str>,
+                      body: String| {
+            let router = router.clone();
+            async move {
+                let mut builder = Request::builder()
+                    .method(Method::POST)
+                    .uri(uri.as_str())
+                    .header(header::CONTENT_TYPE, "application/json");
+                if let Some(if_match) = if_match {
+                    builder = builder.header(header::IF_MATCH, if_match);
+                }
+                let mut request = builder
+                    .body(Body::from(body))
+                    .expect("request should build");
+                request.extensions_mut().insert(test_principal(&[role]));
+                let response = router
+                    .oneshot(request)
+                    .await
+                    .expect("the mutation completes");
+                (response.status(), json_body(response).await)
+            }
+        };
+        let signal = |route: &str| route.replace("{id}", "00000000-0000-4000-8000-000000000001");
+
+        // Acknowledge from open; again (409 signal_not_open); dismiss at a
+        // stale revision (409 signal_revision_mismatch); dismiss from
+        // acknowledged.
+        for (route, if_match, status, member, outcome) in [
+            (
+                SIGNAL_ACKNOWLEDGE_ADMIN_ROUTE,
+                None,
+                StatusCode::OK,
+                "Signal",
+                "acknowledged",
+            ),
+            (
+                SIGNAL_ACKNOWLEDGE_ADMIN_ROUTE,
+                None,
+                StatusCode::CONFLICT,
+                "SignalTransitionConflict",
+                "signal_not_open",
+            ),
+            (
+                SIGNAL_DISMISS_ADMIN_ROUTE,
+                Some("999"),
+                StatusCode::CONFLICT,
+                "SignalTransitionConflict",
+                "signal_revision_mismatch",
+            ),
+            (
+                SIGNAL_DISMISS_ADMIN_ROUTE,
+                None,
+                StatusCode::OK,
+                "Signal",
+                "dismissed",
+            ),
+        ] {
+            let (answered, body) = mutate(
+                &signals,
+                signal(route),
+                "signals-writer",
+                if_match,
+                String::new(),
+            )
+            .await;
+            assert_eq!(answered, status, "POST {route} ({outcome})");
+            assert_token_answer(&document, route, "post", status, &body, Some(member));
+            let reported = if status == StatusCode::OK {
+                &body["state"]
+            } else {
+                &body["reason"]
+            };
+            assert_eq!(reported, &json!(outcome), "POST {route}");
+        }
+
+        // Review: mark, a stale If-Match (409), clear.
+        let review = |reviewed: bool| {
+            json!({"method": "GET", "endpoint_template": "/users/{id}", "reviewed": reviewed})
+                .to_string()
+        };
+        for (if_match, reviewed, status, member) in [
+            (None, true, StatusCode::OK, "TrafficEndpointReview"),
+            (
+                Some("999"),
+                false,
+                StatusCode::CONFLICT,
+                "TrafficEndpointReviewConflict",
+            ),
+            (None, false, StatusCode::OK, "TrafficEndpointReview"),
+        ] {
+            let (answered, body) = mutate(
+                &traffic,
+                TRAFFIC_ENDPOINT_REVIEW_ADMIN_ROUTE.to_owned(),
+                "traffic-writer",
+                if_match,
+                review(reviewed),
+            )
+            .await;
+            assert_eq!(answered, status, "review {reviewed} at {if_match:?}");
+            assert_token_answer(
+                &document,
+                TRAFFIC_ENDPOINT_REVIEW_ADMIN_ROUTE,
+                "post",
+                status,
+                &body,
+                Some(member),
+            );
+            if status == StatusCode::OK {
+                assert_eq!(body["reviewed"], json!(reviewed));
+            } else {
+                assert_eq!(body["reason"], json!("review_revision_mismatch"));
+            }
+        }
+    }
+
     /// The admin OpenAPI document's observability reads hold in cluster
     /// mode (issue #242, PR 12, spec s19g test 5). Signals and the traffic
     /// inventory are read from PostgreSQL and answer the documented

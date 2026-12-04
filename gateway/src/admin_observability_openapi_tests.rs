@@ -1,16 +1,21 @@
 //! The admin OpenAPI document's observability operations (issue #242,
 //! PR 12, spec s19g): the seven read routes `GET /v1{ADMIN_PREFIX}/schema/coverage`,
 //! `.../schema/inferred`, `.../signals`, `.../traffic/endpoints`,
-//! `.../traffic/endpoint`, `.../principals` and `.../principal` (19g-A). The
-//! ledger and the document's own shape are held in `admin_openapi_tests.rs`;
-//! the tests below hold what the document claims about these routes.
+//! `.../traffic/endpoint`, `.../principals` and `.../principal` (19g-A), and
+//! the four mutations `POST .../signals/{id}/acknowledge`,
+//! `.../signals/{id}/dismiss`, `.../traffic/endpoints/review` and
+//! `.../principal/delegated-tokens/revoke` (19g-B). The ledger and the
+//! document's own shape are held in `admin_openapi_tests.rs`; the tests below
+//! hold what the document claims about these routes.
 use super::admin_observability_app_tests::{
     create_principal_schema, emit_observed_events_to_discovery_and_audit,
     insert_principal_directory_row, insert_principal_endpoint_signal, insert_signal,
     observed_request_event, seed_payload_shape_samples, PrincipalDirectorySeed,
     PrincipalEndpointSignalSeed, SignalSeed, TempSpecFile,
 };
-use super::admin_openapi_tests::{admin_openapi_document, admin_openapi_validator};
+use super::admin_openapi_tests::{
+    admin_openapi_document, admin_openapi_validator, mutation_security,
+};
 use super::admin_tokens_openapi_tests::{assert_token_answer, check_example_string};
 use super::cluster_app_tests::{
     numeric, resolve_local_ref, schema_types, DocumentedNumber, NumericType,
@@ -18,8 +23,9 @@ use super::cluster_app_tests::{
 use super::*;
 use std::collections::BTreeSet;
 
-/// Every component schema this family adds (spec s19g section 4.2).
-pub(super) const OBSERVABILITY_FAMILY_SCHEMAS: [&str; 33] = [
+/// Every component schema this family adds: the read schemas of spec s19g
+/// section 4.2 first, then the mutation schemas of section 4.5.
+pub(super) const OBSERVABILITY_FAMILY_SCHEMAS: [&str; 40] = [
     "SchemaCoverageReport",
     "SchemaObservedEndpoint",
     "SchemaOpenApiOperation",
@@ -53,7 +59,24 @@ pub(super) const OBSERVABILITY_FAMILY_SCHEMAS: [&str; 33] = [
     "PrincipalRecord",
     "PrincipalDetail",
     "PrincipalEndpointTouch",
+    // 19g-B: the four mutations.
+    "SignalTransitionConflict",
+    "TrafficEndpointReviewRequest",
+    "TrafficEndpointReview",
+    "TrafficEndpointReviewConflict",
+    "DelegatedTokensRevokeRequest",
+    "DelegatedTokensPurged",
+    "DelegatedTokenPurgeNotRecorded",
 ];
+
+/// How many of `OBSERVABILITY_FAMILY_SCHEMAS` the read routes add (19g-A).
+const OBSERVABILITY_READ_SCHEMA_COUNT: usize = 33;
+
+/// The read schemas of `OBSERVABILITY_FAMILY_SCHEMAS` (spec s19g section
+/// 4.2), whose bodies the read tests below cover.
+fn observability_read_schemas() -> &'static [&'static str] {
+    &OBSERVABILITY_FAMILY_SCHEMAS[..OBSERVABILITY_READ_SCHEMA_COUNT]
+}
 
 /// The seven read paths this family documents, spelled with
 /// `ADMIN_PREFIX=/admin`.
@@ -67,17 +90,40 @@ pub(super) const OBSERVABILITY_READ_PATHS: [&str; 7] = [
     PRINCIPAL_ADMIN_ROUTE,
 ];
 
-/// The component schemas other families own that an observability operation
-/// may reach as well: the shared error body.
-const SHARED_SCHEMAS: [&str; 1] = ["AdminError"];
+/// The four mutation paths this family documents, each as `POST`, spelled
+/// with `ADMIN_PREFIX=/admin` (19g-B).
+pub(super) const OBSERVABILITY_MUTATION_PATHS: [&str; 4] = [
+    SIGNAL_ACKNOWLEDGE_ADMIN_ROUTE,
+    SIGNAL_DISMISS_ADMIN_ROUTE,
+    TRAFFIC_ENDPOINT_REVIEW_ADMIN_ROUTE,
+    PRINCIPAL_DELEGATED_TOKENS_REVOKE_ADMIN_ROUTE,
+];
 
-/// Every component schema the observability read operations reach, through
-/// their parameters, responses and the components those name, less the
-/// `SHARED_SCHEMAS`.
-fn observability_schemas_reached(document: &Value) -> BTreeSet<String> {
-    let mut pending: Vec<&Value> = OBSERVABILITY_READ_PATHS
+/// The eleven observability operations: each read path's `GET` and each
+/// mutation path's `POST`.
+fn observability_operations(document: &Value) -> Vec<(String, &Value)> {
+    OBSERVABILITY_READ_PATHS
         .iter()
-        .map(|path| &document["paths"][path]["get"])
+        .map(|path| (format!("GET {path}"), &document["paths"][path]["get"]))
+        .chain(
+            OBSERVABILITY_MUTATION_PATHS
+                .iter()
+                .map(|path| (format!("POST {path}"), &document["paths"][path]["post"])),
+        )
+        .collect()
+}
+
+/// The component schemas other families own that an observability operation
+/// may reach as well: the shared error bodies and the body-limit answer.
+const SHARED_SCHEMAS: [&str; 3] = ["AdminError", "AdminReasonedError", "PayloadTooLarge"];
+
+/// Every component schema the observability operations reach, through
+/// their parameters, request bodies, responses and the components those
+/// name, less the `SHARED_SCHEMAS`.
+fn observability_schemas_reached(document: &Value) -> BTreeSet<String> {
+    let mut pending: Vec<&Value> = observability_operations(document)
+        .into_iter()
+        .map(|(_, operation)| operation)
         .collect();
     let mut seen_references = BTreeSet::new();
     let mut schemas = BTreeSet::new();
@@ -115,11 +161,12 @@ fn observability_schemas_reached(document: &Value) -> BTreeSet<String> {
 }
 
 /// The family's schema list is exactly what its operations reach, each
-/// listed schema exists, and the read paths are documented as `GET` only,
-/// tagged `Observability`, with that tag appended last to the document's
-/// tags (spec s19g sections 4.1 and 4.3).
+/// listed schema exists, the read paths are documented as `GET` only and
+/// the mutation paths as `POST` only, all tagged `Observability`, with that
+/// tag appended last to the document's tags (spec s19g sections 4.1, 4.3
+/// and 4.5).
 #[test]
-fn the_admin_openapi_observability_family_schemas_are_the_ones_its_reads_reach() {
+fn the_admin_openapi_observability_family_schemas_are_the_ones_its_operations_reach() {
     let document = admin_openapi_document();
     let schemas = &document["components"]["schemas"];
     for schema_name in OBSERVABILITY_FAMILY_SCHEMAS {
@@ -134,7 +181,7 @@ fn the_admin_openapi_observability_family_schemas_are_the_ones_its_reads_reach()
             .iter()
             .map(|name| (*name).to_owned())
             .collect::<BTreeSet<_>>(),
-        "the observability schemas and what the read operations reach differ"
+        "the observability schemas and what the operations reach differ"
     );
 
     for path in OBSERVABILITY_READ_PATHS {
@@ -147,6 +194,21 @@ fn the_admin_openapi_observability_family_schemas_are_the_ones_its_reads_reach()
             "{path} documents GET only"
         );
         assert_eq!(item["get"]["tags"], json!(["Observability"]), "GET {path}");
+    }
+    for path in OBSERVABILITY_MUTATION_PATHS {
+        let item = document["paths"][path]
+            .as_object()
+            .unwrap_or_else(|| panic!("{path} is not documented"));
+        assert_eq!(
+            item.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["post"],
+            "{path} documents POST only"
+        );
+        assert_eq!(
+            item["post"]["tags"],
+            json!(["Observability"]),
+            "POST {path}"
+        );
     }
     assert_eq!(
         document["tags"]
@@ -240,27 +302,35 @@ fn served_query(path: &str) -> &'static str {
 }
 
 /// The policy every router below loads: one role with the four read
-/// permissions, one per permission, and one with none.
+/// permissions, one with the three write permissions of the mutations,
+/// one with traffic read only, and one with none.
+fn observability_openapi_policy_text() -> String {
+    serde_json::to_string_pretty(&json!({
+        "schema_version": "0.1.0",
+        "default_action": "deny",
+        "enforcement_mode": "enforce",
+        "roles": {
+            "readers": {"permissions": [
+                ADMIN_SCHEMA_READ_PERMISSION,
+                ADMIN_SIGNALS_READ_PERMISSION,
+                ADMIN_TRAFFIC_READ_PERMISSION,
+                ADMIN_PRINCIPALS_READ_PERMISSION
+            ]},
+            "writers": {"permissions": [
+                ADMIN_SIGNALS_WRITE_PERMISSION,
+                ADMIN_TRAFFIC_WRITE_PERMISSION,
+                ADMIN_PRINCIPALS_WRITE_PERMISSION
+            ]},
+            "traffic-reader": {"permissions": [ADMIN_TRAFFIC_READ_PERMISSION]},
+            "nobody": {"permissions": []}
+        },
+        "rules": []
+    }))
+    .expect("the policy serializes")
+}
+
 fn observability_openapi_policy() -> TempPolicyFile {
-    TempPolicyFile::new(
-        &serde_json::to_string_pretty(&json!({
-            "schema_version": "0.1.0",
-            "default_action": "deny",
-            "enforcement_mode": "enforce",
-            "roles": {
-                "readers": {"permissions": [
-                    ADMIN_SCHEMA_READ_PERMISSION,
-                    ADMIN_SIGNALS_READ_PERMISSION,
-                    ADMIN_TRAFFIC_READ_PERMISSION,
-                    ADMIN_PRINCIPALS_READ_PERMISSION
-                ]},
-                "traffic-reader": {"permissions": [ADMIN_TRAFFIC_READ_PERMISSION]},
-                "nobody": {"permissions": []}
-            },
-            "rules": []
-        }))
-        .expect("the policy serializes"),
-    )
+    TempPolicyFile::new(&observability_openapi_policy_text())
 }
 
 /// The stores the routers read, seeded with placeholder traffic only.
@@ -578,13 +648,51 @@ fn observability_router(
     (router, policy)
 }
 
-/// One answer, read whole: status, content type, the challenge, and the
-/// body as JSON (`Null` when it is not JSON).
+/// One answer, read whole: status, content type, the challenge,
+/// `Cache-Control`, and the body as JSON (`Null` when it is not JSON).
 struct Answer {
     status: StatusCode,
     content_type: String,
     challenge: Option<String>,
+    cache_control: Option<String>,
     body: Value,
+}
+
+/// `request` answered by `router`, read whole.
+async fn respond(router: &Router, request: Request<Body>) -> Answer {
+    answer_of(
+        router
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("the request completes"),
+    )
+    .await
+}
+
+/// `response` read whole (a router's, or a handler's called directly).
+async fn answer_of(response: Response) -> Answer {
+    let header_text = |name: header::HeaderName| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    let status = response.status();
+    let content_type = header_text(header::CONTENT_TYPE).unwrap_or_default();
+    let challenge = header_text(header::WWW_AUTHENTICATE);
+    let cache_control = header_text(header::CACHE_CONTROL);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body reads");
+    Answer {
+        status,
+        content_type,
+        challenge,
+        cache_control,
+        body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    }
 }
 
 /// A request to `uri` as `roles` (no principal when `None`); anything but
@@ -601,30 +709,7 @@ async fn ask(router: &Router, method: Method, uri: &str, roles: Option<&[&str]>)
     if let Some(roles) = roles {
         request.extensions_mut().insert(test_principal(roles));
     }
-    let response = router
-        .clone()
-        .oneshot(request)
-        .await
-        .expect("the request completes");
-    let header_text = |name: header::HeaderName| {
-        response
-            .headers()
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned)
-    };
-    let status = response.status();
-    let content_type = header_text(header::CONTENT_TYPE).unwrap_or_default();
-    let challenge = header_text(header::WWW_AUTHENTICATE);
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("the body reads");
-    Answer {
-        status,
-        content_type,
-        challenge,
-        body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    }
+    respond(router, request).await
 }
 
 /// `GET path + query` as the `readers` role, which must answer 200; the
@@ -2462,7 +2547,7 @@ async fn the_admin_openapi_observability_read_schemas_accept_every_body_the_rout
         ),
     ];
     let mut numeric_properties = BTreeSet::new();
-    for schema_name in OBSERVABILITY_FAMILY_SCHEMAS {
+    for &schema_name in observability_read_schemas() {
         for (field, property) in schemas[schema_name]["properties"]
             .as_object()
             .into_iter()
@@ -2534,13 +2619,8 @@ fn observability_examples(document: &Value) -> Vec<(String, Value)> {
         }
     }
     let mut found = Vec::new();
-    for path in OBSERVABILITY_READ_PATHS {
-        collect(
-            document,
-            &document["paths"][path]["get"],
-            &format!("GET {path}"),
-            &mut found,
-        );
+    for (at, operation) in observability_operations(document) {
+        collect(document, operation, &at, &mut found);
     }
     for schema_name in OBSERVABILITY_FAMILY_SCHEMAS {
         collect(
@@ -2687,5 +2767,1573 @@ fn the_admin_openapi_observability_examples_carry_no_observed_identity() {
             check_observability_examples(copy).is_err(),
             "broken copy {index} is refused"
         );
+    }
+}
+
+// The four mutations (19g-B): spec s19g tests 6, 6a, 7 and 8. Bodies come
+// through the router unless a comment says the handler is called directly.
+
+/// Each mutation: path, operationId, permission, the documented response
+/// keys and the parameter components it lists (spec s19g 4.5).
+type MutationOperation = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+);
+
+const MUTATION_OPERATIONS: [MutationOperation; 4] = [
+    (
+        SIGNAL_ACKNOWLEDGE_ADMIN_ROUTE,
+        "acknowledgeSignal",
+        ADMIN_SIGNALS_WRITE_PERMISSION,
+        &["200", "400", "401", "403", "404", "409", "500", "503"],
+        &["SignalId", "ObsIfMatch"],
+    ),
+    (
+        SIGNAL_DISMISS_ADMIN_ROUTE,
+        "dismissSignal",
+        ADMIN_SIGNALS_WRITE_PERMISSION,
+        &["200", "400", "401", "403", "404", "409", "500", "503"],
+        &["SignalId", "ObsIfMatch"],
+    ),
+    (
+        TRAFFIC_ENDPOINT_REVIEW_ADMIN_ROUTE,
+        "reviewTrafficEndpoint",
+        ADMIN_TRAFFIC_WRITE_PERMISSION,
+        &[
+            "200", "400", "401", "403", "404", "409", "413", "500", "503",
+        ],
+        &["ObsIfMatch"],
+    ),
+    (
+        PRINCIPAL_DELEGATED_TOKENS_REVOKE_ADMIN_ROUTE,
+        "revokePrincipalDelegatedTokens",
+        ADMIN_PRINCIPALS_WRITE_PERMISSION,
+        &["200", "400", "401", "403", "404", "409", "413", "503"],
+        &[],
+    ),
+];
+
+const ACKNOWLEDGE: &str = SIGNAL_ACKNOWLEDGE_ADMIN_ROUTE;
+const DISMISS: &str = SIGNAL_DISMISS_ADMIN_ROUTE;
+const REVIEW: &str = TRAFFIC_ENDPOINT_REVIEW_ADMIN_ROUTE;
+const PURGE: &str = PRINCIPAL_DELEGATED_TOKENS_REVOKE_ADMIN_ROUTE;
+const WRITERS: &[&str] = &["writers"];
+const READERS: &[&str] = &["readers"];
+
+/// The seeded signals: 1 and 3 open, 2 acknowledged; 9 is not stored.
+fn signal_id(n: u8) -> String {
+    format!("00000000-0000-4000-8000-00000000000{n}")
+}
+
+/// `route` with its `{id}` filled in; a route without one is unchanged.
+fn signal_uri(route: &str, id: &str) -> String {
+    route.replace("{id}", id)
+}
+
+fn review_body(method: &str, endpoint_template: &str, reviewed: bool) -> String {
+    json!({"method": method, "endpoint_template": endpoint_template, "reviewed": reviewed})
+        .to_string()
+}
+
+/// A purge request for the placeholder principal.
+fn purge_body() -> String {
+    json!({"issuer": "issuer-1", "subject": "subject-1"}).to_string()
+}
+
+type Headers = Vec<(&'static str, header::HeaderValue)>;
+
+/// A bearer and `Content-Type: application/json`, which pass CSRF and the
+/// request pipeline, then `extra`.
+fn bearer_json(extra: &[(&'static str, &str)]) -> Headers {
+    let mut headers: Headers = vec![
+        (
+            "content-type",
+            header::HeaderValue::from_static("application/json"),
+        ),
+        (
+            "authorization",
+            header::HeaderValue::from_static("Bearer test-token"),
+        ),
+    ];
+    headers.extend(extra.iter().map(|(name, value)| {
+        (
+            *name,
+            header::HeaderValue::from_str(value).expect("the header value is visible ASCII"),
+        )
+    }));
+    headers
+}
+
+/// A request carrying exactly `headers` (repeated names are sent twice)
+/// and `body`, as `roles` (no principal when `None`).
+fn mutation_request(
+    method: Method,
+    uri: &str,
+    roles: Option<&[&str]>,
+    headers: Headers,
+    body: String,
+) -> Request<Body> {
+    let mut builder = Request::builder().method(method).uri(uri);
+    for (name, value) in headers {
+        builder = builder.header(name, value);
+    }
+    let mut request = builder.body(Body::from(body)).expect("the request builds");
+    if let Some(roles) = roles {
+        request.extensions_mut().insert(test_principal(roles));
+    }
+    request
+}
+
+/// `POST uri` with a bearer, `Content-Type: application/json`, `extra`
+/// and `body`, through `router`.
+async fn post(
+    router: &Router,
+    uri: &str,
+    roles: Option<&[&str]>,
+    extra: &[(&'static str, &str)],
+    body: &str,
+) -> Answer {
+    respond(
+        router,
+        mutation_request(
+            Method::POST,
+            uri,
+            roles,
+            bearer_json(extra),
+            body.to_owned(),
+        ),
+    )
+    .await
+}
+
+/// `message` is one the document names for `POST path` `status`: the
+/// example's, or one a description quotes in backticks. Messages are the
+/// handlers' fixed strings, never observed data.
+fn assert_documented_post_message(document: &Value, path: &str, status: &str, message: &str) {
+    let listed = &document["paths"][path]["post"]["responses"][status];
+    assert!(listed.is_object(), "POST {path} documents no {status}");
+    let response = resolve_local_ref(document, listed);
+    let example = response["content"]["application/json"]["example"]["error"].as_str();
+    let quoted = format!("`{message}`");
+    let described = [listed, response].iter().any(|answer| {
+        answer["description"]
+            .as_str()
+            .is_some_and(|text| text.contains(&quoted))
+    });
+    assert!(
+        example == Some(message) || described,
+        "POST {path} {status}: the document does not name the message {message:?}"
+    );
+}
+
+/// `answer` is `status`, its body is valid against what the document gives
+/// that answer on `POST path` (as `member` of a `oneOf`), and its `error`,
+/// when it has one, is a message the document names. Failure messages
+/// print the `error` member only, never a whole body.
+fn assert_mutation_answer(
+    document: &Value,
+    path: &str,
+    answer: &Answer,
+    status: StatusCode,
+    member: Option<&str>,
+) {
+    assert_eq!(
+        answer.status, status,
+        "POST {path}: {:?}",
+        answer.body["error"]
+    );
+    assert_token_answer(document, path, "post", status, &answer.body, member);
+    if let Some(message) = answer.body["error"].as_str() {
+        assert_documented_post_message(document, path, status.as_str(), message);
+    }
+}
+
+/// A purge ledger that answers as scripted: what the purge handler sees
+/// of cluster mode's record, without a roster or a database behind it
+/// (as `ScriptedPurgeLedger` in `admin_observability_app_tests.rs`).
+struct PlaceholderPurgeLedger {
+    answer: Result<i64, connections::token_exchange::PurgeNotRecorded>,
+}
+
+#[async_trait::async_trait]
+impl connections::token_exchange::DelegatedTokenPurgeLedger for PlaceholderPurgeLedger {
+    async fn record(
+        &self,
+        _purge_key: &str,
+        _origin: &connections::token_exchange::DelegatedTokenPurgeTrigger,
+    ) -> Result<i64, connections::token_exchange::PurgeNotRecorded> {
+        self.answer.clone()
+    }
+}
+
+/// The RBAC state of `observability_openapi_policy_text`, for handlers
+/// called directly.
+fn observability_rbac_state() -> middleware::rbac::RbacState {
+    middleware::rbac::RbacState::new(
+        parse_policy_body(observability_openapi_policy_text().as_bytes())
+            .expect("the policy parses"),
+        Vec::new(),
+        false,
+        test_audit_log(),
+    )
+}
+
+/// The purge handler's state as cluster mode builds it: no purge runtime
+/// when `ledger` is `None` (a replica that cannot record purges), else a
+/// runtime whose record answers `ledger`.
+fn cluster_purge_state(
+    ledger: Option<Result<i64, connections::token_exchange::PurgeNotRecorded>>,
+) -> PrincipalAdminState {
+    let delegated_tokens = ledger.map(|answer| {
+        let egress = egress::EgressConfig::default();
+        let client =
+            Arc::new(egress::EgressClient::new(egress.clone()).expect("egress client builds"));
+        connections::http::ConnectionHttpRuntime::new(
+            connections::control_plane::ConnectionControlPlane::from_config(&test_config(
+                Vec::new(),
+            ))
+            .expect("control plane builds"),
+            egress,
+            client,
+        )
+        .with_delegated_token_purge_ledger(
+            Arc::new(PlaceholderPurgeLedger { answer }),
+            "deploy-endpoint",
+        )
+    });
+    PrincipalAdminState {
+        directory: auth::PrincipalDirectory::disabled(),
+        audit_query_store: None,
+        discovery_store: None,
+        rbac_state: Some(observability_rbac_state()),
+        delegated_tokens,
+        client_ip_policy: client_ip::ClientIpPolicy::from_config(&test_config(Vec::new())),
+        max_body_size: 1_024,
+    }
+}
+
+/// The placeholder purge, by a writer, answered by the handler called
+/// directly with `state`.
+async fn direct_purge(state: PrincipalAdminState) -> Answer {
+    direct_purge_as(state, WRITERS, purge_body()).await
+}
+
+/// `body` posted to the purge as `roles`, answered by the handler called
+/// directly with `state`.
+async fn direct_purge_as(state: PrincipalAdminState, roles: &[&str], body: String) -> Answer {
+    answer_of(
+        principal_delegated_tokens_revoke_endpoint(
+            State(state),
+            mutation_request(Method::POST, PURGE, Some(roles), bearer_json(&[]), body),
+        )
+        .await,
+    )
+    .await
+}
+
+/// The `Cache-Control` header the document declares on the purge's
+/// `status` answer, following a response `$ref`; `Value::Null` when none.
+fn documented_purge_cache_control(document: &Value, status: &str) -> Value {
+    let listed = &document["paths"][PURGE]["post"]["responses"][status];
+    assert!(listed.is_object(), "POST {PURGE} documents no {status}");
+    let direct = &listed["headers"]["Cache-Control"];
+    if !direct.is_null() {
+        return direct.clone();
+    }
+    resolve_local_ref(document, listed)["headers"]["Cache-Control"].clone()
+}
+
+/// Request bodies the handlers refuse: path, body, whether the documented
+/// request schema accepts it (only for the bounds the document states in
+/// prose: blank after trimming, issuers that canonicalize to empty, and
+/// 4096 bytes), and the handler's 400 message.
+fn refused_bodies() -> Vec<(&'static str, Value, bool, &'static str)> {
+    let review_shape = "invalid traffic endpoint review request body";
+    let review_method = "invalid traffic endpoint review request body: method";
+    let review_template = "invalid traffic endpoint review request body: endpoint_template";
+    let purge_shape = "invalid delegated token revocation request body";
+    let purge_issuer = "invalid delegated token revocation request body: issuer";
+    let purge_subject = "invalid delegated token revocation request body: subject";
+    let long = "a".repeat(4097);
+    let template = "/users/{id}";
+    vec![
+        (REVIEW, json!("GET"), false, review_shape),
+        (REVIEW, json!(null), false, review_shape),
+        (
+            REVIEW,
+            json!({"method": "GET", "endpoint_template": template}),
+            false,
+            review_shape,
+        ),
+        (
+            REVIEW,
+            json!({"endpoint_template": template, "reviewed": true}),
+            false,
+            review_shape,
+        ),
+        (
+            REVIEW,
+            json!({"method": "GET", "endpoint_template": template, "reviewed": "true"}),
+            false,
+            review_shape,
+        ),
+        (
+            REVIEW,
+            json!({"method": 1, "endpoint_template": template, "reviewed": true}),
+            false,
+            review_shape,
+        ),
+        (
+            REVIEW,
+            json!({"method": "GET", "endpoint_template": template, "reviewed": true, "unexpected": 1}),
+            false,
+            review_shape,
+        ),
+        (
+            REVIEW,
+            json!({"method": "", "endpoint_template": template, "reviewed": true}),
+            false,
+            review_method,
+        ),
+        (
+            REVIEW,
+            json!({"method": "GET", "endpoint_template": "", "reviewed": true}),
+            false,
+            review_template,
+        ),
+        (
+            REVIEW,
+            json!({"method": "  ", "endpoint_template": template, "reviewed": true}),
+            true,
+            review_method,
+        ),
+        (
+            REVIEW,
+            json!({"method": "GET", "endpoint_template": "\t", "reviewed": true}),
+            true,
+            review_template,
+        ),
+        (PURGE, json!("subject-1"), false, purge_shape),
+        (PURGE, json!({"issuer": "issuer-1"}), false, purge_shape),
+        (PURGE, json!({"subject": "subject-1"}), false, purge_shape),
+        (
+            PURGE,
+            json!({"issuer": "issuer-1", "subject": 1}),
+            false,
+            purge_shape,
+        ),
+        (
+            PURGE,
+            json!({"issuer": "issuer-1", "subject": "subject-1", "unexpected": 1}),
+            false,
+            purge_shape,
+        ),
+        (
+            PURGE,
+            json!({"issuer": "", "subject": "subject-1"}),
+            false,
+            purge_issuer,
+        ),
+        (
+            PURGE,
+            json!({"issuer": "issuer-1", "subject": ""}),
+            false,
+            purge_subject,
+        ),
+        (
+            PURGE,
+            json!({"issuer": " ", "subject": "subject-1"}),
+            true,
+            purge_issuer,
+        ),
+        (
+            PURGE,
+            json!({"issuer": "///", "subject": "subject-1"}),
+            true,
+            purge_issuer,
+        ),
+        (
+            PURGE,
+            json!({"issuer": long.clone(), "subject": "subject-1"}),
+            true,
+            purge_issuer,
+        ),
+        (
+            PURGE,
+            json!({"issuer": "issuer-1", "subject": long}),
+            true,
+            purge_subject,
+        ),
+    ]
+}
+
+/// Test 6: the document lists the four mutations as the router mounts
+/// them, with their permissions, parameters, response keys and the
+/// CSRF-aware security, and every documented answer a router can give
+/// comes with a body that validates, in the order the descriptions state.
+#[tokio::test]
+async fn the_admin_openapi_observability_mutations_match_the_router() {
+    let document = admin_openapi_document();
+
+    // Shape.
+    let routes = AdminRoutes::from_prefix("/admin");
+    assert_eq!(
+        [
+            routes.signal_acknowledge_route.as_str(),
+            routes.signal_dismiss_route.as_str(),
+            routes.traffic_endpoint_review_route.as_str(),
+            routes.principal_delegated_tokens_revoke_route.as_str(),
+        ],
+        MUTATION_OPERATIONS.map(|(path, ..)| path),
+    );
+    for (path, operation_id, permission, keys, parameters) in MUTATION_OPERATIONS {
+        let operation = &document["paths"][path]["post"];
+        assert_eq!(operation["operationId"], json!(operation_id), "{path}");
+        assert_eq!(
+            operation["x-greengateway-permission"],
+            json!(permission),
+            "{path}"
+        );
+        let description = operation["description"].as_str().unwrap_or_default();
+        assert!(
+            description.starts_with(&format!("Requires {permission}.")),
+            "{path}"
+        );
+        assert!(
+            description.contains("does not honour an Idempotency-Key"),
+            "{path}"
+        );
+        assert_eq!(operation["security"], mutation_security(), "{path}");
+        assert_eq!(operation["tags"], json!(["Observability"]), "{path}");
+        let listed: BTreeSet<&str> = operation["responses"]
+            .as_object()
+            .expect("the operation has responses")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            listed,
+            keys.iter().copied().collect::<BTreeSet<_>>(),
+            "{path}"
+        );
+        let listed_parameters: Vec<&str> = operation["parameters"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|parameter| {
+                parameter["$ref"]
+                    .as_str()
+                    .and_then(|reference| reference.strip_prefix("#/components/parameters/"))
+                    .unwrap_or_else(|| panic!("{path} lists an inline parameter"))
+            })
+            .collect();
+        assert_eq!(listed_parameters, parameters, "{path}");
+        assert_eq!(
+            operation.get("requestBody").is_some(),
+            matches!(path, REVIEW | PURGE),
+            "{path}"
+        );
+    }
+    let parameters = &document["components"]["parameters"];
+    assert_eq!(
+        (
+            &parameters["SignalId"]["name"],
+            &parameters["SignalId"]["in"],
+            &parameters["SignalId"]["required"]
+        ),
+        (&json!("id"), &json!("path"), &json!(true))
+    );
+    assert_eq!(
+        (
+            &parameters["ObsIfMatch"]["name"],
+            &parameters["ObsIfMatch"]["in"],
+            &parameters["ObsIfMatch"]["required"]
+        ),
+        (&json!("If-Match"), &json!("header"), &json!(false))
+    );
+
+    let stores = seeded_stores();
+    let (router, _router_policy) = observability_router("/admin", &stores, FULL);
+    let (no_policy, _no_policy_policy) = observability_router(
+        "/admin",
+        &stores,
+        Setup {
+            policy: false,
+            ..FULL
+        },
+    );
+    let (no_stores, _no_stores_policy) = observability_router(
+        "/admin",
+        &stores,
+        Setup {
+            discovery: false,
+            principals: false,
+            ..FULL
+        },
+    );
+
+    // One request per mutation that changes nothing a later case reads,
+    // what it answers a writer, and the 404 messages without a POLICY_FILE
+    // and without a discovery store (the purge needs neither the
+    // discovery store nor the principal directory, so it answers 200).
+    let harmless = [
+        (
+            ACKNOWLEDGE,
+            signal_uri(ACKNOWLEDGE, &signal_id(9)),
+            String::new(),
+            StatusCode::NOT_FOUND,
+            Some("signal was not found"),
+            "signals API requires POLICY_FILE to be configured",
+            Some("signals API requires DISCOVERY_SQLITE_PATH to be configured"),
+        ),
+        (
+            DISMISS,
+            signal_uri(DISMISS, &signal_id(9)),
+            String::new(),
+            StatusCode::NOT_FOUND,
+            Some("signal was not found"),
+            "signals API requires POLICY_FILE to be configured",
+            Some("signals API requires DISCOVERY_SQLITE_PATH to be configured"),
+        ),
+        (
+            REVIEW,
+            REVIEW.to_owned(),
+            review_body("GET", "/unknown/{id}", true),
+            StatusCode::NOT_FOUND,
+            Some("traffic endpoint was not found"),
+            "traffic endpoint inventory requires POLICY_FILE to be configured",
+            Some("traffic endpoint inventory requires DISCOVERY_SQLITE_PATH to be configured"),
+        ),
+        (
+            PURGE,
+            PURGE.to_owned(),
+            purge_body(),
+            StatusCode::OK,
+            None,
+            "principal directory requires POLICY_FILE to be configured",
+            None,
+        ),
+    ];
+    for (path, uri, body, writer_status, writer_message, policy_message, store_message) in &harmless
+    {
+        // A writer: 404 for the unknown signal or endpoint, 200 purge.
+        let answer = post(&router, uri, Some(WRITERS), &[], body).await;
+        assert_mutation_answer(&document, path, &answer, *writer_status, None);
+        if let Some(message) = writer_message {
+            assert_eq!(answer.body, json!({"error": message}), "POST {path}");
+        }
+
+        // 401: no principal.
+        let answer = post(&router, uri, None, &[], body).await;
+        assert_mutation_answer(&document, path, &answer, StatusCode::UNAUTHORIZED, None);
+        assert!(
+            answer
+                .challenge
+                .as_deref()
+                .is_some_and(|challenge| challenge.starts_with("Bearer")),
+            "POST {path} 401 carries a Bearer challenge"
+        );
+
+        // 403: a principal without the write permission.
+        let answer = post(&router, uri, Some(READERS), &[], body).await;
+        assert_mutation_answer(&document, path, &answer, StatusCode::FORBIDDEN, None);
+        assert_eq!(answer.body, json!({"error": "forbidden"}), "POST {path}");
+
+        // 403 for a cookie request without the CSRF header, before
+        // authentication; with the matching header it reaches the handler.
+        let cookie = |csrf_header: bool| {
+            let mut headers: Headers = vec![
+                (
+                    "content-type",
+                    header::HeaderValue::from_static("application/json"),
+                ),
+                (
+                    "cookie",
+                    header::HeaderValue::from_static("csrf_token=token-openapi-csrf"),
+                ),
+            ];
+            if csrf_header {
+                headers.push((
+                    "x-csrf-token",
+                    header::HeaderValue::from_static("token-openapi-csrf"),
+                ));
+            }
+            mutation_request(Method::POST, uri, Some(WRITERS), headers, body.clone())
+        };
+        let answer = respond(&router, cookie(false)).await;
+        assert_mutation_answer(&document, path, &answer, StatusCode::FORBIDDEN, None);
+        assert_eq!(
+            answer.body,
+            json!({"error": "csrf token missing or invalid"}),
+            "POST {path}"
+        );
+        let answer = respond(&router, cookie(true)).await;
+        assert_eq!(
+            answer.status, *writer_status,
+            "a matching CSRF cookie and header pass POST {path} to the handler"
+        );
+
+        // 400 for any Idempotency-Key, before the permission check: a
+        // principal without the write permission is refused the same way.
+        for roles in [WRITERS, READERS] {
+            let answer = post(
+                &router,
+                uri,
+                Some(roles),
+                &[("idempotency-key", "key-1")],
+                body,
+            )
+            .await;
+            assert_mutation_answer(
+                &document,
+                path,
+                &answer,
+                StatusCode::BAD_REQUEST,
+                Some("AdminReasonedError"),
+            );
+            assert_eq!(
+                answer.body,
+                json!({
+                    "error": "this route does not honour an Idempotency-Key; nothing was changed",
+                    "reason": "idempotency_key_unsupported"
+                }),
+                "POST {path} as {roles:?}"
+            );
+        }
+
+        // 404 without a POLICY_FILE, and without the stores.
+        let answer = post(&no_policy, uri, Some(WRITERS), &[], body).await;
+        assert_mutation_answer(&document, path, &answer, StatusCode::NOT_FOUND, None);
+        assert_eq!(answer.body, json!({"error": policy_message}), "POST {path}");
+        let answer = post(&no_stores, uri, Some(WRITERS), &[], body).await;
+        match store_message {
+            Some(message) => {
+                assert_mutation_answer(&document, path, &answer, StatusCode::NOT_FOUND, None);
+                assert_eq!(answer.body, json!({"error": message}), "POST {path}");
+            }
+            None => assert_mutation_answer(&document, path, &answer, StatusCode::OK, None),
+        }
+
+        // Orderings: the CSRF check before the Idempotency-Key guard, the
+        // guard before the POLICY_FILE 404, and the store check before
+        // If-Match is parsed.
+        let mut keyed_cookie = cookie(false);
+        keyed_cookie
+            .headers_mut()
+            .insert("idempotency-key", header::HeaderValue::from_static("key-1"));
+        let answer = respond(&router, keyed_cookie).await;
+        assert_mutation_answer(&document, path, &answer, StatusCode::FORBIDDEN, None);
+        assert_eq!(
+            answer.body,
+            json!({"error": "csrf token missing or invalid"}),
+            "a keyed POST {path} without CSRF"
+        );
+        let answer = post(
+            &no_policy,
+            uri,
+            Some(WRITERS),
+            &[("idempotency-key", "key-1")],
+            body,
+        )
+        .await;
+        assert_mutation_answer(
+            &document,
+            path,
+            &answer,
+            StatusCode::BAD_REQUEST,
+            Some("AdminReasonedError"),
+        );
+        assert_eq!(
+            answer.body["reason"],
+            json!("idempotency_key_unsupported"),
+            "a keyed POST {path} without a POLICY_FILE"
+        );
+        if let Some(message) = store_message {
+            let answer = post(&no_stores, uri, Some(WRITERS), &[("if-match", "x")], body).await;
+            assert_mutation_answer(&document, path, &answer, StatusCode::NOT_FOUND, None);
+            assert_eq!(
+                answer.body,
+                json!({"error": message}),
+                "POST {path} If-Match: x without a store"
+            );
+        }
+
+        // 405 for every other method.
+        for method in [Method::GET, Method::PUT, Method::PATCH, Method::DELETE] {
+            let answer = ask(&router, method.clone(), uri, Some(WRITERS)).await;
+            assert_eq!(
+                answer.status,
+                StatusCode::METHOD_NOT_ALLOWED,
+                "{method} {path}"
+            );
+        }
+    }
+
+    // 400 for each If-Match the handlers refuse, on a signal and a review
+    // that exist; nothing is changed (the signal is acknowledged below).
+    let open_signal = signal_uri(ACKNOWLEDGE, &signal_id(1));
+    let users_review = review_body("GET", "/users/{id}", true);
+    let mut non_ascii = bearer_json(&[]);
+    non_ascii.push((
+        "if-match",
+        header::HeaderValue::from_bytes(b"\xfe").expect("an obs-text header value builds"),
+    ));
+    let not_a_revision = "If-Match must be the revision a read returned";
+    let if_match_cases = [
+        (
+            bearer_json(&[("if-match", "1"), ("if-match", "1")]),
+            "If-Match must carry exactly one expected revision",
+        ),
+        (non_ascii, "If-Match header must be valid ASCII"),
+        (bearer_json(&[("if-match", "x")]), not_a_revision),
+        (bearer_json(&[("if-match", "-1")]), not_a_revision),
+        (bearer_json(&[("if-match", "1, 2")]), not_a_revision),
+        (bearer_json(&[("if-match", "*")]), not_a_revision),
+    ];
+    for (headers, message) in if_match_cases {
+        for (path, uri, body) in [
+            (ACKNOWLEDGE, open_signal.as_str(), String::new()),
+            (REVIEW, REVIEW, users_review.clone()),
+        ] {
+            let answer = respond(
+                &router,
+                mutation_request(Method::POST, uri, Some(WRITERS), headers.clone(), body),
+            )
+            .await;
+            assert_mutation_answer(
+                &document,
+                path,
+                &answer,
+                StatusCode::BAD_REQUEST,
+                Some("AdminError"),
+            );
+            assert_eq!(answer.body, json!({"error": message}), "POST {path}");
+        }
+    }
+
+    // A blank id: with a policy loaded, the policy stage refuses the
+    // percent-encoded path first (403 forbidden, as the operation's
+    // description says), and without one the handler answers the
+    // POLICY_FILE 404 before it reads the id, so no router reaches
+    // `invalid signal id`.
+    let blank = signal_uri(ACKNOWLEDGE, "%20");
+    let answer = post(&router, &blank, Some(WRITERS), &[], "").await;
+    assert_mutation_answer(&document, ACKNOWLEDGE, &answer, StatusCode::FORBIDDEN, None);
+    assert_eq!(answer.body, json!({"error": "forbidden"}));
+    let answer = post(&no_policy, &blank, Some(WRITERS), &[], "").await;
+    assert_mutation_answer(&document, ACKNOWLEDGE, &answer, StatusCode::NOT_FOUND, None);
+    // Direct handler call, which no router can make with a blank id.
+    let answer = answer_of(
+        signal_transition_endpoint(
+            SignalsAdminState {
+                discovery_store: None,
+                rbac_state: Some(observability_rbac_state()),
+                audit: test_audit_log(),
+                client_ip_policy: client_ip::ClientIpPolicy::default(),
+            },
+            mutation_request(
+                Method::POST,
+                &blank,
+                Some(WRITERS),
+                bearer_json(&[]),
+                String::new(),
+            ),
+            " ".to_owned(),
+            discovery::signals::SignalLifecycleState::Acknowledged,
+            SIGNAL_ACKNOWLEDGE_ADMIN_ROUTE,
+        )
+        .await,
+    )
+    .await;
+    assert_mutation_answer(
+        &document,
+        ACKNOWLEDGE,
+        &answer,
+        StatusCode::BAD_REQUEST,
+        Some("AdminError"),
+    );
+    assert_eq!(answer.body, json!({"error": "invalid signal id"}));
+
+    // An {id} that is not UTF-8: 400 text/plain from the framework, which
+    // only a router without a POLICY_FILE reaches; with one it is 403.
+    let undecodable = signal_uri(DISMISS, "%FF");
+    let answer = post(&no_policy, &undecodable, Some(WRITERS), &[], "").await;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+    assert!(
+        answer.content_type.starts_with("text/plain"),
+        "an undecodable id is refused in text/plain"
+    );
+    let bad_request = resolve_local_ref(
+        &document,
+        &document["paths"][DISMISS]["post"]["responses"]["400"],
+    );
+    assert!(bad_request["content"]["text/plain"].is_object());
+    let answer = post(&router, &undecodable, Some(WRITERS), &[], "").await;
+    assert_mutation_answer(&document, DISMISS, &answer, StatusCode::FORBIDDEN, None);
+
+    // 400 for each body the review and purge handlers refuse.
+    for (path, body, _, message) in refused_bodies() {
+        let answer = post(&router, path, Some(WRITERS), &[], &body.to_string()).await;
+        assert_mutation_answer(
+            &document,
+            path,
+            &answer,
+            StatusCode::BAD_REQUEST,
+            Some("AdminError"),
+        );
+        assert_eq!(answer.body, json!({"error": message}), "POST {path}");
+        // The purge sets no-store only once it has run.
+        assert_eq!(answer.cache_control, None, "POST {path} 400");
+    }
+    for (path, message) in [
+        (REVIEW, "invalid traffic endpoint review request body"),
+        (PURGE, "invalid delegated token revocation request body"),
+    ] {
+        let answer = post(&router, path, Some(WRITERS), &[], "not json").await;
+        assert_mutation_answer(
+            &document,
+            path,
+            &answer,
+            StatusCode::BAD_REQUEST,
+            Some("AdminError"),
+        );
+        assert_eq!(answer.body, json!({"error": message}), "POST {path}");
+        assert_eq!(answer.cache_control, None, "POST {path} 400");
+    }
+
+    // 415: a bodyless transition still needs an allowed Content-Type.
+    for path in [ACKNOWLEDGE, DISMISS] {
+        let answer = respond(
+            &router,
+            mutation_request(
+                Method::POST,
+                &signal_uri(path, &signal_id(1)),
+                Some(WRITERS),
+                vec![(
+                    "authorization",
+                    header::HeaderValue::from_static("Bearer test-token"),
+                )],
+                String::new(),
+            ),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{path}");
+        assert!(
+            document["paths"][path]["post"]["description"]
+                .as_str()
+                .is_some_and(|text| text.contains("answers 415 otherwise")),
+            "POST {path} states the pipeline's 415"
+        );
+    }
+
+    // 409: a signal no transition leaves, a stale If-Match on an open
+    // signal, acknowledging twice, and a stale review If-Match.
+    let answer = post(
+        &router,
+        &signal_uri(ACKNOWLEDGE, &signal_id(2)),
+        Some(WRITERS),
+        &[],
+        "",
+    )
+    .await;
+    assert_mutation_answer(&document, ACKNOWLEDGE, &answer, StatusCode::CONFLICT, None);
+    assert_eq!(answer.body["reason"], json!("signal_not_open"));
+    assert_eq!(answer.body["signal"]["state"], json!("acknowledged"));
+    let answer = post(
+        &router,
+        &signal_uri(DISMISS, &signal_id(3)),
+        Some(WRITERS),
+        &[("if-match", "999")],
+        "",
+    )
+    .await;
+    assert_mutation_answer(&document, DISMISS, &answer, StatusCode::CONFLICT, None);
+    assert_eq!(answer.body["reason"], json!("signal_revision_mismatch"));
+    assert_eq!(answer.body["signal"]["state"], json!("open"));
+    let answer = post(&router, &open_signal, Some(WRITERS), &[], "").await;
+    assert_mutation_answer(&document, ACKNOWLEDGE, &answer, StatusCode::OK, None);
+    let answer = post(&router, &open_signal, Some(WRITERS), &[], "").await;
+    assert_mutation_answer(&document, ACKNOWLEDGE, &answer, StatusCode::CONFLICT, None);
+    assert_eq!(answer.body["reason"], json!("signal_not_open"));
+    let answer = post(
+        &router,
+        REVIEW,
+        Some(WRITERS),
+        &[("if-match", "999")],
+        &users_review,
+    )
+    .await;
+    assert_mutation_answer(&document, REVIEW, &answer, StatusCode::CONFLICT, None);
+    assert_eq!(answer.body["reason"], json!("review_revision_mismatch"));
+    // The purge refused where no purge runtime exists: a direct handler
+    // call, because standalone mode always builds the runtime; it is sent
+    // before the body is read and without Cache-Control.
+    let answer = direct_purge(cluster_purge_state(None)).await;
+    assert_mutation_answer(
+        &document,
+        PURGE,
+        &answer,
+        StatusCode::CONFLICT,
+        Some("AdminError"),
+    );
+    assert_eq!(answer.cache_control, None);
+    // Before the body is read: a body the handler would refuse, or one
+    // over the state's 1,024-byte limit, still gets the same 409.
+    let early_body = answer.body.clone();
+    for body in ["not json".to_owned(), " ".repeat(2_048)] {
+        let answer = direct_purge_as(cluster_purge_state(None), WRITERS, body).await;
+        assert_mutation_answer(
+            &document,
+            PURGE,
+            &answer,
+            StatusCode::CONFLICT,
+            Some("AdminError"),
+        );
+        assert_eq!(answer.body, early_body, "the 409 comes before the body");
+        assert_eq!(answer.cache_control, None);
+    }
+    // After the permission check: a principal without the write
+    // permission is refused 403, not 409.
+    let answer = direct_purge_as(cluster_purge_state(None), READERS, purge_body()).await;
+    assert_mutation_answer(&document, PURGE, &answer, StatusCode::FORBIDDEN, None);
+    assert_eq!(answer.body, json!({"error": "forbidden"}));
+
+    // 413: a body over MAX_BODY_SIZE, refused by the handler while it
+    // reads it, and a declared Content-Length over it, refused by the
+    // request pipeline.
+    let max_body_size = test_config(Vec::new()).max_body_size;
+    let declared = (max_body_size + 1).to_string();
+    for (path, body) in [(REVIEW, users_review.clone()), (PURGE, purge_body())] {
+        let oversized = format!("{body}{}", " ".repeat(max_body_size));
+        let answer = post(&router, path, Some(WRITERS), &[], &oversized).await;
+        assert_mutation_answer(
+            &document,
+            path,
+            &answer,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            None,
+        );
+        assert_eq!(answer.cache_control, None, "POST {path} 413");
+        let answer = post(
+            &router,
+            path,
+            Some(WRITERS),
+            &[("content-length", declared.as_str())],
+            &body,
+        )
+        .await;
+        assert_mutation_answer(
+            &document,
+            path,
+            &answer,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            None,
+        );
+        assert_eq!(answer.cache_control, None, "POST {path} 413");
+    }
+
+    // The request pipeline answers before the CSRF check: a keyed cookie
+    // POST with neither the CSRF header nor a Content-Type is 415, and
+    // the same with a declared Content-Length over MAX_BODY_SIZE is 413.
+    for (path, uri) in [
+        (ACKNOWLEDGE, signal_uri(ACKNOWLEDGE, &signal_id(3))),
+        (REVIEW, REVIEW.to_owned()),
+        (PURGE, PURGE.to_owned()),
+    ] {
+        let unchecked = |extra: Option<(&'static str, String)>| {
+            let mut headers: Headers = vec![
+                (
+                    "cookie",
+                    header::HeaderValue::from_static("csrf_token=token-openapi-csrf"),
+                ),
+                ("idempotency-key", header::HeaderValue::from_static("key-1")),
+            ];
+            if let Some((name, value)) = extra {
+                headers.push((
+                    name,
+                    header::HeaderValue::from_str(&value).expect("the header value is ASCII"),
+                ));
+            }
+            mutation_request(Method::POST, &uri, None, headers, String::new())
+        };
+        let answer = respond(&router, unchecked(None)).await;
+        assert_eq!(
+            answer.status,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "POST {path}"
+        );
+        let answer = respond(
+            &router,
+            unchecked(Some(("content-length", declared.clone()))),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::PAYLOAD_TOO_LARGE, "POST {path}");
+        assert!(
+            document["paths"][path]["post"]["description"]
+                .as_str()
+                .is_some_and(|text| text
+                    .contains("The request pipeline answers first, before the CSRF check")),
+            "POST {path} states that the pipeline answers first"
+        );
+    }
+}
+
+/// Test 6a: under `ADMIN_PREFIX=/ops`, with the builders' RBAC exemptions
+/// (`/signals` covers both transitions, `/principal` covers the purge),
+/// each mutation answers 200 and its body validates; the `/v1/admin`
+/// spellings are not served.
+#[tokio::test]
+async fn admin_openapi_observability_mutations_follow_a_custom_admin_prefix() {
+    let document = admin_openapi_document();
+    let stores = seeded_stores();
+    let (router, _router_policy) = observability_router("/ops", &stores, FULL);
+    let routes = AdminRoutes::from_prefix("/ops");
+    let cases = [
+        (
+            ACKNOWLEDGE,
+            routes.signal_acknowledge_route.as_str(),
+            signal_id(1),
+            String::new(),
+        ),
+        (
+            DISMISS,
+            routes.signal_dismiss_route.as_str(),
+            signal_id(3),
+            String::new(),
+        ),
+        (
+            REVIEW,
+            routes.traffic_endpoint_review_route.as_str(),
+            String::new(),
+            review_body("GET", "/users/{id}", true),
+        ),
+        (
+            PURGE,
+            routes.principal_delegated_tokens_revoke_route.as_str(),
+            String::new(),
+            purge_body(),
+        ),
+    ];
+    for (path, custom, id, body) in &cases {
+        assert_eq!(
+            *custom,
+            path.replacen("/v1/admin/", "/v1/ops/", 1),
+            "{path}"
+        );
+        let default_spelling = post(&router, &signal_uri(path, id), Some(WRITERS), &[], body).await;
+        assert_ne!(
+            default_spelling.status,
+            StatusCode::OK,
+            "POST {path} should not be served under ADMIN_PREFIX=/ops"
+        );
+        let answer = post(&router, &signal_uri(custom, id), Some(WRITERS), &[], body).await;
+        assert_mutation_answer(&document, path, &answer, StatusCode::OK, None);
+    }
+}
+
+/// Test 7: every body the mutations send validates against its documented
+/// schema, field for field. Through the router: the transitions, the
+/// reviews, the standalone purge and the 409 conflicts. From direct calls
+/// of `principal_delegated_tokens_revoke_endpoint` with a hand-built
+/// `PrincipalAdminState`, because no router can produce them without a
+/// cluster: the early 409, the recorded 200 with `security_revision`, and
+/// the not-recorded 409 and 503.
+#[tokio::test]
+async fn the_admin_openapi_observability_mutation_schemas_accept_every_body_the_routes_send() {
+    use connections::token_exchange::PurgeNotRecorded;
+    use discovery::query as q;
+
+    let document = admin_openapi_document();
+    let schemas = &document["components"]["schemas"];
+    let stores = seeded_stores();
+    let (router, _router_policy) = observability_router("/admin", &stores, FULL);
+    // Every body seen: path, status, the component it is, the body.
+    let mut seen: Vec<(&str, StatusCode, &str, Value)> = Vec::new();
+
+    // Through the router. A stale If-Match on an open signal first, then
+    // acknowledge from open, dismiss from open and from acknowledged, and
+    // a signal no transition leaves.
+    let answer = post(
+        &router,
+        &signal_uri(DISMISS, &signal_id(3)),
+        Some(WRITERS),
+        &[("if-match", "999")],
+        "",
+    )
+    .await;
+    assert_mutation_answer(&document, DISMISS, &answer, StatusCode::CONFLICT, None);
+    assert_eq!(answer.body["reason"], json!("signal_revision_mismatch"));
+    seen.push((
+        DISMISS,
+        StatusCode::CONFLICT,
+        "SignalTransitionConflict",
+        answer.body,
+    ));
+    for (path, n, to) in [
+        (ACKNOWLEDGE, 1, "acknowledged"),
+        (DISMISS, 3, "dismissed"),
+        (DISMISS, 2, "dismissed"),
+    ] {
+        let answer = post(
+            &router,
+            &signal_uri(path, &signal_id(n)),
+            Some(WRITERS),
+            &[],
+            "",
+        )
+        .await;
+        assert_mutation_answer(&document, path, &answer, StatusCode::OK, None);
+        assert_eq!(answer.body["state"], json!(to), "POST {path} signal {n}");
+        assert!(
+            answer.body["transitioned_at"].is_string()
+                && answer.body["transitioned_by"].is_string(),
+            "POST {path} signal {n} records the transition"
+        );
+        seen.push((path, StatusCode::OK, "Signal", answer.body));
+    }
+    let answer = post(
+        &router,
+        &signal_uri(ACKNOWLEDGE, &signal_id(2)),
+        Some(WRITERS),
+        &[],
+        "",
+    )
+    .await;
+    assert_mutation_answer(&document, ACKNOWLEDGE, &answer, StatusCode::CONFLICT, None);
+    assert_eq!(answer.body["reason"], json!("signal_not_open"));
+    seen.push((
+        ACKNOWLEDGE,
+        StatusCode::CONFLICT,
+        "SignalTransitionConflict",
+        answer.body,
+    ));
+
+    // Review: mark, a stale If-Match, clear, and clearing an endpoint
+    // never reviewed, which stays at revision 0.
+    let answer = post(
+        &router,
+        REVIEW,
+        Some(WRITERS),
+        &[],
+        &review_body("GET", "/users/{id}", true),
+    )
+    .await;
+    assert_mutation_answer(&document, REVIEW, &answer, StatusCode::OK, None);
+    assert_eq!(answer.body["reviewed"], json!(true));
+    assert!(answer.body["reviewed_at"].is_string() && answer.body["reviewed_by"].is_string());
+    assert!(answer.body["revision"]
+        .as_i64()
+        .is_some_and(|revision| revision > 0));
+    let marked = answer.body.clone();
+    seen.push((REVIEW, StatusCode::OK, "TrafficEndpointReview", answer.body));
+    let answer = post(
+        &router,
+        REVIEW,
+        Some(WRITERS),
+        &[("if-match", "999")],
+        &review_body("GET", "/users/{id}", false),
+    )
+    .await;
+    assert_mutation_answer(&document, REVIEW, &answer, StatusCode::CONFLICT, None);
+    assert_eq!(answer.body["reason"], json!("review_revision_mismatch"));
+    assert_eq!(answer.body["review"], marked);
+    seen.push((
+        REVIEW,
+        StatusCode::CONFLICT,
+        "TrafficEndpointReviewConflict",
+        answer.body,
+    ));
+    for (method, template) in [("GET", "/users/{id}"), ("POST", "/orders")] {
+        let answer = post(
+            &router,
+            REVIEW,
+            Some(WRITERS),
+            &[],
+            &review_body(method, template, false),
+        )
+        .await;
+        assert_mutation_answer(&document, REVIEW, &answer, StatusCode::OK, None);
+        assert_eq!(answer.body["reviewed"], json!(false), "{method} {template}");
+        assert_eq!(
+            answer.body["reviewed_at"],
+            Value::Null,
+            "{method} {template}"
+        );
+        assert_eq!(
+            answer.body["reviewed_by"],
+            Value::Null,
+            "{method} {template}"
+        );
+        if method == "POST" {
+            assert_eq!(answer.body["revision"], json!(0), "never reviewed");
+        }
+        seen.push((REVIEW, StatusCode::OK, "TrafficEndpointReview", answer.body));
+    }
+
+    // The standalone purge: 200 without security_revision, no-store.
+    let purged = post(&router, PURGE, Some(WRITERS), &[], &purge_body()).await;
+    assert_mutation_answer(&document, PURGE, &purged, StatusCode::OK, None);
+    assert_eq!(purged.cache_control.as_deref(), Some("no-store"));
+    seen.push((
+        PURGE,
+        StatusCode::OK,
+        "DelegatedTokensPurged",
+        purged.body.clone(),
+    ));
+
+    // Direct handler calls, with the state cluster mode builds.
+    let early = direct_purge(cluster_purge_state(None)).await;
+    assert_mutation_answer(
+        &document,
+        PURGE,
+        &early,
+        StatusCode::CONFLICT,
+        Some("AdminError"),
+    );
+    assert_eq!(early.cache_control, None, "the early 409 is not no-store");
+    seen.push((PURGE, StatusCode::CONFLICT, "AdminError", early.body));
+    let recorded = direct_purge(cluster_purge_state(Some(Ok(7)))).await;
+    assert_mutation_answer(&document, PURGE, &recorded, StatusCode::OK, None);
+    assert_eq!(recorded.cache_control.as_deref(), Some("no-store"));
+    assert_eq!(recorded.body["security_revision"], json!(7));
+    seen.push((
+        PURGE,
+        StatusCode::OK,
+        "DelegatedTokensPurged",
+        recorded.body.clone(),
+    ));
+    assert_both_ways(
+        &[&purged.body, &recorded.body],
+        "security_revision",
+        "DelegatedTokensPurged",
+    );
+    for (ledger, status, reason) in [
+        (
+            PurgeNotRecorded::Refused {
+                reason: "capability_not_advertised",
+                detail: "placeholder detail".to_owned(),
+                members_lack_capability: true,
+            },
+            StatusCode::CONFLICT,
+            "capability_not_advertised",
+        ),
+        (
+            PurgeNotRecorded::Refused {
+                reason: "roster_unavailable",
+                detail: "placeholder detail".to_owned(),
+                members_lack_capability: false,
+            },
+            StatusCode::SERVICE_UNAVAILABLE,
+            "roster_unavailable",
+        ),
+        (
+            PurgeNotRecorded::Unavailable,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "purge_not_recorded",
+        ),
+    ] {
+        let answer = direct_purge(cluster_purge_state(Some(Err(ledger)))).await;
+        // The message carries the gate's detail, so the reason is what is
+        // compared; the body is checked against the oneOf and the member.
+        assert_eq!(answer.status, status, "{reason}");
+        assert_token_answer(
+            &document,
+            PURGE,
+            "post",
+            status,
+            &answer.body,
+            Some("DelegatedTokenPurgeNotRecorded"),
+        );
+        assert_eq!(answer.body["reason"], json!(reason));
+        assert_eq!(
+            answer.cache_control.as_deref(),
+            Some("no-store"),
+            "{reason}"
+        );
+        seen.push((PURGE, status, "DelegatedTokenPurgeNotRecorded", answer.body));
+    }
+
+    // What the document declares for Cache-Control on each purge answer
+    // matches what the handler sends: the always-present NoStore on the
+    // 200, the optional inline header on the 409 and 503 (sent with the
+    // not-recorded answer only, never the early 409 or the gate's 503),
+    // and none on any answer given before the purge runs.
+    assert_eq!(
+        documented_purge_cache_control(&document, "200"),
+        json!({"$ref": "#/components/headers/NoStore"})
+    );
+    assert_eq!(
+        document["components"]["headers"]["NoStore"]["schema"]["const"].as_str(),
+        purged.cache_control.as_deref()
+    );
+    for status in ["409", "503"] {
+        assert_eq!(
+            documented_purge_cache_control(&document, status),
+            json!({
+                "description": "Sent with the not-recorded answer only.",
+                "required": false,
+                "schema": {"type": "string", "const": "no-store"}
+            }),
+            "POST {PURGE} {status}"
+        );
+    }
+    for status in ["400", "401", "403", "404", "413"] {
+        assert_eq!(
+            documented_purge_cache_control(&document, status),
+            Value::Null,
+            "POST {PURGE} {status} declares no Cache-Control"
+        );
+    }
+
+    // Every documented property is one the Rust type or the handler's
+    // body has, and nothing more.
+    assert_eq!(
+        schema_property_names(&document, "DelegatedTokensPurged"),
+        member_names!(PrincipalDelegatedTokensRevokeResponse {
+            purged_entries,
+            security_revision
+        })
+    );
+    assert_eq!(
+        schema_property_names(&document, "TrafficEndpointReview"),
+        member_names!(q::EndpointReviewState {
+            reviewed,
+            reviewed_at,
+            reviewed_by,
+            revision
+        })
+    );
+    let keys_of = |body: &Value| {
+        body.as_object()
+            .map(|members| members.keys().cloned().collect::<BTreeSet<String>>())
+            .unwrap_or_default()
+    };
+    for (_, _, member, body) in &seen {
+        if matches!(
+            *member,
+            "SignalTransitionConflict"
+                | "TrafficEndpointReviewConflict"
+                | "DelegatedTokenPurgeNotRecorded"
+        ) {
+            assert_eq!(
+                schema_property_names(&document, member),
+                keys_of(body),
+                "{member}"
+            );
+        }
+    }
+    assert_eq!(
+        schemas["SignalTransitionConflict"]["properties"]["reason"]["enum"],
+        json!(["signal_not_open", "signal_revision_mismatch"])
+    );
+    assert_eq!(
+        schemas["TrafficEndpointReviewConflict"]["properties"]["reason"]["const"],
+        json!("review_revision_mismatch")
+    );
+
+    // Numeric members, typed by the compiler.
+    let skipped_not_null = |kind: NumericType| NumericType {
+        nullable: false,
+        ..kind
+    };
+    let numeric_fields: Vec<(&str, &str, NumericType)> = vec![
+        (
+            "TrafficEndpointReview",
+            "revision",
+            numeric(|v: &q::EndpointReviewState| &v.revision),
+        ),
+        (
+            "DelegatedTokensPurged",
+            "purged_entries",
+            numeric(|v: &PrincipalDelegatedTokensRevokeResponse| &v.purged_entries),
+        ),
+        (
+            "DelegatedTokensPurged",
+            "security_revision",
+            skipped_not_null(numeric(|v: &PrincipalDelegatedTokensRevokeResponse| {
+                &v.security_revision
+            })),
+        ),
+        (
+            "DelegatedTokenPurgeNotRecorded",
+            "purged_entries",
+            numeric(
+                |v: &connections::token_exchange::DelegatedTokenPurgeFailure| &v.purged_entries,
+            ),
+        ),
+    ];
+    let mut numeric_properties = BTreeSet::new();
+    for &schema_name in &OBSERVABILITY_FAMILY_SCHEMAS[OBSERVABILITY_READ_SCHEMA_COUNT..] {
+        for (field, property) in schemas[schema_name]["properties"]
+            .as_object()
+            .into_iter()
+            .flatten()
+        {
+            if schema_types(property)
+                .iter()
+                .any(|kind| matches!(*kind, "integer" | "number"))
+            {
+                numeric_properties.insert((schema_name, field.as_str()));
+            }
+        }
+    }
+    assert_eq!(
+        numeric_properties,
+        numeric_fields
+            .iter()
+            .map(|(schema_name, field, _)| (*schema_name, *field))
+            .collect::<BTreeSet<_>>(),
+        "numeric properties"
+    );
+    for (schema_name, field, rust_type) in &numeric_fields {
+        let property = &schemas[schema_name]["properties"][field];
+        let expected = if rust_type.nullable {
+            vec![rust_type.kind, "null"]
+        } else {
+            vec![rust_type.kind]
+        };
+        assert_eq!(schema_types(property), expected, "{schema_name}.{field}");
+        if rust_type.unsigned {
+            assert_eq!(property["minimum"], json!(0), "{schema_name}.{field}");
+        }
+    }
+
+    // An unknown member is refused at the top of every body and inside the
+    // signal and the review a conflict carries.
+    for (path, status, member, body) in &seen {
+        let mut copy = body.clone();
+        copy["unexpected"] = json!(1);
+        assert!(
+            !admin_openapi_validator(&document, member).is_valid(&copy),
+            "POST {path} {status}: a {member} with an unknown member is refused"
+        );
+    }
+    for (member, nested) in [
+        ("SignalTransitionConflict", "signal"),
+        ("TrafficEndpointReviewConflict", "review"),
+    ] {
+        let (_, _, _, body) = seen
+            .iter()
+            .find(|(_, _, seen_member, _)| *seen_member == member)
+            .unwrap_or_else(|| panic!("a {member} was seen"));
+        let mut copy = body.clone();
+        copy[nested]["unexpected"] = json!(1);
+        assert!(
+            !admin_openapi_validator(&document, member).is_valid(&copy),
+            "a {member} whose {nested} has an unknown member is refused"
+        );
+    }
+}
+
+/// The documented request schema of `POST path`, compiled.
+fn request_validator(document: &Value, path: &str) -> jsonschema::Validator {
+    let request_body = resolve_local_ref(document, &document["paths"][path]["post"]["requestBody"]);
+    assert_eq!(request_body["required"], json!(true), "POST {path}");
+    let schema = &request_body["content"]["application/json"]["schema"];
+    assert!(schema.is_object(), "POST {path} documents no JSON body");
+    jsonschema::validator_for(&json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$ref": "#/$defs/request",
+        "$defs": {"request": schema},
+        "components": document["components"],
+    }))
+    .unwrap_or_else(|error| panic!("POST {path}'s request schema should compile: {error}"))
+}
+
+/// Test 8: the request schemas name exactly the members the handlers'
+/// request types read, refuse every body the handlers refuse for its
+/// shape, and leave to prose only the bounds the descriptions state
+/// (blank after trimming, issuers that canonicalize to empty, and 4096
+/// bytes), each of which the handler refuses with its exact message.
+#[tokio::test]
+async fn the_admin_openapi_observability_request_schemas_match_what_the_handlers_accept() {
+    let document = admin_openapi_document();
+    let schemas = &document["components"]["schemas"];
+    assert_eq!(
+        schema_property_names(&document, "TrafficEndpointReviewRequest"),
+        member_names!(TrafficEndpointReviewRequest {
+            method,
+            endpoint_template,
+            reviewed
+        })
+    );
+    assert_eq!(
+        schema_property_names(&document, "DelegatedTokensRevokeRequest"),
+        member_names!(PrincipalDelegatedTokensRevokeRequest { issuer, subject })
+    );
+    for (path, schema_name) in [
+        (REVIEW, "TrafficEndpointReviewRequest"),
+        (PURGE, "DelegatedTokensRevokeRequest"),
+    ] {
+        assert_eq!(
+            document["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"]
+                ["$ref"],
+            json!(format!("#/components/schemas/{schema_name}")),
+            "POST {path}"
+        );
+    }
+    let purge_request = schemas["DelegatedTokensRevokeRequest"].to_string();
+    assert!(
+        purge_request.contains("4096 bytes") && purge_request.contains("trailing"),
+        "the purge request states its byte bounds and the issuer's trimming"
+    );
+    assert!(
+        schemas["TrafficEndpointReviewRequest"]
+            .to_string()
+            .contains("trimming"),
+        "the review request states that blank after trimming is refused"
+    );
+
+    let stores = seeded_stores();
+    let (router, _router_policy) = observability_router("/admin", &stores, FULL);
+    let review = request_validator(&document, REVIEW);
+    let purge = request_validator(&document, PURGE);
+    let validator = |path: &str| if path == REVIEW { &review } else { &purge };
+
+    // Bodies both accept, at the bounds.
+    for (path, body) in [
+        (
+            REVIEW,
+            json!({"method": "GET", "endpoint_template": "/users/{id}", "reviewed": false}),
+        ),
+        (
+            PURGE,
+            json!({"issuer": " issuer-1/ ", "subject": "subject-1"}),
+        ),
+        (
+            PURGE,
+            json!({"issuer": format!("{}/", "a".repeat(4096)), "subject": "a".repeat(4096)}),
+        ),
+    ] {
+        assert!(
+            validator(path).is_valid(&body),
+            "POST {path}: the schema accepts it"
+        );
+        let answer = post(&router, path, Some(WRITERS), &[], &body.to_string()).await;
+        assert_eq!(
+            answer.status,
+            StatusCode::OK,
+            "POST {path}: the handler serves it"
+        );
+    }
+
+    // Bodies the handler refuses: the schema refuses each one too, except
+    // the prose bounds, which it accepts.
+    for (path, body, schema_accepts, message) in refused_bodies() {
+        assert_eq!(
+            validator(path).is_valid(&body),
+            schema_accepts,
+            "POST {path} ({message}): the schema's verdict"
+        );
+        let answer = post(&router, path, Some(WRITERS), &[], &body.to_string()).await;
+        assert_eq!(
+            answer.status,
+            StatusCode::BAD_REQUEST,
+            "POST {path}: {message}"
+        );
+        assert_eq!(answer.body["error"], json!(message), "POST {path}");
     }
 }

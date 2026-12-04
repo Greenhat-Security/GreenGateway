@@ -53,6 +53,9 @@ const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CA_FILE_BYTES: usize = 1024 * 1024;
 /// The capability document, relative to the admin API base.
 const CAPABILITIES_PATH: &str = "/config/capabilities";
+/// The statuses, besides those every request interprets, that the capability
+/// read maps to a refusal.
+const CAPABILITIES_REFUSALS: &[(u16, Code)] = &[(404, Code::CapabilitiesUnavailable)];
 /// The MCP client configuration templates, relative to the admin API base.
 const MCP_CLIENT_CONFIGS_PATH: &str = "/mcp/client-configs";
 const USER_AGENT: &str = concat!("ggctl/", env!("CARGO_PKG_VERSION"));
@@ -453,7 +456,7 @@ pub(crate) async fn handshake(client: &AdminClient) -> Result<Handshake, Code> {
             CAPABILITIES_PATH,
             &[],
             MAX_CAPABILITIES_BYTES,
-            &[(404, Code::CapabilitiesUnavailable)],
+            CAPABILITIES_REFUSALS,
         )
         .await?;
     Ok(match capabilities::read(&body) {
@@ -524,7 +527,8 @@ enum TokenSource {
     File(PathBuf),
 }
 
-const REMOTE_OPTIONS: &[&str] = &["--ca-file", "--token-stdin", "--token-file", "--timeout"];
+pub(crate) const REMOTE_OPTIONS: &[&str] =
+    &["--ca-file", "--token-stdin", "--token-file", "--timeout"];
 
 impl RemoteArguments {
     /// `None` when the command line names no server. Every refusal here is
