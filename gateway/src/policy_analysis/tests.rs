@@ -1697,11 +1697,12 @@ fn a_broad_policy_exhausts_the_comparison_budget_and_withholds_what_it_did_not_r
     assert_eq!(report["budget"]["max_comparisons"], json!(2_000_000));
     let schema = results_schema();
     let validator = jsonschema::validator_for(&schema).expect("the schema compiles");
+    // Locations only: an error's own message repeats the offending value.
     let errors: Vec<String> = validator
         .iter_errors(&report)
-        .map(|error| format!("{} at {}", error, error.instance_path()))
+        .map(|error| error.instance_path().to_string())
         .collect();
-    assert!(errors.is_empty(), "{errors:?}");
+    assert!(errors.is_empty(), "schema errors at {errors:?}");
     let sarif = to_sarif(&outcome, &bound, &none).expect("renders");
     let properties = &sarif["runs"][0]["properties"];
     assert_eq!(properties["complete"], json!(false));

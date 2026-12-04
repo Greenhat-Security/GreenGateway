@@ -1,7 +1,7 @@
 # Issue #243 verification ledger
 
 Last evidence review: 2026-12-04
-Base commit: 29284c29 (main when this review was made)
+Base commit: bb062667 (main when this review was made)
 Validator: `cargo test -p gateway --test issue_243_verification`
 
 > **Static evidence inventory, not a passing test manifest.** It maps each of

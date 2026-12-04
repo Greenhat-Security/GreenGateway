@@ -605,10 +605,16 @@ async fn publish_draft(
     .await
 }
 
-/// The `reason` of a refusal answered with `status`.
+/// The `reason` of a refusal answered with `status`, whose body must not
+/// repeat the subject canary.
 async fn refusal_reason(response: Response, status: StatusCode) -> Value {
     assert_eq!(response.status(), status);
-    let body = json_body(response).await;
+    let text = body_string(response).await;
+    assert!(
+        !text.contains(SUBJECT_CANARY),
+        "a refusal repeats the canary"
+    );
+    let body: Value = serde_json::from_str(&text).expect("body is JSON");
     body["reason"].clone()
 }
 
@@ -768,6 +774,7 @@ async fn an_analyzer_patch_reaches_publication_only_through_draft_etags_and_the_
     assert_eq!(edited.status(), StatusCode::OK);
     let current_draft = policy_etag_header(&edited);
     assert_ne!(current_draft, draft_etag);
+    assert!(!body_string(edited).await.contains(SUBJECT_CANARY));
     let stale_draft = publish_draft(&harness, &draft_id, &draft_etag, &base).await;
     assert_eq!(
         refusal_reason(stale_draft, StatusCode::PRECONDITION_FAILED).await,
@@ -856,11 +863,27 @@ async fn an_analyzer_patch_reaches_publication_only_through_draft_etags_and_the_
         .collect();
     assert_eq!(rule_ids, [json!("deny-health"), json!("public-health")]);
 
+    // Two committed writes: the PUT of `analyzable` under the first suite,
+    // then this publication, admitted by the replaced suite.
     let changes = delivered(&harness.capture, audit::event::POLICY_CHANGED, 2);
-    let last = changes.last().expect("a policy change");
-    assert_eq!(last["required_tests"]["total"], json!(3));
-    assert_eq!(last["required_tests"]["passed"], json!(3));
-    assert!(!last.to_string().contains(SUBJECT_CANARY));
+    let [_, publication] = changes.as_slice() else {
+        panic!("two policy changes are audited, not {}", changes.len());
+    };
+    assert_eq!(
+        publication["required_tests"],
+        json!({
+            "suite_version": 2,
+            "suite_etag": policy_etag_header(&replaced_suite),
+            "total": 3,
+            "passed": 3
+        })
+    );
+    assert_eq!(
+        publication["diff_summary"]["action"],
+        json!("policy_draft_published")
+    );
+    assert_eq!(publication["diff_summary"]["draft_id"], json!(draft_id));
+    assert!(!publication.to_string().contains(SUBJECT_CANARY));
 
     let draft = send(
         &harness,
@@ -873,7 +896,13 @@ async fn an_analyzer_patch_reaches_publication_only_through_draft_etags_and_the_
     )
     .await;
     assert_eq!(draft.status(), StatusCode::OK);
-    assert_eq!(json_body(draft).await["state"], json!("published"));
+    let draft_text = body_string(draft).await;
+    assert!(
+        !draft_text.contains(SUBJECT_CANARY),
+        "the draft repeats the canary"
+    );
+    let draft: Value = serde_json::from_str(&draft_text).expect("draft is JSON");
+    assert_eq!(draft["state"], json!("published"));
 }
 
 #[tokio::test]
