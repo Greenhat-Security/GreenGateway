@@ -3,7 +3,7 @@
   "info": {
     "title": "GreenGateway Admin API",
     "version": "0.1.0",
-    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, and the legacy tool registration (tools-file import) routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
+    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, the legacy tool registration (tools-file import) routes, and the observability read routes (schema coverage and inference, signals, traffic inventory, principal directory). Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
   },
   "servers": [
     {
@@ -37,6 +37,9 @@
     },
     {
       "name": "ToolsImport"
+    },
+    {
+      "name": "Observability"
     }
   ],
   "paths": {
@@ -1108,6 +1111,673 @@
         }
       }
     },
+    "/v1/admin/schema/coverage": {
+      "get": {
+        "operationId": "getSchemaCoverage",
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Compare observed traffic with the configured OpenAPI documents",
+        "description": "Requires admin:schema:read. Compares the observed endpoint inventory with the operations of the configured OpenAPI documents (OPENAPI_SPEC_PATH or UPSTREAM_ROUTES[].openapi_spec_path): the observed endpoints no operation documents, and the documented operations never observed. Read-only and not paginated. Without a configured OpenAPI document it answers 404; without a discovery store, 503. Cluster mode reads the PostgreSQL discovery store and answers the same bodies. Without a POLICY_FILE it answers 403, not the 404 the other observability reads answer. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. Observed endpoints are returned as stored (method and endpoint template), nothing redacted; the comparison drops their routing context.",
+        "x-greengateway-permission": "admin:schema:read",
+        "responses": {
+          "200": {
+            "description": "The coverage report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchemaCoverageReport"
+                },
+                "example": {
+                  "spec_configured": true,
+                  "discovery_configured": true,
+                  "undocumented_endpoints": [
+                    {
+                      "method": "GET",
+                      "endpoint_template": "/users/{id}"
+                    }
+                  ],
+                  "unused_operations": [
+                    {
+                      "method": "DELETE",
+                      "path_template": "/users/{id}",
+                      "operation_id": "deleteUser",
+                      "summary": "Delete a user",
+                      "source": "openapi.json"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ObsSchemaNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/ObsQueryFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObsSchemaUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/schema/inferred": {
+      "get": {
+        "operationId": "getInferredRequestSchema",
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Infer an endpoint's request schema from captured payloads",
+        "description": "Requires admin:schema:read. Returns the request schema inferred from the captured payload samples of one observed endpoint: the query parameters and top-level JSON body keys seen, each with how often it appeared and, for query parameters, the value types seen; a name present in at least required_threshold of the samples is marked required. Read-only. The handler checks, in order, the permission (403), payload capture (404 unless PAYLOAD_CAPTURE_ENABLED=true), the discovery store (503), the method and endpoint_template parameters (400), then the samples (404 when there are none). Cluster mode reads the PostgreSQL discovery store and answers the same bodies. Without a POLICY_FILE it answers 403, not the 404 the other observability reads answer. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check. The body carries no captured values: names, value types, counts and frequencies only. A field name the payload capture classes as sensitive is stored and returned only as name_hash, an unsalted SHA-256 of the normalized name, with redacted true; other names are returned as captured.",
+        "x-greengateway-permission": "admin:schema:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObsMethodRequired"
+          },
+          {
+            "$ref": "#/components/parameters/ObsEndpointTemplateRequired"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The inferred request schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferredRequestSchema"
+                },
+                "example": {
+                  "method": "POST",
+                  "endpoint_template": "/users",
+                  "sample_count": 1,
+                  "required_threshold": 0.95,
+                  "query_params": [
+                    {
+                      "name": "page",
+                      "redacted": false,
+                      "present_count": 1,
+                      "frequency": 1.0,
+                      "required": true,
+                      "value_types": [
+                        {
+                          "value_type": "number",
+                          "count": 1
+                        }
+                      ]
+                    }
+                  ],
+                  "json_body_keys": [
+                    {
+                      "name_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                      "redacted": true,
+                      "present_count": 1,
+                      "frequency": 1.0,
+                      "required": true
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AuditQueryBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ObsInferredSchemaNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/ObsQueryFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObsSchemaUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/signals": {
+      "get": {
+        "operationId": "listSignals",
+        "tags": [
+          "Observability"
+        ],
+        "summary": "List detector signals",
+        "description": "Requires admin:signals:read. Returns the detector signals that match every given filter, a page at a time. Read-only; an Idempotency-Key header is ignored. Without a discovery store it answers 404. Cluster mode serves the same bodies from the PostgreSQL discovery store. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check. Each signal is returned as stored: its target identity, evidence and explanation are not redacted, and for new_endpoint_seen and principal_new_to_endpoint signals the explanation names the observed principal's user id, as do the new_endpoint_seen evidence member initial_principal and the principal_new_to_endpoint evidence member principal; principal_new_to_endpoint evidence and target identity also carry that principal's issuer and auth_method. Pages are bounded by limit (at most 500).",
+        "x-greengateway-permission": "admin:signals:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObsSignalState"
+          },
+          {
+            "$ref": "#/components/parameters/ObsSignalType"
+          },
+          {
+            "$ref": "#/components/parameters/ObsSignalTargetKind"
+          },
+          {
+            "$ref": "#/components/parameters/ObsSignalTargetKey"
+          },
+          {
+            "$ref": "#/components/parameters/ObsLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ObsCursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of signals.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalPage"
+                },
+                "example": {
+                  "signals": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000001",
+                      "signal_type": "new_endpoint_seen",
+                      "target": {
+                        "kind": "endpoint",
+                        "identity": {
+                          "method": "GET",
+                          "endpoint_template": "/users/{id}"
+                        }
+                      },
+                      "explanation": "New endpoint observed: GET /users/{id} was first seen at 2026-01-01T00:00:00Z by principal subject-1 with status 200.",
+                      "evidence": {
+                        "first_seen": "2026-01-01T00:00:00Z",
+                        "initial_call_count": 1,
+                        "initial_status": 200,
+                        "initial_latency_ms": 1,
+                        "initial_principal": "subject-1"
+                      },
+                      "state": "open",
+                      "created_at": "2026-01-01T00:00:00Z",
+                      "updated_at": "2026-01-01T00:00:00Z",
+                      "transitioned_at": null,
+                      "transitioned_by": null,
+                      "revision": 1
+                    }
+                  ],
+                  "next_cursor": null
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AuditQueryBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ObsSignalsNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/ObsQueryFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObsDiscoveryUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/traffic/endpoints": {
+      "get": {
+        "operationId": "listTrafficEndpoints",
+        "tags": [
+          "Observability"
+        ],
+        "summary": "List the observed endpoint inventory",
+        "description": "Requires admin:traffic:read. Returns the observed endpoints that match every given filter, a page at a time, in the sort order asked for. Each endpoint carries its call counts, latency percentiles, status counts, review state, rule coverage and the routing contexts it was observed under; open_signals is present only when the principal also holds admin:signals:read. Read-only; an Idempotency-Key header is ignored. Without a discovery store it answers 404. Cluster mode serves the same bodies from the PostgreSQL discovery store. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check. Routing hosts, path prefixes, upstream origins and reviewed_by (the reviewing principal's user id) are returned as stored. Pages are bounded by limit (at most 500).",
+        "x-greengateway-permission": "admin:traffic:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObsMethodFilter"
+          },
+          {
+            "$ref": "#/components/parameters/ObsEndpointTemplateFilter"
+          },
+          {
+            "$ref": "#/components/parameters/ObsEndpointTemplatePrefix"
+          },
+          {
+            "$ref": "#/components/parameters/ObsFirstSeenAfter"
+          },
+          {
+            "$ref": "#/components/parameters/ObsFirstSeenBefore"
+          },
+          {
+            "$ref": "#/components/parameters/ObsLastSeenAfter"
+          },
+          {
+            "$ref": "#/components/parameters/ObsLastSeenBefore"
+          },
+          {
+            "$ref": "#/components/parameters/ObsMinCallCount"
+          },
+          {
+            "$ref": "#/components/parameters/ObsNewSinceHours"
+          },
+          {
+            "$ref": "#/components/parameters/ObsIsNew"
+          },
+          {
+            "$ref": "#/components/parameters/ObsReviewed"
+          },
+          {
+            "$ref": "#/components/parameters/ObsCoveredByRule"
+          },
+          {
+            "$ref": "#/components/parameters/ObsSort"
+          },
+          {
+            "$ref": "#/components/parameters/ObsLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ObsCursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of observed endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficEndpointPage"
+                },
+                "example": {
+                  "endpoints": [
+                    {
+                      "method": "GET",
+                      "endpoint_template": "/users/{id}",
+                      "first_seen": "2026-01-01T00:00:00Z",
+                      "last_seen": "2026-01-01T00:00:00Z",
+                      "call_count": 1,
+                      "schema_mismatch_count": 0,
+                      "distinct_principal_count": 1,
+                      "is_new": true,
+                      "reviewed": false,
+                      "reviewed_at": null,
+                      "reviewed_by": null,
+                      "review_revision": 0,
+                      "covered_by_rule": true,
+                      "coverage_scope": "endpoint",
+                      "routing_context_known": true,
+                      "routing_context_known_since": "2026-01-01T00:00:00Z",
+                      "routing_contexts": [
+                        {
+                          "route_path_prefix": "/",
+                          "upstream_origin": null,
+                          "first_seen": "2026-01-01T00:00:00Z",
+                          "last_seen": "2026-01-01T00:00:00Z",
+                          "call_count": 1,
+                          "distinct_principal_count": 1,
+                          "covered_by_rule": true,
+                          "coverage_scope": "endpoint"
+                        }
+                      ],
+                      "open_signals": {
+                        "count": 1,
+                        "signal_types": [
+                          "new_endpoint_seen"
+                        ]
+                      },
+                      "latency": {
+                        "count": 1,
+                        "p50_ms": 1,
+                        "p95_ms": 1,
+                        "p99_ms": 1
+                      },
+                      "status_counts": [
+                        {
+                          "status": 200,
+                          "count": 1
+                        }
+                      ]
+                    }
+                  ],
+                  "next_cursor": null
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AuditQueryBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ObsTrafficNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/ObsQueryFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObsDiscoveryUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/traffic/endpoint": {
+      "get": {
+        "operationId": "getTrafficEndpoint",
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Get one observed endpoint",
+        "description": "Requires admin:traffic:read. Returns one observed endpoint's aggregate, a page of the principals observed calling it, and, when an audit store is configured, its audited request time series and recent events. open_signals is present only when the principal also holds admin:signals:read. Read-only; an Idempotency-Key header is ignored. Without a discovery store, or for an endpoint the inventory does not hold, it answers 404. Without AUDIT_SQLITE_PATH the audit object is the available: false form, which names the omission and carries none of the data members; cluster mode refuses AUDIT_SQLITE_PATH, so there the audit object is always that form, and the endpoint and principals come from the PostgreSQL discovery store. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check. Principal user ids and issuers, recent events' concrete paths, request ids, event ids and actors (the audited user id), routing hosts, path prefixes, upstream origins and reviewed_by are returned as stored. Principals are bounded by principal_limit and recent events by events_limit (each at most 500); the time series and the recent events are each computed from a scan of at most 100000 audit rows, and time_series_truncated and recent_events_scan_truncated say when that bound was reached.",
+        "x-greengateway-permission": "admin:traffic:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObsMethodRequired"
+          },
+          {
+            "$ref": "#/components/parameters/ObsEndpointTemplateRequired"
+          },
+          {
+            "$ref": "#/components/parameters/ObsPrincipalLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ObsPrincipalCursor"
+          },
+          {
+            "$ref": "#/components/parameters/ObsFrom"
+          },
+          {
+            "$ref": "#/components/parameters/ObsTo"
+          },
+          {
+            "$ref": "#/components/parameters/ObsNewSinceHours"
+          },
+          {
+            "$ref": "#/components/parameters/ObsBucket"
+          },
+          {
+            "$ref": "#/components/parameters/ObsEventsLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ObsEventsBeforeId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The endpoint, a page of its principals and its audit enrichment (here without an audit store).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficEndpointDetailResponse"
+                },
+                "example": {
+                  "endpoint": {
+                    "method": "GET",
+                    "endpoint_template": "/users/{id}",
+                    "first_seen": "2026-01-01T00:00:00Z",
+                    "last_seen": "2026-01-01T00:00:00Z",
+                    "call_count": 1,
+                    "schema_mismatch_count": 0,
+                    "distinct_principal_count": 1,
+                    "is_new": true,
+                    "reviewed": false,
+                    "reviewed_at": null,
+                    "reviewed_by": null,
+                    "review_revision": 0,
+                    "covered_by_rule": true,
+                    "coverage_scope": "endpoint",
+                    "routing_context_known": true,
+                    "routing_context_known_since": "2026-01-01T00:00:00Z",
+                    "routing_contexts": [
+                      {
+                        "route_path_prefix": "/",
+                        "upstream_origin": null,
+                        "first_seen": "2026-01-01T00:00:00Z",
+                        "last_seen": "2026-01-01T00:00:00Z",
+                        "call_count": 1,
+                        "distinct_principal_count": 1,
+                        "covered_by_rule": true,
+                        "coverage_scope": "endpoint"
+                      }
+                    ],
+                    "open_signals": {
+                      "count": 1,
+                      "signal_types": [
+                        "new_endpoint_seen"
+                      ]
+                    },
+                    "latency": {
+                      "count": 1,
+                      "p50_ms": 1,
+                      "p95_ms": 1,
+                      "p99_ms": 1,
+                      "sample_count": 1
+                    },
+                    "status_counts": [
+                      {
+                        "status": 200,
+                        "count": 1
+                      }
+                    ],
+                    "updated_at": "2026-01-01T00:00:00Z"
+                  },
+                  "principals": {
+                    "principals": [
+                      {
+                        "user_id": "subject-1",
+                        "auth_method": "bearer_token",
+                        "first_seen": "2026-01-01T00:00:00Z",
+                        "last_seen": "2026-01-01T00:00:00Z"
+                      }
+                    ],
+                    "next_cursor": null
+                  },
+                  "audit": {
+                    "available": false,
+                    "match_strategy": "stateless_path_template",
+                    "match_limitations": "Matches literal paths and immediate well-known identifier templates such as /users/{id}; statefully learned slug templates such as /catalog/{param} are not reverse-mapped from raw audit paths.",
+                    "omitted_reason": "AUDIT_SQLITE_PATH not configured"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ObsTrafficDetailBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ObsTrafficNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/ObsQueryFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObsDiscoveryUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/principals": {
+      "get": {
+        "operationId": "listPrincipals",
+        "tags": [
+          "Observability"
+        ],
+        "summary": "List the principal directory",
+        "description": "Requires admin:principals:read. Returns the principal directory records that match every given filter, a page at a time, with how many audited requests carried no authenticated principal (anonymous_request_count, 0 without AUDIT_SQLITE_PATH). Read-only; an Idempotency-Key header is ignored. Without a principal directory (PRINCIPAL_SQLITE_PATH) it answers 404; cluster mode refuses PRINCIPAL_SQLITE_PATH, so there every request that passes authentication, the revision gate and the permission check answers that 404. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check. Each record's subject, issuer, auth_method, email and org_id are returned as stored; nothing is redacted or hashed. Pages are bounded by limit (at most 500).",
+        "x-greengateway-permission": "admin:principals:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObsIssuerFilter"
+          },
+          {
+            "$ref": "#/components/parameters/ObsAuthMethodFilter"
+          },
+          {
+            "$ref": "#/components/parameters/ObsPrincipalType"
+          },
+          {
+            "$ref": "#/components/parameters/ObsLastSeenAfter"
+          },
+          {
+            "$ref": "#/components/parameters/ObsLastSeenBefore"
+          },
+          {
+            "$ref": "#/components/parameters/ObsLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ObsCursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of principal directory records.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrincipalListPage"
+                },
+                "example": {
+                  "principals": [
+                    {
+                      "subject": "subject-1",
+                      "issuer": "",
+                      "auth_method": "bearer",
+                      "email": null,
+                      "org_id": null,
+                      "first_seen": "2026-01-01T00:00:00Z",
+                      "last_seen": "2026-01-01T00:00:00Z",
+                      "request_count": 1
+                    }
+                  ],
+                  "next_cursor": null,
+                  "anonymous_request_count": 0
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AuditQueryBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ObsPrincipalsNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/ObsQueryFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/principal": {
+      "get": {
+        "operationId": "getPrincipal",
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Get one principal",
+        "description": "Requires admin:principals:read. Returns one principal directory record, named by subject, issuer and auth_method, with the concrete paths its audited requests touched (endpoints_touched), the ids of the policy rules they matched (rules_hit), at most 20 principal_new_to_endpoint signals whose target is this principal, newest first (anomaly_history, empty without a discovery store), and tools_called, always empty in this release. endpoints_touched and rules_hit are derived from at most the 500 most recent http.request_observed audit events for that principal; each endpoints_touched entry's request_count counts within that window (the record's own request_count is the directory's counter and is not windowed); both are empty without AUDIT_SQLITE_PATH. Read-only; an Idempotency-Key header is ignored. Without a principal directory (PRINCIPAL_SQLITE_PATH), or for a principal the directory does not hold, it answers 404; cluster mode refuses PRINCIPAL_SQLITE_PATH, so there every request that passes authentication, the revision gate and the permission check answers the PRINCIPAL_SQLITE_PATH 404. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check. The record, the touched paths, the matched rule ids and the signals (whose explanations name the principal's user id) are returned as stored; nothing is redacted or hashed.",
+        "x-greengateway-permission": "admin:principals:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObsSubject"
+          },
+          {
+            "$ref": "#/components/parameters/ObsIssuerRequired"
+          },
+          {
+            "$ref": "#/components/parameters/ObsAuthMethodRequired"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The principal and what its audited requests touched.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrincipalDetail"
+                },
+                "example": {
+                  "principal": {
+                    "subject": "subject-1",
+                    "issuer": "",
+                    "auth_method": "bearer",
+                    "email": null,
+                    "org_id": null,
+                    "first_seen": "2026-01-01T00:00:00Z",
+                    "last_seen": "2026-01-01T00:00:00Z",
+                    "request_count": 1
+                  },
+                  "endpoints_touched": [
+                    {
+                      "method": "GET",
+                      "path": "/users/0",
+                      "request_count": 1,
+                      "last_seen": "2026-01-01T00:00:00Z"
+                    }
+                  ],
+                  "rules_hit": [
+                    "rule-1"
+                  ],
+                  "anomaly_history": [],
+                  "tools_called": []
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AuditQueryBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ObsPrincipalsNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/ObsQueryFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObsDiscoveryUnavailable"
+          }
+        }
+      }
+    },
     "/v1/admin/auth/login": {
       "get": {
         "operationId": "startAdminSignIn",
@@ -1822,6 +2492,324 @@
         "schema": {
           "type": "string"
         }
+      },
+      "ObsMethodRequired": {
+        "name": "method",
+        "in": "query",
+        "description": "The endpoint's HTTP method, matched exactly after trimming surrounding whitespace. Required: absent or blank is 400 `invalid query parameter: method`.",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsMethodFilter": {
+        "name": "method",
+        "in": "query",
+        "description": "Only endpoints whose HTTP method is exactly this, after trimming surrounding whitespace. Blank is the same as absent.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsEndpointTemplateRequired": {
+        "name": "endpoint_template",
+        "in": "query",
+        "description": "The endpoint template as the inventory lists it (for example /users/{id}), matched exactly after trimming surrounding whitespace. Required: absent or blank is 400 `invalid query parameter: endpoint_template`.",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsEndpointTemplateFilter": {
+        "name": "endpoint_template",
+        "in": "query",
+        "description": "Only endpoints whose template contains this text (a substring match), after trimming surrounding whitespace. Blank is the same as absent.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsEndpointTemplatePrefix": {
+        "name": "endpoint_template_prefix",
+        "in": "query",
+        "description": "Only endpoints whose template starts with this text (a prefix match), after trimming surrounding whitespace. Blank is the same as absent.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsFirstSeenAfter": {
+        "name": "first_seen_after",
+        "in": "query",
+        "description": "Only endpoints first observed at or after this time. An RFC 3339 timestamp; anything else, an empty value included, is 400 `invalid query parameter: first_seen_after`.",
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "ObsFirstSeenBefore": {
+        "name": "first_seen_before",
+        "in": "query",
+        "description": "Only endpoints first observed at or before this time. An RFC 3339 timestamp; anything else, an empty value included, is 400 `invalid query parameter: first_seen_before`.",
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "ObsLastSeenAfter": {
+        "name": "last_seen_after",
+        "in": "query",
+        "description": "Only entries last observed at or after this time; on /principals it also bounds anonymous_request_count. An RFC 3339 timestamp; anything else, an empty value included, is 400 `invalid query parameter: last_seen_after`.",
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "ObsLastSeenBefore": {
+        "name": "last_seen_before",
+        "in": "query",
+        "description": "Only entries last observed at or before this time; on /principals it also bounds anonymous_request_count. An RFC 3339 timestamp; anything else, an empty value included, is 400 `invalid query parameter: last_seen_before`.",
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "ObsMinCallCount": {
+        "name": "min_call_count",
+        "in": "query",
+        "description": "Only endpoints with at least this many observed calls. A negative value or one that is not a 64-bit integer is 400 `invalid query parameter: min_call_count`.",
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        }
+      },
+      "ObsNewSinceHours": {
+        "name": "new_since_hours",
+        "in": "query",
+        "description": "How many hours back from now an endpoint's first_seen must fall for it to count as new: it sets each endpoint's is_new and what the is_new filter selects. Defaults to 24; above 876000 or not an unsigned integer is 400 `invalid query parameter: new_since_hours`.",
+        "schema": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 876000,
+          "default": 24
+        }
+      },
+      "ObsIsNew": {
+        "name": "is_new",
+        "in": "query",
+        "description": "Only endpoints that are new (true) or not new (false), by new_since_hours. Only true or false; anything else is 400 `invalid query parameter: is_new`.",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      "ObsReviewed": {
+        "name": "reviewed",
+        "in": "query",
+        "description": "Only endpoints whose review is current (true) or not (false); a review is current when no routing context was first seen after it. Only true or false; anything else is 400 `invalid query parameter: reviewed`.",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      "ObsCoveredByRule": {
+        "name": "covered_by_rule",
+        "in": "query",
+        "description": "Only endpoints a rule of the loaded policy covers (true) or does not cover (false). Only true or false; anything else is 400 `invalid query parameter: covered_by_rule`.",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      "ObsSort": {
+        "name": "sort",
+        "in": "query",
+        "description": "The page's order: by last_seen (the default), call_count or first_seen. Anything else is 400 `invalid query parameter: sort`.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "last_seen",
+            "call_count",
+            "first_seen"
+          ],
+          "default": "last_seen"
+        }
+      },
+      "ObsLimit": {
+        "name": "limit",
+        "in": "query",
+        "description": "The most entries to return. Defaults to 50; values above 500 are treated as 500. 0 or a value that is not an unsigned integer is 400 `invalid query parameter: limit`.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 50
+        }
+      },
+      "ObsCursor": {
+        "name": "cursor",
+        "in": "query",
+        "description": "An opaque value: pass the previous page's next_cursor unchanged, with the same filters. A value that is not a cursor the gateway encoded is 400 `invalid query parameter: cursor`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsSignalState": {
+        "name": "state",
+        "in": "query",
+        "description": "Only signals in this lifecycle state. Anything else, an empty value included, is 400 `invalid query parameter: state`.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "open",
+            "acknowledged",
+            "dismissed"
+          ]
+        }
+      },
+      "ObsSignalType": {
+        "name": "signal_type",
+        "in": "query",
+        "description": "Only signals of exactly this type (for example new_endpoint_seen), after trimming surrounding whitespace. Blank is the same as absent.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsSignalTargetKind": {
+        "name": "target_kind",
+        "in": "query",
+        "description": "Only signals whose target kind is exactly this (endpoint or principal_endpoint), after trimming surrounding whitespace. Blank is the same as absent.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsSignalTargetKey": {
+        "name": "target_key",
+        "in": "query",
+        "description": "Only signals whose stored target key is exactly this, after trimming surrounding whitespace. An endpoint target's key is the method and endpoint template separated by a space (for example `GET /users/{id}`); a principal_endpoint target's key also holds the principal's identity. Blank is the same as absent.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsPrincipalLimit": {
+        "name": "principal_limit",
+        "in": "query",
+        "description": "The most principals to return in principals. Defaults to 50; values above 500 are treated as 500. 0 or a value that is not an unsigned integer is 400, and the 400 body names limit, not principal_limit: `invalid query parameter: limit`.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 50
+        }
+      },
+      "ObsPrincipalCursor": {
+        "name": "principal_cursor",
+        "in": "query",
+        "description": "An opaque value: pass the previous answer's principals.next_cursor unchanged, with the same method and endpoint_template. A value that is not a cursor the gateway encoded is 400 `invalid query parameter: principal_cursor`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsFrom": {
+        "name": "from",
+        "in": "query",
+        "description": "The start of the audit enrichment's window; defaults to the endpoint's first_seen. An RFC 3339 timestamp; anything else, an empty value included, is 400 `invalid query parameter: from`.",
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "ObsTo": {
+        "name": "to",
+        "in": "query",
+        "description": "The end of the audit enrichment's window; defaults to the endpoint's last_seen. An RFC 3339 timestamp; anything else, an empty value included, is 400 `invalid query parameter: to`.",
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "ObsBucket": {
+        "name": "bucket",
+        "in": "query",
+        "description": "The width of each audit time-series bucket. Anything else is 400 `invalid query parameter: bucket`.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "hour",
+            "day"
+          ],
+          "default": "hour"
+        }
+      },
+      "ObsEventsLimit": {
+        "name": "events_limit",
+        "in": "query",
+        "description": "The most recent audit events to return. Defaults to 20; values above 500 are treated as 500. 0 or a value that is not an unsigned integer is 400, and the 400 body names limit, not events_limit: `invalid query parameter: limit`.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 20
+        }
+      },
+      "ObsEventsBeforeId": {
+        "name": "events_before_id",
+        "in": "query",
+        "description": "Only audit events whose id is below this: pass the previous answer's audit.recent_events_next_cursor for the next page of recent events. A negative value or one that is not a 64-bit integer is 400, and the body names before_id, not events_before_id: `invalid query parameter: before_id`.",
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        }
+      },
+      "ObsPrincipalType": {
+        "name": "principal_type",
+        "in": "query",
+        "description": "Only human principals (auth_method bearer or cookie) or service principals (auth_method service_token). Anything else is 400 `invalid query parameter: principal_type`.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "human",
+            "service"
+          ]
+        }
+      },
+      "ObsIssuerFilter": {
+        "name": "issuer",
+        "in": "query",
+        "allowEmptyValue": true,
+        "description": "Only principals whose issuer is exactly this, untrimmed. The empty string (`issuer=`) is the no-issuer sentinel: it selects the principals recorded without an issuer.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsAuthMethodFilter": {
+        "name": "auth_method",
+        "in": "query",
+        "description": "Only principals whose auth_method is exactly this (bearer, cookie, service_token or client_certificate), after trimming surrounding whitespace. Blank is the same as absent.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsSubject": {
+        "name": "subject",
+        "in": "query",
+        "description": "The principal's subject, matched exactly after trimming surrounding whitespace. Required: absent or blank is 400 `invalid query parameter: subject`.",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsIssuerRequired": {
+        "name": "issuer",
+        "in": "query",
+        "allowEmptyValue": true,
+        "description": "The principal's issuer, matched exactly, untrimmed. Required, but it may be empty: the empty string (`issuer=`) is the no-issuer sentinel, naming a principal recorded without an issuer. Absent is 400 `invalid query parameter: issuer`.",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsAuthMethodRequired": {
+        "name": "auth_method",
+        "in": "query",
+        "description": "The principal's auth_method (bearer, cookie, service_token or client_certificate), matched exactly after trimming surrounding whitespace. Required: absent or blank is 400 `invalid query parameter: auth_method`.",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
       }
     },
     "headers": {
@@ -2460,6 +3448,137 @@
                   "$ref": "#/components/schemas/AdminReasonedError"
                 }
               ]
+            }
+          }
+        }
+      },
+      "ObsSchemaNotConfigured": {
+        "description": "No OpenAPI document is configured: neither OPENAPI_SPEC_PATH nor any UPSTREAM_ROUTES[].openapi_spec_path is set.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SchemaNotConfigured"
+            },
+            "example": {
+              "error": "schema coverage requires OPENAPI_SPEC_PATH or UPSTREAM_ROUTES[].openapi_spec_path to be configured",
+              "spec_configured": false
+            }
+          }
+        }
+      },
+      "ObsInferredSchemaNotFound": {
+        "description": "Payload capture is not enabled (PayloadCaptureNotConfigured, `inferred schema requires PAYLOAD_CAPTURE_ENABLED=true`), or no captured payload sample exists for the method and endpoint template (InferredSchemaNoSamples, `inferred schema has no captured payload samples for method and endpoint_template`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/PayloadCaptureNotConfigured"
+                },
+                {
+                  "$ref": "#/components/schemas/InferredSchemaNoSamples"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ObsSchemaUnavailable": {
+        "description": "No discovery store is configured (DiscoveryNotConfigured: `schema coverage requires DISCOVERY_SQLITE_PATH to be configured` or `inferred schema requires DISCOVERY_SQLITE_PATH to be configured`), or the discovery store could not be reached or did not answer in time (AdminError, `discovery store is unavailable`). The admin API also answers 503 when it could not prove a current policy revision (cluster mode's revision gate, body `{\"error\":\"policy state unavailable\"}`), and the request pipeline does when it could not verify the credential or reach its rate limiter. Those answers are AdminError bodies.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/DiscoveryNotConfigured"
+                },
+                {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ObsSignalsNotConfigured": {
+        "description": "RBAC is not configured: no POLICY_FILE is set (`signals API requires POLICY_FILE to be configured`). Also sent when no discovery store is configured (`signals API requires DISCOVERY_SQLITE_PATH to be configured`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "signals API requires POLICY_FILE to be configured"
+            }
+          }
+        }
+      },
+      "ObsTrafficNotConfigured": {
+        "description": "RBAC is not configured: no POLICY_FILE is set (`traffic endpoint inventory requires POLICY_FILE to be configured`). Also sent when no discovery store is configured (`traffic endpoint inventory requires DISCOVERY_SQLITE_PATH to be configured`) and, on GET /traffic/endpoint, when the inventory has no such endpoint (`traffic endpoint was not found`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "traffic endpoint inventory requires POLICY_FILE to be configured"
+            }
+          }
+        }
+      },
+      "ObsPrincipalsNotConfigured": {
+        "description": "RBAC is not configured: no POLICY_FILE is set (`principal directory requires POLICY_FILE to be configured`). Also sent when no principal directory is configured (`principal directory requires PRINCIPAL_SQLITE_PATH to be configured`, in cluster mode, which refuses PRINCIPAL_SQLITE_PATH, the answer to every request that passes authentication, the revision gate and the permission check) and, on GET /principal, when the directory has no such principal (`principal was not found`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "principal directory requires POLICY_FILE to be configured"
+            }
+          }
+        }
+      },
+      "ObsQueryFailed": {
+        "description": "A store failed to answer. The body names the query: `schema coverage discovery query failed`, `inferred schema query failed`, `signals query failed`, `traffic endpoint inventory query failed`, `traffic endpoint detail query failed`, `traffic endpoint principal query failed`, `traffic endpoint audit enrichment query failed`, `principal directory query failed`, `anonymous request count query failed`, `principal detail query failed`, `principal audit summary query failed` or `principal anomaly history query failed`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "signals query failed"
+            }
+          }
+        }
+      },
+      "ObsDiscoveryUnavailable": {
+        "description": "The discovery store could not be reached or did not answer in time (`discovery store is unavailable`). The admin API also answers 503 when it could not prove a current policy revision (cluster mode's revision gate, body `{\"error\":\"policy state unavailable\"}`), and the request pipeline does when it could not verify the credential or reach its rate limiter.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "discovery store is unavailable"
+            }
+          }
+        }
+      },
+      "ObsTrafficDetailBadRequest": {
+        "description": "A query parameter is invalid; the JSON body names it. A bad principal_limit or events_limit is reported as limit (`invalid query parameter: limit`) and a bad events_before_id as before_id (`invalid query parameter: before_id`); every other parameter is reported by its own name. A query string the framework cannot read (for example a repeated parameter) is refused before the handler with a text/plain body (`Failed to deserialize query string: ...`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminError"
+            },
+            "example": {
+              "error": "invalid query parameter: limit"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "type": "string"
             }
           }
         }
@@ -4296,6 +5415,1337 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "SchemaCoverageReport": {
+        "type": "object",
+        "description": "The OpenAPI coverage of the observed traffic: the observed endpoints no configured operation documents, and the configured operations never observed. Endpoints are returned as stored and operations as configured.",
+        "additionalProperties": false,
+        "required": [
+          "spec_configured",
+          "discovery_configured",
+          "undocumented_endpoints",
+          "unused_operations"
+        ],
+        "properties": {
+          "spec_configured": {
+            "type": "boolean",
+            "description": "Whether an OpenAPI document is configured. A 200 is sent only when one is."
+          },
+          "discovery_configured": {
+            "type": "boolean",
+            "description": "Whether a discovery store is configured. A 200 is sent only when one is."
+          },
+          "undocumented_endpoints": {
+            "type": "array",
+            "description": "The observed endpoints that no configured operation documents.",
+            "items": {
+              "$ref": "#/components/schemas/SchemaObservedEndpoint"
+            }
+          },
+          "unused_operations": {
+            "type": "array",
+            "description": "The configured operations no observed endpoint matches.",
+            "items": {
+              "$ref": "#/components/schemas/SchemaOpenApiOperation"
+            }
+          }
+        }
+      },
+      "SchemaObservedEndpoint": {
+        "type": "object",
+        "description": "An observed endpoint, as stored, not redacted. The four routing members belong to the stored type, but the coverage comparison drops the routing context, so this release never sends them.",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "endpoint_template"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "The observed HTTP method."
+          },
+          "endpoint_template": {
+            "type": "string",
+            "description": "The observed endpoint template, for example /users/{id}."
+          },
+          "route_host": {
+            "type": "string",
+            "description": "The host of the upstream route the endpoint was observed under, as stored, not redacted. Omitted when unset. Never sent by this release."
+          },
+          "route_path_prefix": {
+            "type": "string",
+            "description": "The path prefix of that upstream route, as stored, not redacted. Omitted when unset. Never sent by this release."
+          },
+          "upstream_origin": {
+            "type": "string",
+            "description": "The origin of that route's upstream, as stored, not redacted. Omitted when unset. Never sent by this release."
+          },
+          "routing_context_known_since": {
+            "type": "string",
+            "description": "Since when the endpoint's routing context is known, an RFC 3339 timestamp. Omitted when unset. Never sent by this release."
+          }
+        }
+      },
+      "SchemaOpenApiOperation": {
+        "type": "object",
+        "description": "A configured OpenAPI operation, as configured.",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "path_template",
+          "source"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "The operation's HTTP method, upper case."
+          },
+          "path_template": {
+            "type": "string",
+            "description": "The operation's path template, for example /users/{id}."
+          },
+          "operation_id": {
+            "type": "string",
+            "description": "The operation's operationId. Omitted when the document gives none."
+          },
+          "summary": {
+            "type": "string",
+            "description": "The operation's summary. Omitted when the document gives none."
+          },
+          "source": {
+            "type": "string",
+            "description": "The path of the configured OpenAPI document the operation was read from, as configured."
+          }
+        }
+      },
+      "SchemaNotConfigured": {
+        "type": "object",
+        "description": "No OpenAPI document is configured.",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "spec_configured"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "What is missing."
+          },
+          "spec_configured": {
+            "type": "boolean",
+            "const": false,
+            "description": "Always false."
+          }
+        }
+      },
+      "DiscoveryNotConfigured": {
+        "type": "object",
+        "description": "No discovery store is configured.",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "discovery_configured"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "What is missing."
+          },
+          "discovery_configured": {
+            "type": "boolean",
+            "const": false,
+            "description": "Always false."
+          }
+        }
+      },
+      "PayloadCaptureNotConfigured": {
+        "type": "object",
+        "description": "Payload capture is not enabled.",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "payload_capture_configured"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "What is missing."
+          },
+          "payload_capture_configured": {
+            "type": "boolean",
+            "const": false,
+            "description": "Always false."
+          }
+        }
+      },
+      "InferredSchemaNoSamples": {
+        "type": "object",
+        "description": "No captured payload sample exists for the method and endpoint template.",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "schema_inferred"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "What is missing."
+          },
+          "schema_inferred": {
+            "type": "boolean",
+            "const": false,
+            "description": "Always false."
+          }
+        }
+      },
+      "InferredRequestSchema": {
+        "type": "object",
+        "description": "A request schema inferred from the captured payload samples of one endpoint. It carries no captured values: field names (or, for sensitive names, their hashes), value types, counts and frequencies only.",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "endpoint_template",
+          "sample_count",
+          "required_threshold",
+          "query_params",
+          "json_body_keys"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "The endpoint's HTTP method."
+          },
+          "endpoint_template": {
+            "type": "string",
+            "description": "The endpoint template."
+          },
+          "sample_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many captured samples the schema was inferred from."
+          },
+          "required_threshold": {
+            "type": "number",
+            "description": "The share of samples a name must appear in to be marked required: 0.95 in this release."
+          },
+          "query_params": {
+            "type": "array",
+            "description": "The query parameters seen in the samples.",
+            "items": {
+              "$ref": "#/components/schemas/InferredQueryParam"
+            }
+          },
+          "json_body_keys": {
+            "type": "array",
+            "description": "The top-level JSON body keys seen in the samples.",
+            "items": {
+              "$ref": "#/components/schemas/InferredJsonBodyKey"
+            }
+          }
+        }
+      },
+      "InferredQueryParam": {
+        "type": "object",
+        "description": "A query parameter seen in the captured samples.",
+        "additionalProperties": false,
+        "required": [
+          "redacted",
+          "present_count",
+          "frequency",
+          "required",
+          "value_types"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The field name as captured. Omitted when the capture kept only name_hash."
+          },
+          "name_hash": {
+            "type": "string",
+            "description": "Present instead of name when the payload capture classed the field name as sensitive: \"sha256:\" followed by 64 hex digits, an unsalted SHA-256 of the normalized name, stored at capture and returned unchanged. It identifies the field across samples but does not keep a common name secret (a dictionary reverses password, for example). Omitted when name is present."
+          },
+          "redacted": {
+            "type": "boolean",
+            "description": "True when the name is kept only as name_hash."
+          },
+          "present_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many samples carried the parameter."
+          },
+          "frequency": {
+            "type": "number",
+            "description": "present_count divided by the sample count, from 0 to 1."
+          },
+          "required": {
+            "type": "boolean",
+            "description": "Whether frequency reaches required_threshold."
+          },
+          "value_types": {
+            "type": "array",
+            "description": "The value types seen, with how often each was seen.",
+            "items": {
+              "$ref": "#/components/schemas/InferredValueTypeCount"
+            }
+          }
+        }
+      },
+      "InferredValueTypeCount": {
+        "type": "object",
+        "description": "How often a value type was seen for a query parameter.",
+        "additionalProperties": false,
+        "required": [
+          "value_type",
+          "count"
+        ],
+        "properties": {
+          "value_type": {
+            "type": "string",
+            "description": "The value type as captured: this release captures number (a finite number) or string; rows captured by another release are returned as stored."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many samples carried a value of this type."
+          }
+        }
+      },
+      "InferredJsonBodyKey": {
+        "type": "object",
+        "description": "A top-level JSON body key seen in the captured samples.",
+        "additionalProperties": false,
+        "required": [
+          "redacted",
+          "present_count",
+          "frequency",
+          "required"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The field name as captured. Omitted when the capture kept only name_hash."
+          },
+          "name_hash": {
+            "type": "string",
+            "description": "Present instead of name when the payload capture classed the field name as sensitive: \"sha256:\" followed by 64 hex digits, an unsalted SHA-256 of the normalized name, stored at capture and returned unchanged. It identifies the field across samples but does not keep a common name secret (a dictionary reverses password, for example). Omitted when name is present."
+          },
+          "redacted": {
+            "type": "boolean",
+            "description": "True when the name is kept only as name_hash."
+          },
+          "present_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many samples carried the key."
+          },
+          "frequency": {
+            "type": "number",
+            "description": "present_count divided by the sample count, from 0 to 1."
+          },
+          "required": {
+            "type": "boolean",
+            "description": "Whether frequency reaches required_threshold."
+          }
+        }
+      },
+      "Signal": {
+        "type": "object",
+        "description": "A detector signal, as stored. Nothing in it is redacted: for new_endpoint_seen and principal_new_to_endpoint signals the explanation names the observed principal's user id, and the target identity and evidence hold what the detector observed (new_endpoint_seen evidence names the first caller's user id; principal_new_to_endpoint evidence and target identity name the observed principal's user id, issuer and auth_method).",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "signal_type",
+          "target",
+          "explanation",
+          "evidence",
+          "state",
+          "created_at",
+          "updated_at",
+          "transitioned_at",
+          "transitioned_by",
+          "revision"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The signal's ID, a UUID."
+          },
+          "signal_type": {
+            "type": "string",
+            "description": "The detector that opened the signal: new_endpoint_seen, schema_mismatch, error_rate_spike, principal_new_to_endpoint or volume_outlier in this release."
+          },
+          "target": {
+            "$ref": "#/components/schemas/SignalTarget"
+          },
+          "explanation": {
+            "type": "string",
+            "description": "A sentence describing what was observed, as stored. For new_endpoint_seen and principal_new_to_endpoint signals it contains the observed principal's user id verbatim."
+          },
+          "evidence": {
+            "description": "Structured JSON as stored; its members depend on signal_type and on the release that opened the signal. new_endpoint_seen evidence holds first_seen, initial_call_count, initial_status, initial_latency_ms and initial_principal (the first caller's user id, or null). principal_new_to_endpoint evidence holds observed_at, principal (the observed user id), issuer, auth_method, prior_distinct_principal_count and threshold, as stored."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "acknowledged",
+              "dismissed"
+            ],
+            "description": "The signal's lifecycle state."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "When the signal was opened, an RFC 3339 timestamp."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When the signal last changed, an RFC 3339 timestamp."
+          },
+          "transitioned_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the signal was last acknowledged or dismissed, an RFC 3339 timestamp. Null while it never was."
+          },
+          "transitioned_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user id of the principal that last acknowledged or dismissed the signal, as stored. Null while it never was."
+          },
+          "revision": {
+            "type": "integer",
+            "description": "The signal's revision: 1 when opened, incremented by every lifecycle transition."
+          }
+        }
+      },
+      "SignalTarget": {
+        "type": "object",
+        "description": "What a signal is about.",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "identity"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "The target's kind: endpoint or principal_endpoint in this release."
+          },
+          "identity": {
+            "description": "As stored. Endpoint signals hold {method, endpoint_template}; principal_new_to_endpoint signals also hold the observed principal, issuer and auth_method."
+          }
+        }
+      },
+      "SignalPage": {
+        "type": "object",
+        "description": "A page of signals.",
+        "additionalProperties": false,
+        "required": [
+          "signals",
+          "next_cursor"
+        ],
+        "properties": {
+          "signals": {
+            "type": "array",
+            "description": "The page's signals.",
+            "items": {
+              "$ref": "#/components/schemas/Signal"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When more signals match, the cursor to pass unchanged as cursor, with the same filters, for the next page. Null on the last page."
+          }
+        }
+      },
+      "TrafficEndpointPage": {
+        "type": "object",
+        "description": "A page of observed endpoints.",
+        "additionalProperties": false,
+        "required": [
+          "endpoints",
+          "next_cursor"
+        ],
+        "properties": {
+          "endpoints": {
+            "type": "array",
+            "description": "The page's endpoints, in the sort order asked for.",
+            "items": {
+              "$ref": "#/components/schemas/TrafficEndpointSummary"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When more endpoints match, the cursor to pass unchanged as cursor, with the same filters and sort, for the next page. Null on the last page."
+          }
+        }
+      },
+      "TrafficEndpointSummary": {
+        "type": "object",
+        "description": "An observed endpoint's aggregate. open_signals is present only when the principal also holds admin:signals:read. Routing hosts, path prefixes, upstream origins and reviewed_by are returned as stored.",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "endpoint_template",
+          "first_seen",
+          "last_seen",
+          "call_count",
+          "schema_mismatch_count",
+          "distinct_principal_count",
+          "is_new",
+          "reviewed",
+          "reviewed_at",
+          "reviewed_by",
+          "review_revision",
+          "covered_by_rule",
+          "coverage_scope",
+          "routing_context_known",
+          "routing_context_known_since",
+          "routing_contexts",
+          "latency",
+          "status_counts"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "The endpoint's HTTP method."
+          },
+          "endpoint_template": {
+            "type": "string",
+            "description": "The endpoint template, for example /users/{id}."
+          },
+          "first_seen": {
+            "type": "string",
+            "description": "When the endpoint was first observed, an RFC 3339 timestamp."
+          },
+          "last_seen": {
+            "type": "string",
+            "description": "When the endpoint was last observed, an RFC 3339 timestamp."
+          },
+          "call_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many calls were observed."
+          },
+          "schema_mismatch_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many observed calls did not match the configured OpenAPI document."
+          },
+          "distinct_principal_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many distinct principals were observed calling the endpoint."
+          },
+          "is_new": {
+            "type": "boolean",
+            "description": "Whether first_seen falls within the last new_since_hours hours."
+          },
+          "reviewed": {
+            "type": "boolean",
+            "description": "Whether the endpoint's review is current: reviewed, and no routing context first seen after the review."
+          },
+          "reviewed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the endpoint was marked reviewed, an RFC 3339 timestamp. Null while reviewed is false."
+          },
+          "reviewed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user id of the principal that marked the endpoint reviewed, as stored. Null while reviewed is false."
+          },
+          "review_revision": {
+            "type": "integer",
+            "description": "The stored review's revision, 0 while the endpoint has never been reviewed."
+          },
+          "covered_by_rule": {
+            "type": "boolean",
+            "description": "Whether a rule of the loaded policy covers the endpoint."
+          },
+          "coverage_scope": {
+            "type": "string",
+            "enum": [
+              "none",
+              "unknown",
+              "principal",
+              "endpoint",
+              "mixed"
+            ],
+            "description": "How the policy's rules cover the endpoint: none, unknown, principal (rules for some principals), endpoint (a rule for the endpoint), or mixed."
+          },
+          "routing_context_known": {
+            "type": "boolean",
+            "description": "Whether the recorded routing context covers the endpoint's whole history: routing_context_known_since is not after first_seen."
+          },
+          "routing_context_known_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Since when routing contexts are recorded for the endpoint, an RFC 3339 timestamp. Null when none is."
+          },
+          "routing_contexts": {
+            "type": "array",
+            "description": "The upstream routing contexts the endpoint was observed under.",
+            "items": {
+              "$ref": "#/components/schemas/TrafficRoutingContext"
+            }
+          },
+          "open_signals": {
+            "$ref": "#/components/schemas/TrafficOpenSignalSummary"
+          },
+          "latency": {
+            "$ref": "#/components/schemas/TrafficLatencySummary"
+          },
+          "status_counts": {
+            "type": "array",
+            "description": "How many observed calls answered each status.",
+            "items": {
+              "$ref": "#/components/schemas/TrafficStatusCount"
+            }
+          }
+        }
+      },
+      "TrafficEndpointDetail": {
+        "type": "object",
+        "description": "An observed endpoint's aggregate, with latency sample counts and when the aggregate was last updated. open_signals is present only when the principal also holds admin:signals:read. Routing hosts, path prefixes, upstream origins and reviewed_by are returned as stored.",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "endpoint_template",
+          "first_seen",
+          "last_seen",
+          "call_count",
+          "schema_mismatch_count",
+          "distinct_principal_count",
+          "is_new",
+          "reviewed",
+          "reviewed_at",
+          "reviewed_by",
+          "review_revision",
+          "covered_by_rule",
+          "coverage_scope",
+          "routing_context_known",
+          "routing_context_known_since",
+          "routing_contexts",
+          "latency",
+          "status_counts",
+          "updated_at"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "The endpoint's HTTP method."
+          },
+          "endpoint_template": {
+            "type": "string",
+            "description": "The endpoint template, for example /users/{id}."
+          },
+          "first_seen": {
+            "type": "string",
+            "description": "When the endpoint was first observed, an RFC 3339 timestamp."
+          },
+          "last_seen": {
+            "type": "string",
+            "description": "When the endpoint was last observed, an RFC 3339 timestamp."
+          },
+          "call_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many calls were observed."
+          },
+          "schema_mismatch_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many observed calls did not match the configured OpenAPI document."
+          },
+          "distinct_principal_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many distinct principals were observed calling the endpoint."
+          },
+          "is_new": {
+            "type": "boolean",
+            "description": "Whether first_seen falls within the last new_since_hours hours."
+          },
+          "reviewed": {
+            "type": "boolean",
+            "description": "Whether the endpoint's review is current: reviewed, and no routing context first seen after the review."
+          },
+          "reviewed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the endpoint was marked reviewed, an RFC 3339 timestamp. Null while reviewed is false."
+          },
+          "reviewed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user id of the principal that marked the endpoint reviewed, as stored. Null while reviewed is false."
+          },
+          "review_revision": {
+            "type": "integer",
+            "description": "The stored review's revision, 0 while the endpoint has never been reviewed."
+          },
+          "covered_by_rule": {
+            "type": "boolean",
+            "description": "Whether a rule of the loaded policy covers the endpoint."
+          },
+          "coverage_scope": {
+            "type": "string",
+            "enum": [
+              "none",
+              "unknown",
+              "principal",
+              "endpoint",
+              "mixed"
+            ],
+            "description": "How the policy's rules cover the endpoint: none, unknown, principal (rules for some principals), endpoint (a rule for the endpoint), or mixed."
+          },
+          "routing_context_known": {
+            "type": "boolean",
+            "description": "Whether the recorded routing context covers the endpoint's whole history: routing_context_known_since is not after first_seen."
+          },
+          "routing_context_known_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Since when routing contexts are recorded for the endpoint, an RFC 3339 timestamp. Null when none is."
+          },
+          "routing_contexts": {
+            "type": "array",
+            "description": "The upstream routing contexts the endpoint was observed under.",
+            "items": {
+              "$ref": "#/components/schemas/TrafficRoutingContext"
+            }
+          },
+          "open_signals": {
+            "$ref": "#/components/schemas/TrafficOpenSignalSummary"
+          },
+          "latency": {
+            "$ref": "#/components/schemas/TrafficLatencyDetail"
+          },
+          "status_counts": {
+            "type": "array",
+            "description": "How many observed calls answered each status.",
+            "items": {
+              "$ref": "#/components/schemas/TrafficStatusCount"
+            }
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When the aggregate was last updated, an RFC 3339 timestamp."
+          }
+        }
+      },
+      "TrafficRoutingContext": {
+        "type": "object",
+        "description": "An upstream routing context an endpoint was observed under, as stored, not redacted.",
+        "additionalProperties": false,
+        "required": [
+          "upstream_origin",
+          "first_seen",
+          "last_seen",
+          "call_count",
+          "distinct_principal_count",
+          "covered_by_rule",
+          "coverage_scope"
+        ],
+        "properties": {
+          "route_host": {
+            "type": "string",
+            "description": "The upstream route's host, as stored, not redacted. Omitted when the route has none."
+          },
+          "route_path_prefix": {
+            "type": "string",
+            "description": "The upstream route's path prefix, as stored, not redacted. Omitted when the route has none."
+          },
+          "upstream_origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The upstream's origin, as stored, not redacted. Null when unknown."
+          },
+          "first_seen": {
+            "type": "string",
+            "description": "When the endpoint was first observed under this context, an RFC 3339 timestamp."
+          },
+          "last_seen": {
+            "type": "string",
+            "description": "When the endpoint was last observed under this context, an RFC 3339 timestamp."
+          },
+          "call_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many calls were observed under this context."
+          },
+          "distinct_principal_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many distinct principals were observed under this context."
+          },
+          "covered_by_rule": {
+            "type": "boolean",
+            "description": "Whether a rule of the loaded policy covers the endpoint under this context."
+          },
+          "coverage_scope": {
+            "type": "string",
+            "enum": [
+              "none",
+              "unknown",
+              "principal",
+              "endpoint",
+              "mixed"
+            ],
+            "description": "How the policy's rules cover the endpoint: none, unknown, principal (rules for some principals), endpoint (a rule for the endpoint), or mixed."
+          }
+        }
+      },
+      "TrafficLatencySummary": {
+        "type": "object",
+        "description": "The endpoint's observed latency percentiles.",
+        "additionalProperties": false,
+        "required": [
+          "count",
+          "p50_ms",
+          "p95_ms",
+          "p99_ms"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many latencies the percentiles were computed from."
+          },
+          "p50_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The median latency, in milliseconds."
+          },
+          "p95_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The 95th percentile latency, in milliseconds."
+          },
+          "p99_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The 99th percentile latency, in milliseconds."
+          }
+        }
+      },
+      "TrafficLatencyDetail": {
+        "type": "object",
+        "description": "The endpoint's observed latency percentiles, with the number of retained samples.",
+        "additionalProperties": false,
+        "required": [
+          "count",
+          "p50_ms",
+          "p95_ms",
+          "p99_ms",
+          "sample_count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many latencies the percentiles were computed from."
+          },
+          "p50_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The median latency, in milliseconds."
+          },
+          "p95_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The 95th percentile latency, in milliseconds."
+          },
+          "p99_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The 99th percentile latency, in milliseconds."
+          },
+          "sample_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many latency samples are retained."
+          }
+        }
+      },
+      "TrafficStatusCount": {
+        "type": "object",
+        "description": "How many observed calls answered one status.",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "count"
+        ],
+        "properties": {
+          "status": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The HTTP status."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many observed calls answered it."
+          }
+        }
+      },
+      "TrafficOpenSignalSummary": {
+        "type": "object",
+        "description": "The endpoint's open signals.",
+        "additionalProperties": false,
+        "required": [
+          "count",
+          "signal_types"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many signals about the endpoint are open."
+          },
+          "signal_types": {
+            "type": "array",
+            "description": "The types of the open signals.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TrafficEndpointDetailResponse": {
+        "type": "object",
+        "description": "One observed endpoint, the principals observed calling it, and its audit enrichment.",
+        "additionalProperties": false,
+        "required": [
+          "endpoint",
+          "principals",
+          "audit"
+        ],
+        "properties": {
+          "endpoint": {
+            "$ref": "#/components/schemas/TrafficEndpointDetail"
+          },
+          "principals": {
+            "$ref": "#/components/schemas/TrafficEndpointPrincipalPage"
+          },
+          "audit": {
+            "description": "The endpoint's audited activity when an audit store is configured (available true), or the reason it is omitted (available false). Cluster mode refuses AUDIT_SQLITE_PATH, so there it is always the omitted form.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TrafficEndpointAuditAvailable"
+              },
+              {
+                "$ref": "#/components/schemas/TrafficEndpointAuditOmitted"
+              }
+            ]
+          }
+        }
+      },
+      "TrafficEndpointPrincipalPage": {
+        "type": "object",
+        "description": "A page of the principals observed calling the endpoint.",
+        "additionalProperties": false,
+        "required": [
+          "principals",
+          "next_cursor"
+        ],
+        "properties": {
+          "principals": {
+            "type": "array",
+            "description": "The page's principals.",
+            "items": {
+              "$ref": "#/components/schemas/TrafficEndpointPrincipal"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When more principals follow, the cursor to pass unchanged as principal_cursor, with the same method and endpoint_template, for the next page. Null on the last page."
+          }
+        }
+      },
+      "TrafficEndpointPrincipal": {
+        "type": "object",
+        "description": "A principal observed calling the endpoint, as stored, not redacted.",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "auth_method",
+          "first_seen",
+          "last_seen"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "The principal's user id, as stored, not redacted."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "The principal's issuer, as stored, not redacted. Omitted when it has none."
+          },
+          "auth_method": {
+            "type": "string",
+            "description": "How the principal authenticated, as stored from the audited actor's auth mode: bearer_token, session_cookie, service_token or client_certificate. This is the audit vocabulary, not the principal directory's (PrincipalRecord.auth_method uses bearer, cookie, service_token or client_certificate)."
+          },
+          "first_seen": {
+            "type": "string",
+            "description": "When the principal was first observed calling the endpoint, an RFC 3339 timestamp."
+          },
+          "last_seen": {
+            "type": "string",
+            "description": "When the principal was last observed calling the endpoint, an RFC 3339 timestamp."
+          }
+        }
+      },
+      "TrafficEndpointAuditAvailable": {
+        "type": "object",
+        "description": "The endpoint's audited activity in the from-to window (by default the endpoint's first_seen to last_seen). Each of the time series and the recent events is computed from a scan of at most 100000 audit rows.",
+        "additionalProperties": false,
+        "required": [
+          "available",
+          "match_strategy",
+          "match_limitations",
+          "time_series_truncated",
+          "time_series",
+          "recent_events",
+          "recent_events_scan_truncated"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "const": true,
+            "description": "An audit store is configured."
+          },
+          "match_strategy": {
+            "type": "string",
+            "const": "stateless_path_template",
+            "description": "How audited concrete paths are matched to the endpoint template."
+          },
+          "match_limitations": {
+            "type": "string",
+            "description": "What the match strategy cannot match, in prose."
+          },
+          "time_series_truncated": {
+            "type": "boolean",
+            "description": "Whether the time series scan stopped at 100000 audit rows."
+          },
+          "time_series": {
+            "type": "array",
+            "description": "Audited requests per bucket, oldest bucket first.",
+            "items": {
+              "$ref": "#/components/schemas/TrafficTimeSeriesPoint"
+            }
+          },
+          "recent_events": {
+            "type": "array",
+            "description": "The most recent audited requests to the endpoint, at most events_limit.",
+            "items": {
+              "$ref": "#/components/schemas/TrafficRecentEvent"
+            }
+          },
+          "recent_events_next_cursor": {
+            "type": "integer",
+            "description": "When more recent events follow, the id to pass as events_before_id for the next page. Omitted on the last page."
+          },
+          "recent_events_scan_truncated": {
+            "type": "boolean",
+            "description": "Whether the recent events scan stopped at 100000 audit rows."
+          }
+        }
+      },
+      "TrafficEndpointAuditOmitted": {
+        "type": "object",
+        "description": "No audit store is configured, so the audit enrichment is omitted.",
+        "additionalProperties": false,
+        "required": [
+          "available",
+          "match_strategy",
+          "match_limitations",
+          "omitted_reason"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "const": false,
+            "description": "No audit store is configured."
+          },
+          "match_strategy": {
+            "type": "string",
+            "const": "stateless_path_template",
+            "description": "How audited concrete paths are matched to the endpoint template."
+          },
+          "match_limitations": {
+            "type": "string",
+            "description": "What the match strategy cannot match, in prose."
+          },
+          "omitted_reason": {
+            "type": "string",
+            "const": "AUDIT_SQLITE_PATH not configured",
+            "description": "Why the enrichment is omitted."
+          }
+        }
+      },
+      "TrafficTimeSeriesPoint": {
+        "type": "object",
+        "description": "Audited requests in one time bucket.",
+        "additionalProperties": false,
+        "required": [
+          "bucket_start",
+          "count"
+        ],
+        "properties": {
+          "bucket_start": {
+            "type": "string",
+            "description": "The bucket's start, an RFC 3339 timestamp."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many audited requests fell in the bucket."
+          }
+        }
+      },
+      "TrafficRecentEvent": {
+        "type": "object",
+        "description": "An audited request to the endpoint, as stored, not redacted.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "event_id",
+          "request_id",
+          "timestamp",
+          "method",
+          "path",
+          "status",
+          "actor"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The audit row's id."
+          },
+          "event_id": {
+            "type": "string",
+            "description": "The audit event's ID, a UUID, as stored."
+          },
+          "request_id": {
+            "type": "string",
+            "description": "The audited request's ID, as stored."
+          },
+          "timestamp": {
+            "type": "string",
+            "description": "When the request was audited, an RFC 3339 timestamp."
+          },
+          "method": {
+            "type": "string",
+            "description": "The request's HTTP method."
+          },
+          "path": {
+            "type": "string",
+            "description": "The concrete audited path, as stored, not redacted."
+          },
+          "status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The audited response status. Null when none was recorded."
+          },
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The audited actor's user id, as stored, not redacted. Null for an anonymous request."
+          }
+        }
+      },
+      "PrincipalListPage": {
+        "type": "object",
+        "description": "A page of principal directory records.",
+        "additionalProperties": false,
+        "required": [
+          "principals",
+          "next_cursor",
+          "anonymous_request_count"
+        ],
+        "properties": {
+          "principals": {
+            "type": "array",
+            "description": "The page's principals.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRecord"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When more principals match, the cursor to pass unchanged as cursor, with the same filters, for the next page. Null on the last page."
+          },
+          "anonymous_request_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many audited http.request_observed events carried no authenticated principal, within last_seen_after and last_seen_before when given. 0 without AUDIT_SQLITE_PATH."
+          }
+        }
+      },
+      "PrincipalRecord": {
+        "type": "object",
+        "description": "A principal directory record. subject, issuer, auth_method, email and org_id are returned as stored; nothing is redacted or hashed.",
+        "additionalProperties": false,
+        "required": [
+          "subject",
+          "issuer",
+          "auth_method",
+          "email",
+          "org_id",
+          "first_seen",
+          "last_seen",
+          "request_count"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "The principal's subject, as stored, not redacted."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "The principal's issuer, as stored, not redacted; the empty string when it has none."
+          },
+          "auth_method": {
+            "type": "string",
+            "description": "How the principal authenticated, as stored: bearer, cookie, service_token or client_certificate."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The principal's e-mail address, as stored, not redacted. Null when unknown."
+          },
+          "org_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The principal's organization id, as stored, not redacted. Null when unknown."
+          },
+          "first_seen": {
+            "type": "string",
+            "description": "When the principal was first seen, an RFC 3339 timestamp."
+          },
+          "last_seen": {
+            "type": "string",
+            "description": "When the principal was last seen, an RFC 3339 timestamp."
+          },
+          "request_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many requests the directory has counted for the principal."
+          }
+        }
+      },
+      "PrincipalDetail": {
+        "type": "object",
+        "description": "One principal directory record with what its audited requests touched and its anomaly history, all as stored.",
+        "additionalProperties": false,
+        "required": [
+          "principal",
+          "endpoints_touched",
+          "rules_hit",
+          "anomaly_history",
+          "tools_called"
+        ],
+        "properties": {
+          "principal": {
+            "$ref": "#/components/schemas/PrincipalRecord"
+          },
+          "endpoints_touched": {
+            "type": "array",
+            "description": "The concrete paths the principal's requests touched. Derived from at most the 500 most recent http.request_observed audit events for that principal; empty without AUDIT_SQLITE_PATH.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalEndpointTouch"
+            }
+          },
+          "rules_hit": {
+            "type": "array",
+            "description": "The ids of the policy rules the principal's requests matched, as stored in the audit payloads. Derived from at most the 500 most recent http.request_observed audit events for that principal; empty without AUDIT_SQLITE_PATH.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "anomaly_history": {
+            "type": "array",
+            "description": "At most 20 principal_new_to_endpoint signals whose target is this principal, newest first, as stored; their explanations name the principal's user id. Empty without a discovery store.",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/Signal"
+            }
+          },
+          "tools_called": {
+            "type": "array",
+            "maxItems": 0,
+            "description": "Always empty in this release."
+          }
+        }
+      },
+      "PrincipalEndpointTouch": {
+        "type": "object",
+        "description": "A concrete path the principal's audited requests touched, as stored, not redacted.",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "path",
+          "request_count",
+          "last_seen"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "The requests' HTTP method."
+          },
+          "path": {
+            "type": "string",
+            "description": "The concrete audited path, as stored, not redacted."
+          },
+          "request_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many of the principal's audited requests touched this path, counted within the window: derived from at most the 500 most recent http.request_observed audit events for that principal."
+          },
+          "last_seen": {
+            "type": "string",
+            "description": "When the principal last touched this path, an RFC 3339 timestamp."
           }
         }
       }
