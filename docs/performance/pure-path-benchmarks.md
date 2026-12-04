@@ -106,8 +106,8 @@ and the whole comparison, including the two gateway test-binary builds the
 kernel targets below need, within 720 seconds. Exceeding either budget fails
 the comparison. The total was raised from 480 to 490 seconds on 2026-12-03
 (owner decision D17), the most the ten-minute job timeout then allowed with a
-15-second margin, and on 2026-12-04, once the owner allowed a fifteen-minute
-job timeout, to 720 seconds, with each gateway build's limit raised from 300
+15-second margin, and, after the owner allowed a fifteen-minute job timeout
+on 2026-12-04, to 720 seconds, with each gateway build's limit raised from 300
 to 450 seconds (see the [hosted CI record](#hosted-ci-record)). The
 controller checks the applicable budget before each child process and again at
 completion. Compiler processes have a 30-second limit, benchmark processes a
@@ -264,10 +264,13 @@ on a limit: job 144568648243 at the 490-second total while the head build
 ran, job 144659986160 at 304 seconds when the base build passed its
 300-second bound, and job 144748193161 at the total in the head static egress
 run, after the head build had finished; each passed on a re-run in 385 to 426
-seconds. On 2026-12-04, after the owner allowed a fifteen-minute job timeout,
+seconds. After the owner allowed a fifteen-minute job timeout on 2026-12-04,
 the limits became 720 seconds for the total, the largest passing comparison
-(479 seconds) times 1.5 rounded up to a whole minute, and 450 seconds per
-build, the old 300-second bound times 1.5; fifteen minutes is the smallest
+from 2026-11-29 to 12-03 (479 seconds) times 1.5 rounded up to a whole
+minute, and 450 seconds per build, the old 300-second bound times 1.5. The
+later passes of 482 and 490 seconds sit about 1.47 times below 720 seconds,
+and passes just under a limit then in force (479 under 480, 490 under 490)
+are lower bounds on what such runs need. Fifteen minutes is the smallest
 whole number of minutes that holds 720 seconds plus the 175-second outlier's
 time outside the step.
 
@@ -666,8 +669,9 @@ retired. Against the issue's acceptance list, this record shows:
   special-purpose blocks, there are no tokens, and nothing is resolved,
   connected or sent.
 - **Time budget.** The budget is 720 seconds, with 450 seconds per gateway
-  build and a fifteen-minute job timeout, since 2026-12-04, after hosted
-  comparisons outgrew 480 and then 490 seconds
+  build and a fifteen-minute job timeout. Hosted comparisons outgrew 480 and
+  then 490 seconds, and the limits were raised to these values after the
+  owner allowed the fifteen-minute job timeout on 2026-12-04
   ([hosted CI record](#hosted-ci-record)).
   The nightly performance, HA, failover and release workflows are
   unchanged.
