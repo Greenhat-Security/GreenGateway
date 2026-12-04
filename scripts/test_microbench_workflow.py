@@ -45,7 +45,7 @@ def check_contract(ci):
     job = ci["jobs"]["microbench"]
     require(job.get("permissions") == {"contents": "read"}, "fork permissions")
     require(job.get("runs-on") == "ubuntu-latest", "runner changed")
-    require(job.get("timeout-minutes") == "10", "job runtime bound changed")
+    require(job.get("timeout-minutes") == "15", "job runtime bound changed")
     require("if" not in job and "continue-on-error" not in job,
             "comparison cannot be skipped or ignored")
     steps = job["steps"]
@@ -110,7 +110,7 @@ class MicrobenchWorkflow(unittest.TestCase):
 
     def test_comparison_budgets_fit_inside_the_job_timeout(self):
         self.assertEqual(
-            (bench.PURE_SECONDS, bench.BUILD_SECONDS, bench.RUN_SECONDS), (120, 300, 490))
+            (bench.PURE_SECONDS, bench.BUILD_SECONDS, bench.RUN_SECONDS), (120, 450, 720))
         self.assertTrue(bench.PURE_SECONDS < bench.BUILD_SECONDS <= bench.RUN_SECONDS)
         # 108 s = 92 s, the largest time outside the comparison step measured on
         # hosted runners from 2026-11-29 to 2026-12-03 (excluding the 175 s

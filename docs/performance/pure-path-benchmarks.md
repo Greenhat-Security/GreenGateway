@@ -103,17 +103,19 @@ an allocation regression.
 
 The pure-path stage must finish within 120 seconds of the controller's start,
 and the whole comparison, including the two gateway test-binary builds the
-kernel targets below need, within 490 seconds. Exceeding either budget fails
+kernel targets below need, within 720 seconds. Exceeding either budget fails
 the comparison. The total was raised from 480 to 490 seconds on 2026-12-03
-(owner decision D17), the most the ten-minute job timeout allows with a
-15-second margin (see the [hosted CI record](#hosted-ci-record)). The
+(owner decision D17), the most the ten-minute job timeout then allowed with a
+15-second margin, and, after the owner allowed a fifteen-minute job timeout
+on 2026-12-04, to 720 seconds, with each gateway build's limit raised from 300
+to 450 seconds (see the [hosted CI record](#hosted-ci-record)). The
 controller checks the applicable budget before each child process and again at
 completion. Compiler processes have a 30-second limit, benchmark processes a
-15-second limit, each gateway build 300 seconds, other Cargo and test-binary
+15-second limit, each gateway build 450 seconds, other Cargo and test-binary
 processes and Git archives 60 seconds, and Git lookups their own ten-second
 timeout. Source projection and tree extraction are not forcibly interrupted,
 so neither budget is a hard kill deadline for the entire controller. CI
-imposes a separate ten-minute job timeout, including checkout, pinned tool
+imposes a separate fifteen-minute job timeout, including checkout, pinned tool
 setup, fixture tests and artifact upload. The
 [hosted CI record](#hosted-ci-record) shows the pure-path stage finishing well
 inside its budget and the gateway builds taking most of the total.
@@ -255,7 +257,22 @@ timeout, so runner speed decided the outcome. The job spent at most 92
 seconds outside the comparison step, apart from one 175-second outlier, and
 the controller overran its deadline by at most 1 second. From these
 measurements the total budget was raised to 490 seconds on 2026-12-03: 600
-seconds less 92, 1 and a 15-second margin is 492, rounded down.
+seconds less 92, 1 and a 15-second margin is 492, rounded down. On the first
+five main pushes after that raise, e53a4246 (#913) to 3a549810, two first
+attempts passed with comparison steps of 482 and 490 seconds and three failed
+on a limit: job 144568648243 at the 490-second total while the head build
+ran, job 144659986160 at 304 seconds when the base build passed its
+300-second bound, and job 144748193161 at the total in the head static egress
+run, after the head build had finished; each passed on a re-run in 385 to 426
+seconds. After the owner allowed a fifteen-minute job timeout on 2026-12-04,
+the limits became 720 seconds for the total, the largest passing comparison
+from 2026-11-29 to 12-03 (479 seconds) times 1.5 rounded up to a whole
+minute, and 450 seconds per build, the old 300-second bound times 1.5. The
+later passes of 482 and 490 seconds sit about 1.47 times below 720 seconds,
+and passes just under a limit then in force (479 under 480, 490 under 490)
+are lower bounds on what such runs need. Fifteen minutes is the smallest
+whole number of minutes that holds 720 seconds plus the 175-second outlier's
+time outside the step.
 
 These are durations on shared hosted runners, not a timing qualification. The
 evidence artifacts have 30-day retention, so this record keeps run and commit
@@ -651,8 +668,11 @@ retired. Against the issue's acceptance list, this record shows:
   the reserved `.test` suffix, addresses come from documentation and
   special-purpose blocks, there are no tokens, and nothing is resolved,
   connected or sent.
-- **Time budget.** The budget is 490 seconds since 2026-12-03, after hosted
-  comparisons outgrew 480 seconds ([hosted CI record](#hosted-ci-record)).
+- **Time budget.** The budget is 720 seconds, with 450 seconds per gateway
+  build and a fifteen-minute job timeout. Hosted comparisons outgrew 480 and
+  then 490 seconds, and the limits were raised to these values after the
+  owner allowed the fifteen-minute job timeout on 2026-12-04
+  ([hosted CI record](#hosted-ci-record)).
   The nightly performance, HA, failover and release workflows are
   unchanged.
 - **Promotion and evidence.** Image promotion depends on `microbench`, and the
