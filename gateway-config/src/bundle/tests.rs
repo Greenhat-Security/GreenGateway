@@ -2965,6 +2965,137 @@ fn valid_reference_bundles_compile_without_a_retained_plan() {
     // Without the reference, the same deployment's plan is retained.
     let unreferenced = production_bundle(&deployment_with(""));
     assert!(unreferenced.deployment.offline_plan().is_some());
+
+    for (kind, extra, count) in OTHER_REFERENCES {
+        let referenced = production_bundle(&deployment_with(extra));
+        assert_eq!(referenced.deployment.secret_references, *count, "{kind}");
+        assert!(referenced.deployment.offline_plan().is_none(), "{kind}");
+    }
+}
+
+/// A route's own destination as a secret reference.
+const REFERENCED_ROUTE: &str = concat!(
+    "  upstream:\n    routes:\n      - id: orders\n        path_prefix: /orders\n",
+    "        upstream_url: { secret: zqcanary-route }\n",
+);
+/// A route's pool, each endpoint a secret reference.
+const REFERENCED_POOL: &str = concat!(
+    "  upstream:\n    routes:\n      - id: orders\n        path_prefix: /orders\n",
+    "        upstreams:\n",
+    "          - id: orders-a\n            url: { secret: zqcanary-pool-a }\n",
+    "          - id: orders-b\n            url: { secret: zqcanary-pool-b }\n",
+);
+/// An MCP upstream server, whose URL is a secret reference.
+const REFERENCED_MCP: &str = concat!(
+    "  upstream:\n    mcp_servers:\n      - name: tools\n",
+    "        url: { secret: zqcanary-mcp }\n",
+);
+/// Two providers, the login naming the second, and its client secret a
+/// reference.
+const REFERENCED_LOGIN: &str = concat!(
+    "  authentication:\n    providers:\n",
+    "      - name: partners\n        type: jwt\n        issuer: https://partners.example.test\n        audience: greengateway\n",
+    "      - name: corporate\n        type: jwt\n        issuer: https://idp.example.test\n        audience: greengateway\n",
+    "  admin_login:\n    provider: corporate\n    client_id: greengateway-admin\n",
+    "    client_secret: { secret: zqcanary-login }\n",
+    "    redirect_uri: https://gateway.example.test/v1/admin/auth/callback\n",
+);
+/// Every reference kind besides `upstream.url`, and how many it holds.
+const OTHER_REFERENCES: &[(&str, &str, usize)] = &[
+    ("route", REFERENCED_ROUTE, 1),
+    ("pool", REFERENCED_POOL, 2),
+    ("mcp", REFERENCED_MCP, 1),
+    ("login", REFERENCED_LOGIN, 1),
+];
+
+#[test]
+fn route_mcp_and_login_references_report_unrelated_refusals() {
+    for (kind, extra, _) in OTHER_REFERENCES {
+        let report = production_report(&deployment_with(&format!(
+            "{extra}{UNTRUSTED_PROXY_HEADERS}"
+        )));
+        assert!(report.bundle.is_none(), "{kind}");
+        let found: Vec<_> = report
+            .diagnostics
+            .iter()
+            .map(|issue| (issue.code, issue.pointer.to_string()))
+            .collect();
+        assert_eq!(
+            found,
+            [(
+                Code::InvalidDeploymentSetting,
+                "/spec/trusted_proxies/cidrs".to_owned()
+            )],
+            "{kind}"
+        );
+        assert!(!format!("{:?}", report.diagnostics).contains(CANARY));
+    }
+}
+
+#[test]
+fn an_invalid_admin_login_with_client_members_reports_this_diagnostic_list() {
+    let client = concat!(
+        "    client_id: greengateway-admin\n",
+        "    client_secret: { secret: zqcanary-login }\n",
+        "    redirect_uri: https://gateway.example.test/v1/admin/auth/callback\n",
+    );
+    let providers = concat!(
+        "  authentication:\n    providers:\n",
+        "      - name: corporate\n        type: jwt\n        issuer: https://idp.example.test\n        audience: greengateway\n",
+        "      - name: sessions\n        type: cookie_session\n        introspection_url: https://sessions.example.test/introspect\n        user_id_claim: sub\n",
+    );
+    // An unknown provider, a provider that is not jwt, and no provider.
+    let cases = [
+        ("missing", "    provider: missing\n"),
+        ("sessions", "    provider: sessions\n"),
+        ("unset", ""),
+    ];
+    // The compiler reports the unusable login provider under
+    // ADMIN_LOGIN_PROVIDER, which the dedicated stage already refused at the
+    // same pointer, so its more specific code is the one kept.
+    let expected = [(
+        Code::InvalidAdminLogin,
+        "/spec/admin_login/provider".to_owned(),
+    )];
+    let file = FileName::fixed("deployment.yaml");
+    for (case, provider) in cases {
+        let text = deployment_with(&format!("{providers}  admin_login:\n{provider}{client}"));
+        let report = production_report(&text);
+        assert!(report.bundle.is_none(), "{case}");
+        let found: Vec<_> = report
+            .diagnostics
+            .iter()
+            .map(|issue| (issue.code, issue.pointer.to_string()))
+            .collect();
+        assert_eq!(found, expected, "{case}");
+        assert!(!format!("{:?}", report.diagnostics).contains(CANARY));
+
+        // The compile itself refuses, at the same pointer.
+        let mut diagnostics = Vec::new();
+        let node = super::parse_document(text.as_bytes(), &file, &mut diagnostics)
+            .expect("the deployment parses");
+        let deployment =
+            document::deployment(&node, &file, &mut diagnostics).expect("the deployment is read");
+        let Err(refused) =
+            deployment
+                .settings
+                .compile_plan(deployment.profile, false, &node, &file, None, None)
+        else {
+            panic!("{case}: an unusable login provider must refuse the compile");
+        };
+        let refused: Vec<_> = refused
+            .iter()
+            .map(|issue| (issue.code, issue.pointer.to_string()))
+            .collect();
+        assert_eq!(
+            refused,
+            [(
+                Code::InvalidDeploymentSetting,
+                "/spec/admin_login/provider".to_owned()
+            )],
+            "{case}"
+        );
+    }
 }
 
 #[test]
@@ -2987,6 +3118,24 @@ fn a_plan_with_references_is_never_bound_for_serving() {
         .bind_mounted(None, no_bindings)
         .expect("the deployment is valid")
         .is_none());
+
+    for (kind, extra, _) in OTHER_REFERENCES {
+        let with_stores = production_bundle(&deployment_with(&format!("{ALL_STORES}{extra}")));
+        assert!(
+            with_stores
+                .bind_standalone_stores(state.acquire())
+                .expect("the deployment is valid")
+                .is_none(),
+            "{kind}"
+        );
+        assert!(
+            with_stores
+                .bind_mounted(Some(state.acquire()), no_bindings)
+                .expect("the deployment is valid")
+                .is_none(),
+            "{kind}"
+        );
+    }
 }
 
 #[test]
@@ -3004,6 +3153,23 @@ fn an_invalid_mounted_reference_bundle_is_refused_at_bind() {
         .any(|issue| issue.code == Code::InvalidDeploymentSetting
             && issue.pointer.to_string() == "/spec/trusted_proxies/cidrs"));
     assert!(!format!("{issues:?}").contains(CANARY));
+
+    for (kind, extra, _) in OTHER_REFERENCES {
+        let bundle = production_bundle(&deployment_with(&format!(
+            "{ALL_STORES}{extra}{UNTRUSTED_PROXY_HEADERS}"
+        )));
+        let Err(issues) = bundle.bind_mounted(Some(state.acquire()), no_bindings) else {
+            panic!("an unrelated refusal must refuse the bound {kind} reference bundle");
+        };
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.code == Code::InvalidDeploymentSetting
+                    && issue.pointer.to_string() == "/spec/trusted_proxies/cidrs"),
+            "{kind}"
+        );
+        assert!(!format!("{issues:?}").contains(CANARY));
+    }
 }
 
 #[test]
@@ -3059,5 +3225,75 @@ fn no_alias_reaches_the_compiler_or_its_outputs() {
     assert!(!format!("{:?}", compiled.plan).contains(CANARY));
     let bundle = production_bundle(&valid);
     assert!(!format!("{:?}", bundle.deployment).contains(CANARY));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+    for (kind, extra, count) in OTHER_REFERENCES {
+        let valid = deployment_with(extra);
+        let node = super::parse_document(valid.as_bytes(), &file, &mut diagnostics)
+            .expect("the deployment parses");
+        let deployment =
+            document::deployment(&node, &file, &mut diagnostics).expect("the deployment is read");
+        let inputs = deployment
+            .settings
+            .compiler_inputs(deployment.profile, &node, &file, None, None)
+            .expect("the deployment maps")
+            .expect("the deployment compiles offline");
+        assert!(!format!("{:?}", inputs.values).contains(CANARY), "{kind}");
+        assert!(!format!("{:?}", inputs.slots).contains(CANARY), "{kind}");
+        assert_eq!(inputs.references.len(), *count, "{kind}");
+        assert!(
+            inputs
+                .references
+                .iter()
+                .all(|(_, slot)| slot.reference.alias_id().starts_with(CANARY)),
+            "{kind}"
+        );
+        let compiled = deployment
+            .settings
+            .compile_plan(deployment.profile, false, &node, &file, None, None)
+            .expect("the deployment is valid")
+            .expect("the deployment compiles offline");
+        assert!(!format!("{:?}", compiled.plan).contains(CANARY), "{kind}");
+        let bundle = production_bundle(&valid);
+        assert!(
+            !format!("{:?}", bundle.deployment).contains(CANARY),
+            "{kind}"
+        );
+        assert!(diagnostics.is_empty(), "{kind}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn the_login_client_merges_into_the_named_provider_entry() {
+    let file = FileName::fixed("deployment.yaml");
+    let mut diagnostics = Vec::new();
+    let text = deployment_with(REFERENCED_LOGIN);
+    let node = super::parse_document(text.as_bytes(), &file, &mut diagnostics)
+        .expect("the deployment parses");
+    let deployment =
+        document::deployment(&node, &file, &mut diagnostics).expect("the deployment is read");
+    let inputs = deployment
+        .settings
+        .compiler_inputs(deployment.profile, &node, &file, None, None)
+        .expect("the deployment maps")
+        .expect("the deployment compiles offline");
+    let providers: serde_json::Value = serde_json::from_str(
+        inputs
+            .values
+            .get(crate::compiler::AUTH_PROVIDERS)
+            .expect("the providers are an input"),
+    )
+    .expect("the providers are JSON");
+    // The second entry is the one the login names; the first is untouched.
+    assert_eq!(providers[0].get("client_id"), None);
+    assert_eq!(providers[1]["client_id"], "greengateway-admin");
+    assert_eq!(
+        providers[1]["redirect_uri"],
+        "https://gateway.example.test/v1/admin/auth/callback"
+    );
+    assert_eq!(providers[1]["client_secret"], "");
+    let (setting, slot) = &inputs.references[0];
+    assert_eq!(*setting, crate::compiler::AUTH_PROVIDERS);
+    assert_eq!(slot.pointer, "/1/client_secret");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
