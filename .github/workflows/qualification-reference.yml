@@ -1,0 +1,214 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# The reference run of the qualification kit, Part 1 (#389). It creates a
+# throwaway one-node kind cluster on a hosted runner, verifies a release that
+# main's CI promoted, deploys it in cluster mode from
+# deploy/qualification-reference/ and runs the Part 1 drills with
+# scripts/qualification_reference.py: release, bootstrap, deploy-static,
+# deploy-live, netpol and replica-loss.
+#
+# A reference run shows that the kit runs end to end on one conformant cluster,
+# that one promoted release deploys in cluster mode and passes these drills, and
+# that the evidence format works. It qualifies no production platform and
+# measures no capacity or SLO: one shared hosted VM, one node, kindnet,
+# Kubernetes Secrets, a static JWKS on nginx. See "Reference run" in
+# docs/deployment/qualification.md.
+#
+# Manual only, on purpose: it is not a required check and never runs for a pull
+# request or a push. Inputs reach scripts only through environment variables,
+# and each is validated before anything uses it. Only evidence.json is
+# uploaded, and only after `qualification.py evidence` accepts it; the raw drill
+# records, generated credentials and the drill token never leave the runner.
+#
+# kind, kubectl and the kindest/node image are pinned here, by version and
+# sha256 or digest, and recorded with their reasons in
+# docs/deployment/dependency-controls.md ("Reference run tools").
+name: qualification-reference
+
+"on":
+  workflow_dispatch:
+    inputs:
+      release-digest:
+        description: OCI index digest of the promoted release (sha256:<64 hex>)
+        required: true
+        type: string
+      source-sha:
+        description: The 40-hex commit main's CI built and promoted that release from
+        required: true
+        type: string
+      source-ref:
+        description: The source ref of that build (refs/heads/main or refs/tags/vX.Y.Z)
+        required: true
+        type: string
+        default: refs/heads/main
+      drills:
+        description: Part 1 drills to run, separated by spaces (empty runs every Part 1 drill)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  # Finding the CI run that promoted the release and downloading its
+  # image-evidence artifact (the SBOM and the image index).
+  actions: read
+  # `gh attestation verify` fetching the attestation of the SBOM's exact
+  # bytes from this repository's attestations API, as the CI verifier does.
+  attestations: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  reference-run:
+    name: reference-run (Part 1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      CLUSTER: gg-reference
+      KIND_VERSION: v0.33.0
+      KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+      KUBECTL_VERSION: v1.37.0
+      KUBECTL_SHA256: 6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f
+      KIND_NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up pinned build tools
+        uses: ./.github/actions/build-tools
+        with:
+          rust: none
+          node: 'false'
+      - name: Validate the inputs
+        env:
+          RELEASE_DIGEST: ${{ inputs.release-digest }}
+          SOURCE_SHA: ${{ inputs.source-sha }}
+          SOURCE_REF: ${{ inputs.source-ref }}
+          DRILLS: ${{ inputs.drills }}
+        run: |
+          # Values are never echoed: a rejected input could carry anything.
+          [[ "$RELEASE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error::release-digest must be sha256: followed by 64 lowercase hex digits"; exit 2; }
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::source-sha must be a full 40-hex commit"; exit 2; }
+          [[ "$SOURCE_REF" =~ ^(refs/heads/main|refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]] \
+            || { echo "::error::source-ref must be refs/heads/main or refs/tags/vMAJOR.MINOR.PATCH"; exit 2; }
+          names='^[a-z -]*$'
+          [[ "$DRILLS" =~ $names ]] \
+            || { echo "::error::drills holds only Part 1 drill names separated by spaces"; exit 2; }
+          set -f
+          for drill in $DRILLS; do
+            case "$drill" in
+              release|bootstrap|deploy-static|deploy-live|netpol|replica-loss) ;;
+              *) echo "::error::drills holds a name that is not a Part 1 drill"; exit 2 ;;
+            esac
+          done
+      - name: Find and download the release's image evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source-sha }}
+          SOURCE_REF: ${{ inputs.source-ref }}
+        run: |
+          # The CI push run for this commit and ref that promoted its image. The
+          # artifact only carries the SBOM and the image index; trust comes from
+          # the signed attestations the release drill verifies, not from here.
+          REFERENCE_BRANCH="${SOURCE_REF#refs/heads/}"
+          REFERENCE_BRANCH="${REFERENCE_BRANCH#refs/tags/}"
+          export REFERENCE_BRANCH
+          run_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${SOURCE_SHA}&event=push&status=success&per_page=100" \
+            --jq '[.workflow_runs[] | select(.head_branch == env.REFERENCE_BRANCH)] | sort_by(.run_number) | last | .id // empty')"
+          [[ "$run_id" =~ ^[0-9]+$ ]] \
+            || { echo "::error::no successful CI push run of this commit on this ref was found"; exit 1; }
+          promoted="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "Promote checked image") | .conclusion')"
+          [[ "$promoted" == "success" ]] \
+            || { echo "::error::CI run ${run_id} did not promote its image"; exit 1; }
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+            --name "image-evidence-${SOURCE_SHA}" --dir "$RUNNER_TEMP/image-evidence"
+          for file in sbom.spdx.json image-index.oci.json; do
+            [[ -s "$RUNNER_TEMP/image-evidence/$file" ]] \
+              || { echo "::error::the image evidence of CI run ${run_id} has no ${file}"; exit 1; }
+          done
+          echo "Image evidence from CI run ${run_id}."
+      - name: Install the pinned kind and kubectl
+        run: |
+          bin="$RUNNER_TEMP/reference-bin"
+          mkdir -p "$bin"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --output "$bin/kind" \
+            "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  $bin/kind" | sha256sum --check --strict
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --output "$bin/kubectl" \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          echo "${KUBECTL_SHA256}  $bin/kubectl" | sha256sum --check --strict
+          chmod 0755 "$bin/kind" "$bin/kubectl"
+          "$bin/kind" version
+          "$bin/kubectl" version --client
+          # Ahead of the runner image's own kind and kubectl for every later step.
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Create the throwaway kind cluster
+        id: cluster
+        run: |
+          bin="$RUNNER_TEMP/reference-bin"
+          "$bin/kind" create cluster --name "$CLUSTER" --image "$KIND_NODE_IMAGE" \
+            --config docs/deployment/qualification/reference/kind-config.yaml --wait 300s
+          "$bin/kubectl" --context "kind-$CLUSTER" get nodes --output wide
+      - name: Run the Part 1 drills
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_DIGEST: ${{ inputs.release-digest }}
+          SOURCE_SHA: ${{ inputs.source-sha }}
+          SOURCE_REF: ${{ inputs.source-ref }}
+          DRILLS: ${{ inputs.drills }}
+        run: |
+          bin="$RUNNER_TEMP/reference-bin"
+          set -f
+          selected=()
+          if [[ -n "${DRILLS// /}" ]]; then
+            read -r -a names <<< "$DRILLS"
+            selected=(--drills "${names[@]}")
+          fi
+          python scripts/qualification_reference.py run \
+            --context "kind-$CLUSTER" --kubectl "$bin/kubectl" \
+            --release-digest "$RELEASE_DIGEST" --repository "$GITHUB_REPOSITORY" \
+            --source-sha "$SOURCE_SHA" --source-ref "$SOURCE_REF" \
+            --evidence-dir "$RUNNER_TEMP/image-evidence" \
+            --output-dir "$RUNNER_TEMP/reference-records" "${selected[@]}"
+      - name: Show the reference workloads on failure
+        if: ${{ failure() && steps.cluster.outcome == 'success' }}
+        run: |
+          # Pod status, events, and the container logs of an allowlist of
+          # workloads chosen by label: the gateway and its migrate and import
+          # Jobs (the gateway binary, which redacts DSNs), the JWKS issuer, the
+          # upstream and the deny target. The PostgreSQL servers and the role
+          # and grant Jobs are never selected: a failed statement can carry a
+          # generated password into their logs.
+          cluster() { "$RUNNER_TEMP/reference-bin/kubectl" --context "kind-$CLUSTER" "$@"; }
+          show() {
+            echo "::group::$1"
+            cluster get pods --namespace "$1" --output wide || true
+            cluster get events --namespace "$1" --sort-by .lastTimestamp || true
+            # --ignore-errors: a pod whose container has not started must not
+            # hide the logs of the others.
+            cluster logs --namespace "$1" --selector "$2" --all-containers --prefix --tail 100 --max-log-requests 20 --ignore-errors || true
+            echo "::endgroup::"
+          }
+          show gg-ref 'app in (greengateway, greengateway-migrate, greengateway-import)'
+          show gg-ref-deps 'app.kubernetes.io/name in (gg-ref-jwks, gg-ref-upstream, gg-ref-deny-target)'
+      - name: Check the evidence
+        id: evidence
+        if: ${{ always() && steps.cluster.outcome == 'success' }}
+        run: |
+          records="$RUNNER_TEMP/reference-records"
+          [[ -s "$records/evidence.json" ]] || { echo "::error::the driver wrote no evidence.json"; exit 1; }
+          python scripts/qualification.py evidence "$records/evidence.json" --records-dir "$records"
+      - name: Upload the checked evidence
+        if: ${{ always() && steps.evidence.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-reference-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/reference-records/evidence.json
+          if-no-files-found: error
+          retention-days: 7

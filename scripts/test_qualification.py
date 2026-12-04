@@ -8,6 +8,8 @@ without it in CI.
 import base64
 import contextlib
 import copy
+import importlib
+import ipaddress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
@@ -910,6 +912,1121 @@ class LoadProfileTests(unittest.TestCase):
                                  {f"Bearer {TOKEN}"})
         finally:
             target.close()
+
+
+REFERENCE = ROOT / "deploy/qualification-reference"
+REFERENCE_KIT = KIT / "reference"
+REFERENCE_KIND_CONFIG = REFERENCE_KIT / "kind-config.yaml"
+REFERENCE_BANNER = "# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION"
+REFERENCE_NAMESPACES = {"gg-ref": "restricted", "gg-ref-deps": "baseline"}
+GATEWAY_REPOSITORY = "ghcr.io/greenhat-security/greengateway"
+API_SERVER = "kubernetes.default.svc.cluster.local"
+POD_TEMPLATE_KINDS = ("Deployment", "StatefulSet", "Job")
+# The Pod Security Standards' baseline capability list and restricted volume types.
+BASELINE_CAPABILITIES = {"AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "MKNOD",
+                         "NET_BIND_SERVICE", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT"}
+RESTRICTED_VOLUMES = {"configMap", "csi", "downwardAPI", "emptyDir", "ephemeral", "persistentVolumeClaim",
+                      "projected", "secret"}
+
+
+def reference_files():
+    return sorted(REFERENCE.glob("*.yaml"))
+
+
+def reference_documents(typed=True):
+    """Every object of the overlay; `typed` reads scalars the way Kubernetes does, else as written."""
+    if typed:
+        return q.manifest_objects([str(path) for path in reference_files()])
+    return [document for path in reference_files() for document in q.load_documents(str(path), str(path))]
+
+
+def pod_templates(documents):
+    """(object, pod spec) for every workload of the overlay."""
+    return [(item, item["spec"]["template"]["spec"]) for item in documents if item["kind"] in POD_TEMPLATE_KINDS]
+
+
+def all_containers(pod):
+    return list(pod.get("initContainers") or []) + list(pod.get("containers") or [])
+
+
+def pod_security_problems(pod, level):
+    """What the Pod Security Standards at `level` (baseline or restricted) refuse in one typed pod spec."""
+    problems = []
+    context = pod.get("securityContext") or {}
+    if any(pod.get(key) for key in ("hostNetwork", "hostPID", "hostIPC")):
+        problems.append("a host namespace")
+    if context.get("sysctls"):
+        problems.append("sysctls")
+    if context.get("runAsUser") == 0 and level == "restricted":
+        problems.append("pod runAsUser 0")
+    for volume in pod.get("volumes") or []:
+        kinds = set(volume) - {"name"}
+        if "hostPath" in kinds or (level == "restricted" and not kinds <= RESTRICTED_VOLUMES):
+            problems.append(f"volume {volume['name']} of type {', '.join(sorted(kinds))}")
+    for container in all_containers(pod):
+        name = container.get("name")
+        own = container.get("securityContext") or {}
+        capabilities = own.get("capabilities") or {}
+        added = set(capabilities.get("add") or [])
+        seccomp = (own.get("seccompProfile") or context.get("seccompProfile") or {}).get("type")
+        if own.get("privileged"):
+            problems.append(f"{name}: privileged")
+        if any(port.get("hostPort") for port in container.get("ports") or []):
+            problems.append(f"{name}: hostPort")
+        if added - BASELINE_CAPABILITIES:
+            problems.append(f"{name}: adds {', '.join(sorted(added - BASELINE_CAPABILITIES))}")
+        if own.get("procMount", "Default") != "Default" or seccomp == "Unconfined":
+            problems.append(f"{name}: procMount or seccomp unconfined")
+        if (own.get("windowsOptions") or {}).get("hostProcess") or own.get("seLinuxOptions"):
+            problems.append(f"{name}: host process or SELinux options")
+        if level != "restricted":
+            continue
+        if own.get("allowPrivilegeEscalation") is not False:
+            problems.append(f"{name}: allowPrivilegeEscalation is not false")
+        if "ALL" not in (capabilities.get("drop") or []) or added - {"NET_BIND_SERVICE"}:
+            problems.append(f"{name}: capabilities are not dropped")
+        if seccomp not in ("RuntimeDefault", "Localhost"):
+            problems.append(f"{name}: no RuntimeDefault seccomp profile")
+        if own.get("runAsNonRoot", context.get("runAsNonRoot")) is not True:
+            problems.append(f"{name}: runAsNonRoot is not true")
+        if own.get("runAsUser") == 0:
+            problems.append(f"{name}: runAsUser 0")
+    return problems
+
+
+def carries_secret(volume):
+    return "secret" in volume or any("secret" in source for source in (volume.get("projected") or {}).get(
+        "sources") or [])
+
+
+def service_host(service):
+    return f"{service['metadata']['name']}.{service['metadata']['namespace']}.svc.cluster.local"
+
+
+class ReferencePolicyModel:
+    """A static reading of the overlay's NetworkPolicies, to check the reference cases against.
+
+    It answers whether a pod with given labels in a given namespace may open a
+    connection to a host and port, the way a NetworkPolicy implementation
+    would: a pod no policy selects for a direction is unrestricted in it, and
+    a selected pod admits only what some rule's peers and ports allow. Only the
+    peers the overlay uses are modelled; an ipBlock never matches a pod, and
+    the API server is no pod, so only an ipBlock could admit it.
+    """
+
+    def __init__(self, documents):
+        self.namespaces = {item["metadata"]["name"]: {**(item["metadata"].get("labels") or {}),
+                                                      "kubernetes.io/metadata.name": item["metadata"]["name"]}
+                           for item in documents if item["kind"] == "Namespace"}
+        self.namespaces["kube-system"] = {"kubernetes.io/metadata.name": "kube-system"}
+        self.policies = [item for item in documents if item["kind"] == "NetworkPolicy"]
+        self.services = {service_host(item): item for item in documents if item["kind"] == "Service"}
+        self.pods = [(item["metadata"]["namespace"], item["spec"]["template"]["metadata"]["labels"], spec)
+                     for item, spec in pod_templates(documents)]
+
+    def target(self, case):
+        """(namespace, labels, container port) of the pod a case reaches, or None for no pod."""
+        if case["kind"] == "dns":
+            return "kube-system", {"k8s-app": "kube-dns"}, "53"
+        service = self.services.get(case["host"])
+        if service is None:
+            return None
+        namespace = service["metadata"]["namespace"]
+        ports = [port for port in service["spec"]["ports"] if port["port"] == str(case["port"])]
+        pods = [(labels, spec) for scope, labels, spec in self.pods
+                if scope == namespace and q.selector_matches({"matchLabels": service["spec"]["selector"]}, labels)]
+        if len(ports) != 1 or len(pods) != 1:
+            raise AssertionError(f"{case['name']}: {case['host']}:{case['port']} is not one port of one workload")
+        target_port = ports[0].get("targetPort", ports[0]["port"])
+        names = {port.get("name"): port["containerPort"]
+                 for container in pods[0][1]["containers"] for port in container.get("ports", [])}
+        return namespace, pods[0][0], names.get(target_port, target_port)
+
+    def peer_matches(self, peer, policy_namespace, namespace, labels):
+        if "ipBlock" in peer:
+            return False
+        namespaces = ({name for name, found in self.namespaces.items()
+                       if q.selector_matches(peer["namespaceSelector"], found)}
+                      if "namespaceSelector" in peer else {policy_namespace})
+        return namespace in namespaces and q.selector_matches(peer.get("podSelector", {}), labels)
+
+    def admitted(self, direction, namespace, labels, peer, port):
+        """Whether the pod (namespace, labels) admits `peer` (namespace, labels or None) on `port`."""
+        selecting = [policy for policy in self.policies if policy["metadata"]["namespace"] == namespace
+                     and q.selector_matches(policy["spec"]["podSelector"], labels)
+                     and direction in policy["spec"]["policyTypes"]]
+        if not selecting:
+            return True
+        rules = [(policy, rule) for policy in selecting
+                 for rule in policy["spec"].get("ingress" if direction == "Ingress" else "egress") or []]
+        for policy, rule in rules:
+            ports = [entry["port"] for entry in rule.get("ports") or []]
+            if ports and port not in ports:
+                continue
+            peers = rule.get("from" if direction == "Ingress" else "to") or []
+            if peer is not None and any(self.peer_matches(entry, policy["metadata"]["namespace"], *peer)
+                                        for entry in peers):
+                return True
+        return False
+
+    def connects(self, case):
+        source = (case["namespace"], case["labels"])
+        target = self.target(case)
+        if target is None:
+            if case["host"] != API_SERVER:
+                raise AssertionError(f"{case['name']}: {case['host']} is not a Service of the overlay")
+            return self.admitted("Egress", *source, None, str(case["port"]))
+        namespace, labels, port = target
+        return (self.admitted("Egress", *source, (namespace, labels), port)
+                and self.admitted("Ingress", namespace, labels, source, port))
+
+
+class ReferenceOverlayTests(unittest.TestCase):
+    """The reference overlay under deploy/qualification-reference, checked as files (#389 part 1)."""
+
+    def setUp(self):
+        self.named = objects(reference_files())
+        self.gateway = self.named["Deployment"]["greengateway"]
+        self.container = self.gateway["spec"]["template"]["spec"]["containers"][0]
+        self.digest = q.image_digest(self.container["image"])[1]
+
+    def test_the_reference_overlay_passes_the_static_deploy_checks(self):
+        results = q.workload_checks(self.gateway, self.named["Service"], list(self.named["NetworkPolicy"].values()),
+                                    self.named["ConfigMap"], container_name="gateway", expected_digest=self.digest,
+                                    repository=GATEWAY_REPOSITORY, data_service="greengateway",
+                                    admin_exposure="cluster")
+        self.assertEqual(failed(results), [])
+        # The data path is a NodePort the kind configuration maps to loopback,
+        # which the checks note but do not fail.
+        self.assertEqual(sorted(name for name, status in statuses(results).items() if status == "advisory"),
+                         ["data_service_cluster_internal"])
+        self.assertGreaterEqual(self.gateway["spec"]["replicas"], 2)
+        configmaps = self.named["ConfigMap"]
+        expected = {"STATE_BACKEND": "postgres", "DEPLOYMENT_ID": "qualification-reference",
+                    "DATABASE_TLS_MODE": "verify", "ADMIN_LISTEN_ADDR": "0.0.0.0:9090"}
+        for name, value in expected.items():
+            with self.subTest(name=name):
+                self.assertEqual(q.environment_value(self.container, name, configmaps), ("set", value))
+        # D11(a): the private-address guard stays on; the policy admits the Service range instead.
+        self.assertIn(q.environment_value(self.container, "EGRESS_DENY_PRIVATE_IPS", configmaps),
+                      [("set", True), ("set", "true")])
+
+    def test_every_reference_image_is_pinned_by_digest(self):
+        supply_chain = importlib.import_module("check-supply-chain")
+        self.assertEqual([problem for problem in supply_chain.check(ROOT) if "qualification-reference" in problem],
+                         [])
+        reviewed = {
+            "postgres": "postgres:16@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94",
+            "nginx": "nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10",
+            "busybox": json.loads((KIT / "netpol-cases.example.json").read_text(encoding="utf-8"))["probe_image"],
+        }
+        gateway_images = set()
+        for item, pod in pod_templates(reference_documents()):
+            for container in all_containers(pod):
+                with self.subTest(workload=item["metadata"]["name"], container=container["name"]):
+                    repository, digest = q.image_digest(container["image"])
+                    self.assertIsNotNone(digest)
+                    if repository == GATEWAY_REPOSITORY:
+                        gateway_images.add(container["image"])
+                    else:
+                        self.assertIn(container["image"], reviewed.values())
+        # Every gateway container, serving or one-shot, runs the one release the driver substitutes.
+        self.assertEqual(gateway_images, {self.container["image"]})
+
+    def test_every_overlay_file_carries_the_reference_only_banner(self):
+        files = sorted(path for path in REFERENCE.rglob("*") if path.is_file()) + [REFERENCE_KIND_CONFIG]
+        self.assertGreater(len(files), 5)
+        for path in files:
+            with self.subTest(path=path.name):
+                self.assertEqual(path.read_text(encoding="utf-8").splitlines()[0], REFERENCE_BANNER)
+        self.assertEqual({path.suffix for path in REFERENCE.rglob("*") if path.is_file()}, {".yaml"})
+
+    def test_every_pod_meets_its_namespace_pod_security_profile(self):
+        documents = reference_documents()
+        namespaces = {item["metadata"]["name"]: item["metadata"]["labels"] for item in documents
+                      if item["kind"] == "Namespace"}
+        self.assertEqual({name: labels.get("pod-security.kubernetes.io/enforce") for name, labels in namespaces.items()},
+                         REFERENCE_NAMESPACES)
+        for item in documents:
+            if item["kind"] != "Namespace":
+                with self.subTest(object=f"{item['kind']}/{item['metadata']['name']}"):
+                    self.assertIn(item["metadata"].get("namespace"), REFERENCE_NAMESPACES)
+        workloads = pod_templates(documents)
+        self.assertTrue(workloads)
+        for item, pod in workloads:
+            with self.subTest(workload=f"{item['kind']}/{item['metadata']['name']}"):
+                self.assertEqual(pod_security_problems(pod, REFERENCE_NAMESPACES[item["metadata"]["namespace"]]), [])
+                self.assertIs(pod.get("automountServiceAccountToken"), False)
+                for container in all_containers(pod):
+                    self.assertIn("limits", container.get("resources") or {})
+        # The checker itself refuses what restricted forbids.
+        root = copy.deepcopy(self.gateway["spec"]["template"]["spec"])
+        root["containers"][0]["securityContext"]["runAsNonRoot"] = False
+        root["volumes"].append({"name": "host", "hostPath": {"path": "/"}})
+        self.assertEqual(len(pod_security_problems(root, "restricted")), 2)
+        self.assertEqual(len(pod_security_problems(root, "baseline")), 1)
+
+    def test_the_overlay_has_verified_tls_keyring_and_0400_secrets(self):
+        configmaps = self.named["ConfigMap"]
+        documents = reference_documents()
+        gateways = [(item, pod) for item, pod in pod_templates(documents)
+                    if any(q.image_digest(c["image"])[0] == GATEWAY_REPOSITORY for c in pod["containers"])]
+        self.assertEqual(sorted(f"{item['kind']}/{item['metadata']['name']}" for item, _ in gateways),
+                         ["Deployment/greengateway", "Job/greengateway-import", "Job/greengateway-migrate"])
+        for item, pod in gateways:
+            container = pod["containers"][0]
+            env = {name: q.environment_value(container, name, configmaps)[1]
+                   for name in ("DATABASE_TLS_MODE", "DATABASE_TLS_CA_FILE", "DATABASE_URL_FILE",
+                                "CONNECTION_SECRETS_ROOT", "RATE_LIMIT_KEYRING", "STATE_BACKEND")}
+            with self.subTest(workload=item["metadata"]["name"]):
+                self.assertEqual((env["DATABASE_TLS_MODE"], env["STATE_BACKEND"]), ("verify", "postgres"))
+                keyring = json.loads(env["RATE_LIMIT_KEYRING"])
+                self.assertEqual([entry["role"] for entry in keyring], ["primary"])
+                self.assertEqual((pod["securityContext"]["runAsUser"], pod["securityContext"]["fsGroup"]),
+                                 (10001, 10001))
+                # The gateway refuses group-readable and symlinked credential files, and
+                # a Secret volume is both once fsGroup applies; an init container stages
+                # private copies in memory, and the gateway reads only those.
+                mounts = {mount["mountPath"]: mount["name"] for mount in container["volumeMounts"]}
+                volumes = {volume["name"]: volume for volume in pod["volumes"]}
+                staged = [path for path, name in mounts.items() if volumes[name].get("emptyDir", {}).get("medium")
+                          == "Memory"]
+                self.assertEqual(len(staged), 1)
+                for name in ("DATABASE_TLS_CA_FILE", "DATABASE_URL_FILE", "CONNECTION_SECRETS_ROOT"):
+                    self.assertTrue(env[name].startswith(staged[0] + "/"), name)
+                self.assertFalse([name for name in mounts.values() if carries_secret(volumes[name])])
+                stage = pod["initContainers"][0]["command"][-1]
+                self.assertIn("chmod 0400", stage)
+                self.assertIn("chmod 0700", stage)
+        for document in reference_documents(typed=False):
+            if document["kind"] not in POD_TEMPLATE_KINDS:
+                continue
+            for volume in document["spec"]["template"]["spec"].get("volumes") or []:
+                if carries_secret(volume):
+                    with self.subTest(workload=document["metadata"]["name"], volume=volume["name"]):
+                        self.assertEqual((volume.get("secret") or volume.get("projected"))["defaultMode"], "0400")
+        # PostgreSQL serves TLS only, and every client verifies it.
+        hba = self.named["ConfigMap"]["gg-ref-postgres-hba"]["data"]["pg_hba.conf"]
+        entries = [line.split()[0] for line in hba.splitlines() if line.strip() and not line.startswith("#")]
+        self.assertEqual(set(entries), {"local", "hostssl"})
+        for name in ("gg-ref-postgres-primary", "gg-ref-postgres-standby"):
+            pod = self.named["StatefulSet"][name]["spec"]["template"]["spec"]
+            command = pod["containers"][0]["args"]
+            for setting in ("ssl=on", "max_connections=100", "wal_level=replica", "archive_mode=on",
+                            "archive_timeout=30s", "hba_file=/etc/postgresql/hba/pg_hba.conf"):
+                with self.subTest(server=name, setting=setting):
+                    self.assertIn(setting, command)
+        for item, pod in pod_templates(documents):
+            for container in all_containers(pod):
+                if container["image"].startswith("postgres:") and (container.get("args") or [""])[0] != "postgres":
+                    with self.subTest(client=f"{item['metadata']['name']}/{container['name']}"):
+                        env = {entry["name"]: entry.get("value") for entry in container.get("env") or []}
+                        self.assertEqual(env.get("PGSSLMODE"), "verify-full")
+
+    def test_the_runner_ingress_rule_is_an_ipblock_not_any_source(self):
+        blocks = []
+        for policy in self.named["NetworkPolicy"].values():
+            for rule in policy["spec"].get("ingress") or []:
+                self.assertTrue(rule.get("from"), policy["metadata"]["name"])
+                for peer in rule["from"]:
+                    if "ipBlock" in peer:
+                        blocks.append((policy["metadata"]["name"], peer, rule))
+        self.assertEqual(len(blocks), 1)
+        name, peer, rule = blocks[0]
+        self.assertEqual(name, "greengateway-runner-ingress")
+        self.assertEqual(len(rule["from"]), 1)
+        network = ipaddress.ip_network(peer["ipBlock"]["cidr"])
+        self.assertTrue(network.is_private)
+        self.assertGreaterEqual(network.prefixlen, 8)
+        self.assertEqual([entry["port"] for entry in rule["ports"]], [8080])
+        service = self.named["Service"]["greengateway"]["spec"]
+        self.assertEqual((service["type"], service["externalTrafficPolicy"]), ("NodePort", "Local"))
+        self.assertEqual([(port["port"], port["targetPort"]) for port in service["ports"]], [(8080, "http")])
+        kind = q.load_documents(str(REFERENCE_KIND_CONFIG), "kind config")[0]
+        mappings = [mapping for node in kind["nodes"] for mapping in node.get("extraPortMappings") or []]
+        self.assertEqual([(m["containerPort"], m["listenAddress"]) for m in mappings],
+                         [(str(service["ports"][0]["nodePort"]), "127.0.0.1")])
+
+    def test_the_reference_policy_defines_probe_and_load_routes_and_the_drill_role(self):
+        policy = json.loads((REFERENCE_KIT / "policy.json").read_text(encoding="utf-8"))
+        schema = json.loads((ROOT / "docs/schemas/policy.v0.schema.json").read_text(encoding="utf-8"))
+        self.assertLessEqual(set(policy), set(schema["properties"]))
+        self.assertEqual((policy["schema_version"], policy["default_action"]), ("0.1.0", "deny"))
+        self.assertEqual(q.secret_findings(policy), [])
+        routes = {route["path_prefix"]: route for route in policy["routes"]}
+        for route in policy["routes"]:
+            self.assertLessEqual(set(route), set(schema["$defs"]["route_rule"]["properties"]))
+        self.assertEqual(set(routes), {"/reference/probe", "/reference/load"})
+        self.assertEqual(policy["roles"], {"qualification-drill": {
+            "permissions": sorted(route["permission"] for route in policy["routes"])}})
+        # D11(a): only the kind Service range, on the reference ports, passes the private-address guard.
+        kind = q.load_documents(str(REFERENCE_KIND_CONFIG), "kind config")[0]
+        self.assertEqual(policy["egress"], {"cidrs": [kind["networking"]["serviceSubnet"]], "ports": [8080]})
+        # A rate-limit rule only narrows; the global lanes stay at their defaults.
+        for rule in policy["rate_limits"]:
+            self.assertLessEqual(set(rule), set(schema["$defs"]["rate_limit_rule"]["properties"]))
+            self.assertEqual(rule["principal"], {"roles": ["qualification-drill"]})
+        self.assertFalse([name for name in self.named["ConfigMap"]["greengateway"]["data"]
+                          if name.startswith("RATE_LIMIT_") and name != "RATE_LIMIT_KEYRING"])
+        upstreams = json.loads(self.named["ConfigMap"]["greengateway"]["data"]["UPSTREAM_ROUTES"])
+        services = {f"http://{service_host(item)}:{item['spec']['ports'][0]['port']}"
+                    for item in self.named["Service"].values()}
+        self.assertEqual([route["path_prefix"] for route in upstreams], ["/reference/"])
+        self.assertIn(upstreams[0]["upstream_url"], services)
+        self.assertTrue(all(prefix.startswith(upstreams[0]["path_prefix"]) for prefix in routes))
+        jwks = q.environment_value(self.container, "JWT_JWKS_URL", self.named["ConfigMap"])[1]
+        self.assertTrue(any(jwks.startswith(service + "/") for service in services), jwks)
+
+    def test_the_reference_cases_render_and_every_denial_has_a_control(self):
+        plan = q.load_cases(json.loads((REFERENCE_KIT / "netpol-cases.json").read_text(encoding="utf-8")))
+        self.assertEqual(plan["probe_image"],
+                         json.loads((KIT / "netpol-cases.example.json").read_text(encoding="utf-8"))["probe_image"])
+        cases = plan["cases"]
+        self.assertTrue(all("control" in case for case in cases if case["expect"] == "deny"))
+        self.assertTrue(all(case["namespace"] in REFERENCE_NAMESPACES for case in cases))
+        for case in cases:
+            job = q.probe_job(plan, case, "reference-render")
+            self.assertEqual(pod_security_problems(job["spec"]["template"]["spec"], "restricted"), [])
+        targets = {(case["host"], case["port"], case["expect"]) for case in cases}
+        management = "greengateway-management.gg-ref.svc.cluster.local"
+        for host, port in [("greengateway.gg-ref.svc.cluster.local", 8080), (management, 9090),
+                           (API_SERVER, 443), ("gg-ref-deny-target.gg-ref-deps.svc.cluster.local", 8080)]:
+            for expect in ("allow", "deny"):
+                with self.subTest(host=host, expect=expect):
+                    self.assertIn((host, port, expect), targets)
+        for host, port in [("gg-ref-jwks.gg-ref-deps.svc.cluster.local", 8080),
+                           ("gg-ref-upstream.gg-ref-deps.svc.cluster.local", 8080),
+                           ("gg-ref-postgres.gg-ref-deps.svc.cluster.local", 5432)]:
+            self.assertIn((host, port, "allow"), targets)
+        self.assertIn("dns", {case["kind"] for case in cases})
+
+    def test_the_reference_cases_agree_with_the_overlay_policies(self):
+        model = ReferencePolicyModel(reference_documents(typed=False))
+        cases = json.loads((REFERENCE_KIT / "netpol-cases.json").read_text(encoding="utf-8"))["cases"]
+        for case in cases:
+            with self.subTest(case=case["name"]):
+                self.assertEqual("allow" if model.connects(case) else "deny", case.get("expect"))
+        # The model is not vacuous: without the policies every case would connect.
+        model.policies = []
+        self.assertTrue(all(model.connects(case) for case in cases))
+
+
+RELEASE = "sha256:" + "ab" * 32
+SOURCE_SHA = "0123456789abcdef" * 2 + "01234567"
+SOURCE_REF = "refs/heads/main"
+RELEASE_REPOSITORY = "Greenhat-Security/GreenGateway"
+KIND_CIDR = "172.19.0.0/16"
+PART1_DRILLS = ("release", "bootstrap", "deploy-static", "deploy-live", "netpol", "replica-loss")
+LATER_DRILLS = ("db-failover", "pitr", "upgrade", "load", "alert", "audit-outage")
+
+
+def captured(function, *args, **kwargs):
+    stream = io.StringIO()
+    with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
+        code = function(*args, **kwargs)
+    return code, stream.getvalue()
+
+
+def option(command, name):
+    return command[command.index(name) + 1]
+
+
+def decode_segment(segment):
+    return json.loads(base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)))
+
+
+class FakeTools:
+    """kubectl, openssl, docker and the kit's own scripts for the reference driver; nothing leaves the process.
+
+    Every call is kept with its stdin and environment. The static deploy check
+    and the evidence check run for real (in process); the drills that need a
+    cluster write the record the real command would write, with a chosen verdict.
+    """
+
+    def __init__(self, *, existing="", wait_failures=(), release="passed", netpol="passed", observe="passed"):
+        self.existing, self.wait_failures = existing, set(wait_failures)
+        self.release, self.netpol, self.observe = release, netpol, observe
+        self.calls, self.applied, self.created, self.paths = [], [], [], []
+
+    def run(self, command, *, stdin=None, env=None, timeout=None):
+        command = [str(part) for part in command]
+        self.calls.append(types.SimpleNamespace(command=command, stdin=stdin, env=env))
+        tool = Path(command[0]).name
+        if command[0] == sys.executable:
+            return self.script(Path(command[1]).name, command[2:], env)
+        if tool == "openssl":
+            return self.openssl(command)
+        if tool == "docker":
+            return self.done(json.dumps([{"Subnet": KIND_CIDR, "Gateway": "172.19.0.1"},
+                                         {"Subnet": "fc00:f853:ccd:e793::/64"}]))
+        if tool == "kubectl":
+            return self.kubectl(command)
+        raise AssertionError(f"unexpected command {command[:3]}")
+
+    @staticmethod
+    def done(stdout="", code=0):
+        return types.SimpleNamespace(returncode=code, stdout=stdout, stderr="")
+
+    def openssl(self, command):
+        for flag in ("-out", "-keyout"):
+            if flag in command:
+                path = Path(option(command, flag))
+                path.write_bytes(b"generated by the fake openssl\n")
+                self.paths.append(path)
+        if "-modulus" in command:
+            return self.done("Modulus=" + "C3" * 256 + "\n")
+        return self.done()
+
+    def kubectl(self, command):
+        self.assert_context(command)
+        arguments = command[command.index("--context") + 2:]
+        if "--namespace" in arguments:
+            index = arguments.index("--namespace")
+            arguments = arguments[:index] + arguments[index + 2:]
+        if arguments[:2] == ["get", "namespace"]:
+            return self.done(self.existing)
+        if arguments[0] == "apply":
+            path = Path(option(arguments, "-f"))
+            self.applied.append((path.name, path.read_text(encoding="utf-8")))
+            return self.done(f"applied {path.name}\n")
+        if arguments[:2] == ["create", "-f"]:
+            self.created.append(json.loads(self.calls[-1].stdin))
+            return self.done()
+        if arguments[0] in ("wait", "rollout"):
+            target = [part for part in arguments if "/" in part and not part.startswith("-")][-1]
+            return self.done(code=1 if target in self.wait_failures else 0)
+        if arguments[:2] == ["get", "pods"]:
+            return self.done(json.dumps({"items": [
+                {"metadata": {"name": f"greengateway-5c9d7-{suffix}"}, "status": {"phase": "Running"}}
+                for suffix in ("qw4rt", "ab3cd")]}))
+        if arguments[:3] == ["get", "--raw", "/version"]:
+            return self.done(json.dumps({"gitVersion": "v1.33.1"}))
+        if arguments[:2] == ["get", "nodes"]:
+            return self.done(json.dumps({"items": [{"spec": {"providerID": "kind://docker/gg-ref/gg-ref-control-plane"},
+                                                    "status": {"nodeInfo": {"kubeletVersion": "v1.33.1"}}}]}))
+        if arguments[:2] == ["get", "daemonsets"]:
+            return self.done(json.dumps({"items": [
+                {"metadata": {"name": "kube-proxy"}, "spec": {"template": {"spec": {"containers": [
+                    {"image": "registry.k8s.io/kube-proxy:v1.33.1"}]}}}},
+                {"metadata": {"name": "kindnet"}, "spec": {"template": {"spec": {"containers": [
+                    {"image": "docker.io/kindest/kindnetd:v20250512-df8de77b@sha256:" + "d" * 64}]}}}}]}))
+        if arguments[:2] == ["get", "statefulset"]:
+            return self.done(json.dumps({"spec": {"template": {"spec": {"containers": [
+                {"name": "postgres", "image": "postgres:16@sha256:" + "e" * 64}]}}}}))
+        raise AssertionError(f"unexpected kubectl call {arguments[:3]}")
+
+    @staticmethod
+    def assert_context(command):
+        if command[1:3] != ["--context", "kind-gg-ref"]:
+            raise AssertionError("every kubectl call names the context first")
+
+    def script(self, name, arguments, env):
+        if name == "image_evidence.py":
+            output = Path(option(arguments, "--output"))
+            output.mkdir(parents=True, exist_ok=True)
+            if self.release == "not-an-object":
+                (output / "verification.json").write_text("[]", encoding="utf-8")
+                return self.done()
+            verdict = {"status": self.release, "candidate_digest": option(arguments, "--digest"),
+                       "source_sha": option(arguments, "--sha"), "source_ref": option(arguments, "--ref"),
+                       "repository": option(arguments, "--repository"),
+                       "signer_workflow": option(arguments, "--repository") + "/.github/workflows/publish-image.yml",
+                       "sbom_sha256": "sha256:" + "c" * 64, "verifier": "gh version 2.0.0 (2026-01-01)"}
+            (output / "verification.json").write_text(json.dumps(verdict), encoding="utf-8")
+            return self.done(code=0 if self.release == "passed" else 1)
+        self.require_script(name)
+        command = arguments[0]
+        if command == "evidence" or (command == "deploy" and "--manifest" in arguments):
+            code, output = captured(q.main, list(arguments))
+            return types.SimpleNamespace(returncode=code, stdout=output, stderr="")
+        directory = Path(option(arguments, "--output-dir"))
+        directory.mkdir(parents=True, exist_ok=True)
+        run_id = option(arguments, "--run-id")
+        if command == "deploy":
+            record = {"kind": "greengateway-qualification-deploy", "run_id": run_id, "mode": "cluster",
+                      "verdict": "passed"}
+            (directory / "deploy.json").write_text(json.dumps(record), encoding="utf-8")
+            return self.done()
+        if command == "netpol":
+            results = [{"case": "egress-to-allowed-upstream", "expect": "allow", "observed": "connected",
+                        "verdict": "pass"},
+                       {"case": "egress-to-deny-target", "expect": "deny",
+                        "observed": "connected" if self.netpol == "failed" else "refused",
+                        "verdict": "fail" if self.netpol == "failed" else "pass"}]
+            record = {"kind": "greengateway-qualification-netpol", "run_id": run_id, "results": results,
+                      "verdict": self.netpol}
+            (directory / "netpol.json").write_text(json.dumps(record), encoding="utf-8")
+            return self.done(code=0 if self.netpol == "passed" else 1)
+        if command == "observe":
+            self.token = env.get("GREENGATEWAY_BEARER_TOKEN")
+            record = {"kind": "greengateway-qualification-observe", "run_id": run_id, "drill": "replica-loss",
+                      "verdict": self.observe, "rto_seconds": 4.0 if self.observe == "passed" else None}
+            (directory / "observe-replica-loss.json").write_text(json.dumps(record), encoding="utf-8")
+            return self.done(code=0 if self.observe == "passed" else 1)
+        raise AssertionError(f"unexpected qualification.py {command}")
+
+    @staticmethod
+    def require_script(name):
+        if name != "qualification.py":
+            raise AssertionError(f"unexpected script {name}")
+
+    def index(self, predicate):
+        return next(i for i, call in enumerate(self.calls) if predicate(call.command))
+
+    def kubectl_calls(self):
+        return [call for call in self.calls if Path(call.command[0]).name == "kubectl"]
+
+
+class ReferenceDriverTests(unittest.TestCase):
+    """scripts/qualification_reference.py, the driver of the reference run, with every tool faked."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.qr = importlib.import_module("qualification_reference")
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(prefix="gg-reference-test-"))
+        self.addCleanup(shutil.rmtree, self.directory, ignore_errors=True)
+        self.evidence_dir = self.directory / "image-evidence"
+        self.evidence_dir.mkdir()
+        self.records = self.directory / "records"
+
+    def arguments(self, *drills, records=None, extra=()):
+        argv = ["run", "--context", "kind-gg-ref", "--release-digest", RELEASE, "--repository", RELEASE_REPOSITORY,
+                "--source-sha", SOURCE_SHA, "--source-ref", SOURCE_REF, "--evidence-dir", str(self.evidence_dir),
+                "--output-dir", str(records or self.records), *extra]
+        return argv + (["--drills", *drills] if drills else [])
+
+    def run_driver(self, tools, *drills, extra=()):
+        with mock.patch.dict(os.environ, {"GITHUB_SHA": "f" * 40, "GITHUB_REF": "refs/heads/other"}):
+            return captured(self.qr.main, self.arguments(*drills, extra=extra), runner=tools)
+
+    def test_plan_lists_the_drills_in_order_without_contacting_anything(self):
+        self.assertEqual(self.qr.DRILLS, PART1_DRILLS + LATER_DRILLS)
+        tools = FakeTools()
+        code, output = captured(self.qr.main, ["plan"], runner=tools)
+        self.assertEqual(code, 0)
+        self.assertEqual(tools.calls, [])
+        positions = [output.index(f". {drill}") for drill in self.qr.DRILLS]
+        self.assertEqual(positions, sorted(positions))
+        for drill in LATER_DRILLS:
+            line = next(line for line in output.splitlines() if f". {drill}" in line)
+            self.assertIn("run refuses it", line)
+        self.assertIn("REFERENCE ONLY", output)
+        for expected in ("image_evidence.py verify", "qualification.py deploy", "qualification.py netpol",
+                         "qualification.py observe --drill replica-loss", "qualification.py evidence",
+                         "21-migrate.yaml", "job/greengateway-import", "delete pod"):
+            self.assertIn(expected, output)
+        code, output = captured(self.qr.main, ["plan", "--context", "kind-gg-ref", "--release-digest", RELEASE],
+                                runner=tools)
+        self.assertEqual((code, tools.calls), (0, []))
+        self.assertIn("--context kind-gg-ref", output)
+        self.assertIn(RELEASE, output)
+
+    def test_plan_from_a_subdirectory_leaves_values_unchanged(self):
+        # Only absolute paths under the repository are shown relative to it; every other value is shown
+        # as given, wherever the driver runs from.
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(ROOT / "scripts")
+        code, output = captured(self.qr.main, ["plan", "--source-ref", "refs/heads/main",
+                                               "--repository", RELEASE_REPOSITORY], runner=FakeTools())
+        self.assertEqual(code, 0, output)
+        self.assertIn("scripts/image_evidence.py verify --repository " + RELEASE_REPOSITORY, output)
+        self.assertIn("--ref refs/heads/main", output)
+        self.assertIn("artifacts/qualification/<run-id>", output)
+        self.assertNotIn("scripts/--", output)
+        self.assertNotIn("scripts/refs/", output)
+        self.assertNotIn("scripts/artifacts/", output)
+
+    def test_bootstrap_runs_tls_roles_migrate_grants_import_in_order(self):
+        tools = FakeTools()
+        code, output = self.run_driver(tools, "release", "bootstrap")
+        self.assertEqual(code, 0, output)
+        commands = [" ".join(call.command) for call in tools.calls]
+
+        def first(*parts):
+            return next(i for i, command in enumerate(commands) if all(part in command for part in parts))
+        order = [first("openssl", "req", "-x509"), first("openssl", "x509", "-req"), first("apply", "00-namespaces"),
+                 first("create", "-f", "-"), first("apply", "10-postgres-primary"),
+                 first("rollout", "statefulset/gg-ref-postgres-primary"), first("apply", "11-bootstrap-roles"),
+                 first("wait", "job/gg-ref-bootstrap-roles"), first("apply", "12-postgres-standby"),
+                 first("apply", "20-gateway-config"), first("apply", "21-migrate"),
+                 first("wait", "job/greengateway-migrate"), first("apply", "22-grants"),
+                 first("wait", "job/gg-ref-grants"), first("apply", "23-import"),
+                 first("wait", "job/greengateway-import"), first("apply", "30-network-policies"),
+                 first("apply", "31-gateway"), first("rollout", "deployment/greengateway")]
+        self.assertEqual(order, sorted(order))
+        self.assertLess(first("image_evidence.py", "verify"), order[0])
+        # Every overlay file is applied once, in name order, with the release and the runner CIDR written in.
+        self.assertEqual([name for name, _ in tools.applied], sorted(path.name for path in reference_files()))
+        image = f"{GATEWAY_REPOSITORY}@{RELEASE}"
+        for name, text in tools.applied:
+            with self.subTest(name=name):
+                self.assertTrue(text.startswith(REFERENCE_BANNER))
+                self.assertNotIn("878e6c904da65683ca72d312a529ad79984a6978", text)
+                self.assertEqual(text.count(image), 1 if name in ("21-migrate.yaml", "23-import.yaml",
+                                                                  "31-gateway.yaml") else 0)
+        policies = dict(tools.applied)["30-network-policies.yaml"]
+        self.assertIn(f"cidr: {KIND_CIDR}", policies)
+        self.assertNotIn("172.18.0.0/16", policies)
+        # The generated objects: created (never applied, so no copy lands in an annotation), from stdin only.
+        self.assertEqual(len(tools.created), 1)
+        created = {(item["metadata"]["namespace"], item["kind"], item["metadata"]["name"]): item
+                   for item in tools.created[0]["items"]}
+        expected = {
+            ("gg-ref-deps", "Secret", "gg-ref-postgres-tls"): {"server.crt", "server.key", "ca.pem"},
+            ("gg-ref-deps", "Secret", "gg-ref-postgres-superuser"): {"password"},
+            ("gg-ref-deps", "Secret", "gg-ref-role-passwords"): {"runtime", "migration", "replication"},
+            ("gg-ref-deps", "ConfigMap", "gg-ref-jwks"): {"jwks.json"},
+            ("gg-ref", "Secret", "gg-ref-database-url-runtime"): {"database-url"},
+            ("gg-ref", "Secret", "gg-ref-database-url-migration"): {"database-url"},
+            ("gg-ref", "Secret", "gg-ref-rate-limit-key"): {"rate-limit.primary"},
+            ("gg-ref", "Secret", "gg-ref-database-ca"): {"ca.pem"},
+            ("gg-ref", "ConfigMap", "gg-ref-reference-policy"): {"policy.json"},
+        }
+        self.assertEqual({key: set(item["data"]) for key, item in created.items()}, expected)
+
+        def secret(namespace, name, key):
+            return base64.b64decode(created[(namespace, "Secret", name)]["data"][key])
+        self.assertEqual(len(secret("gg-ref", "gg-ref-rate-limit-key", "rate-limit.primary")), 32)
+        passwords = {key: secret("gg-ref-deps", "gg-ref-role-passwords", key).decode()
+                     for key in ("runtime", "migration", "replication")}
+        self.assertEqual(len(set(passwords.values()) | {secret("gg-ref-deps", "gg-ref-postgres-superuser",
+                                                               "password").decode()}), 4)
+        for role, key in (("greengateway", "runtime"), ("greengateway_migrator", "migration")):
+            dsn = secret("gg-ref", f"gg-ref-database-url-{key}", "database-url").decode()
+            self.assertEqual(dsn, f"postgresql://{role}:{passwords[key]}@gg-ref-postgres.gg-ref-deps.svc.cluster.local"
+                                  ":5432/greengateway\n")
+        jwks = json.loads(created[("gg-ref-deps", "ConfigMap", "gg-ref-jwks")]["data"]["jwks.json"])
+        self.assertEqual([(k["kty"], k["alg"], k["use"], k["e"]) for k in jwks["keys"]],
+                         [("RSA", "RS256", "sig", "AQAB")])
+        self.assertNotIn("d", jwks["keys"][0])
+        policy = created[("gg-ref", "ConfigMap", "gg-ref-reference-policy")]["data"]["policy.json"]
+        self.assertEqual(json.loads(policy), json.loads((REFERENCE_KIT / "policy.json").read_text(encoding="utf-8")))
+        certificate = next(path for path in tools.paths if path.name == "server.crt")
+        self.assertFalse(certificate.parent.exists(), "the private work directory is removed after the run")
+        # Nothing generated reaches an argument, the terminal or a record.
+        values = list(passwords.values()) + [jwks["keys"][0]["n"]]
+        for value in values:
+            self.assertFalse(any(value in part for call in tools.calls for part in call.command))
+            self.assertNotIn(value, output)
+            for path in self.records.rglob("*"):
+                if path.is_file():
+                    self.assertNotIn(value, path.read_text(encoding="utf-8"))
+        record = json.loads((self.records / "bootstrap.json").read_text(encoding="utf-8"))
+        self.assertEqual((record["verdict"], record["image"], record["runner_cidr"]), ("passed", image, KIND_CIDR))
+        self.assertEqual([step["step"] for step in record["steps"]][-6:],
+                         ["gateway-config", "migrate", "grants", "import", "network-policies", "gateway"])
+        # An operator-supplied CIDR replaces the docker lookup; a public or catch-all one is refused.
+        tools = FakeTools()
+        code, _ = captured(self.qr.main, self.arguments("release", "bootstrap", records=self.directory / "second",
+                                                        extra=("--runner-cidr", "10.200.0.0/16")), runner=tools)
+        self.assertEqual(code, 0)
+        self.assertFalse(any(Path(call.command[0]).name == "docker" for call in tools.calls))
+        self.assertIn("cidr: 10.200.0.0/16", dict(tools.applied)["30-network-policies.yaml"])
+        for cidr in ("0.0.0.0/0", "8.8.8.0/24", "10.0.0.1/8"):
+            tools = FakeTools()
+            code, _ = captured(self.qr.main, self.arguments(extra=("--runner-cidr", cidr)), runner=tools)
+            self.assertEqual((code, tools.calls), (2, []))
+        # A range that overlaps the reference cluster's pod or Service range would admit those too.
+        config = REFERENCE_KIND_CONFIG.read_text(encoding="utf-8")
+        self.assertIn('podSubnet: "10.244.0.0/16"', config)
+        self.assertIn('serviceSubnet: "10.96.0.0/16"', config)
+        for cidr in ("10.0.0.0/8", "10.244.3.0/24", "10.96.0.0/12"):
+            tools = FakeTools()
+            code, output = captured(self.qr.main, self.arguments(extra=("--runner-cidr", cidr)), runner=tools)
+            self.assertEqual((code, tools.calls), (2, []), cidr)
+            self.assertIn("overlaps the reference cluster's", output)
+
+    def test_bootstrap_never_reuses_existing_namespaces(self):
+        tools = FakeTools(existing="namespace/gg-ref\n")
+        code, output = self.run_driver(tools, "release", "bootstrap")
+        self.assertEqual(code, 2, output)
+        self.assertEqual(tools.applied, [])
+        self.assertEqual(tools.created, [])
+        self.assertIn("already exist", output)
+
+    def test_run_passes_source_sha_ref_and_evidence_dir_to_image_evidence(self):
+        trusted_root = self.directory / "trusted_root.jsonl"
+        trusted_root.write_text("{}\n", encoding="utf-8")
+        tools = FakeTools()
+        code, output = self.run_driver(tools, "release", extra=("--trusted-root", str(trusted_root),
+                                                                "--gh", "/opt/gh/bin/gh"))
+        self.assertEqual(code, 0, output)
+        verify = [call for call in tools.calls if call.command[0] == sys.executable]
+        self.assertEqual(Path(verify[0].command[1]).name, "image_evidence.py")
+        command = verify[0].command
+        self.assertEqual(command[2], "verify")
+        self.assertEqual((option(command, "--repository"), option(command, "--digest"), option(command, "--sha"),
+                          option(command, "--ref"), Path(option(command, "--evidence")),
+                          option(command, "--trusted-root"), option(command, "--gh")),
+                         (RELEASE_REPOSITORY, RELEASE, SOURCE_SHA, SOURCE_REF, self.evidence_dir,
+                          str(trusted_root), "/opt/gh/bin/gh"))
+        # Explicit identity only: the job's own GITHUB_SHA and GITHUB_REF never reach the verifier.
+        for name in ("GITHUB_SHA", "GITHUB_REF", "CANDIDATE_DIGEST", "GITHUB_REPOSITORY"):
+            self.assertNotIn(name, verify[0].env)
+        record = json.loads((self.records / "release.json").read_text(encoding="utf-8"))
+        self.assertEqual((record["verdict"], record["source_sha"], record["source_ref"], record["candidate_digest"]),
+                         ("passed", SOURCE_SHA, SOURCE_REF, RELEASE))
+        # A verification that fails, or that verified another identity, stops every drill that would deploy it.
+        tools = FakeTools(release="error")
+        code, output = captured(self.qr.main, self.arguments(*PART1_DRILLS, records=self.directory / "failed"),
+                                runner=tools)
+        self.assertEqual(code, 1, output)
+        self.assertEqual(tools.applied, [])
+        self.assertFalse(any(Path(call.command[0]).name == "kubectl" and "get" not in call.command
+                             for call in tools.calls))
+
+    def test_a_missing_or_malformed_digest_or_source_exits_2(self):
+        valid = self.arguments()
+        replacements = [("--release-digest", "sha256:" + "A" * 64), ("--release-digest", "latest"),
+                        ("--source-sha", "abc123"), ("--source-sha", "G" * 40),
+                        ("--source-ref", "refs/heads/feature"), ("--source-ref", "main"),
+                        ("--repository", "not a repository"), ("--context", "--kubeconfig=/tmp/x"),
+                        ("--evidence-dir", str(self.directory / "absent"))]
+        for name, value in replacements:
+            with self.subTest(name=name, value=value):
+                argv = list(valid)
+                argv[argv.index(name) + 1] = value
+                tools = FakeTools()
+                code, _ = captured(self.qr.main, argv, runner=tools)
+                self.assertEqual((code, tools.calls), (2, []))
+        for name in ("--release-digest", "--source-sha", "--source-ref", "--repository", "--evidence-dir",
+                     "--context"):
+            with self.subTest(missing=name):
+                argv = list(valid)
+                index = argv.index(name)
+                del argv[index:index + 2]
+                tools = FakeTools()
+                code, _ = captured(self.qr.main, argv, runner=tools)
+                self.assertEqual((code, tools.calls), (2, []))
+        for drill in LATER_DRILLS:
+            with self.subTest(drill=drill):
+                tools = FakeTools()
+                code, output = captured(self.qr.main, self.arguments("netpol", drill), runner=tools)
+                self.assertEqual((code, tools.calls), (2, []))
+                self.assertIn(f"{drill} belongs to Part", output)
+        # A deploy only of a release this run verified; the drill token only from this run's key.
+        for drills in (("bootstrap",), ("replica-loss",), ("release", "replica-loss")):
+            with self.subTest(drills=drills):
+                tools = FakeTools()
+                code, _ = captured(self.qr.main, self.arguments(*drills), runner=tools)
+                self.assertEqual((code, tools.calls), (2, []))
+        tools = FakeTools()
+        code, _ = captured(self.qr.main, self.arguments(extra=("--trusted-root", str(self.evidence_dir))),
+                           runner=tools)
+        self.assertEqual((code, tools.calls), (2, []))
+        plain = ("--probe-url", "http://192.0.2.10:30080/reference/probe")
+        code, _ = captured(self.qr.main, self.arguments(extra=plain), runner=tools)
+        self.assertEqual((code, tools.calls), (2, []))
+
+    def test_a_failed_drill_exits_1_and_keeps_its_record(self):
+        tools = FakeTools(netpol="failed")
+        code, output = self.run_driver(tools, *PART1_DRILLS)
+        self.assertEqual(code, 1, output)
+        self.assertIn("egress-to-deny-target", output)
+        self.assertIn("not enforced", output)
+        self.assertTrue((self.records / "netpol" / "netpol.json").is_file())
+        record = json.loads((self.records / "netpol.json").read_text(encoding="utf-8"))
+        self.assertEqual((record["drill"], record["verdict"]), ("netpol", "failed"))
+        evidence = json.loads((self.records / "evidence.json").read_text(encoding="utf-8"))
+        network = evidence["drills"]["network_policy"]
+        self.assertEqual(network["status"], "failed")
+        self.assertEqual(network["records"], ["netpol.json", "netpol/netpol.json"])
+        self.assertEqual(q.evidence_problems(evidence), [])
+        # A failed network policy drill does not hide the replica-loss result.
+        self.assertEqual(evidence["drills"]["replica_loss"]["status"], "passed")
+        # A failed bootstrap step is named, and nothing that needs the deployment runs after it.
+        tools = FakeTools(wait_failures={"job/greengateway-migrate"})
+        records = self.directory / "bootstrap-failed"
+        code, output = captured(self.qr.main, self.arguments(*PART1_DRILLS, records=records), runner=tools)
+        self.assertEqual(code, 1, output)
+        self.assertIn("migrate", output)
+        record = json.loads((records / "bootstrap.json").read_text(encoding="utf-8"))
+        self.assertEqual((record["verdict"], record["steps"][-1]["step"], record["steps"][-1]["status"]),
+                         ("failed", "migrate", "failed"))
+        self.assertNotIn("22-grants.yaml", [name for name, _ in tools.applied])
+        self.assertFalse(any(call.command[0] == sys.executable and call.command[2] in ("netpol", "observe")
+                             for call in tools.calls))
+        evidence = json.loads((records / "evidence.json").read_text(encoding="utf-8"))
+        self.assertEqual(evidence["drills"]["deploy_verification"]["status"], "failed")
+        self.assertEqual(evidence["drills"]["network_policy"]["status"], "not_run")
+        self.assertEqual(q.evidence_problems(evidence), [])
+
+    def test_an_unexpected_local_error_is_recorded_and_the_evidence_is_still_written(self):
+        # An OSError inside a drill is a failed drill with a fixed message, never a traceback without evidence.
+        tools = FakeTools()
+        private = "/private/gg-reference-x/tls/ca.key"
+        with mock.patch.object(self.qr.Run, "make_tls", side_effect=PermissionError(13, "Permission denied", private)):
+            code, output = self.run_driver(tools, "release", "bootstrap")
+        self.assertEqual(code, 1, output)
+        self.assertNotIn(private, output)
+        record = json.loads((self.records / "bootstrap.json").read_text(encoding="utf-8"))
+        self.assertEqual((record["verdict"], record["reasons"]),
+                         ("failed", ["a local file or process operation failed: Permission denied"]))
+        self.assertNotIn(private, json.dumps(record))
+        evidence = json.loads((self.records / "evidence.json").read_text(encoding="utf-8"))
+        self.assertEqual(evidence["drills"]["deploy_verification"]["status"], "failed")
+        self.assertEqual(q.evidence_problems(evidence), [])
+        # A verification record that is not an object fails the release drill instead of crashing.
+        records = self.directory / "not-an-object"
+        code, output = captured(self.qr.main, self.arguments("release", records=records),
+                                runner=FakeTools(release="not-an-object"))
+        self.assertEqual(code, 1, output)
+        self.assertEqual(json.loads((records / "release.json").read_text(encoding="utf-8"))["verdict"], "failed")
+        self.assertTrue((records / "evidence.json").is_file())
+        # A tool that exists but cannot be started is environment, like a missing one: exit 2 territory.
+        with mock.patch.object(self.qr.subprocess, "run", side_effect=PermissionError(13, "Permission denied")):
+            with self.assertRaisesRegex(q.InputError, r"^kubectl could not be started: Permission denied$"):
+                self.qr.Runner().run(["/opt/bin/kubectl", "version"])
+
+    def test_a_kit_command_that_refuses_its_input_is_inconclusive_and_exits_2(self):
+        tools = FakeTools()
+        original = tools.script
+
+        def refusing(name, arguments, env):
+            if name == "qualification.py" and arguments[0] == "netpol":
+                return tools.done(code=2)
+            return original(name, arguments, env)
+        tools.script = refusing
+        code, output = self.run_driver(tools, *PART1_DRILLS)
+        self.assertEqual(code, 2, output)
+        self.assertIn("qualification.py netpol refused its input (exit 2)", output)
+        self.assertNotIn("could not decide", output)
+        self.assertEqual(json.loads((self.records / "netpol.json").read_text(encoding="utf-8"))["verdict"],
+                         "inconclusive")
+        self.assertIn("reference replica-loss: skipped, an earlier drill was inconclusive", output)
+        self.assertTrue((self.records / "evidence.json").is_file())
+
+    def test_the_written_evidence_passes_the_evidence_check_and_is_not_signed(self):
+        tools = FakeTools()
+        code, output = self.run_driver(tools, *PART1_DRILLS)
+        self.assertEqual(code, 0, output)
+        evidence = json.loads((self.records / "evidence.json").read_text(encoding="utf-8"))
+        self.assertEqual(q.evidence_problems(evidence), [])
+        self.assertEqual(quietly(q.main, ["evidence", str(self.records / "evidence.json"),
+                                          "--records-dir", str(self.records)]), 0)
+        self.assertTrue(any(call.command[0] == sys.executable and call.command[2] == "evidence"
+                            for call in tools.calls))
+        self.assertIs(evidence["sign_off"]["approved"], False)
+        self.assertEqual(evidence["kind"], q.EVIDENCE_KIND)
+        self.assertEqual(evidence["environment"], {
+            "label": "reference", "platform": "kind, 1 node", "kubernetes_version": "v1.33.1",
+            "cni": "kindnet (kindest/kindnetd:v20250512-df8de77b)",
+            "database_platform": "postgres:16 primary and streaming standby, scripted promotion (reference)",
+            "deployment_mode": "cluster", "replicas": 2})
+        self.assertEqual(evidence["release"], {"source_revision": SOURCE_SHA, "image_index_digest": RELEASE,
+                                               "provenance_record": "release.json"})
+        drills = evidence["drills"]
+        self.assertEqual({name: drill["status"] for name, drill in drills.items()},
+                         {name: "passed" if name in ("deploy_verification", "network_policy", "replica_loss")
+                          else "not_run" for name in q.EVIDENCE_DRILLS})
+        self.assertEqual(drills["deploy_verification"]["records"],
+                         ["release.json", "bootstrap.json", "deploy-static.json", "deploy-static/deploy.json",
+                          "deploy-live.json", "deploy-live/deploy.json"])
+        self.assertEqual(drills["replica_loss"]["measured"], {"rto_seconds": 4.0})
+        self.assertIn(KIND_CIDR, drills["network_policy"]["notes"])
+        self.assertIn("also covers the cluster nodes' own addresses", drills["network_policy"]["notes"])
+        self.assertIn("proved only when replica-loss passed in this run", drills["network_policy"]["notes"])
+        # The kit that ran is named from the job's own GITHUB_SHA and GITHUB_REF, never as the release.
+        for name in ("deploy_verification", "network_policy", "replica_loss"):
+            self.assertIn(f"Kit revision {'f' * 40} (refs/heads/other).", drills[name]["notes"])
+        self.assertNotIn("f" * 40, json.dumps(evidence["release"]))
+        for path in drills["deploy_verification"]["records"] + drills["replica_loss"]["records"]:
+            self.assertTrue((self.records / path).is_file(), path)
+        # The static check ran for real against the rendered overlay and the release digest.
+        static = json.loads((self.records / "deploy-static" / "deploy.json").read_text(encoding="utf-8"))
+        self.assertEqual((static["mode"], static["verdict"], static["expected"]["image_digest"]),
+                         ("manifest", "passed", RELEASE))
+        # The drill token: minted with this run's key, handed over only in the environment, recorded nowhere.
+        token = tools.token
+        header, claims = (decode_segment(part) for part in token.split(".")[:2])
+        self.assertEqual((header["alg"], claims["iss"], claims["aud"], claims["roles"]),
+                         ("RS256", "greengateway-qualification-reference", "greengateway-qualification-reference",
+                          ["qualification-drill"]))
+        self.assertLessEqual(claims["exp"] - claims["iat"], 3600)
+        observe = next(call for call in tools.calls
+                       if call.command[0] == sys.executable and call.command[2] == "observe")
+        self.assertEqual(option(observe.command, "--url"), "http://127.0.0.1:30080/reference/probe")
+        fault = observe.command[observe.command.index("--") + 1:]
+        self.assertEqual(fault[1:5], ["--context", "kind-gg-ref", "--namespace", "gg-ref"])
+        self.assertEqual(fault[5:8], ["delete", "pod", "greengateway-5c9d7-ab3cd"])
+        for call in tools.calls:
+            self.assertFalse(any(token in part for part in call.command))
+            if call is not observe and call.env is not None:
+                self.assertNotIn("GREENGATEWAY_BEARER_TOKEN", call.env)
+        self.assertNotIn(token, output)
+        for path in self.records.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(token.split(".")[2], path.read_text(encoding="utf-8"))
+
+
+REFERENCE_WORKFLOW = ROOT / ".github/workflows/qualification-reference.yml"
+
+
+def workflow_steps(text):
+    """The steps of the reference workflow's one job, each as its own block of text."""
+    body = text.split("\n    steps:\n", 1)[1]
+    return [block for block in re.split(r"\n(?=      - )", body) if block.startswith("      - ")]
+
+
+def step_named(steps, name):
+    matches = [step for step in steps if re.search(rf"^      - name: {re.escape(name)}$", step, re.M)]
+    if len(matches) != 1:
+        raise AssertionError(f"expected one step named {name!r}, found {len(matches)}")
+    return matches[0]
+
+
+class ReferenceWorkflowTests(unittest.TestCase):
+    """The manual workflow of the reference run (#389 Part 1), read as text: nothing here runs it."""
+
+    def setUp(self):
+        self.text = REFERENCE_WORKFLOW.read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.steps = workflow_steps(self.text)
+
+    def test_the_workflow_is_manual_only_and_never_runs_on_a_pull_request_or_push(self):
+        self.assertTrue(self.text.startswith("# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION\n"))
+        triggers = re.search(r'^"on":\n((?:  .*\n|\n)*)', self.text, re.M)
+        self.assertIsNotNone(triggers)
+        events = re.findall(r"^  ([a-z_]+):", triggers.group(1), re.M)
+        self.assertEqual(events, ["workflow_dispatch"])
+        jobs = re.findall(r"^  ([a-z][a-z0-9-]*):\n", self.text.split("\njobs:\n", 1)[1], re.M)
+        self.assertEqual(jobs, ["reference-run"])
+        self.assertIn("\n    runs-on: ubuntu-latest\n", self.text)
+        self.assertIn("\n    timeout-minutes: 150\n", self.text)
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("qualification-reference", ci)
+
+    def test_the_job_token_holds_read_permissions_only_and_no_secret(self):
+        block = re.search(r"^permissions:\n((?:  .*\n)+)", self.text, re.M)
+        self.assertIsNotNone(block)
+        granted = dict(re.findall(r"^  ([a-z-]+): ([a-z]+)$", block.group(1), re.M))
+        self.assertEqual(granted.get("contents"), "read")
+        self.assertEqual(set(granted.values()), {"read"})
+        self.assertLessEqual(set(granted), {"contents", "actions", "attestations", "packages"})
+        self.assertEqual(self.text.count("\npermissions:"), 1)
+        self.assertNotIn("secrets.", self.text)
+        self.assertNotRegex(self.text, r"\n\s+environment:")
+        self.assertNotIn("write", block.group(1))
+
+    def test_inputs_reach_scripts_only_through_validated_environment_variables(self):
+        inputs = re.findall(r"^      ([a-z-]+):\n        description:", self.text, re.M)
+        self.assertEqual(inputs, ["release-digest", "source-sha", "source-ref", "drills"])
+        for line in self.text.splitlines():
+            if "inputs." in line:
+                with self.subTest(line=line):
+                    self.assertRegex(line, r"^          [A-Z_]+: \$\{\{ inputs\.[a-z-]+ \}\}$")
+        self.assertNotIn("github.event.inputs", self.text)
+        names = [re.search(r"^      - name: (.*)$", step, re.M).group(1) for step in self.steps]
+        validate = step_named(self.steps, "Validate the inputs")
+        for pattern in ("^sha256:[0-9a-f]{64}$", "^[0-9a-f]{40}$", "^(refs/heads/main|refs/tags/v"):
+            self.assertIn(pattern, validate)
+        for drill in PART1_DRILLS:
+            self.assertIn(drill, validate)
+        for drill in LATER_DRILLS:
+            self.assertNotIn(drill, validate)
+        self.assertNotRegex(validate, r"echo[^\n]*\$(RELEASE_DIGEST|SOURCE_SHA|SOURCE_REF|DRILLS)")
+        self.assertLess(names.index("Validate the inputs"), names.index("Find and download the release's image evidence"))
+        self.assertEqual(names.index("Validate the inputs"), 2)
+
+    def test_kind_kubectl_and_the_node_image_are_pinned_verified_and_recorded(self):
+        pins = dict(re.findall(r"^      (KIND_VERSION|KIND_SHA256|KUBECTL_VERSION|KUBECTL_SHA256|KIND_NODE_IMAGE): (\S+)$",
+                               self.text, re.M))
+        self.assertEqual(len(pins), 5)
+        self.assertRegex(pins["KIND_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(pins["KUBECTL_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(pins["KIND_SHA256"], r"^[0-9a-f]{64}$")
+        self.assertRegex(pins["KUBECTL_SHA256"], r"^[0-9a-f]{64}$")
+        node = re.fullmatch(r"kindest/node:(v\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}", pins["KIND_NODE_IMAGE"])
+        self.assertIsNotNone(node)
+        self.assertEqual(node.group(1), pins["KUBECTL_VERSION"])
+        install = step_named(self.steps, "Install the pinned kind and kubectl")
+        self.assertEqual(install.count("sha256sum --check --strict"), 2)
+        for binary in ("kind", "kubectl"):
+            download = install.index(f'--output "$bin/{binary}"')
+            self.assertLess(download, install.index(f'  $bin/{binary}" | sha256sum --check --strict'))
+        cluster = step_named(self.steps, "Create the throwaway kind cluster")
+        self.assertIn('--image "$KIND_NODE_IMAGE"', cluster)
+        self.assertIn("--config docs/deployment/qualification/reference/kind-config.yaml", cluster)
+        controls = (ROOT / "docs/deployment/dependency-controls.md").read_text(encoding="utf-8")
+        for value in pins.values():
+            self.assertIn(value, controls)
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        for action in re.findall(r"uses: ([^\s.][^\s]*)", self.text):
+            self.assertIn(f"uses: {action}", ci)
+
+    def test_the_driver_gets_the_release_identity_explicitly(self):
+        run = step_named(self.steps, "Run the Part 1 drills")
+        for argument in ('--context "kind-$CLUSTER"', '--kubectl "$bin/kubectl"', '--release-digest "$RELEASE_DIGEST"',
+                         '--repository "$GITHUB_REPOSITORY"', '--source-sha "$SOURCE_SHA"',
+                         '--source-ref "$SOURCE_REF"', '--evidence-dir "$RUNNER_TEMP/image-evidence"',
+                         '--output-dir "$RUNNER_TEMP/reference-records"'):
+            self.assertIn(argument, run)
+        self.assertIn("python scripts/qualification_reference.py run", run)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", run)
+
+    def test_only_the_checked_evidence_is_uploaded_for_seven_days(self):
+        uploads = [step for step in self.steps if "actions/upload-artifact@" in step]
+        self.assertEqual(len(uploads), 1)
+        upload = uploads[0]
+        self.assertIn("path: ${{ runner.temp }}/reference-records/evidence.json\n", upload + "\n")
+        self.assertIn("if: ${{ always() && steps.evidence.outcome == 'success' }}", upload)
+        self.assertIn("retention-days: 7", upload)
+        self.assertIn("if-no-files-found: error", upload)
+        check = step_named(self.steps, "Check the evidence")
+        self.assertIn("id: evidence", check)
+        self.assertIn('python scripts/qualification.py evidence "$records/evidence.json" --records-dir "$records"', check)
+        self.assertNotIn("slo-summary", self.text)
+        diagnostics = step_named(self.steps, "Show the reference workloads on failure")
+        self.assertNotRegex(diagnostics, r"(?i)\bsecrets?\b|-o yaml|-o json|describe|configmap")
+
+    def test_the_release_evidence_comes_only_from_a_promoting_ci_push_run(self):
+        checkout = step_named(self.steps, "Checkout")
+        self.assertIn("persist-credentials: false", checkout)
+        download = step_named(self.steps, "Find and download the release's image evidence")
+        self.assertIn("actions/workflows/ci.yml/runs?head_sha=${SOURCE_SHA}&event=push&status=success", download)
+        self.assertIn("select(.head_branch == env.REFERENCE_BRANCH)", download)
+        self.assertIn('select(.name == "Promote checked image") | .conclusion', download)
+        self.assertIn('[[ "$promoted" == "success" ]]', download)
+        self.assertIn('--name "image-evidence-${SOURCE_SHA}"', download)
+        for file in ("sbom.spdx.json", "image-index.oci.json"):
+            self.assertIn(file, download)
+
+    def test_the_failure_logs_come_only_from_an_allowlist_that_excludes_every_credential_workload(self):
+        diagnostics = step_named(self.steps, "Show the reference workloads on failure")
+        self.assertIn("if: ${{ failure() && steps.cluster.outcome == 'success' }}", diagnostics)
+        # Logs are chosen by label, never by walking every pod in a namespace.
+        self.assertNotIn("--output name", diagnostics)
+        self.assertEqual(diagnostics.count("cluster logs "), 1)
+        self.assertIn('cluster logs --namespace "$1" --selector "$2" --all-containers', diagnostics)
+        shown = re.findall(r"^          show (\S+) '([a-z0-9./-]+) in \(([^)]*)\)'$", diagnostics, re.M)
+        self.assertEqual([namespace for namespace, _, _ in shown], ["gg-ref", "gg-ref-deps"])
+        selectors = {namespace: (key, {value.strip() for value in values.split(",")})
+                     for namespace, key, values in shown}
+        credentials = ("gg-ref-postgres-superuser", "gg-ref-role-passwords")
+
+        def selected(item):
+            namespace = item["metadata"].get("namespace")
+            labels = item["spec"]["template"]["metadata"].get("labels") or {}
+            key, values = selectors.get(namespace, (None, set()))
+            return labels.get(key) in values
+        named = objects(reference_files())
+        printed = set()
+        for kind in ("Deployment", "StatefulSet", "Job", "DaemonSet"):
+            for name, item in named.get(kind, {}).items():
+                template = json.dumps(item["spec"]["template"])
+                sensitive = (any(secret in template for secret in credentials)
+                             or "postgres:" in template or name.startswith("gg-ref-postgres"))
+                if selected(item):
+                    printed.add(name)
+                    with self.subTest(workload=name):
+                        self.assertFalse(sensitive, f"{kind} {name} handles PostgreSQL credentials")
+        self.assertEqual(printed, {"greengateway", "greengateway-migrate", "greengateway-import", "gg-ref-jwks",
+                                   "gg-ref-upstream", "gg-ref-deny-target"})
+        # The procedure names exactly what the job log can show.
+        procedure = (ROOT / "docs/deployment/qualification.md").read_text(encoding="utf-8")
+        for name in ("`greengateway-migrate`", "`greengateway-import`", "JWKS issuer", "deny target"):
+            self.assertIn(name, procedure)
 
 
 class WiringTests(unittest.TestCase):

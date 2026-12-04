@@ -9,8 +9,10 @@ procedure and tooling for running them on any conformant Kubernetes cluster
 recording secrets.
 
 **The kit does not qualify anything by itself, and nothing in this repository
-records a qualification result.** CI checks the kit only with fixtures,
-loopback servers and the shipped example manifests. A drill counts when it has
+records a qualification result.** The required CI checks exercise the kit only
+with fixtures, loopback servers and the shipped example manifests. A manual
+[reference run](#reference-run) runs part of it on a throwaway kind cluster;
+that shows the kit works, and qualifies no platform. A drill counts when it has
 run in your environment, against your identity provider, CNI, database
 platform, alerting and SLOs, and its record says it passed.
 
@@ -43,7 +45,9 @@ upgrades happen only through a command you pass after `--`, or by hand.
 - **Run the drills on the target platform before rollout**: a qualification
   environment built from the same manifests, identity configuration, CNI,
   database platform and monitoring as production, or production itself before
-  it carries traffic. Record which one in the evidence.
+  it carries traffic. Record which one in the evidence. The project's own
+  [reference run](#reference-run) is not such an environment and is labelled
+  `reference` in its evidence.
 - **Use a dedicated, short-lived drill identity.** The load and observer drills
   send real authenticated requests. Issue a caller credential for the drills
   only, hand it over in `GREENGATEWAY_BEARER_TOKEN`, and withdraw it afterwards
@@ -413,6 +417,87 @@ environment, release digest or SLO source is missing. Keep the evidence and the
 records in your restricted evidence store. A sanitized summary of which drills
 passed, with their measured times, is what belongs in a release record or issue.
 
+## Reference run
+
+REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION. The project runs part of this kit
+itself, on a throwaway one-node kind cluster on a GitHub-hosted runner, so that
+the kit is known to work end to end (#389). The manual workflow
+`.github/workflows/qualification-reference.yml` creates the cluster and runs
+`scripts/qualification_reference.py`, which deploys a promoted release in
+cluster mode from `deploy/qualification-reference/` with credentials generated
+for the run, the reference policy `docs/deployment/qualification/reference/policy.json`
+and the cases `docs/deployment/qualification/reference/netpol-cases.json`.
+Its evidence is labelled `reference` and is never signed off.
+
+This is Part 1. It runs the drills `release` (section 0), `bootstrap`,
+`deploy-static` and `deploy-live` (section 1, `deploy_verification`), `netpol`
+(section 2, `network_policy`) and `replica-loss` (section 4, `replica_loss`).
+Every other drill stays `not_run`: database failover, point-in-time restore,
+upgrade, load, alerts and the audit-outage runs belong to later parts.
+
+- **A reference run proves:** that these drills run end to end on one
+  conformant cluster, that one promoted, provenance-verified release deploys in
+  cluster mode (two replicas, verified-TLS PostgreSQL, a JWKS issuer, a test
+  upstream, the admin listener on its own port) and passes them, and that the
+  evidence format works.
+- **It does not prove:** capacity; production SLOs; the behaviour of any
+  particular CNI other than kindnet, cloud or managed database; automatic
+  database HA; an external secret store (Kubernetes Secrets are not one); real
+  identity provider behaviour such as key rotation or an outage; an ingress
+  controller, TLS on the data path or the `x-request-id` passthrough the
+  recovery-point marker relies on; multi-node scheduling or anti-affinity;
+  paging delivery to a person; FQDN or layer-7 policy; the shipped 443-only
+  egress rule. Each operator still runs the kit on their own platform before
+  rollout.
+
+To dispatch a run, pick a commit on `main` whose CI push run succeeded,
+including its `Promote checked image` job, within the last 90 days (the image
+evidence artifact's retention). Resolve the promoted image's index digest:
+
+```sh
+docker buildx imagetools inspect ghcr.io/greenhat-security/greengateway:<source-sha>
+gh workflow run qualification-reference.yml --repo Greenhat-Security/GreenGateway --ref main \
+  -f release-digest=sha256:<index-digest> -f source-sha=<source-sha> -f source-ref=refs/heads/main
+```
+
+The optional `drills` input takes Part 1 drill names separated by spaces; empty
+runs all six. The workflow validates every input before using it, finds that
+CI run, downloads its `image-evidence-<source-sha>` artifact and verifies the
+release against its signed attestations with the job's own read-only token. It
+uploads one artifact, `qualification-reference-evidence-<run-id>`, holding only
+`evidence.json`, kept for 7 days, and only after
+`qualification.py evidence --records-dir` accepts it. The raw drill records,
+the generated credentials and the drill token never leave the runner. On
+failure the job log shows pod status and events, and the container logs of an
+allowlist of workloads chosen by label: the gateway, its `greengateway-migrate`
+and `greengateway-import` Jobs (the gateway binary, which redacts DSNs), the
+JWKS issuer, the upstream and the deny target. The PostgreSQL servers and the
+role and grant Jobs are never in it, because a failed statement can carry a
+generated password into their logs.
+
+The run is also the check of kindnet: the `netpol` drill fails and says so when
+a denial is not enforced, and the evidence records the CNI found. The runner's
+ingress ipBlock is the whole kind Docker network, which also holds the cluster
+node's own address, so it admits more than the runner alone; the runner path is
+proved only when `replica-loss` passed in the same run, and the evidence notes
+say so. The evidence notes also record the commit and ref of the kit that ran
+(the job's own `GITHUB_SHA` and `GITHUB_REF`), so a run dispatched from a branch
+other than `main` can be told apart.
+
+On a cluster you supply instead, run the driver yourself. `plan` prints every
+drill's commands and contacts nothing; `run` needs `--context`,
+`--release-digest`, `--repository`, `--source-sha`, `--source-ref` and
+`--evidence-dir`, an authenticated `gh` (or `--trusted-root` with `--gh`),
+`kubectl`, `openssl` and Python, and `--runner-cidr` when `docker network
+inspect kind` does not describe where the probes come from. Without a loopback
+probe URL it needs TLS or `--allow-plain-http`, which the evidence notes. Its
+exit status is the kit's: `0` passed, `1` a drill failed or was skipped, `2`
+invalid input or environment (that drill is recorded as inconclusive and the
+later drills are skipped). It refuses a `--runner-cidr` that overlaps the pod or
+Service range of `docs/deployment/qualification/reference/kind-config.yaml`;
+on your own cluster, also keep it clear of your cluster's pod and Service
+ranges.
+
 ## What CI checks
 
 The required `dev-traffic-smoke` job runs `scripts/test_qualification.py`,
@@ -422,8 +507,12 @@ against the shipped base and management manifests and against hardening
 regressions, the probe-Job shape and outcome rules, recovery and
 recovery-point arithmetic, the observer and alert commands against loopback
 servers, the load profile mode end to end against a loopback target, and the
-secret scan. None of it contacts a cluster, so none of it is qualification
-evidence.
+secret scan. The same tests check the reference overlay against the deploy
+checks, run the reference driver against fake tools, and read the reference
+workflow for its triggers, permissions, input handling, pins and upload. None
+of it contacts a cluster, so none of it is qualification evidence. The
+[reference run](#reference-run) is the only workflow that does, and only when
+someone dispatches it; it is not a required check.
 
 ## Limits
 

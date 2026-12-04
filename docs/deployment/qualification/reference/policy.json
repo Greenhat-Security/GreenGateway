@@ -1,0 +1,36 @@
+{
+  "schema_version": "0.1.0",
+  "id": "qualification-reference",
+  "default_action": "deny",
+  "enforcement_mode": "enforce",
+  "roles": {
+    "qualification-drill": {
+      "permissions": ["reference:load", "reference:probe"]
+    }
+  },
+  "routes": [
+    {
+      "methods": ["GET"],
+      "path_prefix": "/reference/probe",
+      "permission": "reference:probe"
+    },
+    {
+      "methods": ["GET", "POST"],
+      "path_prefix": "/reference/load",
+      "permission": "reference:load"
+    }
+  ],
+  "rules": [],
+  "egress": {
+    "cidrs": ["10.96.0.0/16"],
+    "ports": [8080]
+  },
+  "rate_limits": [
+    {
+      "principal": {"roles": ["qualification-drill"]},
+      "path": "/reference/**",
+      "requests_per_second": 50,
+      "burst": 100
+    }
+  ]
+}

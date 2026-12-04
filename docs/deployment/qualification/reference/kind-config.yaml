@@ -1,0 +1,25 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# The throwaway kind cluster of the #389 reference run: one node, the default
+# CNI (kindnet), and the gateway's NodePort mapped to 127.0.0.1 on the runner,
+# so the probe URL is loopback and nothing listens on the runner's public
+# address. The node image is pinned by digest where the cluster is created,
+# not here.
+#
+# It lives beside the reference cases rather than in
+# deploy/qualification-reference because it is not a Kubernetes object, and
+# the repository's manifest checks read every YAML file under deploy/ as one.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  # The Service range is fixed so the reference policy's egress CIDR
+  # (reference/policy.json) names exactly this range.
+  serviceSubnet: "10.96.0.0/16"
+  podSubnet: "10.244.0.0/16"
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 30080
+        listenAddress: "127.0.0.1"
+        protocol: TCP

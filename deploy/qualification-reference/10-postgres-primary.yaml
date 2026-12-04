@@ -1,0 +1,185 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# The PostgreSQL primary of the reference run: the pinned postgres:16 image of
+# docs/deployment/docker-compose.ha.yml, TLS only, with WAL archiving. It is a
+# single pod on a single node. A standby (12-postgres-standby.yaml) streams
+# from it, and failing over is a scripted promotion, not automatic HA.
+#
+# Before applying, create in gg-ref-deps (generated per run, never committed):
+#   Secret gg-ref-postgres-tls        server.crt, server.key, ca.pem. The
+#                                     server certificate names
+#                                     gg-ref-postgres.gg-ref-deps.svc.cluster.local
+#                                     and gg-ref-postgres-standby.gg-ref-deps.svc.cluster.local.
+#   Secret gg-ref-postgres-superuser  password
+#
+# The Service gg-ref-postgres is the database endpoint every client names. It
+# selects the instance labelled primary; a failover moves that label's
+# selection to the promoted standby.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gg-ref-postgres-hba
+  namespace: gg-ref-deps
+data:
+  # TLS only: there is no `host` line, so a plaintext TCP connection matches
+  # nothing and is refused. The local line serves the image's init scripts and
+  # the readiness probe over the pod's own socket.
+  pg_hba.conf: |
+    # TYPE  DATABASE     USER        ADDRESS     METHOD
+    local   all          postgres                peer
+    hostssl replication  replicator  0.0.0.0/0   scram-sha-256
+    hostssl all          all         0.0.0.0/0   scram-sha-256
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gg-ref-postgres
+  namespace: gg-ref-deps
+spec:
+  selector:
+    app.kubernetes.io/name: gg-ref-postgres
+    postgres-instance: primary
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: gg-ref-postgres-primary
+  namespace: gg-ref-deps
+spec:
+  serviceName: gg-ref-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gg-ref-postgres
+      postgres-instance: primary
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gg-ref-postgres
+        postgres-instance: primary
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: postgres:16@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94
+          imagePullPolicy: IfNotPresent
+          # `args`, not `command`: the image's entrypoint initialises the data
+          # directory on first start.
+          args:
+            - postgres
+            - -c
+            - ssl=on
+            - -c
+            - ssl_cert_file=/etc/postgresql/tls/server.crt
+            - -c
+            - ssl_key_file=/etc/postgresql/tls/server.key
+            - -c
+            - hba_file=/etc/postgresql/hba/pg_hba.conf
+            - -c
+            - max_connections=100
+            - -c
+            - wal_level=replica
+            - -c
+            - archive_mode=on
+            - -c
+            - archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f
+            # A quiet database still closes a WAL segment every 30 seconds, so
+            # a point-in-time target is reachable from the archive.
+            - -c
+            - archive_timeout=30s
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_DB
+              value: greengateway
+            - name: POSTGRES_USER
+              value: postgres
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: gg-ref-postgres-superuser
+                  key: password
+            - name: POSTGRES_INITDB_ARGS
+              value: --data-checksums
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "--username=postgres", "--dbname=greengateway"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: wal-archive
+              mountPath: /var/lib/postgresql/wal-archive
+            - name: tls
+              mountPath: /etc/postgresql/tls
+              readOnly: true
+            - name: hba
+              mountPath: /etc/postgresql/hba
+              readOnly: true
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # Kubernetes publishes the key 0440 root:999 with fsGroup set, which
+        # PostgreSQL accepts for a root-owned key.
+        - name: tls
+          secret:
+            secretName: gg-ref-postgres-tls
+            defaultMode: 0400
+        - name: hba
+          configMap:
+            name: gg-ref-postgres-hba
+        - name: run
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+    - metadata:
+        name: wal-archive
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi

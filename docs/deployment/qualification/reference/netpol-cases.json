@@ -1,0 +1,199 @@
+{
+  "schema_version": 1,
+  "probe_image": "busybox:1.37.0@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0",
+  "timeout_seconds": 5,
+  "node_selector": {
+    "kubernetes.io/os": "linux"
+  },
+  "cases": [
+    {
+      "name": "ingress-from-client",
+      "namespace": "gg-ref-deps",
+      "labels": {
+        "greengateway-reference-client": "true"
+      },
+      "kind": "tcp",
+      "host": "greengateway.gg-ref.svc.cluster.local",
+      "port": 8080,
+      "expect": "allow",
+      "purpose": "A labelled client in the dependency namespace reaches the data listener."
+    },
+    {
+      "name": "ingress-from-unlabelled-pod",
+      "namespace": "gg-ref-deps",
+      "labels": {},
+      "kind": "tcp",
+      "host": "greengateway.gg-ref.svc.cluster.local",
+      "port": 8080,
+      "expect": "deny",
+      "control": "ingress-from-client",
+      "purpose": "An unlabelled pod in the dependency namespace is refused at the data listener."
+    },
+    {
+      "name": "ingress-from-same-namespace",
+      "namespace": "gg-ref",
+      "labels": {},
+      "kind": "tcp",
+      "host": "greengateway.gg-ref.svc.cluster.local",
+      "port": 8080,
+      "expect": "deny",
+      "control": "ingress-from-client",
+      "purpose": "An unlabelled pod beside the gateway is refused at the data listener."
+    },
+    {
+      "name": "ingress-client-wrong-namespace",
+      "namespace": "gg-ref",
+      "labels": {
+        "greengateway-reference-client": "true"
+      },
+      "kind": "tcp",
+      "host": "greengateway.gg-ref.svc.cluster.local",
+      "port": 8080,
+      "expect": "deny",
+      "control": "ingress-from-client",
+      "purpose": "Client labels outside the dependency namespace are not enough."
+    },
+    {
+      "name": "dns-from-gateway",
+      "namespace": "gg-ref",
+      "labels": {
+        "app": "greengateway"
+      },
+      "kind": "dns",
+      "host": "kubernetes.default.svc.cluster.local",
+      "expect": "allow",
+      "purpose": "Gateway pods resolve names through cluster DNS."
+    },
+    {
+      "name": "egress-to-jwks",
+      "namespace": "gg-ref",
+      "labels": {
+        "app": "greengateway"
+      },
+      "kind": "tcp",
+      "host": "gg-ref-jwks.gg-ref-deps.svc.cluster.local",
+      "port": 8080,
+      "expect": "allow",
+      "purpose": "Gateway pods reach the reference JWKS issuer."
+    },
+    {
+      "name": "egress-to-upstream",
+      "namespace": "gg-ref",
+      "labels": {
+        "app": "greengateway"
+      },
+      "kind": "tcp",
+      "host": "gg-ref-upstream.gg-ref-deps.svc.cluster.local",
+      "port": 8080,
+      "expect": "allow",
+      "purpose": "Gateway pods reach the reference upstream."
+    },
+    {
+      "name": "egress-to-postgres",
+      "namespace": "gg-ref",
+      "labels": {
+        "app": "greengateway"
+      },
+      "kind": "tcp",
+      "host": "gg-ref-postgres.gg-ref-deps.svc.cluster.local",
+      "port": 5432,
+      "expect": "allow",
+      "purpose": "Gateway pods reach the PostgreSQL primary."
+    },
+    {
+      "name": "api-from-unrestricted-pod",
+      "namespace": "gg-ref-deps",
+      "labels": {},
+      "kind": "tcp",
+      "host": "kubernetes.default.svc.cluster.local",
+      "port": 443,
+      "expect": "allow",
+      "purpose": "The Kubernetes API is reachable from a pod no egress policy restricts."
+    },
+    {
+      "name": "egress-to-api-server",
+      "namespace": "gg-ref",
+      "labels": {
+        "app": "greengateway"
+      },
+      "kind": "tcp",
+      "host": "kubernetes.default.svc.cluster.local",
+      "port": 443,
+      "expect": "deny",
+      "control": "api-from-unrestricted-pod",
+      "purpose": "Gateway pods cannot open connections to the Kubernetes API."
+    },
+    {
+      "name": "deny-target-from-unrestricted",
+      "namespace": "gg-ref-deps",
+      "labels": {},
+      "kind": "tcp",
+      "host": "gg-ref-deny-target.gg-ref-deps.svc.cluster.local",
+      "port": 8080,
+      "expect": "allow",
+      "purpose": "The deny target is up and reachable from a pod no egress policy restricts."
+    },
+    {
+      "name": "egress-to-deny-target",
+      "namespace": "gg-ref",
+      "labels": {
+        "app": "greengateway"
+      },
+      "kind": "tcp",
+      "host": "gg-ref-deny-target.gg-ref-deps.svc.cluster.local",
+      "port": 8080,
+      "expect": "deny",
+      "control": "deny-target-from-unrestricted",
+      "purpose": "Gateway pods cannot reach an unlisted workload in another namespace."
+    },
+    {
+      "name": "admin-from-admin-client",
+      "namespace": "gg-ref-deps",
+      "labels": {
+        "greengateway-admin-client": "true"
+      },
+      "kind": "tcp",
+      "host": "greengateway-management.gg-ref.svc.cluster.local",
+      "port": 9090,
+      "expect": "allow",
+      "purpose": "A labelled admin client in the management namespace reaches the admin listener."
+    },
+    {
+      "name": "admin-from-unlabelled-pod",
+      "namespace": "gg-ref-deps",
+      "labels": {},
+      "kind": "tcp",
+      "host": "greengateway-management.gg-ref.svc.cluster.local",
+      "port": 9090,
+      "expect": "deny",
+      "control": "admin-from-admin-client",
+      "purpose": "An unlabelled pod in the management namespace is refused at the admin listener."
+    },
+    {
+      "name": "admin-from-data-client",
+      "namespace": "gg-ref-deps",
+      "labels": {
+        "greengateway-reference-client": "true"
+      },
+      "kind": "tcp",
+      "host": "greengateway-management.gg-ref.svc.cluster.local",
+      "port": 9090,
+      "expect": "deny",
+      "control": "admin-from-admin-client",
+      "purpose": "A data-path client is refused at the admin listener."
+    },
+    {
+      "name": "admin-from-gateway-namespace",
+      "namespace": "gg-ref",
+      "labels": {
+        "greengateway-admin-client": "true"
+      },
+      "kind": "tcp",
+      "host": "greengateway-management.gg-ref.svc.cluster.local",
+      "port": 9090,
+      "expect": "deny",
+      "control": "admin-from-admin-client",
+      "purpose": "Admin-client labels outside a management namespace are not enough."
+    }
+  ]
+}
