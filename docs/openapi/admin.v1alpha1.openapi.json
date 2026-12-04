@@ -3,7 +3,7 @@
   "info": {
     "title": "GreenGateway Admin API",
     "version": "0.1.0",
-    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, the legacy tool registration (tools-file import) routes, and the observability read routes (schema coverage and inference, signals, traffic inventory, principal directory). Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
+    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, the legacy tool registration (tools-file import) routes, and the observability routes (schema coverage and inference, signals and their acknowledge and dismiss transitions, traffic inventory and review, principal directory and delegated-token purge). Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
   },
   "servers": [
     {
@@ -1338,6 +1338,254 @@
         }
       }
     },
+    "/v1/admin/signals/{id}/acknowledge": {
+      "post": {
+        "operationId": "acknowledgeSignal",
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Acknowledge a detector signal",
+        "description": "Requires admin:signals:write. Acknowledges an open signal: its state becomes acknowledged, transitioned_at and transitioned_by are set and its revision goes up by one. Only a signal in state open can make this transition; a signal in any other state, or not at the If-Match revision, is refused with 409 and its current row, never overwritten, on this replica or any other. There is no body, but the request pipeline still requires an allowed Content-Type (application/json by default) on every POST and answers 415 otherwise, as it does for any admin POST. This route does not honour an Idempotency-Key: a request carrying one is refused with 400 idempotency_key_unsupported and nothing is changed; retry safety comes from If-Match and the state predicate. The request pipeline answers first, before the CSRF check: a POST without an allowed Content-Type is 415 and a declared Content-Length above MAX_BODY_SIZE is 413. The Idempotency-Key refusal comes after the CSRF check and authentication and before cluster mode's revision gate, the permission check, the POLICY_FILE 404 and any store check, so a keyed request by a principal without admin:signals:write is answered 400, not 403. Then the checks run in this order: no principal is 401; without a POLICY_FILE 404, and without admin:signals:write 403; an id that is blank after trimming is 400 `invalid signal id`; without a discovery store 404; an If-Match that is not one revision is 400; then the transition (404 for an unknown id, 409 when refused). A transition emits the audit event signal.lifecycle_changed. The signal is returned as stored, as GET /signals returns it: for new_endpoint_seen and principal_new_to_endpoint signals the explanation and evidence name the observed principal, and transitioned_by is the acting principal's user id. Cluster mode transitions the signal in the PostgreSQL discovery store and answers the same bodies. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
+        "x-greengateway-permission": "admin:signals:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SignalId"
+          },
+          {
+            "$ref": "#/components/parameters/ObsIfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The signal as it is now, in state acknowledged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signal"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "signal_type": "new_endpoint_seen",
+                  "target": {
+                    "kind": "endpoint",
+                    "identity": {
+                      "method": "GET",
+                      "endpoint_template": "/users/{id}"
+                    }
+                  },
+                  "explanation": "New endpoint observed: GET /users/{id} was first seen at 2026-01-01T00:00:00Z by principal subject-1 with status 200.",
+                  "evidence": {
+                    "first_seen": "2026-01-01T00:00:00Z",
+                    "initial_call_count": 1,
+                    "initial_status": 200,
+                    "initial_latency_ms": 1,
+                    "initial_principal": "subject-1"
+                  },
+                  "state": "acknowledged",
+                  "created_at": "2026-01-01T00:00:00Z",
+                  "updated_at": "2026-01-01T00:00:00Z",
+                  "transitioned_at": "2026-01-01T00:00:00Z",
+                  "transitioned_by": "subject-1",
+                  "revision": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ObsSignalTransitionBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden",
+            "description": "The request is forbidden: the principal does not hold admin:signals:write (`forbidden`), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`), or a policy's route rules refused the request (`forbidden`), or, with a policy loaded, the path contains a percent-encoding, an empty or dot segment, or a backslash (`forbidden`; the audit event records unsafe_path)."
+          },
+          "404": {
+            "$ref": "#/components/responses/ObsSignalsNotConfigured"
+          },
+          "409": {
+            "description": "The transition was refused and nothing was changed: the signal is not in a state this transition leaves (reason `signal_not_open`), or it is but not at the If-Match revision (reason `signal_revision_mismatch`). The body carries the signal as it is now; re-read and decide rather than retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalTransitionConflict"
+                },
+                "example": {
+                  "error": "signal is not in a state this transition leaves, or not at the expected revision",
+                  "reason": "signal_not_open",
+                  "signal": {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "signal_type": "new_endpoint_seen",
+                    "target": {
+                      "kind": "endpoint",
+                      "identity": {
+                        "method": "GET",
+                        "endpoint_template": "/users/{id}"
+                      }
+                    },
+                    "explanation": "New endpoint observed: GET /users/{id} was first seen at 2026-01-01T00:00:00Z by principal subject-1 with status 200.",
+                    "evidence": {
+                      "first_seen": "2026-01-01T00:00:00Z",
+                      "initial_call_count": 1,
+                      "initial_status": 200,
+                      "initial_latency_ms": 1,
+                      "initial_principal": "subject-1"
+                    },
+                    "state": "acknowledged",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "updated_at": "2026-01-01T00:00:00Z",
+                    "transitioned_at": "2026-01-01T00:00:00Z",
+                    "transitioned_by": "subject-1",
+                    "revision": 2
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ObsQueryFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObsDiscoveryUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/signals/{id}/dismiss": {
+      "post": {
+        "operationId": "dismissSignal",
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Dismiss a detector signal",
+        "description": "Requires admin:signals:write. Dismisses a signal: its state becomes dismissed, transitioned_at and transitioned_by are set and its revision goes up by one. Dismiss also leaves acknowledged, so an acknowledged signal can still be cleared; dismissed is the state it cannot leave. Only a signal in state open or acknowledged can make this transition; a signal in any other state, or not at the If-Match revision, is refused with 409 and its current row, never overwritten, on this replica or any other. There is no body, but the request pipeline still requires an allowed Content-Type (application/json by default) on every POST and answers 415 otherwise, as it does for any admin POST. This route does not honour an Idempotency-Key: a request carrying one is refused with 400 idempotency_key_unsupported and nothing is changed; retry safety comes from If-Match and the state predicate. The request pipeline answers first, before the CSRF check: a POST without an allowed Content-Type is 415 and a declared Content-Length above MAX_BODY_SIZE is 413. The Idempotency-Key refusal comes after the CSRF check and authentication and before cluster mode's revision gate, the permission check, the POLICY_FILE 404 and any store check, so a keyed request by a principal without admin:signals:write is answered 400, not 403. Then the checks run in this order: no principal is 401; without a POLICY_FILE 404, and without admin:signals:write 403; an id that is blank after trimming is 400 `invalid signal id`; without a discovery store 404; an If-Match that is not one revision is 400; then the transition (404 for an unknown id, 409 when refused). A transition emits the audit event signal.lifecycle_changed. The signal is returned as stored, as GET /signals returns it: for new_endpoint_seen and principal_new_to_endpoint signals the explanation and evidence name the observed principal, and transitioned_by is the acting principal's user id. Cluster mode transitions the signal in the PostgreSQL discovery store and answers the same bodies. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
+        "x-greengateway-permission": "admin:signals:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SignalId"
+          },
+          {
+            "$ref": "#/components/parameters/ObsIfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The signal as it is now, in state dismissed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signal"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "signal_type": "new_endpoint_seen",
+                  "target": {
+                    "kind": "endpoint",
+                    "identity": {
+                      "method": "GET",
+                      "endpoint_template": "/users/{id}"
+                    }
+                  },
+                  "explanation": "New endpoint observed: GET /users/{id} was first seen at 2026-01-01T00:00:00Z by principal subject-1 with status 200.",
+                  "evidence": {
+                    "first_seen": "2026-01-01T00:00:00Z",
+                    "initial_call_count": 1,
+                    "initial_status": 200,
+                    "initial_latency_ms": 1,
+                    "initial_principal": "subject-1"
+                  },
+                  "state": "dismissed",
+                  "created_at": "2026-01-01T00:00:00Z",
+                  "updated_at": "2026-01-01T00:00:00Z",
+                  "transitioned_at": "2026-01-01T00:00:00Z",
+                  "transitioned_by": "subject-1",
+                  "revision": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ObsSignalTransitionBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden",
+            "description": "The request is forbidden: the principal does not hold admin:signals:write (`forbidden`), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`), or a policy's route rules refused the request (`forbidden`), or, with a policy loaded, the path contains a percent-encoding, an empty or dot segment, or a backslash (`forbidden`; the audit event records unsafe_path)."
+          },
+          "404": {
+            "$ref": "#/components/responses/ObsSignalsNotConfigured"
+          },
+          "409": {
+            "description": "The transition was refused and nothing was changed: the signal is not in a state this transition leaves (reason `signal_not_open`), or it is but not at the If-Match revision (reason `signal_revision_mismatch`). The body carries the signal as it is now; re-read and decide rather than retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalTransitionConflict"
+                },
+                "example": {
+                  "error": "signal is not in a state this transition leaves, or not at the expected revision",
+                  "reason": "signal_not_open",
+                  "signal": {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "signal_type": "new_endpoint_seen",
+                    "target": {
+                      "kind": "endpoint",
+                      "identity": {
+                        "method": "GET",
+                        "endpoint_template": "/users/{id}"
+                      }
+                    },
+                    "explanation": "New endpoint observed: GET /users/{id} was first seen at 2026-01-01T00:00:00Z by principal subject-1 with status 200.",
+                    "evidence": {
+                      "first_seen": "2026-01-01T00:00:00Z",
+                      "initial_call_count": 1,
+                      "initial_status": 200,
+                      "initial_latency_ms": 1,
+                      "initial_principal": "subject-1"
+                    },
+                    "state": "dismissed",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "updated_at": "2026-01-01T00:00:00Z",
+                    "transitioned_at": "2026-01-01T00:00:00Z",
+                    "transitioned_by": "subject-1",
+                    "revision": 2
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ObsQueryFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObsDiscoveryUnavailable"
+          }
+        }
+      }
+    },
     "/v1/admin/traffic/endpoints": {
       "get": {
         "operationId": "listTrafficEndpoints",
@@ -1621,6 +1869,113 @@
         }
       }
     },
+    "/v1/admin/traffic/endpoints/review": {
+      "post": {
+        "operationId": "reviewTrafficEndpoint",
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Mark or clear an endpoint's review",
+        "description": "Requires admin:traffic:write. Marks an inventoried endpoint reviewed (`reviewed: true`) or clears its review (`reviewed: false`). A mark records reviewed_at and reviewed_by (the acting principal's user id, returned as stored); a clear nulls both. Either raises the review's revision by one, so a stale If-Match from an earlier review never matches a later one; an endpoint never reviewed is at revision 0, and with If-Match 0 a mark applies only while no review exists. Clearing an endpoint that is already unreviewed at the expected revision changes nothing and answers 200. This route does not honour an Idempotency-Key: a request carrying one is refused with 400 idempotency_key_unsupported and nothing is changed; retry safety comes from If-Match and the state predicate. The request pipeline answers first, before the CSRF check: a POST without an allowed Content-Type is 415 and a declared Content-Length above MAX_BODY_SIZE is 413. The Idempotency-Key refusal comes after the CSRF check and authentication and before cluster mode's revision gate, the permission check, the POLICY_FILE 404 and any store check, so a keyed request by a principal without admin:traffic:write is answered 400, not 403. Then the checks run in this order: no principal is 401; without a POLICY_FILE 404, and without admin:traffic:write 403; without a discovery store 404; the body is read (413 over MAX_BODY_SIZE); a body that is not a TrafficEndpointReviewRequest is 400 `invalid traffic endpoint review request body`, and a method or endpoint_template that is blank after trimming 400 `invalid traffic endpoint review request body: method` or `...: endpoint_template`; an If-Match that is not one revision is 400; then the write (404 for an endpoint the inventory does not hold, 409 when the revision does not match). A write emits the audit event traffic.endpoint_review_changed. Cluster mode writes the review in the PostgreSQL discovery store and answers the same bodies. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "x-greengateway-permission": "admin:traffic:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObsIfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrafficEndpointReviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The endpoint's review as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficEndpointReview"
+                },
+                "example": {
+                  "reviewed": true,
+                  "reviewed_at": "2026-01-01T00:00:00Z",
+                  "reviewed_by": "subject-1",
+                  "revision": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ObsMutationBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden",
+            "description": "The request is forbidden: the principal does not hold admin:traffic:write (`forbidden`), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`), or a policy's route rules refused the request (`forbidden`)."
+          },
+          "404": {
+            "$ref": "#/components/responses/ObsTrafficNotConfigured"
+          },
+          "409": {
+            "description": "The review is not at the If-Match revision (reason `review_revision_mismatch`) and nothing was changed. The body carries the review as it is now; re-read and decide rather than retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficEndpointReviewConflict"
+                },
+                "example": {
+                  "error": "traffic endpoint review is not at the expected revision",
+                  "reason": "review_revision_mismatch",
+                  "review": {
+                    "reviewed": true,
+                    "reviewed_at": "2026-01-01T00:00:00Z",
+                    "reviewed_by": "subject-1",
+                    "revision": 2
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds MAX_BODY_SIZE (a declared Content-Length is refused by the request pipeline, a longer body by the handler while reading it); nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLarge"
+                },
+                "example": {
+                  "error": "payload too large",
+                  "max_body_size": 1048576
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ObsQueryFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObsDiscoveryUnavailable"
+          }
+        }
+      }
+    },
     "/v1/admin/principals": {
       "get": {
         "operationId": "listPrincipals",
@@ -1774,6 +2129,139 @@
           },
           "503": {
             "$ref": "#/components/responses/ObsDiscoveryUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/principal/delegated-tokens/revoke": {
+      "post": {
+        "operationId": "revokePrincipalDelegatedTokens",
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Purge a principal's delegated tokens",
+        "description": "Requires admin:principals:write. Purges every cached delegated token (token exchange) held for one principal, named by issuer and subject, so nothing exchanged for them before is served again without asking the issuer; each purged entry that holds a token is then revoked at its issuer in the background, and audited. The answer comes once the cache entries are gone, before the issuers answer. It does not need the principal directory: the cache is keyed by issuer and subject whether or not the directory ever recorded the principal. In cluster mode each replica caches its own tokens, so the purge is also recorded at the authority through the operation gate as one shared security revision that every replica applies before it serves another protected request; 200 names that revision as security_revision, which standalone mode omits. When the purge cannot be recorded (409 while a live replica does not apply recorded purges, 503 when the gate or the authority could not answer) the replica that answered has still purged its own entries and says how many in purged_entries; ask again. A cluster-mode replica that cannot record purges for the other replicas refuses with 409 before it reads the body and purges nothing; standalone mode always serves the purge. This route does not honour an Idempotency-Key: a request carrying one is refused with 400 idempotency_key_unsupported and nothing is changed; repeating the purge purges again. The request pipeline answers first, before the CSRF check: a POST without an allowed Content-Type is 415 and a declared Content-Length above MAX_BODY_SIZE is 413. The Idempotency-Key refusal comes after the CSRF check and authentication and before cluster mode's revision gate, the permission check, the POLICY_FILE 404 and any store check, so a keyed request by a principal without admin:principals:write is answered 400, not 403. Then the checks run in this order: no principal is 401; without a POLICY_FILE 404, and without admin:principals:write 403; a cluster-mode replica that cannot record the purge 409; the body is read (413 over MAX_BODY_SIZE); a body that is not a DelegatedTokensRevokeRequest is 400 `invalid delegated token revocation request body`, an issuer that is empty after trimming or longer than 4096 bytes 400 `invalid delegated token revocation request body: issuer`, and an empty subject or one longer than 4096 bytes 400 `...: subject`; then the purge. `Cache-Control: no-store` is set once the purge has run, on the 200 and on the not-recorded 409 and 503, and not on any earlier answer. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication. Otherwise, with AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "x-greengateway-permission": "admin:principals:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DelegatedTokensRevokeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The purge ran. purged_entries counts the cache entries purged on the replica that answered; in cluster mode security_revision names the recorded purge.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelegatedTokensPurged"
+                },
+                "example": {
+                  "purged_entries": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ObsMutationBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden",
+            "description": "The request is forbidden: the principal does not hold admin:principals:write (`forbidden`), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`), or a policy's route rules refused the request (`forbidden`)."
+          },
+          "404": {
+            "$ref": "#/components/responses/ObsPrincipalsNotConfigured",
+            "description": "RBAC is not configured: no POLICY_FILE is set (`principal directory requires POLICY_FILE to be configured`). This route does not need the principal directory, so it never answers the PRINCIPAL_SQLITE_PATH or `principal was not found` messages."
+          },
+          "409": {
+            "description": "Either this cluster-mode replica cannot record the purge for the other replicas and refused before reading the body, purging nothing (`purging delegated tokens by principal is not available on this replica, which cannot record the purge for the other replicas; disable the Connection instead`, an AdminError without Cache-Control), or the purge ran here but the operation gate refused to record it because a live replica does not apply recorded purges (a DelegatedTokenPurgeNotRecorded body, reason `capability_not_advertised`, with `Cache-Control: no-store`); the other replicas may still serve the principal's delegated tokens.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Sent with the not-recorded answer only.",
+                "required": false,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AdminError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DelegatedTokenPurgeNotRecorded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds MAX_BODY_SIZE (a declared Content-Length is refused by the request pipeline, a longer body by the handler while reading it); nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLarge"
+                },
+                "example": {
+                  "error": "payload too large",
+                  "max_body_size": 1048576
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Either the purge ran here but could not be recorded for the other replicas, which may still serve the principal's delegated tokens (a DelegatedTokenPurgeNotRecorded body with `Cache-Control: no-store`: reason `purge_not_recorded` when the authority did not take the record, or the operation gate's reason when it could not decide, for example `roster_unavailable`; retry), or the admin API could not prove a current policy revision (cluster mode's revision gate, `policy state unavailable`) or the request pipeline could not verify the credential or reach its rate limiter (an AdminError without Cache-Control, before the handler).",
+            "headers": {
+              "Cache-Control": {
+                "description": "Sent with the not-recorded answer only.",
+                "required": false,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AdminError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DelegatedTokenPurgeNotRecorded"
+                    }
+                  ]
+                }
+              }
+            }
           }
         }
       }
@@ -2810,6 +3298,24 @@
         "schema": {
           "type": "string"
         }
+      },
+      "SignalId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The signal's ID, as `id` in its record. It is trimmed; blank after trimming is 400 `invalid signal id`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ObsIfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": false,
+        "description": "The `revision` a read returned, bare (`2`) or quoted (`\"2\"`), surrounding whitespace ignored. Omitted, the state predicate alone applies. Two If-Match headers are 400 `If-Match must carry exactly one expected revision`, a value that is not visible ASCII 400 `If-Match header must be valid ASCII`, and anything but one integer of 0 or more 400 `If-Match must be the revision a read returned`; a revision that does not match the stored one is 409. This is not an ETag comparison: `*` and lists of tags are not accepted.",
+        "schema": {
+          "type": "string"
+        }
       }
     },
     "headers": {
@@ -3501,7 +4007,7 @@
         }
       },
       "ObsSignalsNotConfigured": {
-        "description": "RBAC is not configured: no POLICY_FILE is set (`signals API requires POLICY_FILE to be configured`). Also sent when no discovery store is configured (`signals API requires DISCOVERY_SQLITE_PATH to be configured`).",
+        "description": "RBAC is not configured: no POLICY_FILE is set (`signals API requires POLICY_FILE to be configured`). Also sent when no discovery store is configured (`signals API requires DISCOVERY_SQLITE_PATH to be configured`) and, on the acknowledge and dismiss routes, when no signal has that id (`signal was not found`).",
         "content": {
           "application/json": {
             "schema": {
@@ -3514,7 +4020,7 @@
         }
       },
       "ObsTrafficNotConfigured": {
-        "description": "RBAC is not configured: no POLICY_FILE is set (`traffic endpoint inventory requires POLICY_FILE to be configured`). Also sent when no discovery store is configured (`traffic endpoint inventory requires DISCOVERY_SQLITE_PATH to be configured`) and, on GET /traffic/endpoint, when the inventory has no such endpoint (`traffic endpoint was not found`).",
+        "description": "RBAC is not configured: no POLICY_FILE is set (`traffic endpoint inventory requires POLICY_FILE to be configured`). Also sent when no discovery store is configured (`traffic endpoint inventory requires DISCOVERY_SQLITE_PATH to be configured`) and, on GET /traffic/endpoint and POST /traffic/endpoints/review, when the inventory has no such endpoint (`traffic endpoint was not found`).",
         "content": {
           "application/json": {
             "schema": {
@@ -3540,7 +4046,7 @@
         }
       },
       "ObsQueryFailed": {
-        "description": "A store failed to answer. The body names the query: `schema coverage discovery query failed`, `inferred schema query failed`, `signals query failed`, `traffic endpoint inventory query failed`, `traffic endpoint detail query failed`, `traffic endpoint principal query failed`, `traffic endpoint audit enrichment query failed`, `principal directory query failed`, `anonymous request count query failed`, `principal detail query failed`, `principal audit summary query failed` or `principal anomaly history query failed`.",
+        "description": "A store failed to answer. The body names the query: `schema coverage discovery query failed`, `inferred schema query failed`, `signals query failed`, `traffic endpoint inventory query failed`, `traffic endpoint detail query failed`, `traffic endpoint principal query failed`, `traffic endpoint audit enrichment query failed`, `principal directory query failed`, `anonymous request count query failed`, `principal detail query failed`, `principal audit summary query failed`, `principal anomaly history query failed`, `signal transition failed` or `traffic endpoint review update failed`.",
         "content": {
           "application/json": {
             "schema": {
@@ -3579,6 +4085,45 @@
           "text/plain": {
             "schema": {
               "type": "string"
+            }
+          }
+        }
+      },
+      "ObsSignalTransitionBadRequest": {
+        "description": "The request is malformed; nothing was changed. The JSON body says how: `this route does not honour an Idempotency-Key; nothing was changed` (reason `idempotency_key_unsupported`, for any Idempotency-Key header, before the permission check), `invalid signal id`, `If-Match must carry exactly one expected revision`, `If-Match header must be valid ASCII`, `If-Match must be the revision a read returned`. The framework could not decode the {id} path segment (for example a percent-escape that is not UTF-8) and refused the request before the handler with a text/plain body. This answer is reachable only without a POLICY_FILE: with a policy loaded, the policy stage refuses every path that contains a percent-encoding first, with 403 `forbidden`; the audit event, not the body, records the reason unsafe_path.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                {
+                  "$ref": "#/components/schemas/AdminReasonedError"
+                }
+              ]
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ObsMutationBadRequest": {
+        "description": "The request is malformed; nothing was changed. The body says how: `this route does not honour an Idempotency-Key; nothing was changed` (reason `idempotency_key_unsupported`, for any Idempotency-Key header, before the permission check); on POST /traffic/endpoints/review `invalid traffic endpoint review request body` (not JSON, a member of the wrong type, a missing member or an unknown member), `invalid traffic endpoint review request body: method`, `invalid traffic endpoint review request body: endpoint_template` or `If-Match must carry exactly one expected revision`, `If-Match header must be valid ASCII`, `If-Match must be the revision a read returned`; on POST /principal/delegated-tokens/revoke `invalid delegated token revocation request body`, `invalid delegated token revocation request body: issuer` or `invalid delegated token revocation request body: subject`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                {
+                  "$ref": "#/components/schemas/AdminReasonedError"
+                }
+              ]
             }
           }
         }
@@ -6746,6 +7291,179 @@
           "last_seen": {
             "type": "string",
             "description": "When the principal last touched this path, an RFC 3339 timestamp."
+          }
+        }
+      },
+      "SignalTransitionConflict": {
+        "type": "object",
+        "description": "A refused signal transition, with the signal as it is now.",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "reason",
+          "signal"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "signal_not_open",
+              "signal_revision_mismatch"
+            ],
+            "description": "signal_not_open: the signal is not in a state this transition leaves; signal_revision_mismatch: it is, but not at the If-Match revision."
+          },
+          "signal": {
+            "$ref": "#/components/schemas/Signal"
+          }
+        }
+      },
+      "TrafficEndpointReviewRequest": {
+        "type": "object",
+        "description": "Marks or clears an endpoint's review. Unknown members are 400.",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "endpoint_template",
+          "reviewed"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The endpoint's method, as the inventory lists it. Surrounding whitespace is trimmed; blank after trimming is 400."
+          },
+          "endpoint_template": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The endpoint's template, as the inventory lists it. Surrounding whitespace is trimmed; blank after trimming is 400."
+          },
+          "reviewed": {
+            "type": "boolean",
+            "description": "true marks the endpoint reviewed; false clears its review."
+          }
+        }
+      },
+      "TrafficEndpointReview": {
+        "type": "object",
+        "description": "An endpoint's review (Rust EndpointReviewState). reviewed_by is the acting principal's user id, returned as stored.",
+        "additionalProperties": false,
+        "required": [
+          "reviewed",
+          "reviewed_at",
+          "reviewed_by",
+          "revision"
+        ],
+        "properties": {
+          "reviewed": {
+            "type": "boolean"
+          },
+          "reviewed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the endpoint was marked reviewed; null while it is not."
+          },
+          "reviewed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user id of the principal who marked it reviewed, as stored; null while it is not."
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The review's revision, 0 while the endpoint was never reviewed; send it as If-Match."
+          }
+        }
+      },
+      "TrafficEndpointReviewConflict": {
+        "type": "object",
+        "description": "A refused review write, with the review as it is now.",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "reason",
+          "review"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "const": "review_revision_mismatch"
+          },
+          "review": {
+            "$ref": "#/components/schemas/TrafficEndpointReview"
+          }
+        }
+      },
+      "DelegatedTokensRevokeRequest": {
+        "type": "object",
+        "description": "The principal whose delegated tokens are purged (Rust PrincipalDelegatedTokensRevokeRequest). Unknown members are 400.",
+        "additionalProperties": false,
+        "required": [
+          "issuer",
+          "subject"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Compared after trimming surrounding whitespace and trailing slashes; empty after that is 400; at most 4096 bytes after trimming; the trimmed issuer is the one purged."
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Matched exactly, not trimmed; at most 4096 bytes."
+          }
+        }
+      },
+      "DelegatedTokensPurged": {
+        "type": "object",
+        "description": "A purge that ran (Rust PrincipalDelegatedTokensRevokeResponse).",
+        "additionalProperties": false,
+        "required": [
+          "purged_entries"
+        ],
+        "properties": {
+          "purged_entries": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Cache entries purged on the replica that answered. Each one holding a token is then revoked at its issuer in the background, and audited."
+          },
+          "security_revision": {
+            "type": "integer",
+            "description": "Cluster mode only: the shared security revision the purge was recorded at, which every replica applies before it serves a protected request at or past it. Omitted in standalone mode."
+          }
+        }
+      },
+      "DelegatedTokenPurgeNotRecorded": {
+        "type": "object",
+        "description": "A purge the answering replica applied but could not record for the other replicas, which may still serve the principal's delegated tokens.",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "reason",
+          "purged_entries"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "`purge_not_recorded` when the authority did not take the record, otherwise the operation gate's stable reason (for example `capability_not_advertised` on the 409)."
+          },
+          "purged_entries": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Cache entries this replica purged anyway; those are gone."
           }
         }
       }

@@ -10,6 +10,7 @@
 //! the compiler.
 
 use super::{BundleMapping, Cloudflare, CloudflareExclusion, Field, ReloadClass, FIELDS};
+use crate::compiler::stage::Source;
 
 /// Where the rendered reference is committed, relative to the repository
 /// root.
@@ -27,6 +28,15 @@ const EXCLUSIONS: [CloudflareExclusion; 7] = [
     CloudflareExclusion::NoClusterStatus,
 ];
 
+/// Every provenance source kind the compiler records, in declaration order.
+const SOURCE_KINDS: [Source; 5] = [
+    Source::Default,
+    Source::Environment,
+    Source::Bundle,
+    Source::Profile,
+    Source::Bootstrap,
+];
+
 const BANNER: &str = "<!-- Generated from gateway-config/src/catalog.rs by \
 gateway-config/src/catalog/reference.rs. Do not edit; regenerate with: \
 cargo test -p gateway-config --lib catalog::tests::regenerate_the_committed_catalog -- --ignored -->";
@@ -39,19 +49,24 @@ which every row links. The machine-readable form of the same catalog is \
 [configuration-catalog.json](configuration-catalog.json). A native deployment, Compose and \
 Kubernetes set the gateway's environment directly, so every field is available there.";
 
-const SOURCES: [&str; 4] = [
+const SOURCES: [&str; 3] = [
     "In environment mode the gateway reads every field from the environment, and a field left \
 unset takes the value [configuration.md](configuration.md) gives for it.",
     "In bundle and ledger modes a bootstrap input stays in the environment beside the bundle. Any \
 other field whose variable is present in the environment, even with an empty value, refuses \
 startup with `source.conflicting_environment`. There is no precedence rule: the environment \
 never overrides the bundle, and the bundle never overrides the environment.",
-    "Provenance is recorded per field as a source kind, never as a value or a locator. No report \
-shows it yet; see [the plan](architecture/configuration-compiler.md#the-plan).",
-    "Bundle and ledger serving are not available yet: no release can start from a bundle, and \
-[ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md), which defines both modes, is \
-still Proposed.",
+    "Provenance is recorded per field as one of these source kinds, never as a value or a \
+locator. No report shows it yet; see [the plan](architecture/configuration-compiler.md#the-plan).",
 ];
+
+const SOURCE_KINDS_NOTE: &str = "[ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md) \
+also names `ledger` and `store` source kinds, which the compiler does not record yet; `Profile` \
+is the compiler's own kind for a profile default and has no ADR counterpart.";
+
+const SERVING: &str = "Bundle and ledger serving are not available yet: no release can start \
+from a bundle, and [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md), which defines \
+both modes, is still Proposed.";
 
 const CLOUDFLARE: &str = "The [Cloudflare deployment guide](deployment/cloudflare.md) \
 describes how the Worker wrapper forwards the fields marked `forwarded`; forwarding a path \
@@ -78,6 +93,22 @@ pub fn render_reference() -> String {
         lines.push(paragraph.into());
     }
     lines.extend([
+        String::new(),
+        "| Source kind | Where the value came from |".into(),
+        "| --- | --- |".into(),
+    ]);
+    for source in SOURCE_KINDS {
+        lines.push(format!(
+            "| `{}` | {} |",
+            source_name(source),
+            came_from(source)
+        ));
+    }
+    lines.extend([
+        String::new(),
+        SOURCE_KINDS_NOTE.into(),
+        String::new(),
+        SERVING.into(),
         String::new(),
         "## Reload classes".into(),
         String::new(),
@@ -161,6 +192,31 @@ fn bundle_source(bundle: BundleMapping) -> String {
         }
         BundleMapping::NotRepresentable => "not representable in `v1alpha1`".into(),
         BundleMapping::Unplaced => "refused until ADR-0008 places it".into(),
+    }
+}
+
+/// The name of a provenance source kind: its [`Source`] variant's name.
+fn source_name(source: Source) -> &'static str {
+    match source {
+        Source::Default => "Default",
+        Source::Environment => "Environment",
+        Source::Bundle => "Bundle",
+        Source::Profile => "Profile",
+        Source::Bootstrap => "Bootstrap",
+    }
+}
+
+/// The first sentence of each [`Source`] variant's documentation.
+fn came_from(source: Source) -> &'static str {
+    match source {
+        Source::Default => {
+            "The setting is unset, or blank where blank means unset, so its documented \
+             default applies."
+        }
+        Source::Environment => "The process environment set it.",
+        Source::Bundle => "A field in the pinned deployment document set it.",
+        Source::Profile => "The selected bundle profile supplied its default.",
+        Source::Bootstrap => "A validated host bootstrap locator supplied this setting.",
     }
 }
 

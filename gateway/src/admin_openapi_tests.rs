@@ -45,31 +45,21 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     ("/v1{ADMIN_PREFIX}/tokens/{id}", Documented),
     ("/v1{ADMIN_PREFIX}/tokens/{id}/revoke", Documented),
     ("/v1{ADMIN_PREFIX}/tokens/{id}/rotate", Documented),
-    // Observability: schema, signals, traffic and principals. The seven
-    // read routes are documented (spec s19g, 19g-A); the four mutations
-    // follow in 19g-B.
+    // Observability: schema, signals, traffic and principals: the seven
+    // read routes (spec s19g, 19g-A) and the four mutations (19g-B).
     ("/v1{ADMIN_PREFIX}/schema/coverage", Documented),
     ("/v1{ADMIN_PREFIX}/schema/inferred", Documented),
     ("/v1{ADMIN_PREFIX}/signals", Documented),
-    (
-        "/v1{ADMIN_PREFIX}/signals/{id}/acknowledge",
-        Pending("observability"),
-    ),
-    (
-        "/v1{ADMIN_PREFIX}/signals/{id}/dismiss",
-        Pending("observability"),
-    ),
+    ("/v1{ADMIN_PREFIX}/signals/{id}/acknowledge", Documented),
+    ("/v1{ADMIN_PREFIX}/signals/{id}/dismiss", Documented),
     ("/v1{ADMIN_PREFIX}/traffic/endpoints", Documented),
     ("/v1{ADMIN_PREFIX}/traffic/endpoint", Documented),
-    (
-        "/v1{ADMIN_PREFIX}/traffic/endpoints/review",
-        Pending("observability"),
-    ),
+    ("/v1{ADMIN_PREFIX}/traffic/endpoints/review", Documented),
     ("/v1{ADMIN_PREFIX}/principals", Documented),
     ("/v1{ADMIN_PREFIX}/principal", Documented),
     (
         "/v1{ADMIN_PREFIX}/principal/delegated-tokens/revoke",
-        Pending("observability"),
+        Documented,
     ),
     // Admin sign-in.
     ("/v1{ADMIN_PREFIX}/auth/login", Documented),
@@ -290,7 +280,7 @@ const ADMIN_ROUTER_BINDINGS: &[&str] = &[
 
 /// The route families later pull requests document, one at a time
 /// (spec s19, section 10).
-const PENDING_FAMILIES: [&str; 2] = ["observability", "policy (D11)"];
+const PENDING_FAMILIES: [&str; 1] = ["policy (D11)"];
 
 /// `AdminRoutes` field names with their values.
 type RouteFields = Vec<(&'static str, String)>;
@@ -1140,17 +1130,19 @@ const MUTATION_SECURITY: &str =
     r#"[{"bearerAuth":[]},{"cookieAuth":[],"csrfCookie":[],"csrfHeader":[]}]"#;
 
 /// The tags whose mutations must set `MUTATION_SECURITY`: the service-token
-/// routes and the legacy tool-registration routes (spec s19f, owner
-/// decision 2). Every other operation inherits the document's security. A
-/// later family with mutations adds its own narrow exception.
-const MUTATION_SECURITY_TAGS: [&str; 2] = ["Tokens", "ToolsImport"];
+/// routes, the legacy tool-registration routes (spec s19f, owner decision
+/// 2) and the observability routes (spec s19g, owner decision 2). Every
+/// other operation, the reads under these tags included, inherits the
+/// document's security. A later family with mutations adds its own narrow
+/// exception.
+const MUTATION_SECURITY_TAGS: [&str; 3] = ["Tokens", "ToolsImport", "Observability"];
 
 /// The methods that change state, and so need the CSRF schemes when a
 /// session cookie authenticates them.
 const MUTATION_METHODS: [&str; 4] = ["post", "put", "patch", "delete"];
 
 /// `MUTATION_SECURITY` as JSON.
-fn mutation_security() -> Value {
+pub(super) fn mutation_security() -> Value {
     serde_json::from_str(MUTATION_SECURITY).expect("MUTATION_SECURITY is JSON")
 }
 
@@ -1293,11 +1285,17 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
         "#/components/schemas/TrafficEndpointAuditAvailable",
         "recent_events_next_cursor",
     ),
+    // The delegated-token purge omits the security revision in standalone
+    // mode, where nothing records it (spec s19g, owner decision 3).
+    (
+        "#/components/schemas/DelegatedTokensPurged",
+        "security_revision",
+    ),
 ];
 
 /// The observability schemas that hold `OPTIONAL_MEMBERS` entries (spec
-/// s19g, 19g-A).
-const OBSERVABILITY_OPTIONAL_SCHEMAS: [&str; 9] = [
+/// s19g, 19g-A and 19g-B).
+const OBSERVABILITY_OPTIONAL_SCHEMAS: [&str; 10] = [
     "SchemaObservedEndpoint",
     "SchemaOpenApiOperation",
     "InferredQueryParam",
@@ -1307,6 +1305,7 @@ const OBSERVABILITY_OPTIONAL_SCHEMAS: [&str; 9] = [
     "TrafficRoutingContext",
     "TrafficEndpointPrincipal",
     "TrafficEndpointAuditAvailable",
+    "DelegatedTokensPurged",
 ];
 
 /// Every object schema reachable in `value` (examples aside) rejects
@@ -1624,6 +1623,71 @@ fn admin_openapi_document_is_well_formed() {
         "a ToolsImport get inherits the document's security"
     );
 
+    // The rule also covers the four observability mutations, while the
+    // seven observability reads keep inheriting the document's security
+    // (spec s19g, owner decision 2).
+    let observability_posts = [
+        "/v1/admin/signals/{id}/acknowledge",
+        "/v1/admin/signals/{id}/dismiss",
+        "/v1/admin/traffic/endpoints/review",
+        "/v1/admin/principal/delegated-tokens/revoke",
+    ];
+    for path in observability_posts {
+        let observability_post = &document["paths"][path]["post"];
+        assert_eq!(
+            observability_post["tags"],
+            json!(["Observability"]),
+            "{path}"
+        );
+        assert_eq!(
+            observability_post["security"],
+            mutation_security(),
+            "{path}"
+        );
+        assert!(
+            check_operation_security("post", observability_post, top_level_security, path).is_ok()
+        );
+    }
+    let signals_get = &document["paths"]["/v1/admin/signals"]["get"];
+    assert_eq!(signals_get["tags"], json!(["Observability"]));
+    assert!(signals_get.get("security").is_none());
+    assert!(check_operation_security("get", signals_get, top_level_security, "get").is_ok());
+    let acknowledge = &document["paths"][observability_posts[0]]["post"];
+    let mut unsecured_observability_post = acknowledge.clone();
+    unsecured_observability_post
+        .as_object_mut()
+        .expect("operation")
+        .remove("security");
+    assert!(
+        check_operation_security(
+            "post",
+            &unsecured_observability_post,
+            top_level_security,
+            "post"
+        )
+        .is_err(),
+        "an Observability post without MUTATION_SECURITY is refused"
+    );
+    let mut top_level_observability_post = acknowledge.clone();
+    top_level_observability_post["security"] = top_level_security.clone();
+    assert!(
+        check_operation_security(
+            "post",
+            &top_level_observability_post,
+            top_level_security,
+            "post"
+        )
+        .is_err(),
+        "an Observability post with only the document's security is refused"
+    );
+    let mut secured_observability_get = signals_get.clone();
+    secured_observability_get["security"] = mutation_security();
+    assert!(
+        check_operation_security("get", &secured_observability_get, top_level_security, "get")
+            .is_err(),
+        "an Observability get with MUTATION_SECURITY is refused"
+    );
+
     // Each sign-in operation sets exactly its own security, and no other
     // operation may set none or the CSRF pair alone.
     let completion = &document["paths"]["/v1/admin/auth/callback"]["post"];
@@ -1849,6 +1913,10 @@ fn admin_openapi_document_is_well_formed() {
                 "#/components/schemas/TrafficEndpointAuditAvailable",
                 "recent_events_next_cursor"
             ),
+            (
+                "#/components/schemas/DelegatedTokensPurged",
+                "security_revision"
+            ),
         ]
     );
     // A nullable member is not an optional one: `upstream_origin` is sent as
@@ -1859,6 +1927,9 @@ fn admin_openapi_document_is_well_formed() {
         ("TrafficEndpointPrincipal", "user_id"),
         ("InferredQueryParam", "redacted"),
         ("TrafficEndpointAuditAvailable", "recent_events"),
+        ("DelegatedTokensPurged", "purged_entries"),
+        ("DelegatedTokenPurgeNotRecorded", "purged_entries"),
+        ("TrafficEndpointReview", "reviewed_at"),
     ] {
         let mut omitted = document.clone();
         omitted
@@ -1894,5 +1965,12 @@ fn admin_openapi_document_is_well_formed() {
     assert!(
         check_object_schemas_are_closed(&copied_summary, "#").is_err(),
         "TrafficEndpointSummary's open_signals is not optional at a copy"
+    );
+    let mut revision_when_not_recorded = document.clone();
+    revision_when_not_recorded["components"]["schemas"]["DelegatedTokenPurgeNotRecorded"]
+        ["properties"]["security_revision"] = json!({"type": "integer"});
+    assert!(
+        check_object_schemas_are_closed(&revision_when_not_recorded, "#").is_err(),
+        "security_revision is optional at DelegatedTokensPurged only"
     );
 }
