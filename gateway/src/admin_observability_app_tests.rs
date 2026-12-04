@@ -9860,6 +9860,244 @@ mod cluster_discovery_tests {
         });
     }
 
+    /// The admin OpenAPI document's observability reads hold in cluster
+    /// mode (issue #242, PR 12, spec s19g test 5). Signals and the traffic
+    /// inventory are read from PostgreSQL and answer the documented
+    /// bodies; traffic detail always carries the `available: false` audit
+    /// arm, because cluster mode refuses AUDIT_SQLITE_PATH; and the
+    /// principal routes answer the PRINCIPAL_SQLITE_PATH 404, because
+    /// cluster mode refuses that store too. Only placeholders are seeded.
+    #[tokio::test]
+    async fn postgres_observability_reads_match_the_admin_openapi_document() {
+        use super::super::admin_openapi_tests::{admin_openapi_document, admin_openapi_validator};
+        use super::super::admin_tokens_openapi_tests::assert_token_answer;
+
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let database = create_test_database(&admin_dsn).await;
+        let pool = migrated_pool(&database.dsn).await;
+        let document = admin_openapi_document();
+
+        let client = pool.get().await.expect("client");
+        client
+            .execute(
+                "INSERT INTO greengateway.discovery_signals
+                         (id, signal_type, target_kind, target_key, target_identity_json,
+                          explanation, evidence_json, state, created_at, updated_at)
+                     VALUES ('00000000-0000-4000-8000-000000000001', 'new_endpoint_seen',
+                             'endpoint', $1, $2, 'New endpoint observed.',
+                             '{\"initial_principal\":\"subject-1\"}', 'open',
+                             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                &[
+                    &discovery::signals::endpoint_target_key("GET", "/users/{id}"),
+                    &json!({"method": "GET", "endpoint_template": "/users/{id}"}).to_string(),
+                ],
+            )
+            .await
+            .expect("the open signal seeds");
+        client
+            .execute(
+                "INSERT INTO greengateway.discovery_endpoint_aggregates
+                         (method, endpoint_template, first_seen, last_seen, call_count,
+                          latency_count, latency_p50_ms, latency_p95_ms, latency_p99_ms,
+                          latency_samples_json, distinct_principal_count, updated_at)
+                     VALUES ('GET', '/users/{id}', '2026-01-01T00:00:00Z',
+                             '2026-01-01T01:00:00Z', 2, 2, 10, 10, 10, '[10,10]', 2,
+                             '2026-01-01T01:00:00Z')",
+                &[],
+            )
+            .await
+            .expect("the aggregate seeds");
+        for (user_id, issuer) in [("subject-1", "issuer-1"), ("subject-2", "")] {
+            client
+                .execute(
+                    "INSERT INTO greengateway.discovery_endpoint_principals
+                             (method, endpoint_template, user_id, issuer, auth_method,
+                              first_seen, last_seen)
+                         VALUES ('GET', '/users/{id}', $1, $2, 'bearer',
+                                 '2026-01-01T00:00:00Z', '2026-01-01T01:00:00Z')",
+                    &[&user_id, &issuer],
+                )
+                .await
+                .expect("the endpoint principal seeds");
+        }
+        client
+            .execute(
+                "INSERT INTO greengateway.discovery_endpoint_routing_contexts
+                         (method, endpoint_template, route_host, route_path_prefix,
+                          upstream_origin, first_seen, last_seen, call_count,
+                          distinct_principal_count, updated_at)
+                     VALUES ('GET', '/users/{id}', 'host-1', '/', 'origin-1',
+                             '2026-01-01T00:00:00Z', '2026-01-01T01:00:00Z', 2, 2,
+                             '2026-01-01T01:00:00Z')",
+                &[],
+            )
+            .await
+            .expect("the routing context seeds");
+        drop(client);
+
+        let read_store = || -> Option<Arc<dyn discovery::query::DiscoveryReadStore>> {
+            Some(Arc::new(PostgresDiscoveryReadStore::new(pool.clone())))
+        };
+        let rbac = |policy: &str| {
+            Some(middleware::rbac::RbacState::new(
+                parse_policy_body(&axum::body::Bytes::from(policy.to_owned()))
+                    .expect("the policy parses"),
+                Vec::new(),
+                false,
+                test_audit_log(),
+            ))
+        };
+        let signals = Router::new()
+            .route(SIGNALS_ADMIN_ROUTE, get(signals_list_endpoint))
+            .with_state(SignalsAdminState {
+                discovery_store: read_store(),
+                rbac_state: rbac(&signals_policy_document_string()),
+                audit: test_audit_log(),
+                client_ip_policy: client_ip::ClientIpPolicy::default(),
+            });
+        let traffic = Router::new()
+            .route(
+                TRAFFIC_ENDPOINTS_ADMIN_ROUTE,
+                get(traffic_endpoint_list_endpoint),
+            )
+            .route(
+                TRAFFIC_ENDPOINT_DETAIL_ADMIN_ROUTE,
+                get(traffic_endpoint_detail_endpoint),
+            )
+            .with_state(TrafficAdminState {
+                discovery_store: read_store(),
+                // What cluster mode builds: AUDIT_SQLITE_PATH is refused.
+                audit_query_store: None,
+                rbac_state: rbac(&traffic_policy_document_string()),
+                audit: test_audit_log(),
+                client_ip_policy: client_ip::ClientIpPolicy::default(),
+                max_body_size: 64 * 1024,
+            });
+        let principals = Router::new()
+            .route(PRINCIPALS_ADMIN_ROUTE, get(principal_list_endpoint))
+            .route(PRINCIPAL_ADMIN_ROUTE, get(principal_detail_endpoint))
+            .with_state(PrincipalAdminState {
+                // What cluster mode builds: PRINCIPAL_SQLITE_PATH is refused.
+                directory: auth::PrincipalDirectory::disabled(),
+                audit_query_store: None,
+                discovery_store: read_store(),
+                rbac_state: rbac(&principal_policy_document_string()),
+                delegated_tokens: None,
+                client_ip_policy: client_ip::ClientIpPolicy::default(),
+                max_body_size: 64 * 1024,
+            });
+
+        let read = |router: &Router, uri: String, role: &'static str| {
+            let router = router.clone();
+            async move {
+                let mut request = Request::builder()
+                    .uri(uri.as_str())
+                    .body(Body::empty())
+                    .expect("request should build");
+                request.extensions_mut().insert(test_principal(&[role]));
+                let response = router.oneshot(request).await.expect("the read completes");
+                (response.status(), json_body(response).await)
+            }
+        };
+
+        let (status, page) = read(
+            &signals,
+            format!("{SIGNALS_ADMIN_ROUTE}?state=open"),
+            "signals-reader",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_token_answer(&document, SIGNALS_ADMIN_ROUTE, "get", status, &page, None);
+        assert_eq!(page["signals"].as_array().map(Vec::len), Some(1));
+
+        // `open_signals` is sent only to a caller that may read signals;
+        // the page validates either way.
+        let mut open_signals = Vec::new();
+        for role in ["traffic-reader", "traffic-and-signals-reader"] {
+            let (status, page) =
+                read(&traffic, TRAFFIC_ENDPOINTS_ADMIN_ROUTE.to_owned(), role).await;
+            assert_eq!(status, StatusCode::OK, "{role}");
+            assert_token_answer(
+                &document,
+                TRAFFIC_ENDPOINTS_ADMIN_ROUTE,
+                "get",
+                status,
+                &page,
+                None,
+            );
+            let endpoint = &page["endpoints"][0];
+            assert_eq!(endpoint["endpoint_template"], json!("/users/{id}"));
+            assert!(
+                endpoint["routing_contexts"]
+                    .as_array()
+                    .is_some_and(|contexts| !contexts.is_empty()),
+                "the stored routing context is listed"
+            );
+            open_signals.push(endpoint.get("open_signals").is_some());
+        }
+        assert_eq!(open_signals, [false, true]);
+
+        let detail_uri = format!(
+            "{TRAFFIC_ENDPOINT_DETAIL_ADMIN_ROUTE}?method=GET&endpoint_template=%2Fusers%2F%7Bid%7D"
+        );
+        let (status, detail) = read(&traffic, detail_uri, "traffic-and-signals-reader").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_token_answer(
+            &document,
+            TRAFFIC_ENDPOINT_DETAIL_ADMIN_ROUTE,
+            "get",
+            status,
+            &detail,
+            None,
+        );
+        let audit = &detail["audit"];
+        assert!(
+            admin_openapi_validator(&document, "TrafficEndpointAuditOmitted").is_valid(audit),
+            "cluster-mode traffic detail carries the omitted audit arm"
+        );
+        assert!(
+            !admin_openapi_validator(&document, "TrafficEndpointAuditAvailable").is_valid(audit),
+            "the omitted audit object is not the available arm"
+        );
+        assert_eq!(
+            audit["omitted_reason"],
+            json!("AUDIT_SQLITE_PATH not configured")
+        );
+        let principals_seen = detail["principals"]["principals"]
+            .as_array()
+            .expect("the detail lists the endpoint's principals");
+        assert_eq!(principals_seen.len(), 2);
+        let issuer_present = |user_id: &str| {
+            principals_seen
+                .iter()
+                .find(|principal| principal["user_id"] == json!(user_id))
+                .map(|principal| principal.get("issuer").is_some())
+        };
+        assert_eq!(issuer_present("subject-1"), Some(true));
+        assert_eq!(issuer_present("subject-2"), Some(false));
+
+        let not_configured = "principal directory requires PRINCIPAL_SQLITE_PATH to be configured";
+        assert!(
+            document["components"]["responses"]["ObsPrincipalsNotConfigured"]["description"]
+                .as_str()
+                .is_some_and(|description| description.contains(not_configured)),
+            "ObsPrincipalsNotConfigured quotes the cluster-mode message"
+        );
+        for uri in [
+            PRINCIPALS_ADMIN_ROUTE.to_owned(),
+            format!("{PRINCIPAL_ADMIN_ROUTE}?subject=subject-1&issuer=&auth_method=bearer"),
+        ] {
+            let path = uri.split('?').next().unwrap_or_default().to_owned();
+            let (status, body) = read(&principals, uri, "principal-reader").await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "GET {path}");
+            assert_eq!(body, json!({"error": not_configured}), "GET {path}");
+            assert_token_answer(&document, &path, "get", status, &body, None);
+        }
+    }
+
     /// The suggestion routes in cluster mode (issue #241, PR 12):
     /// `generate` runs against PostgreSQL instead of being refused,
     /// the list shows what it stored (with its revision), and dismissal
