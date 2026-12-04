@@ -37,7 +37,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   clearMemoryToken();
+  vi.useRealTimers();
 });
+
+// Lets ten seconds of timers fire after a refusal is shown, so a resend the
+// Studio scheduled on a timer would reach the request count. Needs fake timers
+// installed before the request is sent.
+async function letTimersRun() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+}
 
 describe('Policy Studio workbench', () => {
   it('downloads the gateway package for the saved draft and shows its limitations', async () => {
@@ -328,6 +338,7 @@ describe('Policy Studio workbench', () => {
     for (const [status, text] of rows) {
       cleanup();
       clearMemoryToken();
+      vi.useFakeTimers({ shouldAdvanceTime: true });
       const gateway = fakeGateway({ permissions: [READ, EVIDENCE] });
       gateway.evidence = () => jsonResponse(status ?? 500, { error: 'private upstream text', reason: 'opaque_example' });
       if (status === null) {
@@ -343,6 +354,9 @@ describe('Policy Studio workbench', () => {
       );
       await waitFor(() => expect(gateway.requests('POST', EVIDENCE_PATH)).toHaveLength(1), WAIT);
       expect(document.body.textContent).not.toMatch(PRIVATE);
+      await letTimersRun();
+      expect(gateway.requests('POST', EVIDENCE_PATH), String(status)).toHaveLength(1);
+      vi.useRealTimers();
     }
 
     // A 401 or 403 also changes the session's capabilities, which unmounts
@@ -358,6 +372,9 @@ describe('Policy Studio workbench', () => {
         renderStudio(gateway);
         await studioLoaded();
         openView('Evidence');
+        // Counted before the request: the reload a 403 starts can run at
+        // once when the first capability read is already 5 s old.
+        const capabilityReads = gateway.requests('GET', '/v1/admin/capabilities').length;
         generatePublication();
         await waitFor(() => expect(gateway.requests('POST', EVIDENCE_PATH)).toHaveLength(1), WAIT);
         if (status === 401) {
@@ -365,7 +382,6 @@ describe('Policy Studio workbench', () => {
           // Evidence panel remains to show a refusal.
           await screen.findByRole('button', { name: 'Retry permissions' }, WAIT);
         } else {
-          const capabilityReads = gateway.requests('GET', '/v1/admin/capabilities').length;
           await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
           await waitFor(
             () => expect(gateway.requests('GET', '/v1/admin/capabilities').length).toBeGreaterThan(capabilityReads),
@@ -375,6 +391,7 @@ describe('Policy Studio workbench', () => {
           expect(within(viewPanel('Evidence')).queryByRole('alert')).toBeNull();
           expect(region).toBeTruthy();
         }
+        await letTimersRun();
         expect(gateway.requests('POST', EVIDENCE_PATH)).toHaveLength(1);
         expect(document.body.textContent).not.toMatch(PRIVATE);
       } finally {

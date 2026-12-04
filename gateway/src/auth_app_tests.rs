@@ -1235,6 +1235,11 @@ async fn a_cookie_session_studio_draft_create_needs_the_csrf_pair() {
         StatusCode::FORBIDDEN,
         "mismatched CSRF pair"
     );
+    assert_eq!(
+        json_body(response).await["error"],
+        json!("csrf token missing or invalid"),
+        "mismatched CSRF pair"
+    );
 
     introspection_server.finish();
 }

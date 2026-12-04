@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -28,6 +29,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   clearMemoryToken();
   releaseHeldPolicyEdits();
+  vi.useRealTimers();
 });
 
 describe('PolicyStudioView', () => {
@@ -512,6 +514,7 @@ describe('PolicyStudioView', () => {
     for (const { status, body, shows, hides } of rows) {
       cleanup();
       clearMemoryToken();
+      vi.useFakeTimers({ shouldAdvanceTime: true });
       const gateway = fakeGateway();
       if (status === null) {
         // Only the publication's answer is lost; every other request is answered.
@@ -538,16 +541,22 @@ describe('PolicyStudioView', () => {
       for (const hidden of hides) {
         expect(document.body.textContent, `${status} ${hidden}`).not.toContain(hidden);
       }
+      await letTimersRun();
+      expect(gateway.requests('POST', PUBLISH), String(status)).toHaveLength(1);
+      vi.useRealTimers();
     }
 
     // A 401 ends the session, and the admin shell replaces the Studio.
     cleanup();
     clearMemoryToken();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const gateway = fakeGateway();
     renderShell(gateway);
     await publishRefusedWith(gateway, jsonResponse(401, { error: 'unauthorized' }));
     expect(await screen.findByRole('heading', { name: 'Admin session expired' }, WAIT)).toBeTruthy();
     await waitFor(() => expect(gateway.requests('POST', PUBLISH)).toHaveLength(1), WAIT);
+    await letTimersRun();
+    expect(gateway.requests('POST', PUBLISH)).toHaveLength(1);
     // Nine renders, each saving and publishing a draft.
   }, 30_000);
 
@@ -713,6 +722,7 @@ describe('PolicyStudioView', () => {
     for (const { status, body, shows, hides } of rows) {
       cleanup();
       clearMemoryToken();
+      vi.useFakeTimers({ shouldAdvanceTime: true });
       const gateway = fakeGateway();
       renderStudio(gateway);
       await openDraft();
@@ -736,6 +746,9 @@ describe('PolicyStudioView', () => {
         // throttled reload; every other refusal keeps the edit on screen.
         expect((screen.getByLabelText('Policy id') as HTMLInputElement).value, String(status)).toBe('x5-edit');
       }
+      await letTimersRun();
+      expect(gateway.requests('PATCH', `/v1/admin/policy/drafts/${DRAFT_ID}`), String(status)).toHaveLength(1);
+      vi.useRealTimers();
     }
   });
 
@@ -1251,6 +1264,15 @@ async function openDraft() {
     await screen.findByRole('button', { name: `Open draft ${DRAFT_ID}` }, WAIT),
   );
   await screen.findByRole('tablist', { name: 'Policy sections' }, WAIT);
+}
+
+// Lets ten seconds of timers fire after a refusal is shown, so a resend the
+// Studio scheduled on a timer would reach the request count. Needs fake timers
+// installed before the request is sent.
+async function letTimersRun() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
 }
 
 // Save an edit to the open draft and confirm its publication, which the
