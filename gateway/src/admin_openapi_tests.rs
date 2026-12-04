@@ -1142,7 +1142,7 @@ const MUTATION_SECURITY_TAGS: [&str; 3] = ["Tokens", "ToolsImport", "Observabili
 const MUTATION_METHODS: [&str; 4] = ["post", "put", "patch", "delete"];
 
 /// `MUTATION_SECURITY` as JSON.
-fn mutation_security() -> Value {
+pub(super) fn mutation_security() -> Value {
     serde_json::from_str(MUTATION_SECURITY).expect("MUTATION_SECURITY is JSON")
 }
 
