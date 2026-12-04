@@ -34,6 +34,11 @@ pub(super) struct RawInput {
     setting: &'static str,
     value: Result<String, VarError>,
     blank_is_a_value: bool,
+    /// A bundle holds a secret reference for the whole value. The input is
+    /// then present, whatever the reader returned for it, and its value is
+    /// never read: the reference is resolved only where the plan is served.
+    /// The environment never sets this, so its blank rules are unchanged.
+    reference: bool,
 }
 
 impl RawInput {
@@ -43,7 +48,19 @@ impl RawInput {
             setting,
             value,
             blank_is_a_value: false,
+            reference: false,
         }
+    }
+
+    /// Marks this input as a bundle's secret reference for its whole value.
+    /// Only a bundle's [`super::plan::SecretSlots`] say so.
+    pub(super) fn mark_reference(&mut self) {
+        self.reference = true;
+    }
+
+    /// Whether the input is a secret reference whose value no rule may read.
+    pub(super) fn holds_reference(&self) -> bool {
+        self.reference
     }
 
     /// A list input whose blank value is an empty list that replaces the
@@ -56,6 +73,7 @@ impl RawInput {
             setting,
             value,
             blank_is_a_value: true,
+            reference: false,
         }
     }
 
@@ -66,18 +84,21 @@ impl RawInput {
     }
 
     /// Whether the input was set to anything but whitespace. A value that is
-    /// not Unicode was still set.
+    /// not Unicode was still set, and so was a secret reference.
     pub(super) fn is_set(&self) -> bool {
-        is_var_set(self.value())
+        self.reference || is_var_set(self.value())
     }
 
     /// Where the setting's effective value comes from, without the value.
     ///
-    /// A blank value is the default where blank means unset. Where blank is
+    /// A secret reference is supplied like a set value, which a bundle's
+    /// compile then marks as its own. A blank value is the default where
+    /// blank means unset. Where blank is
     /// refused the configuration is refused too, so no plan is built for it
     /// to describe.
     pub(super) fn provenance(&self) -> Provenance {
         let source = match &self.value {
+            _ if self.reference => Source::Environment,
             Err(VarError::NotPresent) => Source::Default,
             Ok(value) if value.trim().is_empty() && !self.blank_is_a_value => Source::Default,
             Ok(_) | Err(VarError::NotUnicode(_)) => Source::Environment,

@@ -33,10 +33,10 @@ use std::{env::VarError, time::Duration};
 use super::{
     append_admin_login_exempt_paths, default_admin_exempt_paths, default_paths,
     diagnostic::ConfigRule,
-    legacy_auth_providers, parse_admin_prefix, parse_auth_providers, parse_comma_separated_paths,
-    parse_cookie_name, parse_header_name_string, parse_non_empty_string,
-    parse_optional_cookie_domain, parse_optional_gateway_public_url, parse_optional_string,
-    parse_optional_var, parse_var,
+    legacy_auth_providers, login_client_secret_referenced, parse_admin_prefix,
+    parse_auth_providers, parse_comma_separated_paths, parse_cookie_name, parse_header_name_string,
+    parse_non_empty_string, parse_optional_cookie_domain, parse_optional_gateway_public_url,
+    parse_optional_string, parse_optional_var, parse_var,
     stage::{Checked, Findings, Provenance, RawInput},
     validate_admin_login_provider, validate_jwks_max_key_age, validate_positive_bounded_u64,
     validate_positive_u64, validate_positive_usize, AuthMode, AuthProviderConfig,
@@ -692,6 +692,7 @@ pub(super) fn compile(
     surface: AdminSurface,
     rbac: RbacExemptions,
     authentication: Authentication,
+    slots: &super::plan::SecretSlots,
 ) -> Checked<IdentityPlan> {
     let mut findings = Findings::default();
     let mut provenance = Vec::new();
@@ -701,11 +702,15 @@ pub(super) fn compile(
     provenance.extend(inputs.provenance());
 
     let parsed = parse_providers_and_csrf(&inputs, &authentication, &mut findings);
+    let login_client_secret_referenced = surface.login_provider.as_deref().is_some_and(|login| {
+        login_client_secret_referenced(inputs.auth_providers.value(), login, slots)
+    });
     let plan = validate(
         surface,
         rbac,
         authentication,
         parsed,
+        login_client_secret_referenced,
         provenance,
         &mut findings,
     );
@@ -794,6 +799,7 @@ fn validate(
     rbac: RbacExemptions,
     authentication: Authentication,
     parsed: ParsedProvidersAndCsrf,
+    login_client_secret_referenced: bool,
     provenance: Vec<Provenance>,
     findings: &mut Findings,
 ) -> IdentityPlan {
@@ -840,6 +846,7 @@ fn validate(
             validate_admin_login_provider(
                 admin_login_provider.as_deref(),
                 &auth_providers,
+                login_client_secret_referenced,
                 problems,
             )
         },

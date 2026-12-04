@@ -904,6 +904,170 @@ fn validate_and_doctor_check_bundle_providers_and_admin_login_offline() {
     }
 }
 
+/// Each kind of secret reference a deployment can hold, as `spec` members
+/// whose aliases begin with the canary and end with `tag`.
+fn reference_kinds(tag: &str) -> [(&'static str, Value); 5] {
+    let alias = |name: &str| json!({"secret": format!("{CANARY}-{name}-{tag}")});
+    let provider = |name: &str, host: &str| {
+        json!({
+            "name": name, "type": "jwt",
+            "issuer": format!("https://{host}.example.test"), "audience": "greengateway"
+        })
+    };
+    [
+        ("upstream", json!({"upstream": {"url": alias("upstream")}})),
+        (
+            "route",
+            json!({"upstream": {"routes": [
+                {"id": "orders", "path_prefix": "/orders", "upstream_url": alias("route")}
+            ]}}),
+        ),
+        (
+            "pool",
+            json!({"upstream": {"routes": [{"id": "orders", "path_prefix": "/orders", "upstreams": [
+                {"id": "orders-a", "url": alias("pool-a")},
+                {"id": "orders-b", "url": alias("pool-b")}
+            ]}]}}),
+        ),
+        (
+            "mcp",
+            json!({"upstream": {"mcp_servers": [{"name": "tools", "url": alias("mcp")}]}}),
+        ),
+        (
+            "login",
+            json!({
+                "authentication": {"providers": [provider("partners", "partners"), provider("corporate", "idp")]},
+                "admin_login": {
+                    "provider": "corporate", "client_id": "greengateway-admin",
+                    "client_secret": alias("login"),
+                    "redirect_uri": "https://gateway.example.test/v1/admin/auth/callback"
+                }
+            }),
+        ),
+    ]
+}
+
+/// A refusal that has nothing to do with any secret reference: forwarded
+/// headers trusted from no proxy.
+fn untrusted_proxy_headers() -> Value {
+    json!({"trusted_proxies": {"trust_headers": true}})
+}
+
+/// Writes a production deployment of `members` and re-pins the bundle.
+fn write_deployment(fixture: &Fixture, members: &[&Value]) {
+    let mut spec = json!({"profile": "production"});
+    for member in members {
+        for (name, value) in member.as_object().expect("spec members") {
+            spec[name] = value.clone();
+        }
+    }
+    fixture.write(
+        "deployment.yaml",
+        &json!({"apiVersion": "greengateway.dev/v1alpha1", "kind": "GatewayDeployment", "spec": spec})
+            .to_string(),
+    );
+    fixture.pin_policy_version("0.1.0");
+}
+
+#[test]
+fn validate_and_doctor_report_compiler_refusals_for_a_reference_bundle() {
+    let fixture = Fixture::valid();
+    let refusal = untrusted_proxy_headers();
+    for (kind, members) in reference_kinds("a") {
+        // The reference alone is valid, and the compiler stays unreported.
+        write_deployment(&fixture, &[&members]);
+        for command in ["validate", "doctor"] {
+            let (exit, captured) = run(&[command, fixture.path(), "--format", "json"]);
+            assert_eq!(
+                exit,
+                Exit::Success,
+                "{command} {kind}: {}",
+                captured.stdout()
+            );
+            assert_no_canary(&captured);
+            assert_eq!(
+                report(&captured)["result"]["bundle"]["deployment"]["offlineCompiler"],
+                "not_checked",
+                "{command} {kind}"
+            );
+        }
+
+        // A compiler rule unrelated to the reference still runs and refuses.
+        write_deployment(&fixture, &[&members, &refusal]);
+        for command in ["validate", "doctor"] {
+            let (exit, captured) = run(&[command, fixture.path(), "--format", "json"]);
+            assert_eq!(
+                exit,
+                Exit::Invalid,
+                "{command} {kind}: {}",
+                captured.stdout()
+            );
+            assert_no_canary(&captured);
+            let result = report(&captured);
+            let diagnostics = result["diagnostics"].as_array().expect("diagnostics");
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|item| item["code"] == "bundle.invalid_deployment_setting"
+                        && item["location"]["file"] == "deployment.yaml"
+                        && item["location"]["pointer"] == "/spec/trusted_proxies/cidrs"),
+                "{command} {kind}: {result}"
+            );
+            if command == "validate" {
+                assert_eq!(
+                    codes(&result),
+                    ["bundle.invalid_deployment_setting"],
+                    "{kind}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn no_validate_doctor_or_diff_output_carries_a_reference_alias() {
+    let refusal = untrusted_proxy_headers();
+    let base = Fixture::valid();
+    let candidate = Fixture::valid();
+    let formats: [&[&str]; 3] = [&[], &["--format", "json"], &["--format", "sarif"]];
+    for ((kind, members), (_, other)) in reference_kinds("a").into_iter().zip(reference_kinds("b"))
+    {
+        for extra in [&[][..], &[&refusal][..]] {
+            let candidate_members: Vec<&Value> = [&members]
+                .into_iter()
+                .chain(extra.iter().copied())
+                .collect();
+            // The base holds the same references under other aliases, so the
+            // diff sees each reference change.
+            let base_members: Vec<&Value> =
+                [&other].into_iter().chain(extra.iter().copied()).collect();
+            write_deployment(&candidate, &candidate_members);
+            write_deployment(&base, &base_members);
+            for format in formats {
+                let mut runs = vec![
+                    [&["validate", candidate.path()][..], format].concat(),
+                    [
+                        &["diff", candidate.path(), "--against", base.path()][..],
+                        format,
+                    ]
+                    .concat(),
+                ];
+                if format.last() != Some(&"sarif") {
+                    runs.push([&["doctor", candidate.path()][..], format].concat());
+                }
+                for words in runs {
+                    let (_, captured) = run(&words);
+                    assert!(
+                        !captured.stdout().is_empty() || !captured.stderr().is_empty(),
+                        "{kind} {words:?}"
+                    );
+                    assert_no_canary(&captured);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn an_invalid_bundle_exits_3_with_located_value_free_diagnostics() {
     let fixture = Fixture::valid();
