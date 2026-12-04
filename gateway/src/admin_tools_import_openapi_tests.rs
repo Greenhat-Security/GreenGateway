@@ -322,6 +322,37 @@ async fn admin_openapi_tools_import_paths_follow_a_custom_admin_prefix() {
     );
     let etag = etag_of(&headers);
 
+    // The `/v1/admin` spellings are not mounted: each request here would
+    // succeed if they were (the ETag is current, `createWidget` is generated
+    // and not yet registered, and `application/json` is admitted on any
+    // path, the handler parsing the YAML text whatever the Content-Type).
+    // Unmounted, they fall through to the proxy, whose upstream
+    // (127.0.0.1:65535) is unreachable, so the only answer that satisfies the
+    // check is the proxy's 502.
+    for (uri, body) in [
+        (PREVIEW, widget_openapi_spec().to_owned()),
+        (REGISTER, register_body(&["createWidget"])),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(tools_request(
+                Method::POST,
+                uri,
+                Some(&harness.admin_token),
+                Some("application/json"),
+                body,
+                Some(etag.as_bytes()),
+                &[],
+            ))
+            .await
+            .expect("the request completes");
+        assert_eq!(
+            response.status(),
+            StatusCode::BAD_GATEWAY,
+            "POST {uri} should fall through to the proxy under ADMIN_PREFIX=/ops"
+        );
+    }
+
     let (status, _, registered) = exchange(
         router,
         tools_request(
@@ -344,30 +375,6 @@ async fn admin_openapi_tools_import_paths_follow_a_custom_admin_prefix() {
         None,
         "POST /v1/ops/tools/openapi/register",
     );
-
-    for (uri, content_type, body) in [
-        (PREVIEW, "text/plain", widget_openapi_spec().to_owned()),
-        (REGISTER, "application/json", register_body(&["getWidget"])),
-    ] {
-        let response = router
-            .clone()
-            .oneshot(tools_request(
-                Method::POST,
-                uri,
-                Some(&harness.admin_token),
-                Some(content_type),
-                body,
-                Some(etag.as_bytes()),
-                &[],
-            ))
-            .await
-            .expect("the request completes");
-        assert!(
-            !response.status().is_success(),
-            "POST {uri} answered {} under ADMIN_PREFIX=/ops",
-            response.status()
-        );
-    }
 }
 
 /// The document lists exactly the routed methods with their permissions,
@@ -1091,6 +1098,30 @@ async fn the_admin_openapi_tools_import_operations_match_the_router() {
             );
         }
     }
+    // The preview's 500 comes only from reading the standalone tools file
+    // (`current_tools_document`); it never merges or writes, and cluster mode
+    // answers 503 instead.
+    let preview_failed = documented_description(&document, PREVIEW, "500");
+    assert!(
+        preview_failed.contains(
+            "Standalone only: `tools file read failed` or `tools file ETag computation failed`"
+        ) && preview_failed.contains("Cluster mode never answers 500 here"),
+        "the preview 500 should label both of its messages standalone only"
+    );
+    for absent in ["merge failed", "persist failed", "Both modes"] {
+        assert!(
+            !preview_failed.contains(absent),
+            "the preview 500 should not mention {absent}"
+        );
+    }
+    // Register's new-ETag computation runs after the commit, so its 500 must
+    // not claim that nothing was changed.
+    let register_failed = documented_description(&document, REGISTER, "500");
+    assert!(
+        register_failed.contains("after the registration is committed")
+            && !register_failed.contains("The tools store failed; nothing was changed"),
+        "the register 500 should say the ETag failure can follow a commit"
+    );
     for (paths, message) in [
         (&[PREVIEW, REGISTER][..], "tools control plane unavailable"),
         (&[REGISTER][..], "tools mutation could not be committed"),
@@ -1240,7 +1271,22 @@ async fn the_admin_openapi_tools_import_request_schemas_match_what_the_handler_a
     }
 
     // Accepted by the schema, refused by the handler for what the document
-    // states in prose.
+    // states in prose. The Swagger 2.0 document is one the managed
+    // Connections routes would accept; the legacy routes take OpenAPI 3.x
+    // only.
+    let swagger_2_spec = json!({
+        "swagger": "2.0",
+        "info": {"title": "Widgets", "version": "1.0.0"},
+        "paths": {
+            "/widgets": {
+                "post": {
+                    "operationId": "createWidget",
+                    "responses": {"201": {"description": "created"}}
+                }
+            }
+        }
+    })
+    .to_string();
     let request_description =
         document["components"]["schemas"]["OpenApiToolsRegisterRequest"].to_string();
     let register_400 = documented_description(&document, REGISTER, "400");
@@ -1256,9 +1302,14 @@ async fn the_admin_openapi_tools_import_request_schemas_match_what_the_handler_a
             OPENAPI_TOOLS_UNSUPPORTED_AUTH_REQUIREMENTS_ERROR,
         ),
         (
-            "a specification that is not OpenAPI 3.x",
+            "a specification that does not parse",
             json!({"spec": "openapi: [", "selected_tool_names": ["createWidget"]}),
             "invalid OpenAPI spec",
+        ),
+        (
+            "a well-formed Swagger 2.0 specification",
+            json!({"spec": swagger_2_spec, "selected_tool_names": ["createWidget"]}),
+            "Only OpenAPI 3.x is accepted",
         ),
     ] {
         assert!(request_schema.is_valid(&body), "the schema refuses {what}");
@@ -1277,6 +1328,15 @@ async fn the_admin_openapi_tools_import_request_schemas_match_what_the_handler_a
             register_400.contains(prose) || request_description.contains(prose),
             "the document should state {prose:?}"
         );
+        if what.contains("specification") {
+            assert!(
+                refused["error"]
+                    .as_str()
+                    .is_some_and(|error| error.starts_with("invalid OpenAPI spec: ")),
+                "{what}: error {:?}",
+                refused["error"]
+            );
+        }
     }
     assert!(
         request_schema.is_valid(&json!({"spec": spec, "selected_tool_names": ["createWidget"]}))

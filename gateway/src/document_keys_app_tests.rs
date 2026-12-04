@@ -1070,19 +1070,48 @@ mod cluster_document_keys {
             config.upstream_url = Some("http://127.0.0.1:65535".into());
         })
         .await;
-        let mut request = Request::builder()
-            .method(Method::POST)
-            .uri(REGISTER)
-            .header(header::AUTHORIZATION, "Bearer test-token")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::IF_MATCH, committed.as_str())
-            .header("idempotency-key", caller_key(74))
-            .body(Body::from(body(&["getWidget"])))
+        let issuerless_register = |key: Option<String>| {
+            let mut request = Request::builder()
+                .method(Method::POST)
+                .uri(REGISTER)
+                .header(header::AUTHORIZATION, "Bearer test-token")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::IF_MATCH, committed.as_str());
+            if let Some(key) = key {
+                request = request.header("idempotency-key", key);
+            }
+            let mut request = request.body(Body::from(body(&["getWidget"]))).unwrap();
+            let principal = test_principal(&["policy-admin"]);
+            assert!(principal.issuer.is_none());
+            request.extensions_mut().insert(principal);
+            request
+        };
+        // The control: unkeyed, the same principal and body pass the policy
+        // stage and the handler's permission check and reach tool selection,
+        // which refuses the API-key-header tool. So the keyed 403 below is
+        // the key owner's missing issuer, not a permission refusal.
+        let response = issuerless_router
+            .clone()
+            .oneshot(issuerless_register(None))
+            .await
             .unwrap();
-        let principal = test_principal(&["policy-admin"]);
-        assert!(principal.issuer.is_none());
-        request.extensions_mut().insert(principal);
-        let response = issuerless_router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let refused = json_body(response).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", refused["error"]);
+        assert_eq!(refused["unsupported_tool_names"], json!(["getWidget"]));
+        assert_token_answer(
+            &document,
+            REGISTER,
+            "post",
+            status,
+            &refused,
+            Some("UnsupportedToolAuthRequirements"),
+        );
+        let response = issuerless_router
+            .clone()
+            .oneshot(issuerless_register(Some(caller_key(74))))
+            .await
+            .unwrap();
         let status = response.status();
         let refused = json_body(response).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{:?}", refused["error"]);
