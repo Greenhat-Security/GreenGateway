@@ -1783,6 +1783,126 @@ class ReferenceDriverTests(unittest.TestCase):
                 self.assertNotIn(token.split(".")[2], path.read_text(encoding="utf-8"))
 
 
+REFERENCE_WORKFLOW = ROOT / ".github/workflows/qualification-reference.yml"
+
+
+def workflow_steps(text):
+    """The steps of the reference workflow's one job, each as its own block of text."""
+    body = text.split("\n    steps:\n", 1)[1]
+    return [block for block in re.split(r"\n(?=      - )", body) if block.startswith("      - ")]
+
+
+def step_named(steps, name):
+    matches = [step for step in steps if re.search(rf"^      - name: {re.escape(name)}$", step, re.M)]
+    if len(matches) != 1:
+        raise AssertionError(f"expected one step named {name!r}, found {len(matches)}")
+    return matches[0]
+
+
+class ReferenceWorkflowTests(unittest.TestCase):
+    """The manual workflow of the reference run (#389 Part 1), read as text: nothing here runs it."""
+
+    def setUp(self):
+        self.text = REFERENCE_WORKFLOW.read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.steps = workflow_steps(self.text)
+
+    def test_the_workflow_is_manual_only_and_never_runs_on_a_pull_request_or_push(self):
+        self.assertTrue(self.text.startswith("# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION\n"))
+        triggers = re.search(r'^"on":\n((?:  .*\n|\n)*)', self.text, re.M)
+        self.assertIsNotNone(triggers)
+        events = re.findall(r"^  ([a-z_]+):", triggers.group(1), re.M)
+        self.assertEqual(events, ["workflow_dispatch"])
+        jobs = re.findall(r"^  ([a-z][a-z0-9-]*):\n", self.text.split("\njobs:\n", 1)[1], re.M)
+        self.assertEqual(jobs, ["reference-run"])
+        self.assertIn("\n    runs-on: ubuntu-latest\n", self.text)
+        self.assertIn("\n    timeout-minutes: 150\n", self.text)
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("qualification-reference", ci)
+
+    def test_the_job_token_holds_read_permissions_only_and_no_secret(self):
+        block = re.search(r"^permissions:\n((?:  .*\n)+)", self.text, re.M)
+        self.assertIsNotNone(block)
+        granted = dict(re.findall(r"^  ([a-z-]+): ([a-z]+)$", block.group(1), re.M))
+        self.assertEqual(granted.get("contents"), "read")
+        self.assertEqual(set(granted.values()), {"read"})
+        self.assertLessEqual(set(granted), {"contents", "actions", "attestations", "packages"})
+        self.assertEqual(self.text.count("\npermissions:"), 1)
+        self.assertNotIn("secrets.", self.text)
+        self.assertNotRegex(self.text, r"\n\s+environment:")
+        self.assertNotIn("write", block.group(1))
+
+    def test_inputs_reach_scripts_only_through_validated_environment_variables(self):
+        inputs = re.findall(r"^      ([a-z-]+):\n        description:", self.text, re.M)
+        self.assertEqual(inputs, ["release-digest", "source-sha", "source-ref", "drills"])
+        for line in self.text.splitlines():
+            if "inputs." in line:
+                with self.subTest(line=line):
+                    self.assertRegex(line, r"^          [A-Z_]+: \$\{\{ inputs\.[a-z-]+ \}\}$")
+        self.assertNotIn("github.event.inputs", self.text)
+        names = [re.search(r"^      - name: (.*)$", step, re.M).group(1) for step in self.steps]
+        validate = step_named(self.steps, "Validate the inputs")
+        for pattern in ("^sha256:[0-9a-f]{64}$", "^[0-9a-f]{40}$", "^(refs/heads/main|refs/tags/v"):
+            self.assertIn(pattern, validate)
+        for drill in PART1_DRILLS:
+            self.assertIn(drill, validate)
+        for drill in LATER_DRILLS:
+            self.assertNotIn(drill, validate)
+        self.assertNotRegex(validate, r"echo[^\n]*\$(RELEASE_DIGEST|SOURCE_SHA|SOURCE_REF|DRILLS)")
+        self.assertLess(names.index("Validate the inputs"), names.index("Find and download the release's image evidence"))
+        self.assertEqual(names.index("Validate the inputs"), 2)
+
+    def test_kind_kubectl_and_the_node_image_are_pinned_verified_and_recorded(self):
+        pins = dict(re.findall(r"^      (KIND_VERSION|KIND_SHA256|KUBECTL_VERSION|KUBECTL_SHA256|KIND_NODE_IMAGE): (\S+)$",
+                               self.text, re.M))
+        self.assertEqual(len(pins), 5)
+        self.assertRegex(pins["KIND_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(pins["KUBECTL_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(pins["KIND_SHA256"], r"^[0-9a-f]{64}$")
+        self.assertRegex(pins["KUBECTL_SHA256"], r"^[0-9a-f]{64}$")
+        node = re.fullmatch(r"kindest/node:(v\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}", pins["KIND_NODE_IMAGE"])
+        self.assertIsNotNone(node)
+        self.assertEqual(node.group(1), pins["KUBECTL_VERSION"])
+        install = step_named(self.steps, "Install the pinned kind and kubectl")
+        self.assertEqual(install.count("sha256sum --check --strict"), 2)
+        for binary in ("kind", "kubectl"):
+            download = install.index(f'--output "$bin/{binary}"')
+            self.assertLess(download, install.index(f'  $bin/{binary}" | sha256sum --check --strict'))
+        cluster = step_named(self.steps, "Create the throwaway kind cluster")
+        self.assertIn('--image "$KIND_NODE_IMAGE"', cluster)
+        self.assertIn("--config docs/deployment/qualification/reference/kind-config.yaml", cluster)
+        controls = (ROOT / "docs/deployment/dependency-controls.md").read_text(encoding="utf-8")
+        for value in pins.values():
+            self.assertIn(value, controls)
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        for action in re.findall(r"uses: ([^\s.][^\s]*)", self.text):
+            self.assertIn(f"uses: {action}", ci)
+
+    def test_the_driver_gets_the_release_identity_explicitly(self):
+        run = step_named(self.steps, "Run the Part 1 drills")
+        for argument in ('--context "kind-$CLUSTER"', '--kubectl "$bin/kubectl"', '--release-digest "$RELEASE_DIGEST"',
+                         '--repository "$GITHUB_REPOSITORY"', '--source-sha "$SOURCE_SHA"',
+                         '--source-ref "$SOURCE_REF"', '--evidence-dir "$RUNNER_TEMP/image-evidence"',
+                         '--output-dir "$RUNNER_TEMP/reference-records"'):
+            self.assertIn(argument, run)
+        self.assertIn("python scripts/qualification_reference.py run", run)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", run)
+
+    def test_only_the_checked_evidence_is_uploaded_for_seven_days(self):
+        uploads = [step for step in self.steps if "actions/upload-artifact@" in step]
+        self.assertEqual(len(uploads), 1)
+        upload = uploads[0]
+        self.assertIn("path: ${{ runner.temp }}/reference-records/evidence.json\n", upload + "\n")
+        self.assertIn("if: ${{ always() && steps.evidence.outcome == 'success' }}", upload)
+        self.assertIn("retention-days: 7", upload)
+        self.assertIn("if-no-files-found: error", upload)
+        check = step_named(self.steps, "Check the evidence")
+        self.assertIn("id: evidence", check)
+        self.assertIn('python scripts/qualification.py evidence "$records/evidence.json" --records-dir "$records"', check)
+        self.assertNotIn("slo-summary", self.text)
+        diagnostics = step_named(self.steps, "Show the reference workloads on failure")
+        self.assertNotRegex(diagnostics, r"(?i)\bsecrets?\b|-o yaml|-o json|describe|configmap")
+
+
 class WiringTests(unittest.TestCase):
     def test_a_required_job_runs_the_kit_checks_unconditionally(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
