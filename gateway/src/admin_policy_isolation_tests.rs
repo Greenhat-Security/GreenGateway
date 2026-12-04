@@ -169,11 +169,14 @@ fn simulation_cases(upstream_origin: &str, upstream_port: u16) -> Value {
             "principal": caller(),
             "sequence": { "at_ms": [0, 0, 0] }
         }),
+        // The original test's `anonymous-sequence`, as the live control's
+        // identity: an anonymous principal is keyed apart from the probed
+        // bucket, so a charge for it would go unseen.
         json!({
-            "id": "anonymous-sequence",
+            "id": "caller-pair-sequence",
             "kind": "rate",
             "request": { "method": "GET", "path": "/limited/a" },
-            "principal": "anonymous",
+            "principal": caller(),
             "sequence": { "at_ms": [0, 0] }
         }),
         json!({
@@ -298,7 +301,7 @@ fn revision_source(version: i64) -> Value {
 /// One gateway per test, so no test inherits another's bucket, circuit,
 /// database or capture state. The fixtures are in place before any baseline:
 /// a bound suggestion, a recorded policy version, a stored suite, an analysis
-/// suppression and, last, a draft.
+/// suppression, a different live policy and, last, a draft.
 struct IsolationHarness {
     router: Router,
     capture: audit::sink::tests::CaptureSink,
@@ -309,8 +312,13 @@ struct IsolationHarness {
     /// The draft `isolation-admin` owns: its id and strong ETag.
     draft_id: String,
     draft_etag: String,
-    /// The history version the fixture `PUT` recorded.
+    /// The history version the first fixture `PUT` recorded. A later `PUT`
+    /// replaces it, so it is not the live policy and activating it would move
+    /// the live ETag.
     revision: i64,
+    /// The fingerprint of the finding the fixture suppression names. The
+    /// suppression binds the revision.
+    suppressed_fingerprint: String,
     policy: TempPolicyFile,
     history: TempDb,
     discovery: TempDb,
@@ -434,12 +442,14 @@ async fn isolation_harness() -> IsolationHarness {
         draft_id: String::new(),
         draft_etag: String::new(),
         revision: 0,
+        suppressed_fingerprint: String::new(),
         policy,
         history,
         discovery,
     };
 
-    // A recorded policy version for the revision runs.
+    // A recorded policy version for the revision runs. It is live only until
+    // the fixture suppression binds it.
     let (etag, _) = current_policy(&harness.router).await;
     let replaced = send(
         &harness,
@@ -518,6 +528,30 @@ async fn isolation_harness() -> IsolationHarness {
     )
     .await;
     assert_eq!(suppressed.status(), StatusCode::CREATED);
+    harness.suppressed_fingerprint = report["findings"][0]["fingerprint"]
+        .as_str()
+        .expect("a finding names its fingerprint")
+        .to_owned();
+
+    // A different live policy, so the revision the runs name is a historical
+    // version: a run that activated it would move the live ETag.
+    let replaced = send(
+        &harness,
+        admin_request(
+            Method::PUT,
+            POLICY_ADMIN_ROUTE,
+            Some(isolation_policy_document("policy-isolation-live")),
+            &[("if-match", &etag)],
+        ),
+    )
+    .await;
+    assert_eq!(replaced.status(), StatusCode::OK);
+    let revision_etag = etag;
+    let etag = policy_etag_header(&replaced);
+    assert_ne!(
+        etag, revision_etag,
+        "the live policy should not be the revision"
+    );
 
     // Last: a draft. The run window's baseline waits for this request's
     // access record, so every earlier fixture record is delivered by then.
@@ -783,6 +817,10 @@ fn close_window(
     assert_eq!(access_records, runs, "one access record per run");
     assert_eq!(records, vec![event_type.to_owned(); runs]);
 
+    // The snapshot drives the runtime again, so work a run spawned and left
+    // running gets its turn there; the checks after it catch what it did.
+    let events_checked = harness.capture.events().len();
+    let reads = policy_reads(harness);
     let after = runtime.block_on(snapshot(harness));
     assert!(
         after == window.before,
@@ -794,6 +832,21 @@ fn close_window(
         harness.resolver.lookups(),
         window.lookups_before,
         "a lookup arrived while the window was checked"
+    );
+    assert!(
+        harness.upstream.try_recv().is_err(),
+        "a run reached the upstream after returning"
+    );
+    // The snapshot's own policy read is the only record since the check.
+    wait_for_access_records(harness, "GET", POLICY_ADMIN_ROUTE, reads + 1);
+    let late: Vec<String> = harness.capture.events()[events_checked..]
+        .iter()
+        .filter(|event| !is_access_record(event, "GET", POLICY_ADMIN_ROUTE))
+        .map(|event| event.event_type.clone())
+        .collect();
+    assert!(
+        late.is_empty(),
+        "a run wrote audit records after returning: {late:?}"
     );
     harness.resolver.deny(false);
 }
@@ -886,7 +939,7 @@ fn the_isolation_harness_sees_live_network_work_and_live_state_changes() {
     let second = runtime.block_on(live_get(&harness, "/limited/a"));
     assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
 
-    // A draft edit changes the drafts table and nothing else.
+    // A draft edit changes the drafts table.
     let before = runtime.block_on(snapshot(&harness));
     let patched = runtime.block_on(send(
         &harness,
@@ -980,6 +1033,33 @@ fn a_simulation_under_network_deny_changes_nothing_but_its_own_audit_record() {
             .map(|case| case["results"][0]["candidate"]["sequence"]["steps"].clone());
         // The synthetic bucket ran out; the live one, probed below, did not.
         assert_eq!(steps, Some(json!(["allowed", "limited", "limited"])));
+        // The unresolved upstream destination is reported as missing its
+        // resolution evidence in every projection, not looked up.
+        let unresolved: Vec<(Value, Value)> = report["cases"]
+            .as_array()
+            .and_then(|cases| {
+                cases
+                    .iter()
+                    .find(|case| case["id"] == json!("upstream-egress-unresolved"))
+            })
+            .and_then(|case| case["results"].as_array())
+            .map(|results| {
+                results
+                    .iter()
+                    .map(|result| {
+                        (
+                            result["candidate"]["limitation"].clone(),
+                            result["candidate"]["resolution"].clone(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            unresolved,
+            vec![(json!("missing_resolution_evidence"), json!("none")); 2],
+            "the unresolved upstream destination should stay undecided"
+        );
     }
     close_window(
         &runtime,
@@ -1095,6 +1175,7 @@ fn an_analysis_under_network_deny_changes_nothing_but_its_own_audit_record() {
         draft_source(&harness.draft_id, &harness.draft_etag),
         revision_source(harness.revision),
     ];
+    let fingerprint = json!(harness.suppressed_fingerprint);
     for (index, candidate) in candidates.iter().enumerate() {
         let response = runtime.block_on(send(
             &harness,
@@ -1111,6 +1192,28 @@ fn an_analysis_under_network_deny_changes_nothing_but_its_own_audit_record() {
             ),
         ));
         assert_eq!(response.status(), StatusCode::OK, "analysis {index}");
+        let report = runtime.block_on(json_body(response));
+        // The stored suppression was read: an unreadable store would
+        // suppress nothing and still answer 200.
+        assert_eq!(
+            report["suppressions"],
+            json!({ "available": true, "records": 1 }),
+            "analysis {index}"
+        );
+        assert_eq!(report["complete"], json!(true), "analysis {index}");
+        if candidate["source"] == json!("revision") {
+            // The revision is the policy the suppression binds, so its
+            // analysis reports the fixture finding suppressed.
+            let state = report["findings"]
+                .as_array()
+                .and_then(|findings| {
+                    findings
+                        .iter()
+                        .find(|finding| finding["fingerprint"] == fingerprint)
+                })
+                .map(|finding| finding["suppression"]["state"].clone());
+            assert_eq!(state, Some(json!("suppressed")), "analysis {index}");
+        }
     }
     close_window(
         &runtime,
