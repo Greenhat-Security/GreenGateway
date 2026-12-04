@@ -3782,5 +3782,7 @@ mod admin_policy_analysis_suppressions_tests;
 mod admin_policy_evidence_runs_tests;
 #[path = "admin_policy_evidence_tests.rs"]
 mod admin_policy_evidence_tests;
+#[path = "admin_policy_isolation_tests.rs"]
+mod admin_policy_isolation_tests;
 #[path = "admin_policy_stored_candidates_tests.rs"]
 mod admin_policy_stored_candidates_tests;
