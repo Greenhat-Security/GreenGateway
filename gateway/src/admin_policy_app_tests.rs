@@ -711,6 +711,66 @@ async fn policy_put_succeeds_with_warning_when_history_append_fails_after_commit
     assert_eq!(live_policy, expected_policy);
 }
 
+/// A `PUT /admin/policy` killed after it wrote its temporary file and before
+/// the rename leaves the base live, and its retry applies exactly once. The
+/// handler has no seam there, so the state is rebuilt on disk.
+#[tokio::test]
+async fn a_policy_write_that_dies_before_its_file_is_replaced_changes_nothing_at_restart() {
+    use super::admin_policy_drafts_tests::{
+        rebuild_a_write_that_dies_before_its_rename, sentinel_policy, sentinel_route,
+        serves_sentinel,
+    };
+
+    let sentinel = sentinel_route("put-before-rename");
+    let policy = TempPolicyFile::new(&policy_document_string("x6-put-before-rename", "test:old"));
+    let history_db = TempDb::new("policy-history-x6-put-before-rename");
+    let router = policy_admin_router_with_history(Some(&policy), &history_db);
+    let (base_etag, _) = current_policy(&router).await;
+    drop(router);
+    let candidate = sentinel_policy("x6-put-before-rename-candidate", &sentinel);
+    let _leftovers = rebuild_a_write_that_dies_before_its_rename(&policy.path, &candidate);
+
+    let router = policy_admin_router_with_history(Some(&policy), &history_db);
+    let (live_etag, live) = current_policy(&router).await;
+    assert_eq!(live_etag, base_etag);
+    assert!(!serves_sentinel(&live, &sentinel));
+    assert_eq!(policy_history_entries(&router, None).await.len(), 0);
+
+    let put = |if_match: &str| {
+        policy_admin_request(
+            Method::PUT,
+            POLICY_ADMIN_ROUTE,
+            Some(test_principal(&["admin"])),
+            Some(candidate.to_string()),
+            Some(if_match),
+        )
+    };
+    let retry = router
+        .clone()
+        .oneshot(put(&base_etag))
+        .await
+        .expect("policy PUT should complete");
+    assert_eq!(retry.status(), StatusCode::OK);
+    let new_etag = policy_etag_header(&retry);
+    drop(retry);
+    let (live_etag, live) = current_policy(&router).await;
+    assert_eq!(live_etag, new_etag);
+    assert!(serves_sentinel(&live, &sentinel));
+    assert_eq!(policy_history_entries(&router, None).await.len(), 1);
+
+    let disk_before = fs::read(&policy.path).expect("policy file should read");
+    let second = router
+        .clone()
+        .oneshot(put(&base_etag))
+        .await
+        .expect("policy PUT should complete");
+    assert_eq!(second.status(), StatusCode::PRECONDITION_FAILED);
+    let disk_unchanged = fs::read(&policy.path).expect("policy file should read") == disk_before;
+    assert!(disk_unchanged, "the refused retry rewrote the policy file");
+    assert_eq!(current_policy(&router).await.0, new_etag);
+    assert_eq!(policy_history_entries(&router, None).await.len(), 1);
+}
+
 #[tokio::test]
 async fn policy_rule_create_succeeds_with_warning_when_history_append_fails_after_commit() {
     let initial_policy = policy_document_string("initial-policy", "test:old");

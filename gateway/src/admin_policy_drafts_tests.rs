@@ -4,6 +4,7 @@
 //! `storage::contract_tests`; cluster-mode publication is in
 //! `cluster_policy_tests`.
 use super::*;
+use crate::rbac::policy::PolicyFile;
 
 fn draft_uri(draft_id: &str) -> String {
     format!("{POLICY_DRAFTS_ADMIN_ROUTE}/{draft_id}")
@@ -112,20 +113,20 @@ async fn create_draft(
 }
 
 async fn publish(router: &Router, draft_id: &str, draft_etag: &str, policy_etag: &str) -> Response {
-    send(
-        router,
-        draft_request(
-            Method::POST,
-            &draft_publish_uri(draft_id),
-            admin(),
-            None,
-            &[
-                (POLICY_DRAFT_ETAG_HEADER, draft_etag),
-                ("if-match", policy_etag),
-            ],
-        ),
+    send(router, publish_request(draft_id, draft_etag, policy_etag)).await
+}
+
+fn publish_request(draft_id: &str, draft_etag: &str, policy_etag: &str) -> Request<Body> {
+    draft_request(
+        Method::POST,
+        &draft_publish_uri(draft_id),
+        admin(),
+        None,
+        &[
+            (POLICY_DRAFT_ETAG_HEADER, draft_etag),
+            ("if-match", policy_etag),
+        ],
     )
-    .await
 }
 
 fn captured_router(policy: &TempPolicyFile) -> (Router, audit::sink::tests::CaptureSink) {
@@ -1290,12 +1291,14 @@ async fn draft_routes_without_a_policy_authority_answer_like_the_policy_api() {
     }
 }
 
-/// The draft routes over a file authority at `policy_file` whose live policy
-/// is `policy_document(policy_id, ..)`, and `store`, without history.
+/// The draft routes and `PUT /admin/policy` over a file authority at
+/// `policy_file` whose live policy is `policy_document(policy_id, ..)`,
+/// `store`, and `history_store` when one is given.
 fn direct_draft_router(
     policy_file: std::path::PathBuf,
     policy_id: &str,
     store: Arc<dyn storage::PolicyDraftStore>,
+    history_store: Option<Arc<dyn storage::PolicyHistory>>,
     audit_log: audit::AuditLog,
 ) -> Router {
     let live_policy = parse_policy_body(policy_document_string(policy_id, "test:old").as_bytes())
@@ -1305,7 +1308,7 @@ fn direct_draft_router(
     let policy_state = PolicyAdminState {
         policy_file: Some(policy_file),
         rbac_state: Some(rbac_state),
-        history_store: None,
+        history_store,
         draft_store: Some(store),
         evidence_run_store: None,
         test_suite_store: None,
@@ -1325,7 +1328,10 @@ fn direct_draft_router(
         max_body_size: 1024 * 1024,
     };
     Router::new()
-        .route(POLICY_ADMIN_ROUTE, get(policy_get_endpoint))
+        .route(
+            POLICY_ADMIN_ROUTE,
+            get(policy_get_endpoint).put(policy_put_endpoint),
+        )
         .route(
             POLICY_DRAFTS_ADMIN_ROUTE,
             post(policy_draft_create_endpoint),
@@ -1426,6 +1432,7 @@ async fn a_publication_whose_draft_cannot_be_marked_still_reports_the_commit() {
         policy.path.clone(),
         "unmarked-policy",
         Arc::new(UnmarkableDraftStore(store)),
+        None,
         audit_log,
     );
     let (base_etag, _) = current_policy(&router).await;
@@ -1497,6 +1504,7 @@ async fn a_publication_the_commit_refuses_is_audited_as_refused() {
         unwritable.clone(),
         "commit-refused-policy",
         Arc::new(store),
+        None,
         audit_log,
     );
     let (base_etag, _) = current_policy(&router).await;
@@ -1539,4 +1547,627 @@ async fn a_publication_the_commit_refuses_is_audited_as_refused() {
     );
     assert!(events_of(&capture, audit::event::POLICY_DRAFT_PUBLISHED).is_empty());
     assert!(events_of(&capture, audit::event::POLICY_CHANGED).is_empty());
+}
+
+// Crash recovery of an unbound policy write and a draft publication
+// (V-PUB-03). A test-only history or draft store parks the real handler at
+// one step; the router is then dropped and a new one built on the same
+// files, which is the durable state a process death at that step leaves.
+// The point before the policy file's rename has no seam in the handler, so
+// it is rebuilt on disk instead. Nothing here asserts whether an audit event
+// survived the stop, or the history row a stop between the rename and the
+// history append never writes.
+
+/// How long a request may take to reach its stop, or to finish once released.
+const STOP_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The store side of a stop: signals once it is reached, then waits until
+/// the test releases it.
+struct Park {
+    reached: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    release: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+}
+
+/// The test side of a stop.
+pub(super) struct ParkHandle {
+    reached: tokio::sync::oneshot::Receiver<()>,
+    release: tokio::sync::oneshot::Sender<()>,
+}
+
+fn park() -> (Park, ParkHandle) {
+    let (reached_tx, reached_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    (
+        Park {
+            reached: std::sync::Mutex::new(Some(reached_tx)),
+            release: std::sync::Mutex::new(Some(release_rx)),
+        },
+        ParkHandle {
+            reached: reached_rx,
+            release: release_tx,
+        },
+    )
+}
+
+impl Park {
+    async fn wait(&self) {
+        let reached = self.reached.lock().expect("park should lock").take();
+        if let Some(reached) = reached {
+            let _ = reached.send(());
+        }
+        let release = self.release.lock().expect("park should lock").take();
+        if let Some(release) = release {
+            let _ = release.await;
+        }
+    }
+}
+
+/// A policy history that stops the handler at its append, after the policy
+/// file was replaced and reloaded, and never writes a version.
+pub(super) struct ParkedHistory(Park);
+
+impl ParkedHistory {
+    pub(super) fn new() -> (Self, ParkHandle) {
+        let (park, handle) = park();
+        (Self(park), handle)
+    }
+}
+
+#[async_trait::async_trait]
+impl storage::PolicyHistory for ParkedHistory {
+    async fn append_version(
+        &self,
+        _actor_user_id: &str,
+        _diff_summary: &Value,
+        _policy: &rbac::Policy,
+    ) -> Result<rbac::policy_history::PolicyVersion, storage::RepositoryError> {
+        self.0.wait().await;
+        Err(storage::RepositoryError::new(
+            storage::RepositoryErrorKind::Unavailable,
+            "policy_history_append",
+        ))
+    }
+
+    async fn list_versions(
+        &self,
+        _filters: &rbac::PolicyHistoryListFilters,
+    ) -> Result<rbac::PolicyHistoryPage, storage::RepositoryError> {
+        Ok(rbac::PolicyHistoryPage {
+            versions: Vec::new(),
+            next_cursor: None,
+        })
+    }
+
+    async fn get_version(
+        &self,
+        _version: i64,
+    ) -> Result<Option<rbac::policy_history::PolicyVersion>, storage::RepositoryError> {
+        Ok(None)
+    }
+}
+
+/// A draft store that delegates every call to `inner`, except the published
+/// mark: that stops the handler before the inner store is called, so no
+/// database lock is held while it waits, and it never writes the mark.
+pub(super) struct ParkedDraftStore {
+    inner: Arc<dyn storage::PolicyDraftStore>,
+    park: Park,
+}
+
+impl ParkedDraftStore {
+    pub(super) fn new(inner: Arc<dyn storage::PolicyDraftStore>) -> (Self, ParkHandle) {
+        let (park, handle) = park();
+        (Self { inner, park }, handle)
+    }
+}
+
+#[async_trait::async_trait]
+impl storage::PolicyDraftStore for ParkedDraftStore {
+    fn limits(&self) -> storage::policy_drafts::PolicyDraftLimits {
+        self.inner.limits()
+    }
+
+    async fn create(
+        &self,
+        draft: storage::policy_drafts::NewPolicyDraft<'_>,
+    ) -> Result<storage::policy_drafts::PolicyDraftCreated, storage::RepositoryError> {
+        self.inner.create(draft).await
+    }
+
+    async fn get(
+        &self,
+        owner: &storage::policy_drafts::PolicyDraftOwner,
+        draft_id: &str,
+    ) -> Result<Option<storage::policy_drafts::PolicyDraftRecord>, storage::RepositoryError> {
+        self.inner.get(owner, draft_id).await
+    }
+
+    async fn list(
+        &self,
+        owner: &storage::policy_drafts::PolicyDraftOwner,
+    ) -> Result<Vec<storage::policy_drafts::PolicyDraftSummary>, storage::RepositoryError> {
+        self.inner.list(owner).await
+    }
+
+    async fn update(
+        &self,
+        owner: &storage::policy_drafts::PolicyDraftOwner,
+        draft_id: &str,
+        expected_revision: i64,
+        change: storage::policy_drafts::PolicyDraftChange<'_>,
+    ) -> Result<Option<storage::policy_drafts::PolicyDraftRecord>, storage::RepositoryError> {
+        match change {
+            storage::policy_drafts::PolicyDraftChange::Published { .. } => {
+                self.park.wait().await;
+                Err(storage::RepositoryError::new(
+                    storage::RepositoryErrorKind::Unavailable,
+                    "policy_draft_update",
+                ))
+            }
+            change => {
+                self.inner
+                    .update(owner, draft_id, expected_revision, change)
+                    .await
+            }
+        }
+    }
+
+    async fn delete(
+        &self,
+        owner: &storage::policy_drafts::PolicyDraftOwner,
+        draft_id: &str,
+        expected_revision: i64,
+    ) -> Result<bool, storage::RepositoryError> {
+        self.inner.delete(owner, draft_id, expected_revision).await
+    }
+}
+
+/// A request parked at its stop, on a router the test no longer holds.
+pub(super) struct StoppedRequest {
+    task: tokio::task::JoinHandle<Result<Response, std::convert::Infallible>>,
+    release: tokio::sync::oneshot::Sender<()>,
+}
+
+/// Send `request` to `router` on its own task and wait until it reaches the
+/// stop `handle` belongs to. The router goes with the task.
+pub(super) async fn stop_request_at(
+    router: Router,
+    request: Request<Body>,
+    handle: ParkHandle,
+) -> StoppedRequest {
+    let task = tokio::spawn(router.oneshot(request));
+    tokio::time::timeout(STOP_TIMEOUT, handle.reached)
+        .await
+        .expect("the request should reach its stop in time")
+        .expect("the parked store should signal its stop");
+    StoppedRequest {
+        task,
+        release: handle.release,
+    }
+}
+
+impl StoppedRequest {
+    /// Let the parked request finish, so it closes its database connections
+    /// before the policy file's history database is deleted. What it answers
+    /// is not asserted.
+    pub(super) async fn release(self) {
+        let _ = self.release.send(());
+        let _ = tokio::time::timeout(STOP_TIMEOUT, self.task)
+            .await
+            .expect("the released request should finish in time");
+    }
+}
+
+/// A route path that only a candidate's body carries: no identifier, ETag
+/// or audit summary contains it, so a message that holds it printed a body.
+pub(super) fn sentinel_route(test: &str) -> String {
+    format!("/x6-sentinel-{test}")
+}
+
+/// `policy_document(policy_id, "test:new")` with one more route, at
+/// `sentinel`.
+pub(super) fn sentinel_policy(policy_id: &str, sentinel: &str) -> Value {
+    let mut policy = policy_document(policy_id, "test:new");
+    policy["routes"]
+        .as_array_mut()
+        .expect("a test policy has routes")
+        .push(json!({
+            "methods": ["GET"],
+            "path_prefix": sentinel,
+            "permission": "test:new"
+        }));
+    policy
+}
+
+/// Whether `policy` has the route at `sentinel`.
+pub(super) fn serves_sentinel(policy: &Value, sentinel: &str) -> bool {
+    policy["routes"].as_array().is_some_and(|routes| {
+        routes
+            .iter()
+            .any(|route| route["path_prefix"].as_str() == Some(sentinel))
+    })
+}
+
+/// The temporary files a policy write leaves beside `policy_file`, removed
+/// when this is dropped, a failed assertion included.
+pub(super) struct LeftoverTempFiles(Vec<std::path::PathBuf>);
+
+impl Drop for LeftoverTempFiles {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+fn leftover_temp_files(policy_file: &std::path::Path) -> LeftoverTempFiles {
+    let prefix = format!(
+        ".{}.",
+        policy_file
+            .file_name()
+            .expect("the policy file has a name")
+            .to_string_lossy()
+    );
+    let directory = policy_file
+        .parent()
+        .expect("the policy file has a directory");
+    LeftoverTempFiles(
+        fs::read_dir(directory)
+            .expect("the policy directory should list")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".tmp"))
+            })
+            .collect(),
+    )
+}
+
+/// What a write killed before its rename leaves: the candidate's complete
+/// temporary file beside the untouched policy file. Rebuilt through the
+/// authority's own persist with a rename that does nothing.
+pub(super) fn rebuild_a_write_that_dies_before_its_rename(
+    policy_file: &std::path::Path,
+    candidate: &Value,
+) -> LeftoverTempFiles {
+    let candidate =
+        rbac::Policy::validate_json_value(candidate.clone()).expect("candidate should validate");
+    candidate
+        .persist_to_file_with_rename(policy_file, |_temp, _target| Ok(()))
+        .expect("the temporary file should be written");
+    let leftovers = leftover_temp_files(policy_file);
+    assert_eq!(
+        leftovers.0.len(),
+        1,
+        "one temporary policy file should be left beside the policy file"
+    );
+    leftovers
+}
+
+fn captured_audit_log() -> (audit::AuditLog, audit::sink::tests::CaptureSink) {
+    let capture = audit::sink::tests::CaptureSink::new();
+    let audit_log = audit::AuditLog::new(Arc::new(capture.clone()) as Arc<dyn audit::AuditSink>);
+    (audit_log, capture)
+}
+
+/// The SQLite draft store where a gateway on `policy` keeps its drafts.
+fn default_draft_store(policy: &TempPolicyFile) -> Arc<dyn storage::PolicyDraftStore> {
+    let path = default_policy_history_sqlite_path(&policy.path.to_string_lossy());
+    Arc::new(storage::SqlitePolicyDraftStore::open(&path).expect("draft store should open"))
+}
+
+/// The draft as `GET` shows it: its ETag and body.
+async fn draft_now(router: &Router, draft_id: &str) -> (String, Value) {
+    let response = send(
+        router,
+        draft_request(Method::GET, &draft_uri(draft_id), admin(), None, &[]),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let etag = policy_etag_header(&response);
+    (etag, json_body(response).await)
+}
+
+async fn history_len(router: &Router) -> usize {
+    policy_history_entries(router, None).await.len()
+}
+
+/// No audit payload carries a policy body: no `policy` member and no
+/// `sentinel`.
+fn assert_no_policy_body(capture: &audit::sink::tests::CaptureSink, sentinel: &str) {
+    for event in capture.events() {
+        let carries_body =
+            event.payload.get("policy").is_some() || event.payload.to_string().contains(sentinel);
+        assert!(!carries_body, "{} carries a policy body", event.event_type);
+    }
+}
+
+fn candidate_etag_of(created: &Value) -> String {
+    created["candidate_etag"]
+        .as_str()
+        .expect("a created draft names its candidate's ETag")
+        .to_owned()
+}
+
+/// A `PUT /admin/policy` stopped after the policy file was replaced and
+/// reloaded, before its history row: at restart the candidate is live whole,
+/// and the retry the client would send is stale and changes nothing.
+#[tokio::test]
+async fn a_policy_write_that_dies_after_its_file_is_replaced_is_live_at_restart_and_its_retry_is_stale(
+) {
+    const POLICY_ID: &str = "x6-put-after-rename";
+    let sentinel = sentinel_route("put-after-rename");
+    let policy = TempPolicyFile::new(&policy_document_string(POLICY_ID, "test:old"));
+    let (history, parked) = ParkedHistory::new();
+    let (audit_log, first_capture) = captured_audit_log();
+    let router = direct_draft_router(
+        policy.path.clone(),
+        POLICY_ID,
+        default_draft_store(&policy),
+        Some(Arc::new(history)),
+        audit_log,
+    );
+    let (base_etag, _) = current_policy(&router).await;
+    let candidate = sentinel_policy("x6-put-after-rename-candidate", &sentinel).to_string();
+    let stopped = stop_request_at(
+        router,
+        policy_admin_request(
+            Method::PUT,
+            POLICY_ADMIN_ROUTE,
+            admin(),
+            Some(candidate.clone()),
+            Some(&base_etag),
+        ),
+        parked,
+    )
+    .await;
+
+    let (router, capture) = captured_router(&policy);
+    let (live_etag, live) = current_policy(&router).await;
+    assert_ne!(live_etag, base_etag, "the candidate should be live");
+    assert!(serves_sentinel(&live, &sentinel));
+
+    let disk_before = fs::read(&policy.path).expect("policy file should read");
+    let history_before = history_len(&router).await;
+    let retry = send(
+        &router,
+        policy_admin_request(
+            Method::PUT,
+            POLICY_ADMIN_ROUTE,
+            admin(),
+            Some(candidate),
+            Some(&base_etag),
+        ),
+    )
+    .await;
+    assert_eq!(retry.status(), StatusCode::PRECONDITION_FAILED);
+    let disk_unchanged = fs::read(&policy.path).expect("policy file should read") == disk_before;
+    assert!(disk_unchanged, "the refused retry rewrote the policy file");
+    assert_eq!(current_policy(&router).await.0, live_etag);
+    assert_eq!(history_len(&router).await, history_before);
+
+    assert_no_policy_body(&first_capture, &sentinel);
+    assert_no_policy_body(&capture, &sentinel);
+    stopped.release().await;
+}
+
+/// A draft publication killed before the policy file's rename leaves the
+/// base live and the draft open, and its retry publishes exactly once.
+#[tokio::test]
+async fn a_draft_publication_that_dies_before_its_policy_file_is_replaced_publishes_once_at_restart(
+) {
+    let sentinel = sentinel_route("draft-before-rename");
+    let policy = TempPolicyFile::new(&policy_document_string(
+        "x6-draft-before-rename",
+        "test:old",
+    ));
+    let candidate = sentinel_policy("x6-draft-before-rename-candidate", &sentinel);
+    let (router, first_capture) = captured_router(&policy);
+    let (base_etag, _) = current_policy(&router).await;
+    let (draft_id, draft_etag, created) =
+        create_draft(&router, &base_etag, Some(candidate.clone())).await;
+    let candidate_etag = candidate_etag_of(&created);
+    drop(router);
+    let _leftovers = rebuild_a_write_that_dies_before_its_rename(&policy.path, &candidate);
+
+    let (router, capture) = captured_router(&policy);
+    assert_eq!(current_policy(&router).await.0, base_etag);
+    let (kept_etag, kept) = draft_now(&router, &draft_id).await;
+    assert_eq!(kept_etag, draft_etag);
+    assert_eq!(kept["state"], "open");
+    assert_eq!(kept["base_etag"], json!(base_etag));
+    assert_eq!(history_len(&router).await, 0);
+
+    let published = publish(&router, &draft_id, &draft_etag, &base_etag).await;
+    assert_eq!(published.status(), StatusCode::OK);
+    assert_eq!(policy_etag_header(&published), candidate_etag);
+    let (live_etag, live) = current_policy(&router).await;
+    assert_eq!(live_etag, candidate_etag);
+    assert!(serves_sentinel(&live, &sentinel));
+    let history = policy_history_entries(&router, None).await;
+    assert_eq!(history.len(), 1);
+    assert_eq!(
+        history[0]["diff_summary"]["action"],
+        "policy_draft_published"
+    );
+
+    let (frozen_etag, _) = draft_now(&router, &draft_id).await;
+    let (status, body) =
+        refusal(publish(&router, &draft_id, &frozen_etag, &candidate_etag).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{}", body["reason"]);
+    assert_eq!(body["reason"], "policy_draft_published");
+    assert_eq!(current_policy(&router).await.0, candidate_etag);
+    assert_eq!(history_len(&router).await, 1);
+
+    assert_no_policy_body(&first_capture, &sentinel);
+    assert_no_policy_body(&capture, &sentinel);
+}
+
+/// A draft publication stopped after the policy file was replaced, before
+/// its history row and its draft mark: at restart the candidate is live and
+/// the draft is still open on the old base, so it cannot publish again.
+#[tokio::test]
+async fn a_draft_publication_that_dies_after_its_policy_file_is_replaced_cannot_publish_again_at_restart(
+) {
+    const POLICY_ID: &str = "x6-draft-after-rename";
+    let sentinel = sentinel_route("draft-after-rename");
+    let policy = TempPolicyFile::new(&policy_document_string(POLICY_ID, "test:old"));
+    let (history, parked) = ParkedHistory::new();
+    let (audit_log, first_capture) = captured_audit_log();
+    let router = direct_draft_router(
+        policy.path.clone(),
+        POLICY_ID,
+        default_draft_store(&policy),
+        Some(Arc::new(history)),
+        audit_log,
+    );
+    let (base_etag, _) = current_policy(&router).await;
+    let (draft_id, draft_etag, created) = create_draft(
+        &router,
+        &base_etag,
+        Some(sentinel_policy(
+            "x6-draft-after-rename-candidate",
+            &sentinel,
+        )),
+    )
+    .await;
+    let candidate_etag = candidate_etag_of(&created);
+    let stopped = stop_request_at(
+        router,
+        publish_request(&draft_id, &draft_etag, &base_etag),
+        parked,
+    )
+    .await;
+
+    let (router, capture) = captured_router(&policy);
+    let (live_etag, live) = current_policy(&router).await;
+    assert_eq!(live_etag, candidate_etag);
+    assert!(serves_sentinel(&live, &sentinel));
+    let (kept_etag, kept) = draft_now(&router, &draft_id).await;
+    assert_eq!(kept_etag, draft_etag);
+    assert_eq!(kept["state"], "open");
+    assert_eq!(kept["base_etag"], json!(base_etag));
+
+    let disk_before = fs::read(&policy.path).expect("policy file should read");
+    let history_before = history_len(&router).await;
+    let (status, body) = refusal(publish(&router, &draft_id, &kept_etag, &live_etag).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{}", body["reason"]);
+    assert_eq!(body["reason"], "policy_draft_base_stale");
+    let disk_unchanged = fs::read(&policy.path).expect("policy file should read") == disk_before;
+    assert!(disk_unchanged, "the refused retry rewrote the policy file");
+    assert_eq!(current_policy(&router).await.0, live_etag);
+    assert_eq!(history_len(&router).await, history_before);
+
+    assert_no_policy_body(&first_capture, &sentinel);
+    assert_no_policy_body(&capture, &sentinel);
+    stopped.release().await;
+}
+
+/// A draft publication stopped after its history row, before the draft is
+/// marked published: at restart the candidate is live with its one history
+/// row, and the draft, still open on the old base, cannot publish again.
+#[tokio::test]
+async fn a_draft_publication_that_dies_before_its_draft_is_marked_keeps_its_history_at_restart() {
+    const POLICY_ID: &str = "x6-draft-before-mark";
+    let sentinel = sentinel_route("draft-before-mark");
+    let policy = TempPolicyFile::new(&policy_document_string(POLICY_ID, "test:old"));
+    let history = rbac::PolicyHistoryStore::open(default_policy_history_sqlite_path(
+        &policy.path.to_string_lossy(),
+    ))
+    .expect("history store should open");
+    let (drafts, parked) = ParkedDraftStore::new(default_draft_store(&policy));
+    let (audit_log, first_capture) = captured_audit_log();
+    let router = direct_draft_router(
+        policy.path.clone(),
+        POLICY_ID,
+        Arc::new(drafts),
+        Some(Arc::new(history)),
+        audit_log,
+    );
+    let (base_etag, _) = current_policy(&router).await;
+    let (draft_id, draft_etag, created) = create_draft(
+        &router,
+        &base_etag,
+        Some(sentinel_policy("x6-draft-before-mark-candidate", &sentinel)),
+    )
+    .await;
+    let candidate_etag = candidate_etag_of(&created);
+    let stopped = stop_request_at(
+        router,
+        publish_request(&draft_id, &draft_etag, &base_etag),
+        parked,
+    )
+    .await;
+
+    let (router, capture) = captured_router(&policy);
+    let (live_etag, live) = current_policy(&router).await;
+    assert_eq!(live_etag, candidate_etag);
+    assert!(serves_sentinel(&live, &sentinel));
+    let history = policy_history_entries(&router, None).await;
+    assert_eq!(history.len(), 1);
+    assert_eq!(
+        history[0]["diff_summary"]["action"],
+        "policy_draft_published"
+    );
+    assert_eq!(history[0]["diff_summary"]["draft_id"], json!(draft_id));
+    let (kept_etag, kept) = draft_now(&router, &draft_id).await;
+    assert_eq!(kept_etag, draft_etag);
+    assert_eq!(kept["state"], "open");
+    assert_eq!(kept["base_etag"], json!(base_etag));
+
+    let disk_before = fs::read(&policy.path).expect("policy file should read");
+    let (status, body) = refusal(publish(&router, &draft_id, &kept_etag, &live_etag).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{}", body["reason"]);
+    assert_eq!(body["reason"], "policy_draft_base_stale");
+    let disk_unchanged = fs::read(&policy.path).expect("policy file should read") == disk_before;
+    assert!(disk_unchanged, "the refused retry rewrote the policy file");
+    assert_eq!(history_len(&router).await, 1);
+
+    assert_no_policy_body(&first_capture, &sentinel);
+    assert_no_policy_body(&capture, &sentinel);
+    stopped.release().await;
+}
+
+/// A publication that got as far as its draft mark is whole at restart:
+/// `policy.draft_published` is the only step left, and standalone does not
+/// make it durable.
+#[tokio::test]
+async fn a_draft_publication_that_dies_after_its_draft_is_marked_is_complete_at_restart() {
+    let sentinel = sentinel_route("draft-after-mark");
+    let policy = TempPolicyFile::new(&policy_document_string("x6-draft-after-mark", "test:old"));
+    let (router, first_capture) = captured_router(&policy);
+    let (base_etag, _) = current_policy(&router).await;
+    let (draft_id, draft_etag, created) = create_draft(
+        &router,
+        &base_etag,
+        Some(sentinel_policy("x6-draft-after-mark-candidate", &sentinel)),
+    )
+    .await;
+    let candidate_etag = candidate_etag_of(&created);
+    let published = publish(&router, &draft_id, &draft_etag, &base_etag).await;
+    assert_eq!(published.status(), StatusCode::OK);
+    assert_eq!(policy_etag_header(&published), candidate_etag);
+    drop(published);
+    drop(router);
+
+    let (router, capture) = captured_router(&policy);
+    let (live_etag, live) = current_policy(&router).await;
+    assert_eq!(live_etag, candidate_etag);
+    assert!(serves_sentinel(&live, &sentinel));
+    let (frozen_etag, frozen) = draft_now(&router, &draft_id).await;
+    assert_eq!(frozen["state"], "published");
+    assert_eq!(frozen["published_etag"], json!(candidate_etag));
+    assert_eq!(history_len(&router).await, 1);
+
+    let (status, body) =
+        refusal(publish(&router, &draft_id, &frozen_etag, &candidate_etag).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{}", body["reason"]);
+    assert_eq!(body["reason"], "policy_draft_published");
+    assert_eq!(current_policy(&router).await.0, candidate_etag);
+    assert_eq!(history_len(&router).await, 1);
+
+    assert_no_policy_body(&first_capture, &sentinel);
+    assert_no_policy_body(&capture, &sentinel);
 }
