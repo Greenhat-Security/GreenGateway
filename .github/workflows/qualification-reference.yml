@@ -190,7 +190,9 @@ jobs:
             echo "::group::$1"
             cluster get pods --namespace "$1" --output wide || true
             cluster get events --namespace "$1" --sort-by .lastTimestamp || true
-            cluster logs --namespace "$1" --selector "$2" --all-containers --prefix --tail 100 --max-log-requests 20 || true
+            # --ignore-errors: a pod whose container has not started must not
+            # hide the logs of the others.
+            cluster logs --namespace "$1" --selector "$2" --all-containers --prefix --tail 100 --max-log-requests 20 --ignore-errors || true
             echo "::endgroup::"
           }
           show gg-ref 'app in (greengateway, greengateway-migrate, greengateway-import)'
