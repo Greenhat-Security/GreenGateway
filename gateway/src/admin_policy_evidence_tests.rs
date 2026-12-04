@@ -1152,8 +1152,9 @@ async fn observed_beside_structural(router: &Router, analysis: &Value) -> Value 
     let structural = analysis_report(router, &structural_request).await;
     assert!(structural.get("observed_replay").is_none());
     for member in ["findings", "summary", "complete", "limitations"] {
-        assert_eq!(
-            report[member], structural[member],
+        // Compared without printing either side: a finding names policy content.
+        assert!(
+            report[member] == structural[member],
             "observations leave the report's {member} unchanged"
         );
     }
