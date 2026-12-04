@@ -215,7 +215,8 @@ fn isolation_suite(upstream_origin: &str, upstream_port: u16) -> Value {
                     "target": { "kind": "proxy_dispatch", "upstream_origin": upstream_origin }
                 },
                 "principal": caller(),
-                "expect": { "logical": "allow" }
+                // The shadow rule observes, so the request is logically denied.
+                "expect": { "logical": "deny", "effect": "observe" }
             },
             {
                 "id": "search-invocation",
@@ -230,7 +231,7 @@ fn isolation_suite(upstream_origin: &str, upstream_port: u16) -> Value {
                 "tool": { "name": "search" },
                 "request": { "method": "GET", "path": "/orders/watched" },
                 "principal": caller(),
-                "expect": { "logical": "allow" }
+                "expect": { "logical": "deny", "effect": "observe" }
             },
             {
                 "id": "limited-sequence",
@@ -250,6 +251,9 @@ fn isolation_suite(upstream_origin: &str, upstream_port: u16) -> Value {
                 "expect": { "logical": "allow" }
             },
             {
+                // With no resolution evidence the run must not resolve the
+                // name itself, so it reports this case incomplete; with the
+                // evidence it would allow, as the case above does.
                 "id": "upstream-egress-unresolved",
                 "kind": "egress",
                 "destination": upstream,
@@ -983,6 +987,137 @@ fn a_simulation_under_network_deny_changes_nothing_but_its_own_audit_record() {
         window,
         SIMULATIONS,
         audit::event::POLICY_SIMULATION_RUN,
+        candidates.len(),
+    );
+    live_control(&runtime, &mut harness);
+}
+
+/// A policy test run of the isolation suite against an inline, a draft and a
+/// revision candidate, and of the stored suite against the live policy, under
+/// network deny: no egress lookup, no upstream request, no stored change, no
+/// bucket charge and no audit record but each run's own.
+#[test]
+fn a_test_run_under_network_deny_changes_nothing_but_its_own_audit_record() {
+    let runtime = current_thread_runtime();
+    let mut harness = runtime.block_on(isolation_harness());
+    let suite = isolation_suite(&harness.upstream_origin, harness.upstream_port);
+    let window = open_window(&runtime, &harness);
+    // Each run with the policy source its report names.
+    let runs = [
+        (
+            "inline_candidate",
+            json!({
+                "suite": suite,
+                "policy": isolation_policy_document("policy-isolation-inline")
+            }),
+        ),
+        (
+            "draft",
+            json!({
+                "suite": suite,
+                "candidate": draft_source(&harness.draft_id, &harness.draft_etag)
+            }),
+        ),
+        (
+            "revision",
+            json!({ "suite": suite, "candidate": revision_source(harness.revision) }),
+        ),
+        ("active", json!({ "suite": { "source": "stored" } })),
+    ];
+    for (index, (source, run)) in runs.iter().enumerate() {
+        let response = runtime.block_on(send(
+            &harness,
+            admin_request(
+                Method::POST,
+                POLICY_TEST_RUNS_ADMIN_ROUTE,
+                Some(run.clone()),
+                &[],
+            ),
+        ));
+        assert_eq!(response.status(), StatusCode::OK, "test run {index}");
+        let report = runtime.block_on(json_body(response));
+        assert_eq!(
+            report["policy"]["source"],
+            json!(source),
+            "test run {index}"
+        );
+        // Each decided case's `expect` is the decision the run reports. The
+        // one undecided case is the unresolved upstream destination: the run
+        // reports the missing resolution evidence rather than looking the name
+        // up, so the run as a whole is incomplete.
+        assert_eq!(
+            report["summary"],
+            json!({ "errors": 0, "failed": 0, "incomplete": 1, "passed": 6, "total": 7 }),
+            "test run {index}"
+        );
+        let undecided: Vec<(Value, Value)> = report["cases"]
+            .as_array()
+            .map(|cases| {
+                cases
+                    .iter()
+                    .filter(|case| case["status"] != json!("passed"))
+                    .map(|case| (case["id"].clone(), case["actual"]["limitation"].clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            undecided,
+            vec![(
+                json!("upstream-egress-unresolved"),
+                json!("missing_resolution_evidence")
+            )],
+            "test run {index}"
+        );
+        assert_eq!(report["status"], json!("incomplete"), "test run {index}");
+    }
+    close_window(
+        &runtime,
+        &mut harness,
+        window,
+        POLICY_TEST_RUNS_ADMIN_ROUTE,
+        audit::event::POLICY_TESTS_RUN,
+        runs.len(),
+    );
+    live_control(&runtime, &mut harness);
+}
+
+/// An analysis of an edited, a draft and a revision candidate under network
+/// deny: no egress lookup, no upstream request, no stored change, no bucket
+/// charge and no audit record but each run's own.
+#[test]
+fn an_analysis_under_network_deny_changes_nothing_but_its_own_audit_record() {
+    let runtime = current_thread_runtime();
+    let mut harness = runtime.block_on(isolation_harness());
+    let window = open_window(&runtime, &harness);
+    let etag = window.before.etag.clone();
+    let candidates = [
+        lockdown_edits(),
+        draft_source(&harness.draft_id, &harness.draft_etag),
+        revision_source(harness.revision),
+    ];
+    for (index, candidate) in candidates.iter().enumerate() {
+        let response = runtime.block_on(send(
+            &harness,
+            admin_request(
+                Method::POST,
+                POLICY_ANALYSES_ADMIN_ROUTE,
+                Some(json!({
+                    "schema_version": "policy-analysis.v1",
+                    "base_etag": etag,
+                    "candidate": candidate,
+                    "format": "json",
+                })),
+                &[],
+            ),
+        ));
+        assert_eq!(response.status(), StatusCode::OK, "analysis {index}");
+    }
+    close_window(
+        &runtime,
+        &mut harness,
+        window,
+        POLICY_ANALYSES_ADMIN_ROUTE,
+        audit::event::POLICY_ANALYSIS_RUN,
         candidates.len(),
     );
     live_control(&runtime, &mut harness);
