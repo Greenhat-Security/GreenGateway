@@ -197,6 +197,26 @@ claim that a fresh repository build requires no downloads. Coverage thresholds,
 transport ownership and existing test selectors remain unchanged; existing
 promotion gates remain mandatory.
 
+### Condition bounds and canonical JSON (issue #243 item 22)
+
+Two more modules use the same configuration: the ChaCha RNG, a fixed seed,
+128 cases per property and at most 2,048 shrink iterations. Their names do
+not match the `property_tests::` filter above, so the four-module count there
+does not include them; `cargo test --workspace --locked` runs both.
+
+| Module | Seed | Properties | Input bounds |
+| --- | --- | --- | --- |
+| `policy_eval::condition_properties` (gateway) | `243022` | 7 | Condition trees of at most 4 levels and 32 nodes, groups of 1 to 4 operands, over eight leaf kinds; drawn sizes up to 40 nodes, 20 operands, 40 values, 300 value bytes and 140 name bytes, and in every case the fixed edges 31/32/33 nodes, 0/1/16/17 operands, 31/32/33 values, 255/256/257 value bytes and 127/128/129 name bytes; mutated documents get 1 to 4 edits |
+| `canonical_json::properties` (gateway-config) | `243023` | 8 | JSON values at most 4 levels deep with 64 nodes and 6 items per array or object; strings of at most 16 characters (24 in the escape property); member names of at most 4 characters; numbers within 2^53 - 1 in magnitude, plus out-of-range numbers and fixed edge spellings; policies of 1 to 4 rules |
+
+The canonical JSON module also holds one fixed example test, so its filter
+lists nine tests. Reproduce with:
+
+```sh
+cargo test -p gateway --locked policy_eval::condition_properties -- --test-threads=1
+cargo test -p gateway-config --locked canonical_json::properties -- --test-threads=1
+```
+
 ## Evaluator and corpus integration
 
 Eight generated evaluator properties cover deterministic direct/alias
