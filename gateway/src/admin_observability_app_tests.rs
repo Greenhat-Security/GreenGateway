@@ -7891,20 +7891,20 @@ fn seed_list_discovery_endpoints(path: &PathBuf) {
     );
 }
 
-struct SignalSeed<'a> {
-    id: &'a str,
-    signal_type: &'a str,
-    method: &'a str,
-    endpoint_template: &'a str,
-    explanation: &'a str,
-    evidence: Value,
-    state: &'a str,
-    created_at: &'a str,
-    transitioned_at: Option<&'a str>,
-    transitioned_by: Option<&'a str>,
+pub(super) struct SignalSeed<'a> {
+    pub(super) id: &'a str,
+    pub(super) signal_type: &'a str,
+    pub(super) method: &'a str,
+    pub(super) endpoint_template: &'a str,
+    pub(super) explanation: &'a str,
+    pub(super) evidence: Value,
+    pub(super) state: &'a str,
+    pub(super) created_at: &'a str,
+    pub(super) transitioned_at: Option<&'a str>,
+    pub(super) transitioned_by: Option<&'a str>,
 }
 
-fn insert_signal(path: &PathBuf, signal: SignalSeed<'_>) {
+pub(super) fn insert_signal(path: &PathBuf, signal: SignalSeed<'_>) {
     let connection = Connection::open(path).expect("test discovery database should open");
     let target_identity_json = serde_json::to_string(&json!({
         "method": signal.method,
@@ -8091,7 +8091,7 @@ fn set_schema_mismatch_count(path: &PathBuf, method: &str, endpoint_template: &s
         .expect("schema mismatch count should update");
 }
 
-fn create_principal_schema(path: &PathBuf) {
+pub(super) fn create_principal_schema(path: &PathBuf) {
     let connection = Connection::open(path).expect("test principal database should open");
     connection
         .execute_batch(
@@ -8159,18 +8159,21 @@ fn seed_principal_directory_rows(path: &PathBuf) {
     }
 }
 
-struct PrincipalDirectorySeed<'a> {
-    subject: &'a str,
-    issuer: &'a str,
-    auth_method: &'a str,
-    email: Option<&'a str>,
-    org_id: Option<&'a str>,
-    first_seen: &'a str,
-    last_seen: &'a str,
-    request_count: i64,
+pub(super) struct PrincipalDirectorySeed<'a> {
+    pub(super) subject: &'a str,
+    pub(super) issuer: &'a str,
+    pub(super) auth_method: &'a str,
+    pub(super) email: Option<&'a str>,
+    pub(super) org_id: Option<&'a str>,
+    pub(super) first_seen: &'a str,
+    pub(super) last_seen: &'a str,
+    pub(super) request_count: i64,
 }
 
-fn insert_principal_directory_row(path: &PathBuf, principal: PrincipalDirectorySeed<'_>) {
+pub(super) fn insert_principal_directory_row(
+    path: &PathBuf,
+    principal: PrincipalDirectorySeed<'_>,
+) {
     let connection = Connection::open(path).expect("test principal database should open");
     connection
         .execute(
@@ -8259,17 +8262,20 @@ fn anonymous_observation_count(path: &PathBuf) -> i64 {
         .expect("anonymous observation count should query")
 }
 
-struct PrincipalEndpointSignalSeed<'a> {
-    id: &'a str,
-    method: &'a str,
-    endpoint_template: &'a str,
-    principal: &'a str,
-    issuer: Option<&'a str>,
-    auth_method: &'a str,
-    created_at: &'a str,
+pub(super) struct PrincipalEndpointSignalSeed<'a> {
+    pub(super) id: &'a str,
+    pub(super) method: &'a str,
+    pub(super) endpoint_template: &'a str,
+    pub(super) principal: &'a str,
+    pub(super) issuer: Option<&'a str>,
+    pub(super) auth_method: &'a str,
+    pub(super) created_at: &'a str,
 }
 
-fn insert_principal_endpoint_signal(path: &PathBuf, signal: PrincipalEndpointSignalSeed<'_>) {
+pub(super) fn insert_principal_endpoint_signal(
+    path: &PathBuf,
+    signal: PrincipalEndpointSignalSeed<'_>,
+) {
     let connection = Connection::open(path).expect("test discovery database should open");
     let target_identity_json = serde_json::to_string(&json!({
         "method": signal.method,
@@ -8387,7 +8393,7 @@ fn insert_discovery_principal(
         .expect("endpoint principal should insert");
 }
 
-fn emit_observed_events_to_discovery_and_audit(
+pub(super) fn emit_observed_events_to_discovery_and_audit(
     discovery_path: &FsPath,
     audit_path: &FsPath,
     events: &[audit::AuditEvent],
@@ -8416,7 +8422,7 @@ fn emit_observed_events_to_discovery_and_audit(
     drop(audit_sink);
 }
 
-fn observed_request_event(
+pub(super) fn observed_request_event(
     method: &str,
     path: &str,
     status: u16,
@@ -8548,12 +8554,12 @@ pub(super) fn insert_audit_event(path: &PathBuf, event: SeedAuditEvent<'_>) {
         .expect("event should insert");
 }
 
-struct TempSpecFile {
-    path: PathBuf,
+pub(super) struct TempSpecFile {
+    pub(super) path: PathBuf,
 }
 
 impl TempSpecFile {
-    fn new(test_name: &str, contents: &str) -> Self {
+    pub(super) fn new(test_name: &str, contents: &str) -> Self {
         let path = std::env::temp_dir().join(format!(
             "greengateway-openapi-{test_name}-{}.yaml",
             uuid::Uuid::new_v4()
@@ -8617,7 +8623,7 @@ fn seed_discovery_endpoint(path: &PathBuf, method: &str, endpoint_template: &str
             .expect("endpoint aggregate should insert");
 }
 
-fn seed_payload_shape_samples(
+pub(super) fn seed_payload_shape_samples(
     path: &PathBuf,
     method: &str,
     endpoint_template: &str,
