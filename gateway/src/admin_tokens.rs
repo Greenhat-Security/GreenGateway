@@ -168,8 +168,17 @@ async fn token_create(state: TokenAdminState, request: AxumRequest) -> Response 
 
     emit_service_token_changed(&state, &parts, &principal, "token_created", &created.record);
 
+    created_token_response(StatusCode::CREATED, created)
+}
+
+/// The one answer that carries a token's plaintext: the create `201` and
+/// the committed rotation's `200`, keyed or not, in either mode. It is
+/// `Cache-Control: no-store`, as the retry receipt is, so no cache keeps the
+/// secret; nothing else about the answer differs from a plain JSON body.
+fn created_token_response(status: StatusCode, created: auth::tokens::CreatedToken) -> Response {
     (
-        StatusCode::CREATED,
+        status,
+        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
         Json(CreatedTokenAdminResponse::from_created(created)),
     )
         .into_response()
@@ -437,11 +446,7 @@ async fn token_rotate(state: TokenAdminState, token_id: String, request: AxumReq
                 "token_rotated",
                 &created.record,
             );
-            (
-                StatusCode::OK,
-                Json(CreatedTokenAdminResponse::from_created(created)),
-            )
-                .into_response()
+            created_token_response(StatusCode::OK, created)
         }
         Ok(None) => not_found("service token was not found"),
         Err(error) if is_caller_operation_conflict(&error) => caller_operation_conflict(),

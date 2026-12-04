@@ -4918,7 +4918,21 @@ mod cluster_token_keys {
         body: Option<String>,
         key: Option<&str>,
     ) -> (StatusCode, Value) {
-        let mut request = connection_admin_request(Method::POST, uri, None, body, None, false);
+        let (status, _, body) = token_call(router, Method::POST, uri, token, body, key).await;
+        (status, body)
+    }
+
+    /// One token admin request with a bearer token and an optional caller
+    /// key: its status, `Cache-Control` and JSON body.
+    async fn token_call(
+        router: &Router,
+        method: Method,
+        uri: &str,
+        token: &str,
+        body: Option<String>,
+        key: Option<&str>,
+    ) -> (StatusCode, Option<String>, Value) {
+        let mut request = connection_admin_request(method, uri, None, body, None, false);
         request.headers_mut().insert(
             header::AUTHORIZATION,
             format!("Bearer {token}").parse().unwrap(),
@@ -4930,7 +4944,12 @@ mod cluster_token_keys {
         }
         let response = router.clone().oneshot(request).await.unwrap();
         let status = response.status();
-        (status, json_body(response).await)
+        let cache_control = response
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        (status, cache_control, json_body(response).await)
     }
 
     async fn token_reservations(pool: &deadpool_postgres::Pool) -> Vec<(String, String)> {
@@ -5267,14 +5286,8 @@ mod cluster_token_keys {
         uri: &str,
         token: &str,
     ) -> (StatusCode, Value) {
-        let mut request = connection_admin_request(method, uri, None, None, None, false);
-        request.headers_mut().insert(
-            header::AUTHORIZATION,
-            format!("Bearer {token}").parse().unwrap(),
-        );
-        let response = router.clone().oneshot(request).await.unwrap();
-        let status = response.status();
-        (status, json_body(response).await)
+        let (status, _, body) = token_call(router, method, uri, token, None, None).await;
+        (status, body)
     }
 
     /// The cluster answers of the token routes match the admin OpenAPI
@@ -5287,10 +5300,18 @@ mod cluster_token_keys {
     /// - once `earlier` is stale, the `201`, the keyed retry's receipt, the
     ///   list, the record, `DELETE` and a committed rotation each match the
     ///   document, and a cursor that decodes but whose timestamp does not
-    ///   parse is `400`, as the document says of cluster mode.
+    ///   parse is `400`, as the document says of cluster mode;
+    /// - throughout, the answers that carry a token's secret (the `201`,
+    ///   keyed and unkeyed, and a committed rotation, keyed and unkeyed) and
+    ///   the receipts of a keyed issue's and a keyed rotation's retries set
+    ///   `Cache-Control: no-store`, and the list, the record, `DELETE`, the
+    ///   keyed revoke and its retry, and the gate's `409` set none, as the
+    ///   document declares.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn postgres_token_answers_match_the_admin_openapi_document() {
-        use super::super::admin_tokens_openapi_tests::assert_token_answer;
+        use super::super::admin_tokens_openapi_tests::{
+            assert_token_answer, assert_token_cache_control,
+        };
         let Some(admin_dsn) = locator() else {
             eprintln!("skipping: no test database locator; CI runs this test");
             return;
@@ -5308,8 +5329,9 @@ mod cluster_token_keys {
         let body = json!({ "scopes": ["probe-reader"] }).to_string();
 
         // The operation gate's real refusal of a keyed issue.
-        let (status, refused) = call(
+        let (status, cache_control, refused) = token_call(
             &router,
+            Method::POST,
             TOKENS_ADMIN_ROUTE,
             &admin,
             Some(body.clone()),
@@ -5325,6 +5347,8 @@ mod cluster_token_keys {
             refused.get("reason")
         );
         assert_eq!(refused["reason"], json!("capability_not_advertised"));
+        assert_eq!(cache_control, None, "an error sets no Cache-Control");
+        assert_token_cache_control(&document, TOKENS_ADMIN_ROUTE, "post", status, None);
         assert_token_answer(
             &document,
             TOKENS_ADMIN_ROUTE,
@@ -5336,8 +5360,9 @@ mod cluster_token_keys {
 
         // The keyed revoke is not gated: it and its retry commit and answer
         // the same receipt while `earlier` is still live.
-        let (status, created) = call(
+        let (status, cache_control, created) = token_call(
             &router,
+            Method::POST,
             TOKENS_ADMIN_ROUTE,
             &admin,
             Some(body.clone()),
@@ -5345,13 +5370,57 @@ mod cluster_token_keys {
         )
         .await;
         assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(
+            cache_control.as_deref(),
+            Some("no-store"),
+            "the unkeyed 201 carries the secret and is not to be stored"
+        );
+        assert_token_cache_control(
+            &document,
+            TOKENS_ADMIN_ROUTE,
+            "post",
+            status,
+            cache_control.as_deref(),
+        );
         let revoked_id = created["token"]["id"].as_str().expect("an ID").to_owned();
         let revoke = format!("{TOKENS_ADMIN_ROUTE}/{revoked_id}/revoke");
         let revoke_key = caller_key(141);
-        let (status, first) = call(&router, &revoke, &admin, None, Some(&revoke_key)).await;
+        let (status, cache_control, first) = token_call(
+            &router,
+            Method::POST,
+            &revoke,
+            &admin,
+            None,
+            Some(&revoke_key),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "{first}");
-        let (status, retry) = call(&router, &revoke, &admin, None, Some(&revoke_key)).await;
+        assert_eq!(cache_control, None, "a keyed revoke sets no Cache-Control");
+        assert_token_cache_control(
+            &document,
+            TOKEN_KEYED_REVOKE_ADMIN_ROUTE,
+            "post",
+            status,
+            None,
+        );
+        let (status, cache_control, retry) = token_call(
+            &router,
+            Method::POST,
+            &revoke,
+            &admin,
+            None,
+            Some(&revoke_key),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "{retry}");
+        assert_eq!(cache_control, None, "a keyed revoke sets no Cache-Control");
+        assert_token_cache_control(
+            &document,
+            TOKEN_KEYED_REVOKE_ADMIN_ROUTE,
+            "post",
+            status,
+            None,
+        );
         assert_eq!(first, retry, "a retry answers the same receipt");
         assert_token_answer(
             &document,
@@ -5379,8 +5448,9 @@ mod cluster_token_keys {
 
         // A keyed issue and its retry.
         let issue_key = caller_key(142);
-        let (status, issued) = call(
+        let (status, cache_control, issued) = token_call(
             &router,
+            Method::POST,
             TOKENS_ADMIN_ROUTE,
             &admin,
             Some(body.clone()),
@@ -5388,10 +5458,23 @@ mod cluster_token_keys {
         )
         .await;
         assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(
+            cache_control.as_deref(),
+            Some("no-store"),
+            "the keyed 201 carries the secret and is not to be stored"
+        );
+        assert_token_cache_control(
+            &document,
+            TOKENS_ADMIN_ROUTE,
+            "post",
+            status,
+            cache_control.as_deref(),
+        );
         assert_token_answer(&document, TOKENS_ADMIN_ROUTE, "post", status, &issued, None);
         let id = issued["token"]["id"].as_str().expect("an ID").to_owned();
-        let (status, receipt) = call(
+        let (status, cache_control, receipt) = token_call(
             &router,
+            Method::POST,
             TOKENS_ADMIN_ROUTE,
             &admin,
             Some(body.clone()),
@@ -5399,6 +5482,14 @@ mod cluster_token_keys {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache_control.as_deref(), Some("no-store"));
+        assert_token_cache_control(
+            &document,
+            TOKENS_ADMIN_ROUTE,
+            "post",
+            status,
+            cache_control.as_deref(),
+        );
         assert_eq!(receipt["secret_returned"], json!(false));
         assert_token_answer(
             &document,
@@ -5409,33 +5500,90 @@ mod cluster_token_keys {
             None,
         );
 
-        // The list, a record, a committed rotation and DELETE.
-        let (status, page) = bearer_call(&router, Method::GET, TOKENS_ADMIN_ROUTE, &admin).await;
+        // The list, a record, a committed rotation, unkeyed and keyed, the
+        // keyed rotation's retry, and DELETE.
+        let (status, cache_control, page) =
+            token_call(&router, Method::GET, TOKENS_ADMIN_ROUTE, &admin, None, None).await;
         assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache_control, None, "the list sets no Cache-Control");
+        assert_token_cache_control(&document, TOKENS_ADMIN_ROUTE, "get", status, None);
         assert_token_answer(&document, TOKENS_ADMIN_ROUTE, "get", status, &page, None);
         let record_uri = format!("{TOKENS_ADMIN_ROUTE}/{id}");
-        let (status, record) = bearer_call(&router, Method::GET, &record_uri, &admin).await;
+        let (status, cache_control, record) =
+            token_call(&router, Method::GET, &record_uri, &admin, None, None).await;
         assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache_control, None, "a record sets no Cache-Control");
+        assert_token_cache_control(&document, TOKEN_ADMIN_ROUTE, "get", status, None);
         assert_token_answer(&document, TOKEN_ADMIN_ROUTE, "get", status, &record, None);
-        let (status, rotated) = call(
+        let rotate_key = caller_key(143);
+        for key in [None, Some(rotate_key.as_str())] {
+            let (status, cache_control, rotated) = token_call(
+                &router,
+                Method::POST,
+                &format!("{record_uri}/rotate"),
+                &admin,
+                None,
+                key,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(
+                cache_control.as_deref(),
+                Some("no-store"),
+                "the committed rotation carries the secret and is not to be stored"
+            );
+            assert_token_cache_control(
+                &document,
+                TOKEN_ROTATE_ADMIN_ROUTE,
+                "post",
+                status,
+                cache_control.as_deref(),
+            );
+            assert_token_answer(
+                &document,
+                TOKEN_ROTATE_ADMIN_ROUTE,
+                "post",
+                status,
+                &rotated,
+                Some("CreatedServiceToken"),
+            );
+        }
+        let (status, cache_control, receipt) = token_call(
             &router,
+            Method::POST,
             &format!("{record_uri}/rotate"),
             &admin,
             None,
-            Some(&caller_key(143)),
+            Some(&rotate_key),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            cache_control.as_deref(),
+            Some("no-store"),
+            "the keyed rotation's retry receipt is not to be stored"
+        );
+        assert_token_cache_control(
+            &document,
+            TOKEN_ROTATE_ADMIN_ROUTE,
+            "post",
+            status,
+            cache_control.as_deref(),
+        );
+        assert_eq!(receipt["secret_returned"], json!(false));
         assert_token_answer(
             &document,
             TOKEN_ROTATE_ADMIN_ROUTE,
             "post",
             status,
-            &rotated,
-            Some("CreatedServiceToken"),
+            &receipt,
+            Some("ServiceTokenOperationReceipt"),
         );
-        let (status, deleted) = bearer_call(&router, Method::DELETE, &record_uri, &admin).await;
+        let (status, cache_control, deleted) =
+            token_call(&router, Method::DELETE, &record_uri, &admin, None, None).await;
         assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache_control, None, "DELETE sets no Cache-Control");
+        assert_token_cache_control(&document, TOKEN_ADMIN_ROUTE, "delete", status, None);
         assert!(deleted.get("revoked_at").is_some());
         assert_token_answer(
             &document,

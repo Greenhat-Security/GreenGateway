@@ -877,9 +877,9 @@ qualifications.
   then the key is reserved (PostgreSQL confirms the fence carries
   `caller_operation_keys`, before the shared revision), then the change and its
   evidence row are written under the caller's key, and the journal entry last.
-- **Answers.** The first commit answers as the route always has: `201` or `200` with
-  the token and its plaintext, returned this once. An exact retry is `200` with
-  `Cache-Control: no-store` and the receipt
+- **Answers.** The first commit answers `201` or `200` with the token and its
+  plaintext, returned this once, and `Cache-Control: no-store`. An exact retry is
+  `200`, also with `Cache-Control: no-store`, and the receipt
   `{operation_id, operation, resource_id, revision, committed_at, secret_returned}`,
   where `resource_id` is the token ID, `revision` the token's revision after the
   change and `secret_returned` always `false`. The plaintext is never stored, so a
