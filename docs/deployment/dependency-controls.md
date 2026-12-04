@@ -288,6 +288,36 @@ metadata for the target, so it lists exactly the locked crates the build
 compiles, with their `Cargo.lock` checksums. The build and dry-run jobs that
 pull requests run are read-only and hold no secret.
 
+## Reference run tools
+
+The manual reference run of the qualification kit (#389,
+`.github/workflows/qualification-reference.yml`, described in
+[the qualification kit](qualification.md#reference-run)) needs a throwaway
+Kubernetes cluster on its hosted runner. Its three tools are pinned inside that
+workflow only. They are deliberately not in `build-tools.json`: every CI job
+reads that contract, and none of them needs a cluster.
+
+| Tool | Pin | Source and check | Licence | Why this one |
+| --- | --- | --- | --- | --- |
+| kind | `v0.33.0`, `kind-linux-amd64` sha256 `aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d` | the kubernetes-sigs/kind GitHub release; the workflow runs `sha256sum --check --strict` before the first use | Apache-2.0 | the newest kind release (2026-08-26) when Part 1 was built; creates the one-node cluster from `docs/deployment/qualification/reference/kind-config.yaml` with its default CNI, kindnet |
+| kubectl | `v1.37.0`, `linux/amd64` sha256 `6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f` | `dl.k8s.io`, the checksum published beside it; checked the same way | Apache-2.0 | the same version as the node image, so there is no client and server skew |
+| kindest/node | `kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5` | the digest kind v0.33.0's release notes name for this image, matching Docker Hub's; pulled by digest | Apache-2.0 | kind v0.33.0's default node image |
+
+The runner image's own kind and kubectl are never used: the pinned ones come
+first on the job's `PATH`, and the driver is given the pinned kubectl
+explicitly. The release verification inside the run uses the GitHub CLI version
+and checksum from `build-tools.json`, through `scripts/image_evidence.py`, as
+the image verifier above does. The reference workloads' own images are pinned
+by digest in `deploy/qualification-reference/` and checked by
+`scripts/check-supply-chain.py` with the rest of `deploy/`.
+
+To update a pin, take the new kind release's binary checksum and the node image
+digest from its release notes, take kubectl's checksum from `dl.k8s.io` for the
+node image's Kubernetes version, change the workflow and this table in one pull
+request, and dispatch a reference run. `ReferenceWorkflowTests` in
+`scripts/test_qualification.py` requires every pin in the workflow to appear
+here.
+
 
 ## Minimal production runtime
 

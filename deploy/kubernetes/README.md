@@ -19,6 +19,16 @@ use stable CIDRs or your CNI's FQDN policy support. Node-local DNS needs its own
 destination rule. Policies are additive: a separate allow-all policy defeats this
 boundary. Pod labels and namespace labels must be controlled by administrators.
 
+These two are the shipped examples: one replica, standalone. The only
+cluster-mode Kubernetes manifests in the repository are the reference overlay in
+[`deploy/qualification-reference/`](../qualification-reference/), whose every
+file starts with `REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION`. It exists for
+the project's own [reference run](../../docs/deployment/qualification.md#reference-run)
+of the qualification kit on a throwaway kind cluster: its gateway image is a
+placeholder the run replaces with the release under test, its credentials are
+generated at run time, and its PostgreSQL is one primary with a streaming
+standby on a single-node cluster. Do not deploy it.
+
 The Connections example remains single-replica SQLite. Apply the same network
 policy with it and provide private keys through the deployment secret manager.
 Supply real identity settings before deployment; the checked-in identity URLs
