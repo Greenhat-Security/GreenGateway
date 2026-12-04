@@ -29,7 +29,7 @@ paragraph and the policy administration permissions).
 
 A draft is a candidate policy kept on the server, owned by the principal
 that saved it and pinned to the live policy revision it was edited from.
-Saving, editing or deleting a draft changes no enforcement and emits no
+Saving or editing a draft changes no enforcement and emits no
 `policy.changed`; a draft becomes the live policy only when it is published.
 Every other principal gets the same answer as for a draft that does not
 exist, and a draft expires some time after its last write. The Studio sends
@@ -108,11 +108,11 @@ workbench**).
 policy under `If-Match` or against the draft text, and never shows an
 undecided case as a pass. The cases can be stored beside the policy as the
 stored suite, after a confirmation that names the version they replace; a
-suite the live policy fails is still stored. With `POLICY_TESTS_REQUIRED`
-set, every publication through the policy admin API also runs the stored
-suite and is refused when no suite is stored or a case does not pass. The
-Studio shows such a refused publication with its counts and offers running
-the stored suite against the draft.
+suite the live policy fails is still stored. With
+`POLICY_TESTS_REQUIRED=true`, every publication through the policy admin API
+also runs the stored suite and is refused when no suite is stored or a case
+does not pass. The Studio shows such a refused publication with its counts
+and offers running the stored suite against the draft.
 
 Needs: [Policy test suites](policy-tests.md) ([Storing a suite beside the
 policy](policy-tests.md#storing-a-suite-beside-the-policy), [Requiring the
@@ -212,13 +212,14 @@ later](policy-evidence.md#limits-and-what-comes-later)).
 
 With `STATE_BACKEND=postgres` the database is the policy authority and no
 writable `POLICY_FILE` is accepted. Drafts are kept in the database.
-Committing a v1 document waits until every live member advertises that it
-can read one; the migration guide lists the other operations gated so.
-Replay jobs
-are database rows, and a replica that takes over a job after a lost lease
-counts every record exactly once. How history, rollback, drafts and jobs
-behave there is on the cluster pages linked below. All but the first test
-below need PostgreSQL and run in `postgres-foundation-pg`, not `test`.
+While a live member does not advertise that it can read policy v1, a write
+that would commit a v1 document is refused (`409`,
+`capability_not_advertised`) and nothing is written; the migration guide
+lists the other operations gated so. Replay jobs are database rows, and a
+replica that takes over a job after a lost lease counts every record exactly
+once. How history, rollback, drafts and jobs behave there is on the cluster
+pages linked below. All but the first test below need PostgreSQL and run in
+`postgres-foundation-pg`, not `test`.
 
 Needs: [Cluster mode](policy-migration.md#cluster-mode), [Cluster
 jobs](policy-replay.md#cluster-jobs), [The policy control

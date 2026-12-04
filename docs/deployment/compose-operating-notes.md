@@ -57,7 +57,8 @@ built from the repository root with the Dockerfile above. It sets:
 
 How the three shutdown settings and the grace period relate is described in
 [shutdown signals](production-data-plane.md#shutdown-signals) and the
-[graceful termination budget](production-data-plane.md#graceful-termination-budget).
+[graceful termination
+budget](production-data-plane.md#graceful-termination-budget).
 
 **Verified by:** `gateway/tests/audit_durability_startup.rs#the_default_refuses_a_standalone_gateway_with_no_audit_store_of_record` (the default needs an audit store of record); the values themselves are not started as written by CI (see [What CI runs](#what-ci-runs))
 
@@ -133,7 +134,13 @@ These statements rest on the checked-in files alone:
 - The Connections overlay's preconditions
   ([docker-compose.connections.yml](../../docker-compose.connections.yml));
   no CI job starts it.
-- The image's base, digest pin, `/etc/passwd` entry and `EXPOSE`
-  ([Dockerfile](../../Dockerfile)), beyond what `check-runtime-image.py`
-  checks.
+- The image's base, digest pin, the login shell of its `/etc/passwd` entry,
+  `LISTEN_ADDR`, `HOME`, `EXPOSE` and the `HEALTHCHECK` interval, timeout,
+  start period and retries ([Dockerfile](../../Dockerfile)), beyond what
+  `check-runtime-image.py` checks.
+- The development overlay's `python:3-slim` images named by tag
+  ([docker-compose.dev.yml](../../docker-compose.dev.yml)) and the load
+  overlay's raised rate limits
+  ([docker-compose.load.yml](../../docker-compose.load.yml));
+  `dev-traffic-smoke` checks neither.
 - The keys the root Compose files do not set, read from the files.
