@@ -570,6 +570,341 @@ async fn a_publication_the_stored_suite_passes_commits_and_names_the_suite() {
     assert!(events_of(&harness.capture, audit::event::POLICY_PUBLICATION_REFUSED).is_empty());
 }
 
+/// POST `body` to `uri` as the admin, expect 200 and return the JSON body,
+/// which must not repeat the subject canary.
+async fn posted(harness: &Harness, uri: &str, body: &Value) -> Value {
+    let response = send(
+        harness,
+        request_with(Method::POST, uri, Some(body.to_string()), &[]),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "{uri}");
+    let text = body_string(response).await;
+    assert!(!text.contains(SUBJECT_CANARY), "{uri} repeats the canary");
+    serde_json::from_str(&text).expect("body is JSON")
+}
+
+async fn publish_draft(
+    harness: &Harness,
+    draft_id: &str,
+    draft_etag: &str,
+    policy_etag: &str,
+) -> Response {
+    send(
+        harness,
+        request_with(
+            Method::POST,
+            &format!("{POLICY_DRAFTS_ADMIN_ROUTE}/{draft_id}/publish"),
+            None,
+            &[
+                (POLICY_DRAFT_ETAG_HEADER, draft_etag),
+                ("if-match", policy_etag),
+            ],
+        ),
+    )
+    .await
+}
+
+/// The `reason` of a refusal answered with `status`, whose body must not
+/// repeat the subject canary.
+async fn refusal_reason(response: Response, status: StatusCode) -> Value {
+    assert_eq!(response.status(), status);
+    let text = body_string(response).await;
+    assert!(
+        !text.contains(SUBJECT_CANARY),
+        "a refusal repeats the canary"
+    );
+    let body: Value = serde_json::from_str(&text).expect("body is JSON");
+    body["reason"].clone()
+}
+
+#[tokio::test]
+async fn an_analyzer_patch_reaches_publication_only_through_draft_etags_and_the_required_suite() {
+    let harness = harness(true);
+    let stored = store_suite(&harness, &suite()).await;
+    assert_eq!(active_status(&stored).as_deref(), Some("passed"));
+    let suite_etag = policy_etag_header(&stored);
+
+    // The document this test publishes lets the admin analyze; the stored
+    // suite still passes it, so the gate admits it.
+    let mut analyzable = policy_document();
+    analyzable["roles"]["admin"]["permissions"]
+        .as_array_mut()
+        .expect("admin permissions")
+        .push(json!(ADMIN_POLICY_ANALYZE_PERMISSION));
+    let replaced = put_policy(&harness, &analyzable).await;
+    assert_eq!(replaced.status(), StatusCode::OK);
+    let base = policy_etag_header(&replaced);
+    assert_eq!(live_etag(&harness).await, base);
+
+    // (a) The analyzer proposes a patch for the deny behind the allow that
+    // covers it. It is advisory: nothing is applied.
+    let analysis = posted(
+        &harness,
+        POLICY_ANALYSES_ADMIN_ROUTE,
+        &json!({
+            "schema_version": "policy-analysis.v1",
+            "base_etag": base,
+            "candidate": { "source": "active" }
+        }),
+    )
+    .await;
+    let shadowed: Vec<&Value> = analysis["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|finding| {
+            finding["code"] == json!("rule_shadowed")
+                && finding["element"]["pointer"] == json!("/rules/1")
+        })
+        .collect();
+    let [finding] = shadowed.as_slice() else {
+        panic!(
+            "one rule_shadowed finding at /rules/1, not {}",
+            shadowed.len()
+        );
+    };
+    let patch = &finding["patch"];
+    assert_eq!(patch["access_effect"], json!("narrowing"));
+    assert_eq!(patch["applies_to_etag"], json!(base));
+    let edits = patch["edits"].as_array().expect("patch edits");
+    assert!(!edits.is_empty(), "the patch has edits");
+    assert!(
+        edits
+            .iter()
+            .all(|edit| edit["op"] == json!("move") && edit["section"] == json!("rules")),
+        "the patch only moves rules"
+    );
+    assert_eq!(live_etag(&harness).await, base);
+
+    // (b) Simulated over the live policy, the patch turns the public health
+    // check into a deny.
+    let simulation = posted(
+        &harness,
+        POLICY_SIMULATIONS_ADMIN_ROUTE,
+        &json!({
+            "schema_version": "policy-simulation.v1",
+            "base_etag": base,
+            "candidate": { "source": "edits", "edits": edits },
+            "trace": "full",
+            "projections": ["as_authored", "enforce_all_shadow"],
+            "cases": [{
+                "id": "health",
+                "kind": "http",
+                "request": { "method": "GET", "path": "/health" },
+                "principal": "anonymous"
+            }]
+        }),
+    )
+    .await;
+    let results = simulation["cases"][0]["results"]
+        .as_array()
+        .expect("simulation results");
+    let authored = results
+        .iter()
+        .find(|result| result["projection"] == json!("as_authored"))
+        .expect("an as_authored result");
+    assert_eq!(authored["base"]["logical"], json!("allow"));
+    assert_eq!(authored["candidate"]["logical"], json!("deny"));
+
+    // (c) Applied to the live document, the edits become a server-side
+    // draft. Saving it publishes nothing.
+    let mut diagnostics = crate::policy_testing::suite::Diagnostics::new();
+    let parsed = crate::policy_simulation::edits::parse_edits(
+        Some(&patch["edits"]),
+        "/edits",
+        &mut diagnostics,
+    );
+    assert!(diagnostics.is_empty(), "the patch's edits parse");
+    let live = current_policy(&harness.router).await.1;
+    let candidate = crate::policy_simulation::edits::apply_edits(&live, &parsed, "/edits")
+        .unwrap_or_else(|_| panic!("the patch's edits apply"));
+    let (draft_id, draft_etag) = create_draft(&harness, &base, candidate.clone()).await;
+    assert_eq!(live_etag(&harness).await, base);
+    let draft_candidate = json!({
+        "source": "draft",
+        "draft_id": draft_id,
+        "draft_etag": draft_etag
+    });
+
+    // (d) The stored suite fails the draft: the case that pins the public
+    // health check.
+    let run = posted(
+        &harness,
+        POLICY_TEST_RUNS_ADMIN_ROUTE,
+        &json!({ "suite": { "source": "stored" }, "candidate": draft_candidate }),
+    )
+    .await;
+    assert_eq!(run["summary"]["failed"], json!(1));
+
+    // (e) Analyzed again, the draft no longer has the finding.
+    let reanalysis = posted(
+        &harness,
+        POLICY_ANALYSES_ADMIN_ROUTE,
+        &json!({
+            "schema_version": "policy-analysis.v1",
+            "base_etag": base,
+            "candidate": draft_candidate
+        }),
+    )
+    .await;
+    let codes: Vec<&str> = reanalysis["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter_map(|finding| finding["code"].as_str())
+        .collect();
+    assert!(
+        !codes.contains(&"rule_shadowed"),
+        "the draft still has rule_shadowed: {codes:?}"
+    );
+
+    // (f) Each gate refuses when its condition fails, and none writes.
+    // A stale draft ETag: the draft was saved again since it was read.
+    let edited = send(
+        &harness,
+        request_with(
+            Method::PATCH,
+            &format!("{POLICY_DRAFTS_ADMIN_ROUTE}/{draft_id}"),
+            Some(json!({ "policy": candidate }).to_string()),
+            &[("if-match", &draft_etag)],
+        ),
+    )
+    .await;
+    assert_eq!(edited.status(), StatusCode::OK);
+    let current_draft = policy_etag_header(&edited);
+    assert_ne!(current_draft, draft_etag);
+    assert!(!body_string(edited).await.contains(SUBJECT_CANARY));
+    let stale_draft = publish_draft(&harness, &draft_id, &draft_etag, &base).await;
+    assert_eq!(
+        refusal_reason(stale_draft, StatusCode::PRECONDITION_FAILED).await,
+        json!("policy_draft_etag_mismatch")
+    );
+    assert_eq!(live_etag(&harness).await, base);
+
+    // A well-formed strong ETag that is not the live policy's.
+    assert_ne!(suite_etag, base);
+    let stale_policy = publish_draft(&harness, &draft_id, &current_draft, &suite_etag).await;
+    assert_eq!(
+        refusal_reason(stale_policy, StatusCode::PRECONDITION_FAILED).await,
+        json!("policy_etag_mismatch")
+    );
+    assert_eq!(live_etag(&harness).await, base);
+
+    // Both ETags current: the required suite still pins the public health
+    // check, so the gate refuses.
+    let gated = publish_draft(&harness, &draft_id, &current_draft, &base).await;
+    let body = assert_required_tests_refusal(gated, "failed").await;
+    assert_eq!(body["required_tests"]["summary"]["failed"], json!(1));
+    assert_eq!(live_etag(&harness).await, base);
+
+    let draft_refusals = delivered(
+        &harness.capture,
+        audit::event::POLICY_DRAFT_PUBLISH_REFUSED,
+        3,
+    );
+    assert_eq!(draft_refusals.len(), 3, "draft refusals audited");
+    let reasons: Vec<&Value> = draft_refusals
+        .iter()
+        .map(|refusal| &refusal["reason"])
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            &json!("policy_draft_etag_mismatch"),
+            &json!("policy_etag_mismatch"),
+            &json!("policy_tests_required_failed")
+        ]
+    );
+    for refusal in &draft_refusals {
+        assert_eq!(refusal["draft_id"], json!(draft_id));
+        assert!(!refusal.to_string().contains(SUBJECT_CANARY));
+    }
+    // Only the gate's refusal is a publication refusal; the ETag checks
+    // refuse before any commit is attempted.
+    let publication_refusals = delivered(
+        &harness.capture,
+        audit::event::POLICY_PUBLICATION_REFUSED,
+        1,
+    );
+    let [publication_refusal] = publication_refusals.as_slice() else {
+        panic!(
+            "one publication refusal is audited, not {}",
+            publication_refusals.len()
+        );
+    };
+    assert_eq!(
+        publication_refusal["codes"],
+        json!(["policy_tests_required_failed"])
+    );
+    assert_eq!(publication_refusal["policy_etag"], json!(base));
+    assert!(!publication_refusal.to_string().contains(SUBJECT_CANARY));
+
+    // (g) Once the suite expects the deny, the same draft publishes.
+    let mut denied = cases();
+    denied[0] = http_case(
+        "health-is-denied",
+        "/health",
+        json!({ "logical": "deny", "matched": { "rule": "deny-health" } }),
+    );
+    let replaced_suite = replace_suite(&harness, &suite_of(denied)).await;
+    assert_eq!(active_status(&replaced_suite).as_deref(), Some("failed"));
+
+    let published = publish_draft(&harness, &draft_id, &current_draft, &base).await;
+    assert_eq!(published.status(), StatusCode::OK);
+    assert!(!body_string(published).await.contains(SUBJECT_CANARY));
+    assert_ne!(live_etag(&harness).await, base);
+    let rule_ids: Vec<Value> = current_rules(&harness)
+        .await
+        .as_array()
+        .expect("rules")
+        .iter()
+        .map(|rule| rule["id"].clone())
+        .collect();
+    assert_eq!(rule_ids, [json!("deny-health"), json!("public-health")]);
+
+    // Two committed writes: the PUT of `analyzable` under the first suite,
+    // then this publication, admitted by the replaced suite.
+    let changes = delivered(&harness.capture, audit::event::POLICY_CHANGED, 2);
+    let [_, publication] = changes.as_slice() else {
+        panic!("two policy changes are audited, not {}", changes.len());
+    };
+    assert_eq!(
+        publication["required_tests"],
+        json!({
+            "suite_version": 2,
+            "suite_etag": policy_etag_header(&replaced_suite),
+            "total": 3,
+            "passed": 3
+        })
+    );
+    assert_eq!(
+        publication["diff_summary"]["action"],
+        json!("policy_draft_published")
+    );
+    assert_eq!(publication["diff_summary"]["draft_id"], json!(draft_id));
+    assert!(!publication.to_string().contains(SUBJECT_CANARY));
+
+    let draft = send(
+        &harness,
+        request_with(
+            Method::GET,
+            &format!("{POLICY_DRAFTS_ADMIN_ROUTE}/{draft_id}"),
+            None,
+            &[],
+        ),
+    )
+    .await;
+    assert_eq!(draft.status(), StatusCode::OK);
+    let draft_text = body_string(draft).await;
+    assert!(
+        !draft_text.contains(SUBJECT_CANARY),
+        "the draft repeats the canary"
+    );
+    let draft: Value = serde_json::from_str(&draft_text).expect("draft is JSON");
+    assert_eq!(draft["state"], json!("published"));
+}
+
 #[tokio::test]
 async fn incomplete_results_never_satisfy_the_gate() {
     // An egress destination the static checks admit, with no resolution
