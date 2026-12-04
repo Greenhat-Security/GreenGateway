@@ -126,6 +126,13 @@ impl BundleRecord {
         Some(Self::from_parts(manifest, read.bundle.as_ref()))
     }
 
+    /// Reports the deployment's plan `compiled`: `doctor BUNDLE --state-dir`
+    /// compiled it with the deployment's standalone stores bound to the
+    /// directory.
+    pub(crate) fn mark_compiled(&mut self) {
+        self.deployment.offline_compiler = Some("compiled");
+    }
+
     /// What the manifest declares, without digests or the profile: for a
     /// bundle no reader has accepted as it is.
     pub(crate) fn declared(manifest: &ManifestSummary) -> Self {
