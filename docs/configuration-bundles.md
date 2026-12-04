@@ -106,8 +106,11 @@ copy and `--in-place` changes nothing.
 
 The environment-mode loaders retain their `0.x` compatibility rules. Policy
 also supports the exact version `1.0.0`. In a bundle, every policy or tools
-resource must declare one of the exact versions in the table. `ggctl init`
-generates a `0.1.0` starter policy.
+resource must declare one of the exact versions in the table. In the default
+standalone topology, `ggctl init` writes a `0.1.0` policy that denies by
+default and enforces its decisions, and the cluster topology writes none
+([generated bundles](#generated-bundles)); the permissive starter policy is
+never written.
 
 ## The manifest
 

@@ -490,6 +490,70 @@ fn the_reference_legends_repeat_the_catalog_documentation() {
 }
 
 #[test]
+fn the_provenance_legend_repeats_the_compiler_documentation() {
+    // The provenance legend names every compiler::stage::Source variant, in
+    // declaration order, and describes each with the start of that variant's
+    // own documentation, so adding, reordering or redocumenting a variant, or
+    // giving one variant another's description, fails here rather than
+    // leaving the published legend stale.
+    let stage = repository_text("gateway-config/src/compiler/stage.rs");
+    let source_enum: Vec<&str> = stage
+        .lines()
+        .skip_while(|line| line.trim() != "pub enum Source {")
+        .skip(1)
+        .take_while(|line| line.trim() != "}")
+        .map(str::trim)
+        .collect();
+    assert!(
+        !source_enum.is_empty(),
+        "stage.rs declares `pub enum Source`"
+    );
+    // Each variant with the `///` lines that precede it, joined with one space.
+    let mut variants: Vec<(&str, String)> = Vec::new();
+    let mut documentation: Vec<&str> = Vec::new();
+    for line in &source_enum {
+        if let Some(doc) = line.strip_prefix("///") {
+            documentation.push(doc.trim());
+        } else if let Some(variant) = line.strip_suffix(',') {
+            variants.push((variant, documentation.join(" ")));
+            documentation.clear();
+        }
+    }
+    assert!(
+        documentation.is_empty(),
+        "no documentation follows the last Source variant"
+    );
+
+    let reference = render_reference();
+    let sources = reference
+        .split_once("## Sources and conflicts\n")
+        .and_then(|(_, rest)| rest.split_once("## Reload classes\n"))
+        .map(|(sources, _)| sources)
+        .expect("the sources section precedes the reload legend");
+    let entries: Vec<Vec<&str>> = sources
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .map(reference_cells)
+        .collect();
+    let names: Vec<&str> = entries
+        .iter()
+        .map(|cells| cells[0].trim_matches('`'))
+        .collect();
+    let variant_names: Vec<&str> = variants.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        names, variant_names,
+        "the provenance legend names every Source variant in declaration order"
+    );
+    for (cells, (variant, documentation)) in entries.iter().zip(&variants) {
+        assert!(
+            !cells[1].is_empty() && documentation.starts_with(cells[1]),
+            "{variant}: {:?} does not begin the variant's own documentation in stage.rs",
+            cells[1]
+        );
+    }
+}
+
+#[test]
 fn the_rendered_catalog_matches_its_published_schema() {
     let schema_text = repository_text("docs/schemas/configuration-catalog.v1.schema.json");
     let schema: Value = serde_json::from_str(&schema_text).expect("the schema is JSON");
