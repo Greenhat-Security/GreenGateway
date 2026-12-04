@@ -48,6 +48,11 @@ fn safe_integer() -> impl Strategy<Value = i64> {
     -limit..=limit
 }
 
+/// Doubles at the edges of `ecmascript_number`'s layout: negative zero, the
+/// smallest plain fraction and the largest exponent-form value, a short
+/// fraction, the smallest subnormal and the largest safe integer.
+const FIXED_DOUBLES: [f64; 6] = [-0.0, 1e-6, 1e-7, 0.1, 5e-324, 9_007_199_254_740_991.0];
+
 /// Finite doubles within the safe range that reach every layout branch of
 /// `ecmascript_number`: plain integers, integer and fraction, `0.000ddd` and
 /// exponent notation.
@@ -66,8 +71,37 @@ fn double() -> impl Strategy<Value = f64> {
                 }
             })
             .prop_filter("outside the safe range", |x| x.abs() <= safe_limit()),
-        prop::sample::select(vec![-0.0, 1e-6, 1e-7, 0.1, 5e-324, 9_007_199_254_740_991.0]),
+        prop::sample::select(FIXED_DOUBLES.to_vec()),
     ]
+}
+
+/// K5 for one double: every spelling gives one byte string, which reads back
+/// to the double, is `0` for either zero, and uses exponent notation exactly
+/// where ECMAScript does.
+fn double_has_one_canonical_form(x: f64) -> Result<(), TestCaseError> {
+    let first = canonical(&parse(double_spelling(x, 0).as_bytes())?)?;
+    for form in 1..3 {
+        let read = parse(double_spelling(x, form).as_bytes())?;
+        prop_assert_eq!(&canonical(&read)?, &first);
+    }
+    let text = String::from_utf8(first).map_err(|_| TestCaseError::fail("not UTF-8"))?;
+    let back = text
+        .parse::<f64>()
+        .map_err(|_| TestCaseError::fail("not a double"))?;
+    prop_assert_eq!(back, x);
+    if x == 0.0 {
+        prop_assert_eq!(text.as_str(), "0");
+    }
+    // ECMAScript writes exponent notation below 10^-6 (and from 10^21,
+    // beyond the safe range).
+    prop_assert_eq!(
+        text.contains('e'),
+        x != 0.0 && x.abs() < 1e-6,
+        "{} is laid out as {}",
+        x,
+        text
+    );
+    Ok(())
 }
 
 fn double_value(x: f64) -> Value {
@@ -615,26 +649,11 @@ proptest! {
             let read = parse(integer_spelling(&number, form).as_bytes())?;
             prop_assert_eq!(canonical(&read)?, integer.to_string().into_bytes());
         }
-        let first = canonical(&parse(double_spelling(x, 0).as_bytes())?)?;
-        for form in 1..3 {
-            let read = parse(double_spelling(x, form).as_bytes())?;
-            prop_assert_eq!(&canonical(&read)?, &first);
+        // The fixed edge doubles run in every case, whatever the seed draws.
+        for edge in FIXED_DOUBLES {
+            double_has_one_canonical_form(edge)?;
         }
-        let text = String::from_utf8(first).map_err(|_| TestCaseError::fail("not UTF-8"))?;
-        let back = text.parse::<f64>().map_err(|_| TestCaseError::fail("not a double"))?;
-        prop_assert_eq!(back, x);
-        if x == 0.0 {
-            prop_assert_eq!(text.as_str(), "0");
-        }
-        // ECMAScript writes exponent notation below 10^-6 (and from 10^21,
-        // beyond the safe range).
-        prop_assert_eq!(
-            text.contains('e'),
-            x != 0.0 && x.abs() < 1e-6,
-            "{} is laid out as {}",
-            x,
-            text
-        );
+        double_has_one_canonical_form(x)?;
     }
 
     /// K6.

@@ -207,7 +207,7 @@ does not include them; `cargo test --workspace --locked` runs both.
 | Module | Seed | Properties | Input bounds |
 | --- | --- | --- | --- |
 | `policy_eval::condition_properties` (gateway) | `243022` | 7 | Condition trees of at most 4 levels and 32 nodes, groups of 1 to 4 operands, over eight leaf kinds; drawn sizes up to 40 nodes, 20 operands, 40 values, 300 value bytes and 140 name bytes, and in every case the fixed edges 31/32/33 nodes, 0/1/16/17 operands, 31/32/33 values, 255/256/257 value bytes and 127/128/129 name bytes; mutated documents get 1 to 4 edits |
-| `canonical_json::properties` (gateway-config) | `243023` | 8 | JSON values at most 4 levels deep with 64 nodes and 6 items per array or object; strings of at most 16 characters (24 in the escape property); member names of at most 4 characters; numbers within 2^53 - 1 in magnitude, plus out-of-range numbers and fixed edge spellings; policies of 1 to 4 rules |
+| `canonical_json::properties` (gateway-config) | `243023` | 8 | JSON values with up to 4 nested container levels, a target size of 64 and at most 6 items per array or object; strings of at most 16 characters (24 in the escape property); member names of at most 4 characters; numbers within 2^53 - 1 in magnitude, plus out-of-range numbers and fixed edge spellings; policies of 1 to 4 rules |
 
 The canonical JSON module also holds one fixed example test, so its filter
 lists nine tests. Reproduce with:

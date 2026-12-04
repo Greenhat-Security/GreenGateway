@@ -1,9 +1,14 @@
 //! Seeded properties for the bounds of a rule's condition tree and its
 //! three-valued evaluation (issue #243, checklist item 22).
 //!
-//! Every bound is pinned on both sides, at the bound and one past it, through
-//! the structural parse (`parse_v1`), the typed validator
-//! (`validate_condition`) and the evaluator. The bounds are restated here from
+//! The depth, node and group-size bounds of the tree, and the value-count,
+//! value-size and name-size bounds of a `query` leaf, are pinned on both
+//! sides, at the bound and one past it, through the structural parse
+//! (`parse_v1`) and the typed validator (`validate_condition`); trees inside
+//! the bounds are also evaluated, which checks no bound of its own. The
+//! leaf bounds are exercised on a `query` leaf only, and the `tool_argument`
+//! pointer bounds (256 bytes, 8 tokens) are not covered here: they have
+//! example tests only. The bounds are restated here from
 //! the documentation (`docs/configuration.md`: four levels, 32 nodes, 16
 //! operands per group; leaves: 32 values of at most 256 bytes, names of at
 //! most 128 bytes), not read from the production constants, so a constant
