@@ -1,0 +1,75 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# The gateway's configuration for the reference run, in cluster mode
+# (docs/deployment/postgres.md). greengateway-cluster holds what every gateway
+# process of the deployment shares, the migrate and import Jobs included;
+# greengateway holds what only the serving replicas read. Both replicas take
+# the same values, so their configuration fingerprints agree.
+#
+# The credential paths are below /run/greengateway, a memory-backed volume an
+# init container fills with private copies of the run's Secrets (see
+# 30-gateway.yaml for why). The release under test is a promoted image;
+# nothing here selects it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: greengateway-cluster
+  namespace: gg-ref
+data:
+  STATE_BACKEND: "postgres"
+  DEPLOYMENT_ID: "qualification-reference"
+  CONNECTION_SECRETS_ROOT: "/run/greengateway/keys"
+  RATE_LIMIT_KEYRING: '[{"id":"rate-v1","file":"rate-limit.primary","role":"primary"}]'
+  DATABASE_URL_FILE: "/run/greengateway/secrets/database-url"
+  DATABASE_TLS_MODE: "verify"
+  DATABASE_TLS_CA_FILE: "/run/greengateway/tls/ca.pem"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: greengateway
+  namespace: gg-ref
+data:
+  LISTEN_ADDR: "0.0.0.0:8080"
+  AUTH_ENABLED: "true"
+  AUTH_MODE: "required"
+  # The run-generated static JWKS. Its non-URL issuer adds no egress host.
+  JWT_JWKS_URL: "http://gg-ref-jwks.gg-ref-deps.svc.cluster.local:8080/.well-known/jwks.json"
+  JWT_ISSUER: "greengateway-qualification-reference"
+  JWT_AUDIENCE: "greengateway-qualification-reference"
+  # The probe and load routes of docs/deployment/qualification/reference/policy.json.
+  UPSTREAM_ROUTES: '[{"path_prefix":"/reference/","upstream_url":"http://gg-ref-upstream.gg-ref-deps.svc.cluster.local:8080"}]'
+  # D11(a) of the #389 specification: the private-address guard stays on. The
+  # JWKS issuer and the upstream are ClusterIPs, which the guard refuses, so
+  # the reference policy's egress section admits the kind Service range on
+  # the reference port, and nothing else.
+  EGRESS_DENY_PRIVATE_IPS: "true"
+  # Pool sizing: 2 replicas plus a 25% surge of 1 pod, at 10 each, plus
+  # headroom, against max_connections=100 (scripts/pool_sizing.py examples).
+  DATABASE_POOL_MAX: "10"
+  DATABASE_CONNECT_TIMEOUT_MS: "5000"
+  DATABASE_ACQUIRE_TIMEOUT_MS: "5000"
+  DATABASE_STATEMENT_TIMEOUT_MS: "15000"
+  DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS: "30000"
+  DATABASE_LOCK_TIMEOUT_MS: "5000"
+  DATABASE_AUTO_MIGRATE: "false"
+  CLUSTER_HEARTBEAT_MS: "5000"
+  CLUSTER_MEMBER_STALE_MS: "30000"
+  CLUSTER_MAINTENANCE_INTERVAL_MS: "60000"
+  CLUSTER_MAINTENANCE_LEASE_TTL_MS: "15000"
+  SHUTDOWN_DRAIN_DELAY_MS: "5000"
+  SHUTDOWN_TIMEOUT_MS: "30000"
+  AUDIT_DRAIN_TIMEOUT_MS: "5000"
+---
+# What the import Job reads as the standalone deployment it imports: only the
+# reference policy, which the run publishes as the ConfigMap
+# gg-ref-reference-policy (key policy.json) from
+# docs/deployment/qualification/reference/policy.json.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: greengateway-standalone
+  namespace: gg-ref
+data:
+  standalone.env: |
+    POLICY_FILE=/standalone/policy.json

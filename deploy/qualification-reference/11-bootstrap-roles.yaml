@@ -1,0 +1,125 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# Bootstrap step 2: the database roles, as docs/deployment/docker-compose.ha.yml's
+# db-bootstrap creates them, plus the replication role the standby clones with.
+# Run it once the primary is Ready; it is safe to run again.
+#
+# Before applying, create in gg-ref-deps (generated per run, never committed):
+#   Secret gg-ref-role-passwords  runtime, migration, replication
+# The passwords reach psql through the environment and `\getenv`, never through
+# its command line. See roles-and-grants.md for what each grant is for.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gg-ref-bootstrap-roles-sql
+  namespace: gg-ref-deps
+data:
+  roles.sql: |
+    \getenv runtime_password GG_RUNTIME_PASSWORD
+    \getenv migration_password GG_MIGRATION_PASSWORD
+    \getenv replication_password GG_REPLICATION_PASSWORD
+    SELECT format('CREATE ROLE greengateway LOGIN PASSWORD %L', :'runtime_password')
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'greengateway')
+    \gexec
+    SELECT format('CREATE ROLE greengateway_migrator LOGIN PASSWORD %L', :'migration_password')
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'greengateway_migrator')
+    \gexec
+    SELECT format('CREATE ROLE replicator REPLICATION LOGIN PASSWORD %L', :'replication_password')
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'replicator')
+    \gexec
+    GRANT CONNECT ON DATABASE greengateway TO greengateway;
+    GRANT CONNECT, CREATE ON DATABASE greengateway TO greengateway_migrator;
+    GRANT greengateway TO greengateway_migrator;
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gg-ref-bootstrap-roles
+  namespace: gg-ref-deps
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gg-ref-bootstrap-roles
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: psql
+          image: postgres:16@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94
+          imagePullPolicy: IfNotPresent
+          command: ["psql", "--no-psqlrc", "--set=ON_ERROR_STOP=1", "--file=/sql/roles.sql"]
+          env:
+            - name: PGHOST
+              value: gg-ref-postgres.gg-ref-deps.svc.cluster.local
+            - name: PGUSER
+              value: postgres
+            - name: PGDATABASE
+              value: greengateway
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: /etc/postgresql/tls/ca.pem
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: gg-ref-postgres-superuser
+                  key: password
+            - name: GG_RUNTIME_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: gg-ref-role-passwords
+                  key: runtime
+            - name: GG_MIGRATION_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: gg-ref-role-passwords
+                  key: migration
+            - name: GG_REPLICATION_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: gg-ref-role-passwords
+                  key: replication
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: sql
+              mountPath: /sql
+              readOnly: true
+            - name: ca
+              mountPath: /etc/postgresql/tls
+              readOnly: true
+      volumes:
+        - name: sql
+          configMap:
+            name: gg-ref-bootstrap-roles-sql
+        # The CA certificate only; the server key stays with the server.
+        - name: ca
+          secret:
+            secretName: gg-ref-postgres-tls
+            defaultMode: 0400
+            items:
+              - key: ca.pem
+                path: ca.pem

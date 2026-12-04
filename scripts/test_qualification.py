@@ -8,6 +8,8 @@ without it in CI.
 import base64
 import contextlib
 import copy
+import importlib
+import ipaddress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
@@ -910,6 +912,403 @@ class LoadProfileTests(unittest.TestCase):
                                  {f"Bearer {TOKEN}"})
         finally:
             target.close()
+
+
+REFERENCE = ROOT / "deploy/qualification-reference"
+REFERENCE_KIT = KIT / "reference"
+REFERENCE_KIND_CONFIG = REFERENCE_KIT / "kind-config.yaml"
+REFERENCE_BANNER = "# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION"
+REFERENCE_NAMESPACES = {"gg-ref": "restricted", "gg-ref-deps": "baseline"}
+GATEWAY_REPOSITORY = "ghcr.io/greenhat-security/greengateway"
+API_SERVER = "kubernetes.default.svc.cluster.local"
+POD_TEMPLATE_KINDS = ("Deployment", "StatefulSet", "Job")
+# The Pod Security Standards' baseline capability list and restricted volume types.
+BASELINE_CAPABILITIES = {"AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "MKNOD",
+                         "NET_BIND_SERVICE", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT"}
+RESTRICTED_VOLUMES = {"configMap", "csi", "downwardAPI", "emptyDir", "ephemeral", "persistentVolumeClaim",
+                      "projected", "secret"}
+
+
+def reference_files():
+    return sorted(REFERENCE.glob("*.yaml"))
+
+
+def reference_documents(typed=True):
+    """Every object of the overlay; `typed` reads scalars the way Kubernetes does, else as written."""
+    if typed:
+        return q.manifest_objects([str(path) for path in reference_files()])
+    return [document for path in reference_files() for document in q.load_documents(str(path), str(path))]
+
+
+def pod_templates(documents):
+    """(object, pod spec) for every workload of the overlay."""
+    return [(item, item["spec"]["template"]["spec"]) for item in documents if item["kind"] in POD_TEMPLATE_KINDS]
+
+
+def all_containers(pod):
+    return list(pod.get("initContainers") or []) + list(pod.get("containers") or [])
+
+
+def pod_security_problems(pod, level):
+    """What the Pod Security Standards at `level` (baseline or restricted) refuse in one typed pod spec."""
+    problems = []
+    context = pod.get("securityContext") or {}
+    if any(pod.get(key) for key in ("hostNetwork", "hostPID", "hostIPC")):
+        problems.append("a host namespace")
+    if context.get("sysctls"):
+        problems.append("sysctls")
+    if context.get("runAsUser") == 0 and level == "restricted":
+        problems.append("pod runAsUser 0")
+    for volume in pod.get("volumes") or []:
+        kinds = set(volume) - {"name"}
+        if "hostPath" in kinds or (level == "restricted" and not kinds <= RESTRICTED_VOLUMES):
+            problems.append(f"volume {volume['name']} of type {', '.join(sorted(kinds))}")
+    for container in all_containers(pod):
+        name = container.get("name")
+        own = container.get("securityContext") or {}
+        capabilities = own.get("capabilities") or {}
+        added = set(capabilities.get("add") or [])
+        seccomp = (own.get("seccompProfile") or context.get("seccompProfile") or {}).get("type")
+        if own.get("privileged"):
+            problems.append(f"{name}: privileged")
+        if any(port.get("hostPort") for port in container.get("ports") or []):
+            problems.append(f"{name}: hostPort")
+        if added - BASELINE_CAPABILITIES:
+            problems.append(f"{name}: adds {', '.join(sorted(added - BASELINE_CAPABILITIES))}")
+        if own.get("procMount", "Default") != "Default" or seccomp == "Unconfined":
+            problems.append(f"{name}: procMount or seccomp unconfined")
+        if (own.get("windowsOptions") or {}).get("hostProcess") or own.get("seLinuxOptions"):
+            problems.append(f"{name}: host process or SELinux options")
+        if level != "restricted":
+            continue
+        if own.get("allowPrivilegeEscalation") is not False:
+            problems.append(f"{name}: allowPrivilegeEscalation is not false")
+        if "ALL" not in (capabilities.get("drop") or []) or added - {"NET_BIND_SERVICE"}:
+            problems.append(f"{name}: capabilities are not dropped")
+        if seccomp not in ("RuntimeDefault", "Localhost"):
+            problems.append(f"{name}: no RuntimeDefault seccomp profile")
+        if own.get("runAsNonRoot", context.get("runAsNonRoot")) is not True:
+            problems.append(f"{name}: runAsNonRoot is not true")
+        if own.get("runAsUser") == 0:
+            problems.append(f"{name}: runAsUser 0")
+    return problems
+
+
+def carries_secret(volume):
+    return "secret" in volume or any("secret" in source for source in (volume.get("projected") or {}).get(
+        "sources") or [])
+
+
+def service_host(service):
+    return f"{service['metadata']['name']}.{service['metadata']['namespace']}.svc.cluster.local"
+
+
+class ReferencePolicyModel:
+    """A static reading of the overlay's NetworkPolicies, to check the reference cases against.
+
+    It answers whether a pod with given labels in a given namespace may open a
+    connection to a host and port, the way a NetworkPolicy implementation
+    would: a pod no policy selects for a direction is unrestricted in it, and
+    a selected pod admits only what some rule's peers and ports allow. Only the
+    peers the overlay uses are modelled; an ipBlock never matches a pod, and
+    the API server is no pod, so only an ipBlock could admit it.
+    """
+
+    def __init__(self, documents):
+        self.namespaces = {item["metadata"]["name"]: {**(item["metadata"].get("labels") or {}),
+                                                      "kubernetes.io/metadata.name": item["metadata"]["name"]}
+                           for item in documents if item["kind"] == "Namespace"}
+        self.namespaces["kube-system"] = {"kubernetes.io/metadata.name": "kube-system"}
+        self.policies = [item for item in documents if item["kind"] == "NetworkPolicy"]
+        self.services = {service_host(item): item for item in documents if item["kind"] == "Service"}
+        self.pods = [(item["metadata"]["namespace"], item["spec"]["template"]["metadata"]["labels"], spec)
+                     for item, spec in pod_templates(documents)]
+
+    def target(self, case):
+        """(namespace, labels, container port) of the pod a case reaches, or None for no pod."""
+        if case["kind"] == "dns":
+            return "kube-system", {"k8s-app": "kube-dns"}, "53"
+        service = self.services.get(case["host"])
+        if service is None:
+            return None
+        namespace = service["metadata"]["namespace"]
+        ports = [port for port in service["spec"]["ports"] if port["port"] == str(case["port"])]
+        pods = [(labels, spec) for scope, labels, spec in self.pods
+                if scope == namespace and q.selector_matches({"matchLabels": service["spec"]["selector"]}, labels)]
+        if len(ports) != 1 or len(pods) != 1:
+            raise AssertionError(f"{case['name']}: {case['host']}:{case['port']} is not one port of one workload")
+        target_port = ports[0].get("targetPort", ports[0]["port"])
+        names = {port.get("name"): port["containerPort"]
+                 for container in pods[0][1]["containers"] for port in container.get("ports", [])}
+        return namespace, pods[0][0], names.get(target_port, target_port)
+
+    def peer_matches(self, peer, policy_namespace, namespace, labels):
+        if "ipBlock" in peer:
+            return False
+        namespaces = ({name for name, found in self.namespaces.items()
+                       if q.selector_matches(peer["namespaceSelector"], found)}
+                      if "namespaceSelector" in peer else {policy_namespace})
+        return namespace in namespaces and q.selector_matches(peer.get("podSelector", {}), labels)
+
+    def admitted(self, direction, namespace, labels, peer, port):
+        """Whether the pod (namespace, labels) admits `peer` (namespace, labels or None) on `port`."""
+        selecting = [policy for policy in self.policies if policy["metadata"]["namespace"] == namespace
+                     and q.selector_matches(policy["spec"]["podSelector"], labels)
+                     and direction in policy["spec"]["policyTypes"]]
+        if not selecting:
+            return True
+        rules = [(policy, rule) for policy in selecting
+                 for rule in policy["spec"].get("ingress" if direction == "Ingress" else "egress") or []]
+        for policy, rule in rules:
+            ports = [entry["port"] for entry in rule.get("ports") or []]
+            if ports and port not in ports:
+                continue
+            peers = rule.get("from" if direction == "Ingress" else "to") or []
+            if peer is not None and any(self.peer_matches(entry, policy["metadata"]["namespace"], *peer)
+                                        for entry in peers):
+                return True
+        return False
+
+    def connects(self, case):
+        source = (case["namespace"], case["labels"])
+        target = self.target(case)
+        if target is None:
+            if case["host"] != API_SERVER:
+                raise AssertionError(f"{case['name']}: {case['host']} is not a Service of the overlay")
+            return self.admitted("Egress", *source, None, str(case["port"]))
+        namespace, labels, port = target
+        return (self.admitted("Egress", *source, (namespace, labels), port)
+                and self.admitted("Ingress", namespace, labels, source, port))
+
+
+class ReferenceOverlayTests(unittest.TestCase):
+    """The reference overlay under deploy/qualification-reference, checked as files (#389 part 1)."""
+
+    def setUp(self):
+        self.named = objects(reference_files())
+        self.gateway = self.named["Deployment"]["greengateway"]
+        self.container = self.gateway["spec"]["template"]["spec"]["containers"][0]
+        self.digest = q.image_digest(self.container["image"])[1]
+
+    def test_the_reference_overlay_passes_the_static_deploy_checks(self):
+        results = q.workload_checks(self.gateway, self.named["Service"], list(self.named["NetworkPolicy"].values()),
+                                    self.named["ConfigMap"], container_name="gateway", expected_digest=self.digest,
+                                    repository=GATEWAY_REPOSITORY, data_service="greengateway",
+                                    admin_exposure="cluster")
+        self.assertEqual(failed(results), [])
+        # The data path is a NodePort the kind configuration maps to loopback,
+        # which the checks note but do not fail.
+        self.assertEqual(sorted(name for name, status in statuses(results).items() if status == "advisory"),
+                         ["data_service_cluster_internal"])
+        self.assertGreaterEqual(self.gateway["spec"]["replicas"], 2)
+        configmaps = self.named["ConfigMap"]
+        expected = {"STATE_BACKEND": "postgres", "DEPLOYMENT_ID": "qualification-reference",
+                    "DATABASE_TLS_MODE": "verify", "ADMIN_LISTEN_ADDR": "0.0.0.0:9090"}
+        for name, value in expected.items():
+            with self.subTest(name=name):
+                self.assertEqual(q.environment_value(self.container, name, configmaps), ("set", value))
+        # D11(a): the private-address guard stays on; the policy admits the Service range instead.
+        self.assertIn(q.environment_value(self.container, "EGRESS_DENY_PRIVATE_IPS", configmaps),
+                      [("set", True), ("set", "true")])
+
+    def test_every_reference_image_is_pinned_by_digest(self):
+        supply_chain = importlib.import_module("check-supply-chain")
+        self.assertEqual([problem for problem in supply_chain.check(ROOT) if "qualification-reference" in problem],
+                         [])
+        reviewed = {
+            "postgres": "postgres:16@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94",
+            "nginx": "nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10",
+            "busybox": json.loads((KIT / "netpol-cases.example.json").read_text(encoding="utf-8"))["probe_image"],
+        }
+        gateway_images = set()
+        for item, pod in pod_templates(reference_documents()):
+            for container in all_containers(pod):
+                with self.subTest(workload=item["metadata"]["name"], container=container["name"]):
+                    repository, digest = q.image_digest(container["image"])
+                    self.assertIsNotNone(digest)
+                    if repository == GATEWAY_REPOSITORY:
+                        gateway_images.add(container["image"])
+                    else:
+                        self.assertIn(container["image"], reviewed.values())
+        # Every gateway container, serving or one-shot, runs the one release the driver substitutes.
+        self.assertEqual(gateway_images, {self.container["image"]})
+
+    def test_every_overlay_file_carries_the_reference_only_banner(self):
+        files = sorted(path for path in REFERENCE.rglob("*") if path.is_file()) + [REFERENCE_KIND_CONFIG]
+        self.assertGreater(len(files), 5)
+        for path in files:
+            with self.subTest(path=path.name):
+                self.assertEqual(path.read_text(encoding="utf-8").splitlines()[0], REFERENCE_BANNER)
+        self.assertEqual({path.suffix for path in REFERENCE.rglob("*") if path.is_file()}, {".yaml"})
+
+    def test_every_pod_meets_its_namespace_pod_security_profile(self):
+        documents = reference_documents()
+        namespaces = {item["metadata"]["name"]: item["metadata"]["labels"] for item in documents
+                      if item["kind"] == "Namespace"}
+        self.assertEqual({name: labels.get("pod-security.kubernetes.io/enforce") for name, labels in namespaces.items()},
+                         REFERENCE_NAMESPACES)
+        for item in documents:
+            if item["kind"] != "Namespace":
+                with self.subTest(object=f"{item['kind']}/{item['metadata']['name']}"):
+                    self.assertIn(item["metadata"].get("namespace"), REFERENCE_NAMESPACES)
+        workloads = pod_templates(documents)
+        self.assertTrue(workloads)
+        for item, pod in workloads:
+            with self.subTest(workload=f"{item['kind']}/{item['metadata']['name']}"):
+                self.assertEqual(pod_security_problems(pod, REFERENCE_NAMESPACES[item["metadata"]["namespace"]]), [])
+                self.assertIs(pod.get("automountServiceAccountToken"), False)
+                for container in all_containers(pod):
+                    self.assertIn("limits", container.get("resources") or {})
+        # The checker itself refuses what restricted forbids.
+        root = copy.deepcopy(self.gateway["spec"]["template"]["spec"])
+        root["containers"][0]["securityContext"]["runAsNonRoot"] = False
+        root["volumes"].append({"name": "host", "hostPath": {"path": "/"}})
+        self.assertEqual(len(pod_security_problems(root, "restricted")), 2)
+        self.assertEqual(len(pod_security_problems(root, "baseline")), 1)
+
+    def test_the_overlay_has_verified_tls_keyring_and_0400_secrets(self):
+        configmaps = self.named["ConfigMap"]
+        documents = reference_documents()
+        gateways = [(item, pod) for item, pod in pod_templates(documents)
+                    if any(q.image_digest(c["image"])[0] == GATEWAY_REPOSITORY for c in pod["containers"])]
+        self.assertEqual(sorted(f"{item['kind']}/{item['metadata']['name']}" for item, _ in gateways),
+                         ["Deployment/greengateway", "Job/greengateway-import", "Job/greengateway-migrate"])
+        for item, pod in gateways:
+            container = pod["containers"][0]
+            env = {name: q.environment_value(container, name, configmaps)[1]
+                   for name in ("DATABASE_TLS_MODE", "DATABASE_TLS_CA_FILE", "DATABASE_URL_FILE",
+                                "CONNECTION_SECRETS_ROOT", "RATE_LIMIT_KEYRING", "STATE_BACKEND")}
+            with self.subTest(workload=item["metadata"]["name"]):
+                self.assertEqual((env["DATABASE_TLS_MODE"], env["STATE_BACKEND"]), ("verify", "postgres"))
+                keyring = json.loads(env["RATE_LIMIT_KEYRING"])
+                self.assertEqual([entry["role"] for entry in keyring], ["primary"])
+                self.assertEqual((pod["securityContext"]["runAsUser"], pod["securityContext"]["fsGroup"]),
+                                 (10001, 10001))
+                # The gateway refuses group-readable and symlinked credential files, and
+                # a Secret volume is both once fsGroup applies; an init container stages
+                # private copies in memory, and the gateway reads only those.
+                mounts = {mount["mountPath"]: mount["name"] for mount in container["volumeMounts"]}
+                volumes = {volume["name"]: volume for volume in pod["volumes"]}
+                staged = [path for path, name in mounts.items() if volumes[name].get("emptyDir", {}).get("medium")
+                          == "Memory"]
+                self.assertEqual(len(staged), 1)
+                for name in ("DATABASE_TLS_CA_FILE", "DATABASE_URL_FILE", "CONNECTION_SECRETS_ROOT"):
+                    self.assertTrue(env[name].startswith(staged[0] + "/"), name)
+                self.assertFalse([name for name in mounts.values() if carries_secret(volumes[name])])
+                stage = pod["initContainers"][0]["command"][-1]
+                self.assertIn("chmod 0400", stage)
+                self.assertIn("chmod 0700", stage)
+        for document in reference_documents(typed=False):
+            if document["kind"] not in POD_TEMPLATE_KINDS:
+                continue
+            for volume in document["spec"]["template"]["spec"].get("volumes") or []:
+                if carries_secret(volume):
+                    with self.subTest(workload=document["metadata"]["name"], volume=volume["name"]):
+                        self.assertEqual((volume.get("secret") or volume.get("projected"))["defaultMode"], "0400")
+        # PostgreSQL serves TLS only, and every client verifies it.
+        hba = self.named["ConfigMap"]["gg-ref-postgres-hba"]["data"]["pg_hba.conf"]
+        entries = [line.split()[0] for line in hba.splitlines() if line.strip() and not line.startswith("#")]
+        self.assertEqual(set(entries), {"local", "hostssl"})
+        for name in ("gg-ref-postgres-primary", "gg-ref-postgres-standby"):
+            pod = self.named["StatefulSet"][name]["spec"]["template"]["spec"]
+            command = pod["containers"][0]["args"]
+            for setting in ("ssl=on", "max_connections=100", "wal_level=replica", "archive_mode=on",
+                            "archive_timeout=30s", "hba_file=/etc/postgresql/hba/pg_hba.conf"):
+                with self.subTest(server=name, setting=setting):
+                    self.assertIn(setting, command)
+        for item, pod in pod_templates(documents):
+            for container in all_containers(pod):
+                if container["image"].startswith("postgres:") and (container.get("args") or [""])[0] != "postgres":
+                    with self.subTest(client=f"{item['metadata']['name']}/{container['name']}"):
+                        env = {entry["name"]: entry.get("value") for entry in container.get("env") or []}
+                        self.assertEqual(env.get("PGSSLMODE"), "verify-full")
+
+    def test_the_runner_ingress_rule_is_an_ipblock_not_any_source(self):
+        blocks = []
+        for policy in self.named["NetworkPolicy"].values():
+            for rule in policy["spec"].get("ingress") or []:
+                self.assertTrue(rule.get("from"), policy["metadata"]["name"])
+                for peer in rule["from"]:
+                    if "ipBlock" in peer:
+                        blocks.append((policy["metadata"]["name"], peer, rule))
+        self.assertEqual(len(blocks), 1)
+        name, peer, rule = blocks[0]
+        self.assertEqual(name, "greengateway-runner-ingress")
+        self.assertEqual(len(rule["from"]), 1)
+        network = ipaddress.ip_network(peer["ipBlock"]["cidr"])
+        self.assertTrue(network.is_private)
+        self.assertGreaterEqual(network.prefixlen, 8)
+        self.assertEqual([entry["port"] for entry in rule["ports"]], [8080])
+        service = self.named["Service"]["greengateway"]["spec"]
+        self.assertEqual((service["type"], service["externalTrafficPolicy"]), ("NodePort", "Local"))
+        self.assertEqual([(port["port"], port["targetPort"]) for port in service["ports"]], [(8080, "http")])
+        kind = q.load_documents(str(REFERENCE_KIND_CONFIG), "kind config")[0]
+        mappings = [mapping for node in kind["nodes"] for mapping in node.get("extraPortMappings") or []]
+        self.assertEqual([(m["containerPort"], m["listenAddress"]) for m in mappings],
+                         [(str(service["ports"][0]["nodePort"]), "127.0.0.1")])
+
+    def test_the_reference_policy_defines_probe_and_load_routes_and_the_drill_role(self):
+        policy = json.loads((REFERENCE_KIT / "policy.json").read_text(encoding="utf-8"))
+        schema = json.loads((ROOT / "docs/schemas/policy.v0.schema.json").read_text(encoding="utf-8"))
+        self.assertLessEqual(set(policy), set(schema["properties"]))
+        self.assertEqual((policy["schema_version"], policy["default_action"]), ("0.1.0", "deny"))
+        self.assertEqual(q.secret_findings(policy), [])
+        routes = {route["path_prefix"]: route for route in policy["routes"]}
+        for route in policy["routes"]:
+            self.assertLessEqual(set(route), set(schema["$defs"]["route_rule"]["properties"]))
+        self.assertEqual(set(routes), {"/reference/probe", "/reference/load"})
+        self.assertEqual(policy["roles"], {"qualification-drill": {
+            "permissions": sorted(route["permission"] for route in policy["routes"])}})
+        # D11(a): only the kind Service range, on the reference ports, passes the private-address guard.
+        kind = q.load_documents(str(REFERENCE_KIND_CONFIG), "kind config")[0]
+        self.assertEqual(policy["egress"], {"cidrs": [kind["networking"]["serviceSubnet"]], "ports": [8080]})
+        # A rate-limit rule only narrows; the global lanes stay at their defaults.
+        for rule in policy["rate_limits"]:
+            self.assertLessEqual(set(rule), set(schema["$defs"]["rate_limit_rule"]["properties"]))
+            self.assertEqual(rule["principal"], {"roles": ["qualification-drill"]})
+        self.assertFalse([name for name in self.named["ConfigMap"]["greengateway"]["data"]
+                          if name.startswith("RATE_LIMIT_") and name != "RATE_LIMIT_KEYRING"])
+        upstreams = json.loads(self.named["ConfigMap"]["greengateway"]["data"]["UPSTREAM_ROUTES"])
+        services = {f"http://{service_host(item)}:{item['spec']['ports'][0]['port']}"
+                    for item in self.named["Service"].values()}
+        self.assertEqual([route["path_prefix"] for route in upstreams], ["/reference/"])
+        self.assertIn(upstreams[0]["upstream_url"], services)
+        self.assertTrue(all(prefix.startswith(upstreams[0]["path_prefix"]) for prefix in routes))
+        jwks = q.environment_value(self.container, "JWT_JWKS_URL", self.named["ConfigMap"])[1]
+        self.assertTrue(any(jwks.startswith(service + "/") for service in services), jwks)
+
+    def test_the_reference_cases_render_and_every_denial_has_a_control(self):
+        plan = q.load_cases(json.loads((REFERENCE_KIT / "netpol-cases.json").read_text(encoding="utf-8")))
+        self.assertEqual(plan["probe_image"],
+                         json.loads((KIT / "netpol-cases.example.json").read_text(encoding="utf-8"))["probe_image"])
+        cases = plan["cases"]
+        self.assertTrue(all("control" in case for case in cases if case["expect"] == "deny"))
+        self.assertTrue(all(case["namespace"] in REFERENCE_NAMESPACES for case in cases))
+        for case in cases:
+            job = q.probe_job(plan, case, "reference-render")
+            self.assertEqual(pod_security_problems(job["spec"]["template"]["spec"], "restricted"), [])
+        targets = {(case["host"], case["port"], case["expect"]) for case in cases}
+        management = "greengateway-management.gg-ref.svc.cluster.local"
+        for host, port in [("greengateway.gg-ref.svc.cluster.local", 8080), (management, 9090),
+                           (API_SERVER, 443), ("gg-ref-deny-target.gg-ref-deps.svc.cluster.local", 8080)]:
+            for expect in ("allow", "deny"):
+                with self.subTest(host=host, expect=expect):
+                    self.assertIn((host, port, expect), targets)
+        for host, port in [("gg-ref-jwks.gg-ref-deps.svc.cluster.local", 8080),
+                           ("gg-ref-upstream.gg-ref-deps.svc.cluster.local", 8080),
+                           ("gg-ref-postgres.gg-ref-deps.svc.cluster.local", 5432)]:
+            self.assertIn((host, port, "allow"), targets)
+        self.assertIn("dns", {case["kind"] for case in cases})
+
+    def test_the_reference_cases_agree_with_the_overlay_policies(self):
+        model = ReferencePolicyModel(reference_documents(typed=False))
+        cases = json.loads((REFERENCE_KIT / "netpol-cases.json").read_text(encoding="utf-8"))["cases"]
+        for case in cases:
+            with self.subTest(case=case["name"]):
+                self.assertEqual("allow" if model.connects(case) else "deny", case.get("expect"))
+        # The model is not vacuous: without the policies every case would connect.
+        model.policies = []
+        self.assertTrue(all(model.connects(case) for case in cases))
 
 
 class WiringTests(unittest.TestCase):

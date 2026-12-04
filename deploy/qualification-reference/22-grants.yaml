@@ -1,0 +1,100 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# Bootstrap step 4: the runtime role's table privileges, as
+# docs/deployment/docker-compose.ha.yml's db-grants applies them. Run it after
+# 21-migrate.yaml completes (the grants need the tables); it is safe to run
+# again. Needs the Secrets 10-postgres-primary.yaml names.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gg-ref-grants-sql
+  namespace: gg-ref-deps
+data:
+  grants.sql: |
+    GRANT USAGE ON SCHEMA greengateway TO greengateway;
+    GRANT SELECT, INSERT, UPDATE, DELETE
+      ON ALL TABLES IN SCHEMA greengateway TO greengateway;
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA greengateway TO greengateway;
+    ALTER DEFAULT PRIVILEGES FOR ROLE greengateway_migrator IN SCHEMA greengateway
+      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO greengateway;
+    ALTER DEFAULT PRIVILEGES FOR ROLE greengateway_migrator IN SCHEMA greengateway
+      GRANT USAGE, SELECT ON SEQUENCES TO greengateway;
+    -- The runtime role holds no DDL.
+    REVOKE CREATE ON SCHEMA greengateway FROM greengateway;
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gg-ref-grants
+  namespace: gg-ref-deps
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gg-ref-grants
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: psql
+          image: postgres:16@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94
+          imagePullPolicy: IfNotPresent
+          command: ["psql", "--no-psqlrc", "--set=ON_ERROR_STOP=1", "--file=/sql/grants.sql"]
+          env:
+            - name: PGHOST
+              value: gg-ref-postgres.gg-ref-deps.svc.cluster.local
+            - name: PGUSER
+              value: postgres
+            - name: PGDATABASE
+              value: greengateway
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: /etc/postgresql/tls/ca.pem
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: gg-ref-postgres-superuser
+                  key: password
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: sql
+              mountPath: /sql
+              readOnly: true
+            - name: ca
+              mountPath: /etc/postgresql/tls
+              readOnly: true
+      volumes:
+        - name: sql
+          configMap:
+            name: gg-ref-grants-sql
+        - name: ca
+          secret:
+            secretName: gg-ref-postgres-tls
+            defaultMode: 0400
+            items:
+              - key: ca.pem
+                path: ca.pem

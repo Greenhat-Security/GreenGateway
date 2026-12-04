@@ -1,0 +1,76 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# A listener the gateway must not reach: the NetworkPolicy cases probe it from
+# the gateway's labels (denied) and from an unrestricted pod beside it (the
+# control, allowed), so a denial counts only while the target is provably up.
+# It serves an empty directory and holds no data.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gg-ref-deny-target
+  namespace: gg-ref-deps
+spec:
+  selector:
+    app.kubernetes.io/name: gg-ref-deny-target
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gg-ref-deny-target
+  namespace: gg-ref-deps
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gg-ref-deny-target
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gg-ref-deny-target
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: httpd
+          image: busybox:1.37.0@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0
+          imagePullPolicy: IfNotPresent
+          command: ["httpd", "-f", "-p", "8080", "-h", "/srv/www"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+            limits:
+              cpu: 100m
+              memory: 32Mi
+          volumeMounts:
+            - name: www
+              mountPath: /srv/www
+              readOnly: true
+      volumes:
+        - name: www
+          emptyDir:
+            sizeLimit: 1Mi

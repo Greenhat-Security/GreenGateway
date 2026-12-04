@@ -1,0 +1,112 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# The gateway's network boundary on the reference cluster. Apply it before
+# 31-gateway.yaml, so no replica runs unconfined. A policy is only as good as
+# the CNI that enforces it: docs/deployment/qualification/reference/netpol-cases.json
+# proves each rule with a probe on both sides, and a denial counts only when
+# its control connected.
+#
+# Unlike the shipped deploy/kubernetes example (443 to labelled upstreams), the
+# reference destinations listen on 8080 and 5432 in gg-ref-deps.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: greengateway-boundary
+  namespace: gg-ref
+spec:
+  podSelector:
+    matchLabels:
+      app: greengateway
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # In-cluster clients: labelled pods of the dependency namespace.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gg-ref-deps
+          podSelector:
+            matchLabels:
+              greengateway-reference-client: "true"
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gg-ref-deps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gg-ref-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gg-ref-deps
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [gg-ref-jwks, gg-ref-upstream]
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# The runner's traffic through the NodePort. Its source is the kind Docker
+# network, which a run reads (`docker network inspect kind`), writes over the
+# placeholder below and records in its evidence. Never 0.0.0.0/0.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: greengateway-runner-ingress
+  namespace: gg-ref
+spec:
+  podSelector:
+    matchLabels:
+      app: greengateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 172.18.0.0/16
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# Copied from deploy/kubernetes-management/access.yaml (D12): only labelled
+# admin clients in a namespace labelled for management reach port 9090.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: greengateway-management
+  namespace: gg-ref
+spec:
+  podSelector:
+    matchLabels:
+      app: greengateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              greengateway-management: "true"
+          podSelector:
+            matchLabels:
+              greengateway-admin-client: "true"
+      ports:
+        - protocol: TCP
+          port: 9090

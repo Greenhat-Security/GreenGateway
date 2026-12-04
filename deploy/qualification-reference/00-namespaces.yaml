@@ -1,0 +1,36 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# The reference overlay of the qualification kit (#389). It exists so the kit
+# in docs/deployment/qualification.md can be run end to end on one throwaway,
+# single-node kind cluster. A run on it is a reference run: it does not
+# qualify the gateway, a platform or a database for production, and it is not
+# a template for one. Each operator runs the kit on their own platform.
+#
+# Apply the files of this directory in name order, after the run-time Secrets
+# and ConfigMaps the file headers name exist. Nothing secret is committed here:
+# certificates, passwords, DSN files, the rate-limit key and the JWKS are
+# generated for each run and never leave the cluster.
+#
+# gg-ref holds the gateway and enforces the Pod Security `restricted` profile.
+# gg-ref-deps holds what the gateway depends on (PostgreSQL, the JWKS issuer,
+# the upstream) and a deny target, at `baseline`. It is also the "other
+# namespace" of the NetworkPolicy cases, and the management namespace whose
+# labelled pods may reach the admin listener.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gg-ref
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gg-ref-deps
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+    greengateway-management: "true"

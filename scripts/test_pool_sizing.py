@@ -14,6 +14,7 @@ import pool_sizing as sizing
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE_EXAMPLE = "docs/deployment/docker-compose.ha.yml"
+REFERENCE_OVERLAY = "deploy/qualification-reference/"
 SERVER = ["--max-connections", "100", "--superuser-reserved-connections", "3", "--reserved-connections", "0"]
 HEADROOM = ["--backup", "1", "--monitoring", "1", "--operator", "2", "--other", "0"]
 DIRECT = ["--pooler", "none"] + HEADROOM
@@ -900,7 +901,17 @@ class ExampleTests(Files):
         self.assertEqual(compose["server_service"], "db")
         self.assertEqual(compose["status"], "fits")
         self.assertLessEqual(compose["total"], compose["available"])
-        self.assertTrue(results)
+        # The #389 reference overlay runs cluster mode: each of its files that
+        # holds a gateway pool or Job fits its budget, and the rest hold none.
+        reference = {source: results.pop(source) for source in list(results)
+                     if source.startswith(REFERENCE_OVERLAY)}
+        fitting = {source for source, result in reference.items() if result["status"] == "fits"}
+        self.assertEqual(fitting, {source for source in sizing.EXAMPLE_BUDGETS if source.startswith(REFERENCE_OVERLAY)})
+        self.assertTrue(fitting)
+        for source in fitting:
+            self.assertLessEqual(reference[source]["total"], reference[source]["available"])
+        self.assertEqual({result["status"] for result in reference.values()} - {"fits"}, {"standalone"})
+        self.assertTrue(any(source.startswith("deploy/kubernetes/") for source in results))
         self.assertEqual({result["status"] for result in results.values()}, {"standalone"})
         self.assertEqual(run("examples")[0], 0)
 
@@ -1004,13 +1015,13 @@ class ExampleTests(Files):
         for broken, message in [({**budget, "server_service": "lb"}, "service lb is named"),
                                 ({**budget, "server": dict(sizing.POSTGRES_DEFAULTS)}, "exactly one of server")]:
             with self.subTest(broken=broken):
-                with mock.patch.object(sizing, "EXAMPLE_BUDGETS", {COMPOSE_EXAMPLE: broken}):
+                with mock.patch.object(sizing, "EXAMPLE_BUDGETS", {**sizing.EXAMPLE_BUDGETS, COMPOSE_EXAMPLE: broken}):
                     with self.assertRaisesRegex(sizing.InputError, message):
                         sizing.examples(self.root)
         # Limits in the budget instead: the file's own PostgreSQL is reported as ignored.
         declared = {k: v for k, v in budget.items() if k != "server_service"}
         declared["server"] = {"max_connections": 40, "superuser_reserved_connections": 3, "reserved_connections": 0}
-        with mock.patch.object(sizing, "EXAMPLE_BUDGETS", {COMPOSE_EXAMPLE: declared}):
+        with mock.patch.object(sizing, "EXAMPLE_BUDGETS", {**sizing.EXAMPLE_BUDGETS, COMPOSE_EXAMPLE: declared}):
             compose = sizing.examples(self.root)[0]
         self.assertEqual((compose["status"], compose["available"], compose["ignored_servers"]),
                          ("fits", 37, ["db"]))

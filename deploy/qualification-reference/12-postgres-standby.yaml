@@ -1,0 +1,206 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# The streaming standby of the reference run. Its init container clones the
+# primary over verified TLS as the replication role (11-bootstrap-roles.yaml
+# creates it, so apply this file after that Job completes), and the server then
+# follows the primary. It runs the primary's settings, so a scripted promotion
+# leaves a server that archives and serves exactly as the primary did. Nothing
+# promotes it automatically.
+#
+# Needs the Secrets 10-postgres-primary.yaml and 11-bootstrap-roles.yaml name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gg-ref-postgres-standby
+  namespace: gg-ref-deps
+spec:
+  selector:
+    app.kubernetes.io/name: gg-ref-postgres
+    postgres-instance: standby
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: gg-ref-postgres-standby
+  namespace: gg-ref-deps
+spec:
+  serviceName: gg-ref-postgres-standby
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gg-ref-postgres
+      postgres-instance: standby
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gg-ref-postgres
+        postgres-instance: standby
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Clones the primary once; a data directory that already holds a
+        # cluster is left alone.
+        - name: clone-primary
+          image: postgres:16@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -eu
+            - -c
+            - |
+              if [ -s "$PGDATA/PG_VERSION" ]; then exit 0; fi
+              mkdir -p "$PGDATA"
+              chmod 0700 "$PGDATA"
+              pg_basebackup --pgdata="$PGDATA" --wal-method=stream --write-recovery-conf --checkpoint=fast
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: PGHOST
+              value: gg-ref-postgres.gg-ref-deps.svc.cluster.local
+            - name: PGUSER
+              value: replicator
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: /etc/postgresql/tls/ca.pem
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: gg-ref-role-passwords
+                  key: replication
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: tls
+              mountPath: /etc/postgresql/tls
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: postgres
+          image: postgres:16@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94
+          imagePullPolicy: IfNotPresent
+          args:
+            - postgres
+            - -c
+            - ssl=on
+            - -c
+            - ssl_cert_file=/etc/postgresql/tls/server.crt
+            - -c
+            - ssl_key_file=/etc/postgresql/tls/server.key
+            - -c
+            - hba_file=/etc/postgresql/hba/pg_hba.conf
+            - -c
+            - max_connections=100
+            - -c
+            - wal_level=replica
+            - -c
+            - archive_mode=on
+            - -c
+            - archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f
+            - -c
+            - archive_timeout=30s
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_DB
+              value: greengateway
+            - name: POSTGRES_USER
+              value: postgres
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: gg-ref-postgres-superuser
+                  key: password
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "--username=postgres", "--dbname=greengateway"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: wal-archive
+              mountPath: /var/lib/postgresql/wal-archive
+            - name: tls
+              mountPath: /etc/postgresql/tls
+              readOnly: true
+            - name: hba
+              mountPath: /etc/postgresql/hba
+              readOnly: true
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tls
+          secret:
+            secretName: gg-ref-postgres-tls
+            defaultMode: 0400
+        - name: hba
+          configMap:
+            name: gg-ref-postgres-hba
+        - name: run
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+    - metadata:
+        name: wal-archive
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
