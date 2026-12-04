@@ -273,7 +273,10 @@ compiler's policy-presence check without supplying a writable policy path.
 
 A deployment that needs secret resolution, host TLS material, standalone
 store paths or PostgreSQL bootstrap configuration still runs the available
-offline checks. Its complete plan is reported as `not_checked`. Deployment
+offline checks. Its complete plan is reported as `not_checked`. The one
+exception is `ggctl doctor BUNDLE --state-dir DIR`, which binds a standalone
+deployment's store paths to that directory and reports the plan as `compiled`
+when nothing else is missing. Deployment
 profile enforcement and activation are separate stages (see
 [deployment profiles](#deployment-profiles)).
 
