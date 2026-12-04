@@ -1254,7 +1254,7 @@
           "Observability"
         ],
         "summary": "List detector signals",
-        "description": "Requires admin:signals:read. Returns the detector signals that match every given filter, a page at a time. Read-only; an Idempotency-Key header is ignored. Without a discovery store it answers 404. Cluster mode serves the same bodies from the PostgreSQL discovery store. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check. Each signal is returned as stored: its target identity, evidence and explanation are not redacted, and for new_endpoint_seen and principal_new_to_endpoint signals the explanation (and the new_endpoint_seen evidence member initial_principal) names the observed principal's user id. Pages are bounded by limit (at most 500).",
+        "description": "Requires admin:signals:read. Returns the detector signals that match every given filter, a page at a time. Read-only; an Idempotency-Key header is ignored. Without a discovery store it answers 404. Cluster mode serves the same bodies from the PostgreSQL discovery store. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check. Each signal is returned as stored: its target identity, evidence and explanation are not redacted, and for new_endpoint_seen and principal_new_to_endpoint signals the explanation names the observed principal's user id, as do the new_endpoint_seen evidence member initial_principal and the principal_new_to_endpoint evidence member principal; principal_new_to_endpoint evidence and target identity also carry that principal's issuer and auth_method. Pages are bounded by limit (at most 500).",
         "x-greengateway-permission": "admin:signals:read",
         "parameters": [
           {
@@ -1583,7 +1583,7 @@
                     "principals": [
                       {
                         "user_id": "subject-1",
-                        "auth_method": "bearer",
+                        "auth_method": "bearer_token",
                         "first_seen": "2026-01-01T00:00:00Z",
                         "last_seen": "2026-01-01T00:00:00Z"
                       }
@@ -1628,7 +1628,7 @@
           "Observability"
         ],
         "summary": "List the principal directory",
-        "description": "Requires admin:principals:read. Returns the principal directory records that match every given filter, a page at a time, with how many audited requests carried no authenticated principal (anonymous_request_count, 0 without AUDIT_SQLITE_PATH). Read-only; an Idempotency-Key header is ignored. Without a principal directory (PRINCIPAL_SQLITE_PATH) it answers 404; cluster mode refuses PRINCIPAL_SQLITE_PATH, so there this route always answers that 404. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check. Each record's subject, issuer, auth_method, email and org_id are returned as stored; nothing is redacted or hashed. Pages are bounded by limit (at most 500).",
+        "description": "Requires admin:principals:read. Returns the principal directory records that match every given filter, a page at a time, with how many audited requests carried no authenticated principal (anonymous_request_count, 0 without AUDIT_SQLITE_PATH). Read-only; an Idempotency-Key header is ignored. Without a principal directory (PRINCIPAL_SQLITE_PATH) it answers 404; cluster mode refuses PRINCIPAL_SQLITE_PATH, so there every request that passes authentication, the revision gate and the permission check answers that 404. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check. Each record's subject, issuer, auth_method, email and org_id are returned as stored; nothing is redacted or hashed. Pages are bounded by limit (at most 500).",
         "x-greengateway-permission": "admin:principals:read",
         "parameters": [
           {
@@ -1708,7 +1708,7 @@
           "Observability"
         ],
         "summary": "Get one principal",
-        "description": "Requires admin:principals:read. Returns one principal directory record, named by subject, issuer and auth_method, with the concrete paths its audited requests touched (endpoints_touched), the ids of the policy rules they matched (rules_hit), at most 20 principal_new_to_endpoint signals whose target is this principal, newest first (anomaly_history, empty without a discovery store), and tools_called, always empty in this release. endpoints_touched and rules_hit are derived from at most the 500 most recent http.request_observed audit events for that principal; request_count counts within that window; both are empty without AUDIT_SQLITE_PATH. Read-only; an Idempotency-Key header is ignored. Without a principal directory (PRINCIPAL_SQLITE_PATH), or for a principal the directory does not hold, it answers 404; cluster mode refuses PRINCIPAL_SQLITE_PATH, so there this route always answers 404. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check. The record, the touched paths, the matched rule ids and the signals (whose explanations name the principal's user id) are returned as stored; nothing is redacted or hashed.",
+        "description": "Requires admin:principals:read. Returns one principal directory record, named by subject, issuer and auth_method, with the concrete paths its audited requests touched (endpoints_touched), the ids of the policy rules they matched (rules_hit), at most 20 principal_new_to_endpoint signals whose target is this principal, newest first (anomaly_history, empty without a discovery store), and tools_called, always empty in this release. endpoints_touched and rules_hit are derived from at most the 500 most recent http.request_observed audit events for that principal; each endpoints_touched entry's request_count counts within that window (the record's own request_count is the directory's counter and is not windowed); both are empty without AUDIT_SQLITE_PATH. Read-only; an Idempotency-Key header is ignored. Without a principal directory (PRINCIPAL_SQLITE_PATH), or for a principal the directory does not hold, it answers 404; cluster mode refuses PRINCIPAL_SQLITE_PATH, so there every request that passes authentication, the revision gate and the permission check answers the PRINCIPAL_SQLITE_PATH 404. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check. The record, the touched paths, the matched rule ids and the signals (whose explanations name the principal's user id) are returned as stored; nothing is redacted or hashed.",
         "x-greengateway-permission": "admin:principals:read",
         "parameters": [
           {
@@ -2769,6 +2769,7 @@
       "ObsIssuerFilter": {
         "name": "issuer",
         "in": "query",
+        "allowEmptyValue": true,
         "description": "Only principals whose issuer is exactly this, untrimmed. The empty string (`issuer=`) is the no-issuer sentinel: it selects the principals recorded without an issuer.",
         "schema": {
           "type": "string"
@@ -2777,7 +2778,7 @@
       "ObsAuthMethodFilter": {
         "name": "auth_method",
         "in": "query",
-        "description": "Only principals whose auth_method is exactly this (bearer, cookie or service_token), after trimming surrounding whitespace. Blank is the same as absent.",
+        "description": "Only principals whose auth_method is exactly this (bearer, cookie, service_token or client_certificate), after trimming surrounding whitespace. Blank is the same as absent.",
         "schema": {
           "type": "string"
         }
@@ -2794,6 +2795,7 @@
       "ObsIssuerRequired": {
         "name": "issuer",
         "in": "query",
+        "allowEmptyValue": true,
         "description": "The principal's issuer, matched exactly, untrimmed. Required, but it may be empty: the empty string (`issuer=`) is the no-issuer sentinel, naming a principal recorded without an issuer. Absent is 400 `invalid query parameter: issuer`.",
         "required": true,
         "schema": {
@@ -2803,7 +2805,7 @@
       "ObsAuthMethodRequired": {
         "name": "auth_method",
         "in": "query",
-        "description": "The principal's auth_method (bearer, cookie or service_token), matched exactly after trimming surrounding whitespace. Required: absent or blank is 400 `invalid query parameter: auth_method`.",
+        "description": "The principal's auth_method (bearer, cookie, service_token or client_certificate), matched exactly after trimming surrounding whitespace. Required: absent or blank is 400 `invalid query parameter: auth_method`.",
         "required": true,
         "schema": {
           "type": "string"
@@ -3525,7 +3527,7 @@
         }
       },
       "ObsPrincipalsNotConfigured": {
-        "description": "RBAC is not configured: no POLICY_FILE is set (`principal directory requires POLICY_FILE to be configured`). Also sent when no principal directory is configured (`principal directory requires PRINCIPAL_SQLITE_PATH to be configured`, always the answer in cluster mode, which refuses PRINCIPAL_SQLITE_PATH) and, on GET /principal, when the directory has no such principal (`principal was not found`).",
+        "description": "RBAC is not configured: no POLICY_FILE is set (`principal directory requires POLICY_FILE to be configured`). Also sent when no principal directory is configured (`principal directory requires PRINCIPAL_SQLITE_PATH to be configured`, in cluster mode, which refuses PRINCIPAL_SQLITE_PATH, the answer to every request that passes authentication, the revision gate and the permission check) and, on GET /principal, when the directory has no such principal (`principal was not found`).",
         "content": {
           "application/json": {
             "schema": {
@@ -5750,7 +5752,7 @@
       },
       "Signal": {
         "type": "object",
-        "description": "A detector signal, as stored. Nothing in it is redacted: for new_endpoint_seen and principal_new_to_endpoint signals the explanation names the observed principal's user id, and the target identity and evidence hold what the detector observed.",
+        "description": "A detector signal, as stored. Nothing in it is redacted: for new_endpoint_seen and principal_new_to_endpoint signals the explanation names the observed principal's user id, and the target identity and evidence hold what the detector observed (new_endpoint_seen evidence names the first caller's user id; principal_new_to_endpoint evidence and target identity name the observed principal's user id, issuer and auth_method).",
         "additionalProperties": false,
         "required": [
           "id",
@@ -5782,7 +5784,7 @@
             "description": "A sentence describing what was observed, as stored. For new_endpoint_seen and principal_new_to_endpoint signals it contains the observed principal's user id verbatim."
           },
           "evidence": {
-            "description": "Structured JSON as stored; its members depend on signal_type and on the release that opened the signal. new_endpoint_seen evidence holds first_seen, initial_call_count, initial_status, initial_latency_ms and initial_principal (the first caller's user id, or null)."
+            "description": "Structured JSON as stored; its members depend on signal_type and on the release that opened the signal. new_endpoint_seen evidence holds first_seen, initial_call_count, initial_status, initial_latency_ms and initial_principal (the first caller's user id, or null). principal_new_to_endpoint evidence holds observed_at, principal (the observed user id), issuer, auth_method, prior_distinct_principal_count and threshold, as stored."
           },
           "state": {
             "type": "string",
@@ -6411,7 +6413,7 @@
           },
           "auth_method": {
             "type": "string",
-            "description": "How the principal authenticated, as stored."
+            "description": "How the principal authenticated, as stored from the audited actor's auth mode: bearer_token, session_cookie, service_token or client_certificate. This is the audit vocabulary, not the principal directory's (PrincipalRecord.auth_method uses bearer, cookie, service_token or client_certificate)."
           },
           "first_seen": {
             "type": "string",
@@ -6642,7 +6644,7 @@
           },
           "auth_method": {
             "type": "string",
-            "description": "How the principal authenticated, as stored: bearer, cookie or service_token."
+            "description": "How the principal authenticated, as stored: bearer, cookie, service_token or client_certificate."
           },
           "email": {
             "type": [

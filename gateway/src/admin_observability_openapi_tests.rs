@@ -1392,6 +1392,14 @@ async fn the_admin_openapi_observability_read_operations_match_the_router() {
         [&json!("")],
         "issuer= selects the principals without one"
     );
+    // The document lets tooling send that empty value.
+    for name in ["ObsIssuerFilter", "ObsIssuerRequired"] {
+        assert_eq!(
+            document["components"]["parameters"][name]["allowEmptyValue"],
+            json!(true),
+            "{name} admits the empty no-issuer sentinel"
+        );
+    }
 
     // A repeated parameter is refused by the framework with text/plain.
     for path in [
@@ -2622,6 +2630,31 @@ fn the_admin_openapi_observability_examples_carry_no_observed_identity() {
         Ok(count) => assert!(count >= 7, "every read operation shows an example"),
         Err(problem) => panic!("{problem}"),
     }
+
+    // An endpoint principal's auth_method is the audited actor's auth mode,
+    // so the traffic-detail example uses that vocabulary, not the principal
+    // directory's.
+    let audit_modes: Vec<&str> = [
+        auth::AuthMethod::Cookie,
+        auth::AuthMethod::Bearer,
+        auth::AuthMethod::ServiceToken,
+        auth::AuthMethod::ClientCertificate,
+    ]
+    .iter()
+    .map(auth::AuthMethod::audit_mode)
+    .collect();
+    let detail_auth_method = format!(
+        "/paths/{}/get/responses/200/content/application~1json/example/principals/principals/0/auth_method",
+        TRAFFIC_ENDPOINT_DETAIL_ADMIN_ROUTE.replace('/', "~1")
+    );
+    let detail_auth_method = document
+        .pointer(&detail_auth_method)
+        .and_then(Value::as_str)
+        .expect("getTrafficEndpoint shows an endpoint principal");
+    assert!(
+        audit_modes.contains(&detail_auth_method),
+        "the endpoint principal example uses an audit auth mode"
+    );
 
     // Each rule refuses a document copy that breaks it.
     let example_pointer = format!(
