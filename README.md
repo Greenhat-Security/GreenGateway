@@ -521,6 +521,11 @@ Deployment probes, migration, rollback, Kubernetes, metrics, and load/soak
 guidance live in
 [docs/deployment/production-data-plane.md](docs/deployment/production-data-plane.md).
 
+What the image and the checked-in Compose files set is recorded in
+[docs/deployment/compose-operating-notes.md](docs/deployment/compose-operating-notes.md),
+and recovery when admin access is lost or a gateway will not start in
+[docs/deployment/recovery-and-lockout.md](docs/deployment/recovery-and-lockout.md).
+
 Transparent gRPC proxying over HTTP/2 is available on an opt-in third listener (`GRPC_LISTEN_ADDR`, unset by default) with a per-route policy block. It supports unary, server-streaming, client-streaming, and bidirectional calls, and runs the same authentication, rate-limiting, RBAC, and egress boundaries as every other request. See [docs/deployment/grpc.md](docs/deployment/grpc.md); note that gRPC cannot work on Cloudflare Containers, for the reasons that guide states.
 
 Pool migration is additive. An existing route can keep
