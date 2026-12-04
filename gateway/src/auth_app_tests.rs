@@ -969,3 +969,272 @@ fn oidc_jwt_provider(issuer: String) -> config::AuthProviderConfig {
         verified_claims: Vec::new(),
     }
 }
+
+/// The Policy Studio permissions the capability and CSRF tests grant, in the
+/// order `admin_capabilities_endpoint` lists them.
+const STUDIO_TEST_PERMISSIONS: [&str; 4] = [
+    ADMIN_POLICY_READ_PERMISSION,
+    ADMIN_POLICY_WRITE_PERMISSION,
+    ADMIN_POLICY_SIMULATE_PERMISSION,
+    ADMIN_TOKENS_READ_PERMISSION,
+];
+
+/// One policy for the Studio capability and CSRF tests: `admin` holds the
+/// Studio's policy permissions and token read and nothing else; `member`
+/// holds none of them.
+fn studio_credential_policy_document() -> String {
+    json!({
+        "schema_version": "0.1.0",
+        "id": "studio-credential-policy",
+        "default_action": "deny",
+        "enforcement_mode": "enforce",
+        "roles": {
+            "admin": { "permissions": STUDIO_TEST_PERMISSIONS },
+            "member": { "permissions": ["test:read"] }
+        },
+        "routes": [
+            {
+                "methods": ["GET"],
+                "path_prefix": "/__test",
+                "permission": "test:read"
+            }
+        ]
+    })
+    .to_string()
+}
+
+/// A full-stack configuration for `policy` in which only the management
+/// lane answers the Studio's routes. The JWKS and introspection test servers
+/// listen on 127.0.0.1, so private egress is allowed, as in this module's
+/// other full-stack tests. No CSRF exemption is added.
+fn studio_credential_config(policy: &TempPolicyFile) -> config::Config {
+    let mut config = test_config(Vec::new());
+    config.policy_file = Some(policy.path.to_string_lossy().into_owned());
+    config.egress_deny_private_ips = false;
+    for route in [
+        ADMIN_CAPABILITIES_ROUTE,
+        POLICY_ADMIN_ROUTE,
+        POLICY_DRAFTS_ADMIN_ROUTE,
+    ] {
+        config.rbac_exempt_paths.push(route.to_owned());
+    }
+    config
+}
+
+fn studio_credential_router(config: config::Config) -> Router {
+    let recorder = PrometheusBuilder::new().build_recorder();
+    app(
+        config,
+        recorder.handle(),
+        test_audit_log(),
+        test_audit_event_sender(),
+    )
+    .expect("app should build")
+}
+
+/// Reads the capability document with one credential header. Assertion
+/// messages name the credential kind only, never the credential or body.
+async fn studio_capabilities_with(
+    router: &Router,
+    kind: &str,
+    credential: (header::HeaderName, String),
+) -> Value {
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(ADMIN_CAPABILITIES_ROUTE)
+                .header(credential.0, credential.1)
+                .body(Body::empty())
+                .expect("request should build"),
+        )
+        .await
+        .expect("request should complete");
+    assert_eq!(response.status(), StatusCode::OK, "{kind}: status");
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "no-store",
+        "{kind}: cache-control"
+    );
+    json_body(response).await
+}
+
+#[tokio::test]
+async fn studio_capabilities_are_the_same_for_a_jwt_a_service_token_and_a_cookie_session() {
+    let policy = TempPolicyFile::new(&studio_credential_policy_document());
+
+    let jwks_addr = spawn_test_jwks_server().await;
+    let mut config = studio_credential_config(&policy);
+    configure_test_jwt_provider(&mut config, jwks_addr);
+    let jwt = studio_capabilities_with(
+        &studio_credential_router(config),
+        "jwt",
+        (
+            header::AUTHORIZATION,
+            format!("Bearer {}", signed_token("jwt-user", &["admin", "member"])),
+        ),
+    )
+    .await;
+
+    let token_db = TempDb::new("studio-capabilities-service-token");
+    let token_store =
+        auth::tokens::SqliteTokenStore::open(&token_db.path).expect("token store should open");
+    let created = token_store
+        .create(
+            auth::tokens::CreateTokenRequest {
+                scopes: vec!["admin".to_owned(), "member".to_owned()],
+                created_by: "bootstrap-admin".to_owned(),
+                expires_at: None,
+            },
+            &auth::change_actor::ChangeActor::for_test("bootstrap-admin"),
+        )
+        .expect("service token should create");
+    let mut config = studio_credential_config(&policy);
+    config.service_token_sqlite_path = Some(token_db.path.to_string_lossy().into_owned());
+    config.service_token_cache_ttl_ms = 20;
+    let service_token = studio_capabilities_with(
+        &studio_credential_router(config),
+        "service token",
+        (
+            header::AUTHORIZATION,
+            format!("Bearer {}", created.plaintext_token),
+        ),
+    )
+    .await;
+
+    let (introspection_url, introspection_server) =
+        spawn_blocking_cookie_session_server(Ipv4Addr::LOCALHOST, 1);
+    let mut config = studio_credential_config(&policy);
+    configure_test_cookie_session_provider(&mut config, introspection_url);
+    let cookie_session = studio_capabilities_with(
+        &studio_credential_router(config),
+        "cookie session",
+        (header::COOKIE, "session=session-secret-123".to_owned()),
+    )
+    .await;
+    introspection_server.finish();
+
+    assert!(
+        jwt["permissions"] == json!(STUDIO_TEST_PERMISSIONS),
+        "the JWT capability document should grant exactly the Studio test permissions"
+    );
+    assert!(
+        jwt["policy_simulation"].is_object(),
+        "the JWT capability document should describe policy simulation"
+    );
+    assert!(
+        service_token == jwt,
+        "the service token capability document should equal the JWT one"
+    );
+    assert!(
+        cookie_session == jwt,
+        "the cookie session capability document should equal the JWT one"
+    );
+}
+
+/// A draft create on the cookie session's behalf: body `{}`, JSON media
+/// type and `if-match` the live ETag, so only the CSRF pair varies.
+fn cookie_session_draft_create(
+    policy_etag: &str,
+    cookie: &str,
+    csrf_header: Option<&str>,
+) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri(POLICY_DRAFTS_ADMIN_ROUTE)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::COOKIE, cookie)
+        .header(header::IF_MATCH, policy_etag);
+    if let Some(token) = csrf_header {
+        builder = builder.header("x-csrf-token", token);
+    }
+    builder
+        .body(Body::from("{}"))
+        .expect("request should build")
+}
+
+async fn cookie_session_get(router: &Router, uri: &str) -> Response {
+    router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header(header::COOKIE, "session=session-secret-123")
+                .body(Body::empty())
+                .expect("request should build"),
+        )
+        .await
+        .expect("request should complete")
+}
+
+#[tokio::test]
+async fn a_cookie_session_studio_draft_create_needs_the_csrf_pair() {
+    let policy = TempPolicyFile::new(&studio_credential_policy_document());
+    // At most one introspection per request; the session cache may save
+    // some, so the count is a ceiling and is not asserted.
+    let (introspection_url, introspection_server) =
+        spawn_blocking_cookie_session_server(Ipv4Addr::LOCALHOST, 16);
+    let mut config = studio_credential_config(&policy);
+    configure_test_cookie_session_provider(&mut config, introspection_url);
+    let router = studio_credential_router(config);
+
+    let response = cookie_session_get(&router, POLICY_ADMIN_ROUTE).await;
+    assert_eq!(response.status(), StatusCode::OK, "live policy read");
+    let policy_etag = policy_etag_header(&response);
+
+    let response = router
+        .clone()
+        .oneshot(cookie_session_draft_create(
+            &policy_etag,
+            "session=session-secret-123",
+            None,
+        ))
+        .await
+        .expect("request should complete");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN, "no CSRF pair");
+    assert_eq!(
+        json_body(response).await["error"],
+        json!("csrf token missing or invalid"),
+        "no CSRF pair"
+    );
+
+    let response = cookie_session_get(&router, POLICY_DRAFTS_ADMIN_ROUTE).await;
+    assert_eq!(response.status(), StatusCode::OK, "drafts list read");
+    assert_eq!(
+        json_body(response).await["drafts"].as_array().map(Vec::len),
+        Some(0),
+        "a refused create should leave no draft"
+    );
+
+    let response = router
+        .clone()
+        .oneshot(cookie_session_draft_create(
+            &policy_etag,
+            "session=session-secret-123; csrf_token=x5-csrf",
+            Some("x5-csrf"),
+        ))
+        .await
+        .expect("request should complete");
+    assert_eq!(response.status(), StatusCode::CREATED, "matching CSRF pair");
+    assert!(
+        json_body(response).await["draft_id"].is_string(),
+        "a created draft names its id"
+    );
+
+    let response = router
+        .clone()
+        .oneshot(cookie_session_draft_create(
+            &policy_etag,
+            "session=session-secret-123; csrf_token=x5-csrf",
+            Some("x5-other"),
+        ))
+        .await
+        .expect("request should complete");
+    assert_eq!(
+        response.status(),
+        StatusCode::FORBIDDEN,
+        "mismatched CSRF pair"
+    );
+
+    introspection_server.finish();
+}
