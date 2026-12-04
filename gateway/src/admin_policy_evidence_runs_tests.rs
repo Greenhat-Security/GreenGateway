@@ -633,6 +633,8 @@ async fn store_run_of(
                 complete: true,
                 sections,
                 package_schema_version: "policy-evidence.v1",
+                resource_snapshot_digest: None,
+                resource_snapshot_complete: None,
                 package: b"{}",
             },
             EvidenceRunAtCap::Refuse,
@@ -1065,6 +1067,45 @@ async fn a_listed_run_fetches_the_same_bytes_its_post_answered() {
         .await
         .expect("body should read");
     assert_eq!(bytes, posted);
+}
+
+#[tokio::test]
+async fn a_stored_run_records_the_resource_snapshot_its_package_carries() {
+    let db = TempDb::new("policy-evidence-runs-snapshot-pin");
+    let store = Arc::new(
+        storage::SqlitePolicyEvidenceRunStore::open(&db.path).expect("the run store should open"),
+    );
+    let harness = runs_harness(Some(store.clone())).await;
+    let subject = "evidence-runs-snapshot-pin";
+    let response = post_evidence(&harness.router, subject).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let package = json_body(response).await;
+    let snapshot = &package["report"]["validation"]["resource_snapshot"];
+
+    let response = list_runs_as(&harness.router, Some(caller(subject))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed = json_body(response).await;
+    let run_id = listed["runs"][0]["run_id"].as_str().expect("a run id");
+    let summary = store
+        .get(&owner_of(subject), run_id)
+        .await
+        .expect("the store should read")
+        .expect("the run is stored")
+        .summary;
+
+    // The harness policy parses, so the package carries a snapshot digest.
+    let digest = snapshot["digest"]
+        .as_str()
+        .expect("the package carries a resource snapshot digest");
+    assert_eq!(summary.resource_snapshot_digest.as_deref(), Some(digest));
+    assert_eq!(
+        summary.resource_snapshot_complete,
+        Some(
+            snapshot["complete"]
+                .as_bool()
+                .expect("the package states the snapshot's completeness")
+        )
+    );
 }
 
 #[tokio::test]

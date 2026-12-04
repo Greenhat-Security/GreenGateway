@@ -12878,7 +12878,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::policy_evidence_runs::summary_from_row#1",
-      "sha256": "300d271565193ac8d603e2206079eb2aa6b70bcfbeaa07d1149b093f14f78876",
+      "sha256": "e5613136c8fd03320234fa5e19b55650d30dc46b77195f7b37d06878cbdf5f69",
       "owner": "GreenGateway maintainers",
       "purpose": "Decodes one standalone policy evidence run SQLite row; no network, process or HTTP authority."
     },
@@ -14741,7 +14741,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_policy_evidence_runs::impl  PostgresPolicyEvidenceRunStore::insert_locked#1",
-      "sha256": "41ca8d9837a1f7a1d62dd8ff7604aa5c2f1cb77a4e4f46ccdd1d28461f6ae2f3",
+      "sha256": "03f3da4107ee5e3383609c1ea4f2a66ec4402bc0288654c32556c33c9a61b7e7",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
@@ -14781,7 +14781,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_policy_evidence_runs::summary_from_row#1",
-      "sha256": "4f33d06e0eeb6f9f89f5a2e7a6343230ffb24867970c599c351def810a6cbccb",
+      "sha256": "4133a9a005ccd0d6ca7407ae2dbb77f6a8381c48782100c3921b7b870c029626",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },

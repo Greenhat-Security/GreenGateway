@@ -1129,6 +1129,43 @@ async fn evidence_runs_are_stored_on_one_replica_and_fetched_by_their_owner_on_t
     let run_id = header(&exported_headers, "x-greengateway-policy-evidence-run-id");
     assert!(run_id.starts_with("evr_"), "{run_id}");
 
+    // The stored row records the resource snapshot its package carries:
+    // the same digest and completeness. The published policy parses, so the
+    // package carries both, and a row a build without the pin left NULL
+    // never matches. Both values are format-checked before they are put
+    // into the SQL.
+    assert!(
+        run_id[4..]
+            .chars()
+            .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase()),
+        "{run_id}"
+    );
+    let snapshot = &exported["report"]["validation"]["resource_snapshot"];
+    let digest = snapshot["digest"]
+        .as_str()
+        .expect("the cluster package carries a resource snapshot digest");
+    let hex = digest.strip_prefix("sha256:").unwrap_or_default();
+    assert!(
+        hex.len() == 64 && hex.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')),
+        "{digest}"
+    );
+    let complete = snapshot["complete"]
+        .as_bool()
+        .expect("the cluster package states its resource snapshot's completeness");
+    assert_eq!(
+        cluster
+            .database
+            .count(&format!(
+                "SELECT count(*)::bigint FROM greengateway.policy_evidence_runs \
+                 WHERE run_id = '{run_id}' \
+                 AND resource_snapshot_digest = '{digest}' \
+                 AND resource_snapshot_complete = {complete}"
+            ))
+            .await,
+        1,
+        "the stored run records the package's resource snapshot {snapshot}"
+    );
+
     let run = format!("{evidence}/{run_id}");
     let (status, fetched_headers, fetched) =
         send_settled(|| cluster.get("b", &run).bearer(&owner)).await;

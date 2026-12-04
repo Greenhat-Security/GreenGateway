@@ -1142,6 +1142,15 @@ pub(super) async fn policy_evidence_endpoint(
                     replay: replay_included,
                 },
                 package_schema_version: policy_evidence::PACKAGE_SCHEMA_VERSION,
+                // The pin is the snapshot serialised into the package's
+                // `validation.resource_snapshot`, recorded raw: an
+                // incomplete snapshot is stored as incomplete.
+                resource_snapshot_digest: resource_snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.digest()),
+                resource_snapshot_complete: resource_snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.is_complete()),
                 package: &package.bytes,
             },
             EvidenceRunAtCap::Refuse,

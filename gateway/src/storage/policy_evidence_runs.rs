@@ -147,6 +147,12 @@ pub struct NewPolicyEvidenceRun<'a> {
     pub complete: bool,
     pub sections: EvidenceRunSections,
     pub package_schema_version: &'a str,
+    /// The digest of the resource snapshot the package's
+    /// `validation.resource_snapshot` carries, or `None` when it has none.
+    pub resource_snapshot_digest: Option<&'a str>,
+    /// That snapshot's completeness, or `None` when the package carries no
+    /// snapshot. A digest needs a completeness; `Some(true)` needs a digest.
+    pub resource_snapshot_complete: Option<bool>,
     pub package: &'a [u8],
 }
 
@@ -168,6 +174,8 @@ pub struct PolicyEvidenceRunSummary {
     pub sections: EvidenceRunSections,
     pub package_schema_version: String,
     pub package_digest: String,
+    pub resource_snapshot_digest: Option<String>,
+    pub resource_snapshot_complete: Option<bool>,
     pub package_bytes: i64,
     pub created_at: i64,
     pub expires_at: i64,
@@ -397,6 +405,18 @@ pub(crate) fn validate_new_run(
     {
         return refuse("package_schema_version");
     }
+    if run
+        .resource_snapshot_digest
+        .is_some_and(|digest| !is_sha256_digest(digest))
+    {
+        return refuse("resource_snapshot_digest");
+    }
+    // The coupling policy_evidence_runs_resource_snapshot_check enforces:
+    // (NULL, NULL), (NULL, false), (digest, false) or (digest, true).
+    match (run.resource_snapshot_digest, run.resource_snapshot_complete) {
+        (None, Some(true)) | (Some(_), None) => return refuse("resource_snapshot_complete"),
+        _ => {}
+    }
     if !(1..=MAX_POLICY_EVIDENCE_RUN_PACKAGE_BYTES).contains(&run.package.len()) {
         return refuse("package");
     }
@@ -465,6 +485,8 @@ fn inserted_summary(
         sections: run.sections,
         package_schema_version: run.package_schema_version.to_owned(),
         package_digest,
+        resource_snapshot_digest: run.resource_snapshot_digest.map(str::to_owned),
+        resource_snapshot_complete: run.resource_snapshot_complete,
         // The package is at most 4 MiB, far inside i64.
         package_bytes: i64::try_from(run.package.len()).unwrap_or(i64::MAX),
         created_at,
@@ -500,7 +522,11 @@ CREATE TABLE IF NOT EXISTS policy_evidence_runs (
     package_digest TEXT NOT NULL,
     -- The resource-snapshot digest and completeness of the packaged
     -- candidate (issue #243 item 20's stale marker), the same shape as
-    -- migration 38's columns; nothing writes or reads them yet. The table
+    -- migration 38's columns. Every insert writes validation's raw pair from
+    -- the package's validation.resource_snapshot, (NULL, NULL) when it has
+    -- none and (digest, 0) when it is incomplete. Nothing reads them to
+    -- decide anything; a later reader must check completeness, as
+    -- suppressions do, before it relies on the digest. The table
     -- CHECK policy_evidence_runs_resource_snapshot_check couples them as
     -- migration 38 does: (NULL, NULL), (NULL, 0), (digest, 0) or
     -- (digest, 1). It is written with IS and IS NOT, which never yield
@@ -543,7 +569,8 @@ ON policy_evidence_runs(created_at);
 const SELECT_SUMMARY_COLUMNS: &str = "run_id, idempotency_key, candidate_kind, \
      publication_version, draft_id, draft_revision, policy_etag, request_digest, \
      report_digest, complete, tests_included, simulation_included, analysis_included, \
-     replay_included, package_schema_version, package_digest, length(package), \
+     replay_included, package_schema_version, package_digest, \
+     resource_snapshot_digest, resource_snapshot_complete, length(package), \
      created_at, expires_at";
 
 /// The standalone evidence run store. It opens the policy history database
@@ -701,9 +728,10 @@ impl SqlitePolicyEvidenceRunStore {
                      publication_version, draft_id, draft_revision, policy_etag,
                      request_digest, report_digest, complete, tests_included,
                      simulation_included, analysis_included, replay_included,
-                     package_schema_version, package_digest, created_at, expires_at, package
+                     package_schema_version, package_digest, created_at, expires_at,
+                     resource_snapshot_digest, resource_snapshot_complete, package
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                           ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                           ?15, ?16, ?17, ?18, ?19, ?20, ?22, ?23, ?21)",
                 params![
                     run.run_id,
                     run.owner.issuer,
@@ -725,7 +753,9 @@ impl SqlitePolicyEvidenceRunStore {
                     digest,
                     now,
                     expires_at,
-                    run.package
+                    run.package,
+                    run.resource_snapshot_digest,
+                    run.resource_snapshot_complete
                 ],
             )
             .map_err(fail)?;
@@ -750,7 +780,7 @@ impl SqlitePolicyEvidenceRunStore {
                      WHERE run_id = ?1 AND owner_issuer = ?2 AND owner_subject = ?3"
                 ),
                 params![run_id, owner.issuer, owner.subject],
-                |row| Ok((summary_from_row(row, now)?, row.get::<_, Vec<u8>>(19)?)),
+                |row| Ok((summary_from_row(row, now)?, row.get::<_, Vec<u8>>(21)?)),
             )
             .optional()
             .map_err(|error| sqlite_failure(OPERATION_GET, &error))?;
@@ -978,6 +1008,8 @@ struct OwnedRun {
     complete: bool,
     sections: EvidenceRunSections,
     package_schema_version: String,
+    resource_snapshot_digest: Option<String>,
+    resource_snapshot_complete: Option<bool>,
     package: Vec<u8>,
 }
 
@@ -1001,6 +1033,8 @@ impl OwnedRun {
             complete: run.complete,
             sections: run.sections,
             package_schema_version: run.package_schema_version.to_owned(),
+            resource_snapshot_digest: run.resource_snapshot_digest.map(str::to_owned),
+            resource_snapshot_complete: run.resource_snapshot_complete,
             package: run.package.to_vec(),
         }
     }
@@ -1026,6 +1060,8 @@ impl OwnedRun {
             complete: self.complete,
             sections: self.sections,
             package_schema_version: &self.package_schema_version,
+            resource_snapshot_digest: self.resource_snapshot_digest.as_deref(),
+            resource_snapshot_complete: self.resource_snapshot_complete,
             package: &self.package,
         }
     }
@@ -1154,7 +1190,7 @@ fn summary_from_row(
     row: &rusqlite::Row<'_>,
     now: i64,
 ) -> rusqlite::Result<PolicyEvidenceRunSummary> {
-    let expires_at: i64 = row.get(18)?;
+    let expires_at: i64 = row.get(20)?;
     Ok(PolicyEvidenceRunSummary {
         run_id: row.get(0)?,
         idempotency_key: row.get(1)?,
@@ -1174,8 +1210,10 @@ fn summary_from_row(
         },
         package_schema_version: row.get(14)?,
         package_digest: row.get(15)?,
-        package_bytes: row.get(16)?,
-        created_at: row.get(17)?,
+        resource_snapshot_digest: row.get(16)?,
+        resource_snapshot_complete: row.get(17)?,
+        package_bytes: row.get(18)?,
+        created_at: row.get(19)?,
         expires_at,
         expired: expires_at <= now,
     })
