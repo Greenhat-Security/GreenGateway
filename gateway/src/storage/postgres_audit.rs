@@ -26,7 +26,7 @@
 //! and no DSN-derived material cross the error boundary; failures classify
 //! into PR 2's `RepositoryErrorKind` vocabulary.
 
-use std::sync::LazyLock;
+use std::{sync::LazyLock, time::Duration};
 
 use async_trait::async_trait;
 use futures_util::TryStreamExt;
@@ -114,6 +114,39 @@ ON CONFLICT (event_id) DO NOTHING
 /// cursor reads the stream under (`audit::query`: positions advance in
 /// commit order, and within a commit in event order).
 const LOCK_STREAM_SQL: &str = "SELECT pg_advisory_xact_lock($1)";
+
+/// The most the append's transaction may sit idle between statements before
+/// PostgreSQL ends its session, and with it the stream lock. Never looser
+/// than the session's `DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS`.
+///
+/// The lock is held across two client round trips (the append, then
+/// COMMIT), so a replica frozen in that gap would otherwise hold every
+/// replica's audit appends until the session-level idle timeout (30 s by
+/// default) ended it. The value, from the shipped defaults:
+///
+/// - **Above** the transaction's own idle gaps: each is one round trip plus
+///   client turnaround, because the arrays are built before `BEGIN` and every
+///   statement is a cached single round trip -- under 10 ms on a same-region
+///   link, two orders of magnitude below this.
+/// - **Below** `DATABASE_LOCK_TIMEOUT_MS` (5 s), or a waiter's lock statement
+///   is cancelled before the frozen holder is ended.
+/// - **Below** `AUDIT_DURABILITY_TIMEOUT_MS` (5 s): a request queued behind a
+///   frozen holder waits the group-commit wait (25 ms), the holder's remaining
+///   statement time, this bound and a few round trips -- about 1.1 s -- with
+///   room for two more frozen members, each of which adds at most one bound.
+///
+/// Pinned by
+/// `the_append_idle_bound_is_one_second_and_below_the_default_lock_and_durability_timeouts`.
+/// Copied in `gateway/tests/ha/harness/database.rs`, which cannot see this
+/// constant; that copy must change with it.
+pub(crate) const AUDIT_APPEND_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Sets [`AUDIT_APPEND_IDLE_TIMEOUT`] (`$1`, in milliseconds) for the rest of
+/// the current transaction only (`set_config(..., true)` is `SET LOCAL`),
+/// unless the session's own value is already lower: the server-side form of
+/// the policy replay's `tighter()`. A session value of 0 means unset, and
+/// `pg_settings.setting` for this setting is in milliseconds.
+pub(crate) const BOUND_APPEND_IDLE_SQL: &str = "SELECT pg_catalog.set_config('idle_in_transaction_session_timeout', (CASE WHEN s.setting::bigint = 0 OR s.setting::bigint > $1::bigint THEN $1::bigint ELSE s.setting::bigint END)::text, true) FROM pg_catalog.pg_settings s WHERE s.name = 'idle_in_transaction_session_timeout'";
 
 const APPEND_STREAM_SQL: &str = r#"
 WITH pending AS (
@@ -545,16 +578,45 @@ impl PostgresAuditEventStore {
         // finishes, and the lock goes with it. Pinned by
         // `postgres_audit_a_cancelled_batch_releases_the_stream_lock_and_leaves_no_rows`.
         //
-        // The three statements are prepared once per pooled connection and
+        // The four statements are prepared once per pooled connection and
         // cached on it (`prepare_cached`), not re-parsed and re-planned for
         // every batch: under `AUDIT_DURABILITY=required` this transaction
         // runs once per group of request decisions, and a prepared statement
         // costs one round trip where SQL text costs two.
+        //
+        // The first statement bounds how long this transaction may sit idle
+        // between statements: `AUDIT_APPEND_IDLE_TIMEOUT` (1 s), or the
+        // session's own idle-in-transaction timeout if that is lower, for
+        // this transaction only. Once the lock is granted it is held across
+        // two client round trips (the append, then COMMIT), and a replica
+        // frozen in either gap would otherwise keep every replica's appends
+        // waiting until the session-level timeout (30 s by default) ended its
+        // session. With the bound, PostgreSQL ends the frozen session about a
+        // second after its last statement finished, and the lock goes with
+        // it. It runs before the lock, so it does not lengthen the time the
+        // lock is held. It does not cover a statement in progress (bounded by
+        // the statement and lock timeouts), nor a backend that has read a
+        // complete `Bind` or `Execute` and is still waiting for the rest of
+        // that statement before its `Sync`: PostgreSQL arms the idle timer
+        // only when it is about to send `ReadyForQuery`. A frozen process
+        // cannot leave that state, because each statement's messages are
+        // written in one buffer; a partition or a lost host can. Pinned by
+        // `postgres_audit_a_frozen_append_releases_the_stream_lock_within_the_idle_bound`.
+        let idle_bound_ms =
+            i64::try_from(AUDIT_APPEND_IDLE_TIMEOUT.as_millis()).unwrap_or(i64::MAX);
         let transaction = client
             .transaction()
             .await
             .map_err(|error| classify_query(error, "audit_event_insert"))?;
         let result: Result<(), RepositoryError> = async {
+            let bound = transaction
+                .prepare_cached(BOUND_APPEND_IDLE_SQL)
+                .await
+                .map_err(|error| classify_query(error, "audit_event_insert"))?;
+            transaction
+                .execute(&bound, &[&idle_bound_ms])
+                .await
+                .map_err(|error| classify_query(error, "audit_event_insert"))?;
             let insert = transaction
                 .prepare_cached(INSERT_EVENTS_SQL)
                 .await
@@ -949,5 +1011,27 @@ mod tests {
         expected[0] &= 0x7f;
         assert_eq!(*AUDIT_STREAM_LOCK_KEY, i64::from_be_bytes(expected));
         assert!(*AUDIT_STREAM_LOCK_KEY > 0);
+    }
+
+    #[test]
+    fn the_append_idle_bound_is_one_second_and_below_the_default_lock_and_durability_timeouts() {
+        assert_eq!(
+            AUDIT_APPEND_IDLE_TIMEOUT,
+            Duration::from_millis(1_000),
+            "changing the bound also means changing its copy in \
+             gateway/tests/ha/harness/database.rs"
+        );
+        let bound_ms =
+            u64::try_from(AUDIT_APPEND_IDLE_TIMEOUT.as_millis()).expect("the bound fits a u64");
+        assert!(
+            bound_ms < crate::config::DEFAULT_DATABASE_LOCK_TIMEOUT_MS,
+            "a waiter's lock statement must outlast the bound, or it is cancelled before the \
+             frozen holder is ended"
+        );
+        assert!(
+            bound_ms < crate::config::DEFAULT_AUDIT_DURABILITY_TIMEOUT_MS,
+            "a request queued behind a frozen holder must still commit inside its durability \
+             deadline"
+        );
     }
 }
