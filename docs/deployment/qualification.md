@@ -468,12 +468,21 @@ uploads one artifact, `qualification-reference-evidence-<run-id>`, holding only
 `evidence.json`, kept for 7 days, and only after
 `qualification.py evidence --records-dir` accepts it. The raw drill records,
 the generated credentials and the drill token never leave the runner. On
-failure the job log shows pod status, events and the gateway, JWKS, upstream
-and deny-target logs; the PostgreSQL logs are left out because a failed
-statement can carry a generated password into them.
+failure the job log shows pod status and events, and the container logs of an
+allowlist of workloads chosen by label: the gateway, its `greengateway-migrate`
+and `greengateway-import` Jobs (the gateway binary, which redacts DSNs), the
+JWKS issuer, the upstream and the deny target. The PostgreSQL servers and the
+role and grant Jobs are never in it, because a failed statement can carry a
+generated password into their logs.
 
 The run is also the check of kindnet: the `netpol` drill fails and says so when
-a denial is not enforced, and the evidence records the CNI found.
+a denial is not enforced, and the evidence records the CNI found. The runner's
+ingress ipBlock is the whole kind Docker network, which also holds the cluster
+node's own address, so it admits more than the runner alone; the runner path is
+proved only when `replica-loss` passed in the same run, and the evidence notes
+say so. The evidence notes also record the commit and ref of the kit that ran
+(the job's own `GITHUB_SHA` and `GITHUB_REF`), so a run dispatched from a branch
+other than `main` can be told apart.
 
 On a cluster you supply instead, run the driver yourself. `plan` prints every
 drill's commands and contacts nothing; `run` needs `--context`,
@@ -483,7 +492,11 @@ drill's commands and contacts nothing; `run` needs `--context`,
 inspect kind` does not describe where the probes come from. Without a loopback
 probe URL it needs TLS or `--allow-plain-http`, which the evidence notes. Its
 exit status is the kit's: `0` passed, `1` a drill failed or was skipped, `2`
-invalid input or environment.
+invalid input or environment (that drill is recorded as inconclusive and the
+later drills are skipped). It refuses a `--runner-cidr` that overlaps the pod or
+Service range of `docs/deployment/qualification/reference/kind-config.yaml`;
+on your own cluster, also keep it clear of your cluster's pod and Service
+ranges.
 
 ## What CI checks
 

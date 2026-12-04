@@ -27,7 +27,10 @@ observe` only in GREENGATEWAY_BEARER_TOKEN. Records hold identifiers only.
 
 Exit status: 0 every selected drill and the evidence check passed, 1 a drill
 failed or was skipped, or the evidence check failed, 2 invalid input or
-environment (a drill that could not decide is recorded as failed).
+environment. A drill stopped by invalid input or environment (a kit
+sub-command that refused its input, a tool that is missing or cannot be
+started) is recorded as inconclusive, the later drills are skipped, and the
+run exits 2.
 """
 import argparse
 import base64
@@ -56,6 +59,7 @@ KIT = ROOT / "docs/deployment/qualification"
 POLICY = KIT / "reference/policy.json"
 CASES = KIT / "reference/netpol-cases.json"
 TEMPLATE = KIT / "evidence-template.json"
+KIND_CONFIG = KIT / "reference/kind-config.yaml"
 
 NAMESPACE, DEPS = "gg-ref", "gg-ref-deps"
 DEPLOYMENT, CONTAINER, SELECTOR, REPLICAS = "greengateway", "gateway", "app=greengateway", 2
@@ -113,6 +117,7 @@ CONTEXT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,252}")
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
 SOURCE_SHA = re.compile(r"[0-9a-f]{40}")
 SOURCE_REF = re.compile(r"refs/heads/main|refs/tags/v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
+KIT_REF = re.compile(r"refs/(?:heads|tags)/[A-Za-z0-9._/-]{1,200}")
 IDENTITY_DEFAULTS = ("GITHUB_SHA", "GITHUB_REF", "CANDIDATE_DIGEST", "GITHUB_REPOSITORY")
 
 
@@ -130,6 +135,9 @@ class Runner:
                                   errors="replace", env=env, timeout=timeout)
         except FileNotFoundError as error:
             raise InputError(f"{Path(command[0]).name} was not found") from error
+        except OSError as error:
+            raise InputError(f"{Path(command[0]).name} could not be started: "
+                             f"{error.strerror or type(error).__name__}") from error
         except subprocess.TimeoutExpired as error:
             raise StepFailed(f"{Path(command[0]).name} did not finish within {timeout} s") from error
 
@@ -142,14 +150,35 @@ def b64(data):
     return base64.b64encode(data.encode("utf-8") if isinstance(data, str) else data).decode("ascii")
 
 
+def cluster_ranges():
+    """The reference cluster's pod and Service ranges, as kind-config.yaml fixes them."""
+    text = KIND_CONFIG.read_text(encoding="utf-8")
+    ranges = {name: ipaddress.ip_network(value, strict=True)
+              for name, value in re.findall(r'^\s*(podSubnet|serviceSubnet):\s*"([^"]+)"', text, re.M)}
+    if set(ranges) != {"podSubnet", "serviceSubnet"}:
+        raise InputError("kind-config.yaml does not name exactly one podSubnet and one serviceSubnet")
+    return ranges
+
+
 def runner_cidr(value):
-    """The runner's source range for the ingress ipBlock: a private IPv4 network, never a catch-all."""
+    """The runner's source range for the ingress ipBlock: a private IPv4 network, never a catch-all,
+    and never one that also admits the cluster's own pods or Services."""
     try:
         network = ipaddress.ip_network(value, strict=True)
     except ValueError as error:
         raise argparse.ArgumentTypeError("expected an IPv4 network such as 172.18.0.0/16") from error
     if network.version != 4 or network.prefixlen < 8 or not network.is_private:
         raise argparse.ArgumentTypeError("the runner CIDR must be a private IPv4 network of /8 or narrower")
+    try:
+        ranges = cluster_ranges()
+    except (OSError, ValueError, InputError) as error:
+        raise argparse.ArgumentTypeError("the reference cluster's pod and Service ranges could not be read "
+                                         "from kind-config.yaml") from error
+    overlapping = [f"{name} {cluster}" for name, cluster in sorted(ranges.items()) if network.overlaps(cluster)]
+    if overlapping:
+        raise argparse.ArgumentTypeError("the runner CIDR overlaps the reference cluster's "
+                                         + " and ".join(overlapping) + " (kind-config.yaml), so the ipBlock "
+                                         "would also admit pods or Services")
     return str(network)
 
 
@@ -188,11 +217,24 @@ def render_overlay(directory, image, cidr):
     return rendered
 
 
+def kit_revision():
+    """Which commit's kit, overlay and workflow ran, from the job's own GITHUB_SHA and GITHUB_REF.
+
+    These never identify the release under test (that is --source-sha and --source-ref); they only say
+    whether the evidence came from main's reviewed kit or from another branch."""
+    sha, ref = os.environ.get("GITHUB_SHA", ""), os.environ.get("GITHUB_REF", "")
+    if not SOURCE_SHA.fullmatch(sha):
+        return ""
+    return f"Kit revision {sha}" + (f" ({ref})" if KIT_REF.fullmatch(ref) else "") + "."
+
+
 def shown(part):
     """A command part as the terminal shows it: the interpreter as python, repository paths relative."""
     text = str(part)
     if text == sys.executable:
         return "python"
+    if not Path(text).is_absolute():
+        return part.as_posix() if isinstance(part, Path) else text
     try:
         return Path(text).resolve().relative_to(ROOT).as_posix()
     except (ValueError, OSError):
@@ -343,7 +385,7 @@ class Run:
         if (self.records / record).is_file():
             self.sub_records.append(record)
         if result.returncode == 2:
-            raise InputError(f"qualification.py {command[2]} could not decide (exit 2)")
+            raise InputError(f"qualification.py {command[2]} refused its input (exit 2)")
         if result.returncode:
             raise StepFailed(f"qualification.py {command[2]} recorded a failure (exit {result.returncode})")
 
@@ -360,6 +402,8 @@ class Run:
         try:
             verdict = json.loads((self.work / "image-verification/verification.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
+            verdict = {}
+        if not isinstance(verdict, dict):
             verdict = {}
         self.facts.update({key: verdict.get(key) for key in ("candidate_digest", "source_sha", "source_ref",
                                                              "repository", "signer_workflow", "sbom_sha256",
@@ -560,6 +604,10 @@ class Run:
         except InputError as error:
             verdict, reasons = "inconclusive", [str(error)]
             self.inconclusive = True
+        except (OSError, subprocess.SubprocessError) as error:
+            # The fixed class name and errno text only: the message itself may name private files.
+            detail = getattr(error, "strerror", None) or type(error).__name__
+            verdict, reasons = "failed", [f"a local file or process operation failed: {detail}"]
         completed = q.utc_now()
         record = {"schema_version": q.SCHEMA_VERSION, "kind": "greengateway-qualification-reference-drill",
                   "run_id": self.run_id, "drill": drill, "started_at": q.iso(started),
@@ -579,7 +627,7 @@ class Run:
             blocked = [need for need in NEEDS.get(drill, ()) if need in self.results
                        and self.results[need]["status"] != "passed"]
             if blocked or self.inconclusive:
-                why = f"{', '.join(blocked)} did not pass" if blocked else "an earlier drill could not decide"
+                why = f"{', '.join(blocked)} did not pass" if blocked else "an earlier drill was inconclusive"
                 print(f"reference {drill}: skipped, {why}", file=sys.stderr)
                 self.results[drill] = {"status": "skipped", "why": why}
                 continue
@@ -629,6 +677,7 @@ class Run:
 
     def write_evidence(self):
         document = json.loads(TEMPLATE.read_text(encoding="utf-8"))
+        kit = kit_revision()
         document["environment"].update(label="reference", deployment_mode="cluster", replicas=REPLICAS,
                                        **self.cluster_facts())
         release = self.results.get("release", {}).get("status") == "passed"
@@ -639,9 +688,11 @@ class Run:
             ran = [self.results[p] for p in parts if self.results.get(p, {}).get("status") in ("passed", "failed")]
             states = ", ".join(f"{p} {self.results.get(p, {}).get('status', 'not selected')}" for p in parts)
             notes = [f"Reference run (Part 1), not a production qualification: {states}."]
+            if kit:
+                notes.append(kit)
             if name == "network_policy" and self.cidr:
-                notes.append(f"Runner ipBlock {self.cidr}; the runner path is proved only by live traffic "
-                             "through the NodePort.")
+                notes.append(f"Runner ipBlock {self.cidr}, which also covers the cluster nodes' own addresses; "
+                             "the runner path is proved only when replica-loss passed in this run.")
             if name == "replica_loss":
                 notes.append(f"Probe {self.args.probe_url}" + (", plain HTTP to a non-loopback host allowed by "
                              "--allow-plain-http" if self.args.allow_plain_http else "") + ".")

@@ -1424,6 +1424,9 @@ class FakeTools:
         if name == "image_evidence.py":
             output = Path(option(arguments, "--output"))
             output.mkdir(parents=True, exist_ok=True)
+            if self.release == "not-an-object":
+                (output / "verification.json").write_text("[]", encoding="utf-8")
+                return self.done()
             verdict = {"status": self.release, "candidate_digest": option(arguments, "--digest"),
                        "source_sha": option(arguments, "--sha"), "source_ref": option(arguments, "--ref"),
                        "repository": option(arguments, "--repository"),
@@ -1520,6 +1523,21 @@ class ReferenceDriverTests(unittest.TestCase):
         self.assertIn("--context kind-gg-ref", output)
         self.assertIn(RELEASE, output)
 
+    def test_plan_from_a_subdirectory_leaves_values_unchanged(self):
+        # Only absolute paths under the repository are shown relative to it; every other value is shown
+        # as given, wherever the driver runs from.
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(ROOT / "scripts")
+        code, output = captured(self.qr.main, ["plan", "--source-ref", "refs/heads/main",
+                                               "--repository", RELEASE_REPOSITORY], runner=FakeTools())
+        self.assertEqual(code, 0, output)
+        self.assertIn("scripts/image_evidence.py verify --repository " + RELEASE_REPOSITORY, output)
+        self.assertIn("--ref refs/heads/main", output)
+        self.assertIn("artifacts/qualification/<run-id>", output)
+        self.assertNotIn("scripts/--", output)
+        self.assertNotIn("scripts/refs/", output)
+        self.assertNotIn("scripts/artifacts/", output)
+
     def test_bootstrap_runs_tls_roles_migrate_grants_import_in_order(self):
         tools = FakeTools()
         code, output = self.run_driver(tools, "release", "bootstrap")
@@ -1610,6 +1628,15 @@ class ReferenceDriverTests(unittest.TestCase):
             tools = FakeTools()
             code, _ = captured(self.qr.main, self.arguments(extra=("--runner-cidr", cidr)), runner=tools)
             self.assertEqual((code, tools.calls), (2, []))
+        # A range that overlaps the reference cluster's pod or Service range would admit those too.
+        config = REFERENCE_KIND_CONFIG.read_text(encoding="utf-8")
+        self.assertIn('podSubnet: "10.244.0.0/16"', config)
+        self.assertIn('serviceSubnet: "10.96.0.0/16"', config)
+        for cidr in ("10.0.0.0/8", "10.244.3.0/24", "10.96.0.0/12"):
+            tools = FakeTools()
+            code, output = captured(self.qr.main, self.arguments(extra=("--runner-cidr", cidr)), runner=tools)
+            self.assertEqual((code, tools.calls), (2, []), cidr)
+            self.assertIn("overlaps the reference cluster's", output)
 
     def test_bootstrap_never_reuses_existing_namespaces(self):
         tools = FakeTools(existing="namespace/gg-ref\n")
@@ -1726,6 +1753,51 @@ class ReferenceDriverTests(unittest.TestCase):
         self.assertEqual(evidence["drills"]["network_policy"]["status"], "not_run")
         self.assertEqual(q.evidence_problems(evidence), [])
 
+    def test_an_unexpected_local_error_is_recorded_and_the_evidence_is_still_written(self):
+        # An OSError inside a drill is a failed drill with a fixed message, never a traceback without evidence.
+        tools = FakeTools()
+        private = "/private/gg-reference-x/tls/ca.key"
+        with mock.patch.object(self.qr.Run, "make_tls", side_effect=PermissionError(13, "Permission denied", private)):
+            code, output = self.run_driver(tools, "release", "bootstrap")
+        self.assertEqual(code, 1, output)
+        self.assertNotIn(private, output)
+        record = json.loads((self.records / "bootstrap.json").read_text(encoding="utf-8"))
+        self.assertEqual((record["verdict"], record["reasons"]),
+                         ("failed", ["a local file or process operation failed: Permission denied"]))
+        self.assertNotIn(private, json.dumps(record))
+        evidence = json.loads((self.records / "evidence.json").read_text(encoding="utf-8"))
+        self.assertEqual(evidence["drills"]["deploy_verification"]["status"], "failed")
+        self.assertEqual(q.evidence_problems(evidence), [])
+        # A verification record that is not an object fails the release drill instead of crashing.
+        records = self.directory / "not-an-object"
+        code, output = captured(self.qr.main, self.arguments("release", records=records),
+                                runner=FakeTools(release="not-an-object"))
+        self.assertEqual(code, 1, output)
+        self.assertEqual(json.loads((records / "release.json").read_text(encoding="utf-8"))["verdict"], "failed")
+        self.assertTrue((records / "evidence.json").is_file())
+        # A tool that exists but cannot be started is environment, like a missing one: exit 2 territory.
+        with mock.patch.object(self.qr.subprocess, "run", side_effect=PermissionError(13, "Permission denied")):
+            with self.assertRaisesRegex(q.InputError, r"^kubectl could not be started: Permission denied$"):
+                self.qr.Runner().run(["/opt/bin/kubectl", "version"])
+
+    def test_a_kit_command_that_refuses_its_input_is_inconclusive_and_exits_2(self):
+        tools = FakeTools()
+        original = tools.script
+
+        def refusing(name, arguments, env):
+            if name == "qualification.py" and arguments[0] == "netpol":
+                return tools.done(code=2)
+            return original(name, arguments, env)
+        tools.script = refusing
+        code, output = self.run_driver(tools, *PART1_DRILLS)
+        self.assertEqual(code, 2, output)
+        self.assertIn("qualification.py netpol refused its input (exit 2)", output)
+        self.assertNotIn("could not decide", output)
+        self.assertEqual(json.loads((self.records / "netpol.json").read_text(encoding="utf-8"))["verdict"],
+                         "inconclusive")
+        self.assertIn("reference replica-loss: skipped, an earlier drill was inconclusive", output)
+        self.assertTrue((self.records / "evidence.json").is_file())
+
     def test_the_written_evidence_passes_the_evidence_check_and_is_not_signed(self):
         tools = FakeTools()
         code, output = self.run_driver(tools, *PART1_DRILLS)
@@ -1754,6 +1826,12 @@ class ReferenceDriverTests(unittest.TestCase):
                           "deploy-live.json", "deploy-live/deploy.json"])
         self.assertEqual(drills["replica_loss"]["measured"], {"rto_seconds": 4.0})
         self.assertIn(KIND_CIDR, drills["network_policy"]["notes"])
+        self.assertIn("also covers the cluster nodes' own addresses", drills["network_policy"]["notes"])
+        self.assertIn("proved only when replica-loss passed in this run", drills["network_policy"]["notes"])
+        # The kit that ran is named from the job's own GITHUB_SHA and GITHUB_REF, never as the release.
+        for name in ("deploy_verification", "network_policy", "replica_loss"):
+            self.assertIn(f"Kit revision {'f' * 40} (refs/heads/other).", drills[name]["notes"])
+        self.assertNotIn("f" * 40, json.dumps(evidence["release"]))
         for path in drills["deploy_verification"]["records"] + drills["replica_loss"]["records"]:
             self.assertTrue((self.records / path).is_file(), path)
         # The static check ran for real against the rendered overlay and the release digest.
@@ -1901,6 +1979,54 @@ class ReferenceWorkflowTests(unittest.TestCase):
         self.assertNotIn("slo-summary", self.text)
         diagnostics = step_named(self.steps, "Show the reference workloads on failure")
         self.assertNotRegex(diagnostics, r"(?i)\bsecrets?\b|-o yaml|-o json|describe|configmap")
+
+    def test_the_release_evidence_comes_only_from_a_promoting_ci_push_run(self):
+        checkout = step_named(self.steps, "Checkout")
+        self.assertIn("persist-credentials: false", checkout)
+        download = step_named(self.steps, "Find and download the release's image evidence")
+        self.assertIn("actions/workflows/ci.yml/runs?head_sha=${SOURCE_SHA}&event=push&status=success", download)
+        self.assertIn("select(.head_branch == env.REFERENCE_BRANCH)", download)
+        self.assertIn('select(.name == "Promote checked image") | .conclusion', download)
+        self.assertIn('[[ "$promoted" == "success" ]]', download)
+        self.assertIn('--name "image-evidence-${SOURCE_SHA}"', download)
+        for file in ("sbom.spdx.json", "image-index.oci.json"):
+            self.assertIn(file, download)
+
+    def test_the_failure_logs_come_only_from_an_allowlist_that_excludes_every_credential_workload(self):
+        diagnostics = step_named(self.steps, "Show the reference workloads on failure")
+        self.assertIn("if: ${{ failure() && steps.cluster.outcome == 'success' }}", diagnostics)
+        # Logs are chosen by label, never by walking every pod in a namespace.
+        self.assertNotIn("--output name", diagnostics)
+        self.assertEqual(diagnostics.count("cluster logs "), 1)
+        self.assertIn('cluster logs --namespace "$1" --selector "$2" --all-containers', diagnostics)
+        shown = re.findall(r"^          show (\S+) '([a-z0-9./-]+) in \(([^)]*)\)'$", diagnostics, re.M)
+        self.assertEqual([namespace for namespace, _, _ in shown], ["gg-ref", "gg-ref-deps"])
+        selectors = {namespace: (key, {value.strip() for value in values.split(",")})
+                     for namespace, key, values in shown}
+        credentials = ("gg-ref-postgres-superuser", "gg-ref-role-passwords")
+
+        def selected(item):
+            namespace = item["metadata"].get("namespace")
+            labels = item["spec"]["template"]["metadata"].get("labels") or {}
+            key, values = selectors.get(namespace, (None, set()))
+            return labels.get(key) in values
+        named = objects(reference_files())
+        printed = set()
+        for kind in ("Deployment", "StatefulSet", "Job", "DaemonSet"):
+            for name, item in named.get(kind, {}).items():
+                template = json.dumps(item["spec"]["template"])
+                sensitive = (any(secret in template for secret in credentials)
+                             or "postgres:" in template or name.startswith("gg-ref-postgres"))
+                if selected(item):
+                    printed.add(name)
+                    with self.subTest(workload=name):
+                        self.assertFalse(sensitive, f"{kind} {name} handles PostgreSQL credentials")
+        self.assertEqual(printed, {"greengateway", "greengateway-migrate", "greengateway-import", "gg-ref-jwks",
+                                   "gg-ref-upstream", "gg-ref-deny-target"})
+        # The procedure names exactly what the job log can show.
+        procedure = (ROOT / "docs/deployment/qualification.md").read_text(encoding="utf-8")
+        for name in ("`greengateway-migrate`", "`greengateway-import`", "JWKS issuer", "deny target"):
+            self.assertIn(name, procedure)
 
 
 class WiringTests(unittest.TestCase):

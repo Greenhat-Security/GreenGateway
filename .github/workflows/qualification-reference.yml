@@ -179,22 +179,22 @@ jobs:
       - name: Show the reference workloads on failure
         if: ${{ failure() && steps.cluster.outcome == 'success' }}
         run: |
-          # Pod status, events and container logs only. The PostgreSQL pods
-          # and the role and grant Jobs are left out of the logs: a failed
-          # statement can carry a generated password into them.
+          # Pod status, events, and the container logs of an allowlist of
+          # workloads chosen by label: the gateway and its migrate and import
+          # Jobs (the gateway binary, which redacts DSNs), the JWKS issuer, the
+          # upstream and the deny target. The PostgreSQL servers and the role
+          # and grant Jobs are never selected: a failed statement can carry a
+          # generated password into their logs.
           cluster() { "$RUNNER_TEMP/reference-bin/kubectl" --context "kind-$CLUSTER" "$@"; }
-          for namespace in gg-ref gg-ref-deps; do
-            echo "::group::$namespace"
-            cluster get pods --namespace "$namespace" --output wide || true
-            cluster get events --namespace "$namespace" --sort-by .lastTimestamp || true
-            for pod in $(cluster get pods --namespace "$namespace" --output name || true); do
-              case "$pod" in
-                pod/gg-ref-postgres-*|pod/gg-ref-bootstrap-roles-*|pod/gg-ref-grants-*) continue ;;
-              esac
-              cluster logs --namespace "$namespace" "$pod" --all-containers --prefix --tail 100 || true
-            done
+          show() {
+            echo "::group::$1"
+            cluster get pods --namespace "$1" --output wide || true
+            cluster get events --namespace "$1" --sort-by .lastTimestamp || true
+            cluster logs --namespace "$1" --selector "$2" --all-containers --prefix --tail 100 --max-log-requests 20 || true
             echo "::endgroup::"
-          done
+          }
+          show gg-ref 'app in (greengateway, greengateway-migrate, greengateway-import)'
+          show gg-ref-deps 'app.kubernetes.io/name in (gg-ref-jwks, gg-ref-upstream, gg-ref-deny-target)'
       - name: Check the evidence
         id: evidence
         if: ${{ always() && steps.cluster.outcome == 'success' }}

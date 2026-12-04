@@ -8,7 +8,7 @@
 #
 # The credential paths are below /run/greengateway, a memory-backed volume an
 # init container fills with private copies of the run's Secrets (see
-# 30-gateway.yaml for why). The release under test is a promoted image;
+# 31-gateway.yaml for why). The release under test is a promoted image;
 # nothing here selects it.
 apiVersion: v1
 kind: ConfigMap
