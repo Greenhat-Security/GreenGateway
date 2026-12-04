@@ -1710,10 +1710,18 @@ async fn a_paused_replica_stops_answering_while_the_deployment_holds_its_roster(
         return;
     }
 
-    // B is unaffected: it keeps serving throughout, which is the half of
-    // a partition row that is easy to get wrong.
+    // B keeps serving throughout, which is the half of a partition row that
+    // is easy to get wrong. If A froze while its audit append held the
+    // stream lock, B's first audited request may wait up to the append's
+    // idle bound (about a second) for PostgreSQL to end A's session; it is
+    // still one request, answered 200, inside the durability deadline.
     cluster.upstream.clear();
+    let started = Instant::now();
     let (status, body) = cluster.get("b", PROXIED_PATH).bearer(&admin).send().await;
+    eprintln!(
+        "the surviving replica answered {status} {:?} after its sibling was frozen",
+        started.elapsed()
+    );
     assert_eq!(
         status, 200,
         "the surviving replica must keep serving while its sibling is frozen: {body}"
