@@ -89,7 +89,8 @@ jobs:
       # of an image key it knows of (a first line of defence only). The
       # authoritative check is kubectl's own parse of the pinned manifest, a
       # client dry run before anything is applied: every image in it must be
-      # exactly a pin, and every pin must be used.
+      # exactly a pin, every pin must be used, and every object must be of a
+      # kind the manifest is known to hold.
       CALICO_VERSION: v3.33.1
       CALICO_MANIFEST_SHA256: 3368e62807b949438842e31f46c9b6df741731b4c755d0a622dd062b2cb20495
       CALICO_IMAGES: >-
@@ -220,7 +221,8 @@ jobs:
           python scripts/calico_manifest.py --manifest "$calico/calico.yaml" --output "$calico/calico-pinned.yaml"
           # The authoritative check, before anything is applied: kubectl's own
           # parse of the pinned manifest (a client dry run, written to a file and
-          # never to the log) must name only pinned images, each by digest. The
+          # never to the log) must name only pinned images, each by digest, and
+          # hold only objects of the kinds the manifest is known to hold. The
           # pin script's text test above is a first line of defence only.
           rendered="$RUNNER_TEMP/calico-rendered.json"
           if ! cluster create --dry-run=client --output json --filename "$calico/calico-pinned.yaml" > "$rendered"; then
@@ -229,7 +231,7 @@ jobs:
             exit 1
           fi
           if ! python scripts/calico_manifest.py --check-rendered "$rendered"; then
-            echo "::error::kubectl's parse of the pinned Calico manifest names an image that is not exactly a pin"
+            echo "::error::kubectl's parse of the pinned Calico manifest was refused; the line above says why"
             show_calico
             exit 1
           fi

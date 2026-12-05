@@ -2226,7 +2226,7 @@ class ReferenceCalicoTests(unittest.TestCase):
         self.assertLess(dry_run, check)
         self.assertLess(check, applying)
         for failed in ("kubectl could not render the pinned Calico manifest",
-                       "kubectl's parse of the pinned Calico manifest names an image that is not exactly a pin"):
+                       "kubectl's parse of the pinned Calico manifest was refused; the line above says why"):
             self.assertRegex(install[:applying],
                              r'echo "::error::' + re.escape(failed) + r'"\n +show_calico\n +exit 1\n')
         # The rendered file is read by the check and by nothing else.
@@ -2376,9 +2376,30 @@ class ReferenceCalicoTests(unittest.TestCase):
 
     # kubectl's own parse of the pinned manifest, as `create --dry-run=client --output json` prints it.
 
+    @classmethod
+    def rendered_workloads(cls, images=None):
+        """The manifest's two workloads, a DaemonSet and a Deployment; between them they use every pin."""
+        return cls.every_workload_kind(images)[:2]
+
     @staticmethod
-    def rendered_workloads(images=None):
-        """One object of each workload kind, with pinned images in containers and initContainers."""
+    def plain_objects():
+        """One object of each kind the manifest holds besides its two workloads; none names an image."""
+        return [
+            {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": "calico-node"}},
+            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "calico-config"},
+             "data": {"veth_mtu": "0"}},
+            {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole",
+             "metadata": {"name": "calico-node"}, "rules": []},
+            {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding",
+             "metadata": {"name": "calico-node"}, "subjects": []},
+            {"apiVersion": "policy/v1", "kind": "PodDisruptionBudget",
+             "metadata": {"name": "calico-kube-controllers"}, "spec": {"maxUnavailable": 1}},
+        ]
+
+    @staticmethod
+    def every_workload_kind(images=None):
+        """One object of each workload kind, with pinned images in containers and initContainers: the
+        manifest's DaemonSet and Deployment first, then a Job, a CronJob and a Pod, which it does not hold."""
         pinned = [f"{image}@{digest}" for image, digest in CALICO_PINS.items()]
         a, b, c = images or pinned
 
@@ -2420,16 +2441,134 @@ class ReferenceCalicoTests(unittest.TestCase):
             text = json.dumps({"apiVersion": "v1", "kind": "List", "metadata": {}, "items": objects}, indent=4)
         return self.cm.check_rendered(text, self.cm.parse_pins(calico_pin_list() if pins is None else pins))
 
-    def test_the_rendered_check_accepts_pinned_images_in_every_workload_kind_in_both_shapes(self):
-        objects = [self.schema_crd(), *self.rendered_workloads()]
+    def test_the_rendered_check_accepts_every_kind_the_manifest_holds_in_both_shapes(self):
+        objects = [self.schema_crd(), *self.plain_objects(), *self.rendered_workloads()]
+        self.assertEqual({(item["apiVersion"], item["kind"]) for item in objects}, self.cm.KNOWN_KINDS)
         for shape in ("stream", "list"):
             with self.subTest(shape=shape):
                 with contextlib.redirect_stderr(io.StringIO()) as stderr:
-                    self.assertEqual(self.check(objects, shape), (6, 10))
+                    self.assertEqual(self.check(objects, shape), (8, 4))
                 self.assertEqual(stderr.getvalue(), "")
         # Compact output with no separator between documents is a stream too.
         compact = "".join(json.dumps(item, separators=(",", ":")) for item in objects)
-        self.assertEqual(self.cm.check_rendered(compact, self.cm.parse_pins(calico_pin_list())), (6, 10))
+        self.assertEqual(self.cm.check_rendered(compact, self.cm.parse_pins(calico_pin_list())), (8, 4))
+
+    def test_the_known_kinds_are_the_eight_of_the_pinned_manifest_and_are_recorded(self):
+        self.assertEqual(self.cm.KNOWN_KINDS, frozenset({
+            ("apiextensions.k8s.io/v1", "CustomResourceDefinition"), ("apps/v1", "DaemonSet"),
+            ("apps/v1", "Deployment"), ("policy/v1", "PodDisruptionBudget"),
+            ("rbac.authorization.k8s.io/v1", "ClusterRole"), ("rbac.authorization.k8s.io/v1", "ClusterRoleBinding"),
+            ("v1", "ConfigMap"), ("v1", "ServiceAccount")}))
+        controls = (ROOT / "docs/deployment/dependency-controls.md").read_text(encoding="utf-8")
+        section = controls[controls.index("\n## Reference run tools\n"):]
+        section = section[:section.index("\n## ", 1)]
+        recorded = set(re.findall(r"`([A-Za-z]+)`\s+\(`([a-z0-9./]+)`\)", section))
+        self.assertEqual({(version, kind) for kind, version in recorded}, self.cm.KNOWN_KINDS)
+
+    def test_the_rendered_check_refuses_a_kind_the_manifest_is_not_known_to_hold(self):
+        """Pinned images, or no image at all, do not excuse an object of another kind."""
+        job, cron, pod = self.every_workload_kind()[2:]
+        node = f"quay.io/calico/node:v3.33.1@{CALICO_PINS['quay.io/calico/node:v3.33.1']}"
+        template = {"spec": {"containers": [{"name": "main", "image": node}]}}
+
+        def other(version, kind, **fields):
+            return {"apiVersion": version, "kind": kind, "metadata": {"name": "extra"}, **fields}
+
+        admission = "admissionregistration.k8s.io"
+        refused = {
+            "a Job with pinned images": (job, "batch/v1 Job/job"),
+            "a CronJob with pinned images": (cron, "batch/v1 CronJob/cron"),
+            "a Pod with pinned images": (pod, "v1 Pod/pod"),
+            "a StatefulSet": (other("apps/v1", "StatefulSet", spec={"template": template}),
+                              "apps/v1 StatefulSet/extra"),
+            "a ReplicaSet": (other("apps/v1", "ReplicaSet", spec={"template": template}), "apps/v1 ReplicaSet/extra"),
+            "a mutating webhook": (other(f"{admission}/v1", "MutatingWebhookConfiguration", webhooks=[
+                {"name": "pods.example.com", "clientConfig": {"url": "https://hook.example/mutate"}}]),
+                f"{admission}/v1 MutatingWebhookConfiguration/extra"),
+            "a validating webhook": (other(f"{admission}/v1", "ValidatingWebhookConfiguration", webhooks=[]),
+                                     f"{admission}/v1 ValidatingWebhookConfiguration/extra"),
+            "a mutating admission policy": (other(f"{admission}/v1", "MutatingAdmissionPolicy", spec={
+                "mutations": [{"patchType": "JSONPatch"}]}), f"{admission}/v1 MutatingAdmissionPolicy/extra"),
+            "a mutating admission policy, beta": (other(f"{admission}/v1beta1", "MutatingAdmissionPolicy"),
+                                                  f"{admission}/v1beta1 MutatingAdmissionPolicy/extra"),
+            "its binding": (other(f"{admission}/v1", "MutatingAdmissionPolicyBinding", spec={"policyName": "extra"}),
+                            f"{admission}/v1 MutatingAdmissionPolicyBinding/extra"),
+            "a validating admission policy": (other(f"{admission}/v1", "ValidatingAdmissionPolicy"),
+                                              f"{admission}/v1 ValidatingAdmissionPolicy/extra"),
+            "an aggregated API": (other("apiregistration.k8s.io/v1", "APIService"),
+                                  "apiregistration.k8s.io/v1 APIService/extra"),
+            "a Calico resource": (other("crd.projectcalico.org/v1", "FelixConfiguration",
+                                        spec={"endpointStatusPathPrefix": "/elsewhere"}),
+                                  "crd.projectcalico.org/v1 FelixConfiguration/extra"),
+            "a Secret": (other("v1", "Secret", data={"token": "SECRET-MARKER"}), "v1 Secret/extra"),
+            "a Service": (other("v1", "Service"), "v1 Service/extra"),
+            "a Namespace": (other("v1", "Namespace"), "v1 Namespace/extra"),
+            "a namespaced Role": (other("rbac.authorization.k8s.io/v1", "Role"),
+                                  "rbac.authorization.k8s.io/v1 Role/extra"),
+            "a known kind in another API version": (other("extensions/v1beta1", "DaemonSet",
+                                                          spec={"template": template}),
+                                                    "extensions/v1beta1 DaemonSet/extra"),
+            "a beta CustomResourceDefinition": (other("apiextensions.k8s.io/v1beta1", "CustomResourceDefinition"),
+                                                "apiextensions.k8s.io/v1beta1 CustomResourceDefinition/extra"),
+            "a known kind in another group": (other("example.com/v1", "ConfigMap"), "example.com/v1 ConfigMap/extra"),
+            "a kind in another case": (other("apps/v1", "daemonset"), "apps/v1 daemonset/extra"),
+            "a kind with a trailing space": (other("apps/v1", "DaemonSet "), "apps/v1 DaemonSet?/extra"),
+            "no kind": ({"apiVersion": "v1", "metadata": {"name": "extra"}}, "v1 ?/extra"),
+            "no apiVersion": ({"kind": "ConfigMap", "metadata": {"name": "extra"}}, "? ConfigMap/extra"),
+            "a kind that is not a string": (other("v1", ["ConfigMap"]), "v1 ?/extra"),
+            "an apiVersion that is not a string": (other({"group": "v1"}, "ConfigMap"), "? ConfigMap/extra"),
+            "a List whose items are not a list": ({"apiVersion": "v1", "kind": "List", "items": {"a": 1}},
+                                                  "v1 List/?"),
+        }
+        for case, (extra, named) in refused.items():
+            for shape in ("stream", "list"):
+                with self.subTest(case=case, shape=shape):
+                    stream = io.StringIO()
+                    with contextlib.redirect_stderr(stream), self.assertRaises(self.cm.ManifestError) as raised:
+                        self.check([self.schema_crd(), *self.plain_objects(), *self.rendered_workloads(), extra],
+                                   shape)
+                    self.assertEqual(str(raised.exception), "1 rendered object(s) are of a kind the pinned "
+                                                            "Calico manifest is not known to hold")
+                    self.assertEqual(stream.getvalue(), "calico_manifest: a kind the pinned manifest is not "
+                                                        f"known to hold: {named}\n")
+        # Each one is named, and an unpinned image in one of them is reported as well, and first.
+        stream = io.StringIO()
+        with contextlib.redirect_stderr(stream), self.assertRaises(self.cm.ManifestError) as raised:
+            self.check([*self.rendered_workloads(), job, cron])
+        self.assertIn("2 rendered object(s) are of a kind", str(raised.exception))
+        self.assertEqual(stream.getvalue().count("not known to hold: batch/v1 "), 2)
+        job["spec"]["template"]["spec"]["containers"][0]["image"] = "evil.example/x:latest"
+        stream = io.StringIO()
+        with contextlib.redirect_stderr(stream), self.assertRaises(self.cm.ManifestError) as raised:
+            self.check([*self.rendered_workloads(), job])
+        self.assertIn("1 rendered object(s) name an image that is not exactly a pin", str(raised.exception))
+        self.assertEqual(stream.getvalue().splitlines(), [
+            "calico_manifest: an image that is not a pin, in Job/job",
+            "calico_manifest: a kind the pinned manifest is not known to hold: batch/v1 Job/job"])
+
+    def test_the_rendered_check_reads_image_volumes_and_ephemeral_containers(self):
+        node = f"quay.io/calico/node:v3.33.1@{CALICO_PINS['quay.io/calico/node:v3.33.1']}"
+        refused = {
+            "an image volume by tag": {"volumes": [{"name": "v", "image": {"reference": "evil.example/x:latest",
+                                                                         "pullPolicy": "IfNotPresent"}}]},
+            # The check reads an image as one pinned string; it does not read into a volume's source.
+            "an image volume naming a pin": {"volumes": [{"name": "v", "image": {"reference": node}}]},
+            "an ephemeral container by tag": {"ephemeralContainers": [{"name": "debug",
+                                                                       "image": "evil.example/x:latest"}]},
+        }
+        for case, fields in refused.items():
+            for index in range(2):
+                with self.subTest(case=case, index=index), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    objects = self.rendered_workloads()
+                    objects[index]["spec"]["template"]["spec"].update(fields)
+                    with self.assertRaises(self.cm.ManifestError) as raised:
+                        self.check(objects)
+                    self.assertIn("1 rendered object(s) name an image that is not exactly a pin",
+                                  str(raised.exception))
+                    self.assertNotIn("evil.example", stderr.getvalue())
+        objects = self.rendered_workloads()
+        objects[0]["spec"]["template"]["spec"]["ephemeralContainers"] = [{"name": "debug", "image": node}]
+        self.assertEqual(self.check(objects), (2, 5))
 
     def test_the_rendered_check_refuses_any_image_that_is_not_exactly_a_pin_anywhere(self):
         node = f"quay.io/calico/node:v3.33.1@{CALICO_PINS['quay.io/calico/node:v3.33.1']}"
@@ -2440,9 +2579,10 @@ class ReferenceCalicoTests(unittest.TestCase):
             "digest without the tag": "quay.io/calico/node@" + CALICO_PINS["quay.io/calico/node:v3.33.1"],
             "padded": f" {node}",
         }
+        # An image is read in every workload kind, whether or not the manifest holds that kind.
         for case, bad in bad_images.items():
             for index, where in [(index, where) for index in range(5) for where in ("containers", "initContainers")]:
-                objects = self.rendered_workloads()
+                objects = self.every_workload_kind()
                 self.pod_spec_of(objects[index])[where][0]["image"] = bad
                 for shape in ("stream", "list"):
                     with self.subTest(case=case, kind=objects[index]["kind"], where=where, shape=shape):
@@ -2496,7 +2636,7 @@ class ReferenceCalicoTests(unittest.TestCase):
     def test_the_rendered_check_ignores_image_keys_inside_a_crd_schema(self):
         crd = self.schema_crd()
         crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["image"]["default"] = "x:latest"
-        self.assertEqual(self.check([crd, *self.rendered_workloads()]), (6, 10))
+        self.assertEqual(self.check([crd, *self.rendered_workloads()]), (3, 4))
 
     def test_the_check_command_reads_the_rendered_file_and_prints_no_manifest(self):
         rendered = self.directory / "calico-rendered.json"
@@ -2506,8 +2646,20 @@ class ReferenceCalicoTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CALICO_IMAGES": calico_pin_list()}):
             code, printed = captured(self.cm.main, argv)
         self.assertEqual(code, 0, printed)
-        self.assertEqual(printed, "kubectl's parse of the pinned manifest: 6 objects, 10 image references, "
-                                  "each exactly a pin\n")
+        self.assertEqual(printed, "kubectl's parse of the pinned manifest: 3 objects, each of a known kind, "
+                                  "4 image references, each exactly a pin\n")
+        hook = {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "MutatingWebhookConfiguration",
+                "metadata": {"name": "calico-hook"}, "webhooks": [{"name": "pods.example.com"}]}
+        rendered.write_text(json.dumps({"kind": "List", "items": [*self.rendered_workloads(), hook]}),
+                            encoding="utf-8")
+        with mock.patch.dict(os.environ, {"CALICO_IMAGES": calico_pin_list()}):
+            code, printed = captured(self.cm.main, argv)
+        self.assertEqual(code, 1)
+        self.assertEqual(printed.splitlines(), [
+            "calico_manifest: a kind the pinned manifest is not known to hold: "
+            "admissionregistration.k8s.io/v1 MutatingWebhookConfiguration/calico-hook",
+            "calico_manifest: refused: 1 rendered object(s) are of a kind the pinned Calico manifest "
+            "is not known to hold"])
         objects = self.rendered_workloads()
         objects[0]["spec"]["template"]["spec"]["containers"][0]["image"] = "evil.example/x:latest"
         objects[1]["spec"]["template"]["spec"]["containers"][0]["image"] = "evil.example/y:latest"
