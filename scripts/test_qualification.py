@@ -1300,6 +1300,20 @@ class ReferenceOverlayTests(unittest.TestCase):
             self.assertIn((host, port, "allow"), targets)
         self.assertIn("dns", {case["kind"] for case in cases})
 
+    def test_the_import_job_can_write_its_private_snapshot(self):
+        # import-standalone copies its source into a private snapshot under the
+        # temporary directory; with a read-only root filesystem it needs a
+        # writable one, or it stops with source_snapshot_failed.
+        job = next(item for item in reference_documents()
+                   if item["kind"] == "Job" and item["metadata"]["name"] == "greengateway-import")
+        spec = job["spec"]["template"]["spec"]
+        container = next(entry for entry in spec["containers"] if entry["name"] == "import")
+        self.assertIs(container["securityContext"]["readOnlyRootFilesystem"], True)
+        mount = next(entry for entry in container["volumeMounts"] if entry["mountPath"] == "/tmp")
+        self.assertFalse(mount.get("readOnly", False))
+        volume = next(entry for entry in spec["volumes"] if entry["name"] == mount["name"])
+        self.assertIn("emptyDir", volume)
+
     def test_the_reference_cases_agree_with_the_overlay_policies(self):
         model = ReferencePolicyModel(reference_documents(typed=False))
         cases = json.loads((REFERENCE_KIT / "netpol-cases.json").read_text(encoding="utf-8"))["cases"]
