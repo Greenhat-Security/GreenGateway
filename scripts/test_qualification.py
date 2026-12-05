@@ -1310,8 +1310,10 @@ class ReferenceOverlayTests(unittest.TestCase):
         tcp = next(case for case in plan["cases"] if case["name"] == "egress-to-deny-target")
         self.assertEqual(q.probe_command(plan, tcp),
                          ["sh", "-c", "sleep 5; exec nc -z -w 5 gg-ref-deny-target.gg-ref-deps.svc.cluster.local 8080"])
-        # The wait stays far inside the probe Job's own deadline.
-        self.assertLess(5, q.probe_job(plan, tcp, "reference-render")["spec"]["activeDeadlineSeconds"] // 2)
+        # The wait and nc's own timeout together stay inside the probe Job's deadline.
+        wait = int(re.match(r"sleep ([0-9]+);", plan["commands"]["tcp"][2]).group(1))
+        self.assertLess(wait + plan["timeout_seconds"],
+                        q.probe_job(plan, tcp, "reference-render")["spec"]["activeDeadlineSeconds"])
 
     def test_the_import_job_can_write_its_private_snapshot(self):
         # import-standalone copies its source into a private snapshot under the
@@ -1753,6 +1755,7 @@ class ReferenceDriverTests(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("egress-to-deny-target", output)
         self.assertIn("not enforced", output)
+        self.assertIn("by the time of its attempt (see the probe wait in the runbook)", output)
         self.assertTrue((self.records / "netpol" / "netpol.json").is_file())
         record = json.loads((self.records / "netpol.json").read_text(encoding="utf-8"))
         self.assertEqual((record["drill"], record["verdict"]), ("netpol", "failed"))
@@ -1778,6 +1781,8 @@ class ReferenceDriverTests(unittest.TestCase):
         evidence = json.loads((records / "evidence.json").read_text(encoding="utf-8"))
         self.assertEqual(evidence["drills"]["deploy_verification"]["status"], "failed")
         self.assertEqual(evidence["drills"]["network_policy"]["status"], "not_run")
+        # The probe wait is noted only for a netpol drill that ran.
+        self.assertNotIn("probe waits", evidence["drills"]["network_policy"]["notes"])
         self.assertEqual(q.evidence_problems(evidence), [])
 
     def test_an_unexpected_local_error_is_recorded_and_the_evidence_is_still_written(self):
@@ -1824,6 +1829,51 @@ class ReferenceDriverTests(unittest.TestCase):
                          "inconclusive")
         self.assertIn("reference replica-loss: skipped, an earlier drill was inconclusive", output)
         self.assertTrue((self.records / "evidence.json").is_file())
+
+    def test_the_probe_wait_note_fails_closed(self):
+        def note(data):
+            path = self.directory / "cases.json"
+            path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+            return self.qr.probe_wait_note(path)
+
+        def waiting(script):
+            return ["sh", "-c", script]
+
+        tail = "from a pod's first instant"
+        # The kit's own commands make their attempt at once: nothing to qualify.
+        self.assertEqual(note({"cases": []}), "")
+        self.assertEqual(note({"commands": {}}), "")
+        self.assertEqual(note({"commands": dict(q.DEFAULT_COMMANDS)}), "")
+        # The same wait on every kind.
+        same = note({"commands": {"tcp": waiting("sleep 5; exec nc -z {host} {port}"),
+                                  "dns": waiting("sleep 5; exec nslookup {host}")}})
+        self.assertTrue(same.startswith("Each probe waits 5 s after its pod starts"), same)
+        self.assertIn(tail, same)
+        # Different waits, or a wait on one kind only, are named per kind and never as "each probe".
+        mixed = note({"commands": {"tcp": waiting("sleep 5; exec nc -z {host} {port}"),
+                                   "dns": waiting("sleep 10; exec nslookup {host}")}})
+        self.assertIn("each dns probe waits 10 s", mixed.lower())
+        self.assertIn("each tcp probe waits 5 s", mixed)
+        self.assertNotIn("Each probe", mixed)
+        one = note({"commands": {"dns": waiting("sleep 5; exec nslookup {host}")}})
+        self.assertIn("each tcp probe makes its one connection attempt the instant its pod starts", one)
+        self.assertNotIn("Each probe", one)
+        # A command the note cannot read still gets a note, without a wait it cannot vouch for.
+        for script in ("sleep 5 && exec nc -z {host} {port}", "set -e; sleep 5; exec nc -z {host} {port}",
+                       "/bin/sleep 5; exec nc -z {host} {port}", "sleep 1000; exec nc -z {host} {port}",
+                       "sleep 0; exec nc -z {host} {port}"):
+            text = note({"commands": {"tcp": waiting(script)}})
+            self.assertIn("the tcp probe command is not the kit's and may wait", text, script)
+            self.assertIn(tail, text, script)
+            self.assertNotIn(" 0 s", text, script)
+        # Commands that are not an object, or a file that cannot be read, never lose the evidence.
+        for data in ({"commands": ["sleep 5"]}, {"commands": "sleep 5"}, {"commands": 5}, "[1]", "{"):
+            text = note(data)
+            self.assertIn("could not be read", text, data)
+            self.assertIn(tail, text, data)
+        (self.directory / "cases.json").write_bytes(bytes([0xff, 0xfe]))
+        self.assertIn("could not be read", self.qr.probe_wait_note(self.directory / "cases.json"))
+        self.assertIn("could not be read", self.qr.probe_wait_note(self.directory / "missing.json"))
 
     def test_the_written_evidence_passes_the_evidence_check_and_is_not_signed(self):
         tools = FakeTools()

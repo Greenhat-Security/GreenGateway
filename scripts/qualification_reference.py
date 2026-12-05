@@ -228,24 +228,51 @@ def kit_revision():
     return f"Kit revision {sha}" + (f" ({ref})" if KIT_REF.fullmatch(ref) else "") + "."
 
 
-def probe_wait_note():
-    """What a denial means when the cases file makes each probe wait before its one attempt.
+PROBE_WAIT = re.compile(r"sleep ([1-9][0-9]{0,2}); exec \S.*")
 
-    A probe pod sends the instant it starts, and a network plugin may apply a new pod's policy only
-    after the pod has started. A case file that waits first therefore shows less than one that does
-    not, and the evidence says which it was."""
+
+def probe_wait_note(path=None):
+    """What a blocked denial shows when the cases file replaces the kit's probe commands.
+
+    Kubernetes requires a conformant network plugin to filter a new pod from its first instant once the
+    policy is handled, and the kit's own commands make their one attempt the instant the probe pod starts.
+    On the reference cluster's kindnet the egress rules were not enforced for a probe at that instant, so
+    the reference cases wait first, and a blocked denial then shows less. Any command other than the
+    kit's default gets a note, and the wait is named only when it can be read; otherwise the note says
+    the attempt may have waited."""
     try:
-        commands = json.loads(CASES.read_text(encoding="utf-8")).get("commands") or {}
-    except (OSError, json.JSONDecodeError, AttributeError):
+        commands = json.loads(Path(path or CASES).read_text(encoding="utf-8")).get("commands") or {}
+        if not isinstance(commands, dict):
+            raise ValueError("commands is not an object")
+    except (OSError, ValueError, AttributeError):
+        return ("The probe commands in the cases file could not be read when the evidence was written, so a "
+                "probe may have waited after its pod started before its one connection attempt, and a denial "
+                "may not show the policy enforced from a pod's first instant.")
+    waits, unread = {}, []
+    for kind in sorted(q.DEFAULT_COMMANDS):
+        command = commands.get(kind, q.DEFAULT_COMMANDS[kind])
+        if command == q.DEFAULT_COMMANDS[kind]:
+            waits[kind] = 0
+            continue
+        match = (isinstance(command, list) and len(command) == 3 and command[:2] == ["sh", "-c"]
+                 and isinstance(command[2], str) and PROBE_WAIT.fullmatch(command[2]))
+        if match:
+            waits[kind] = int(match.group(1))
+        else:
+            unread.append(kind)
+    if not unread and not any(waits.values()):
         return ""
-    waits = [int(match.group(1)) for command in commands.values() if isinstance(command, list)
-             for part in command if isinstance(part, str)
-             for match in [re.match(r"sleep ([0-9]{1,3});", part)] if match]
-    if not waits:
-        return ""
-    return (f"Each probe waits {max(waits)} s after its pod starts before its one connection attempt, so a "
-            "denial shows that the policy is enforced once the network plugin has applied it, not from a "
-            "pod's first instant.")
+    if not unread and len(set(waits.values())) == 1:
+        said = [f"Each probe waits {waits[min(waits)]} s after its pod starts before its one connection attempt"]
+    else:
+        said = [f"each {kind} probe waits {wait} s after its pod starts before its one connection attempt"
+                if wait else f"each {kind} probe makes its one connection attempt the instant its pod starts"
+                for kind, wait in waits.items()]
+        said += [f"the {kind} probe command is not the kit's and may wait before its one connection attempt"
+                 for kind in unread]
+        said[0] = said[0][0].upper() + said[0][1:]
+    return ("; ".join(said) + ". So a blocked denial shows that the policy is enforced for a pod after that wait, "
+            "not from a pod's first instant as Kubernetes requires of a conformant network plugin.")
 
 
 def shown(part):
@@ -572,7 +599,8 @@ class Run:
                     else f"verdict {r.get('verdict')}"
                 print(f"  case {r.get('case')}: expected {r.get('expect')}, observed {r.get('observed')}; {why}")
             if any(r.get("expect") == "deny" and r.get("observed") == "connected" for r in failing):
-                print("  a denial was not enforced: this CNI does not enforce the reference NetworkPolicies")
+                print("  a denial was not enforced: this CNI did not enforce the reference NetworkPolicies for the "
+                      "probe pod by the time of its attempt (see the probe wait in the runbook)")
 
     def mint_token(self):
         now = int(time.time())
@@ -698,6 +726,7 @@ class Run:
     def write_evidence(self):
         document = json.loads(TEMPLATE.read_text(encoding="utf-8"))
         kit = kit_revision()
+        wait = probe_wait_note()
         document["environment"].update(label="reference", deployment_mode="cluster", replicas=REPLICAS,
                                        **self.cluster_facts())
         release = self.results.get("release", {}).get("status") == "passed"
@@ -713,8 +742,8 @@ class Run:
             if name == "network_policy" and self.cidr:
                 notes.append(f"Runner ipBlock {self.cidr}, which also covers the cluster nodes' own addresses; "
                              "the runner path is proved only when replica-loss passed in this run.")
-            if name == "network_policy" and probe_wait_note():
-                notes.append(probe_wait_note())
+            if name == "network_policy" and ran and wait:
+                notes.append(wait)
             if name == "replica_loss":
                 notes.append(f"Probe {self.args.probe_url}" + (", plain HTTP to a non-loopback host allowed by "
                              "--allow-plain-http" if self.args.allow_plain_http else "") + ".")
