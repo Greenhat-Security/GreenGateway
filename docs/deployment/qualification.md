@@ -438,8 +438,10 @@ cluster uses Calico, installed by the workflow from its pinned release manifest
 with every image the manifest names pinned by digest; before anything is
 applied, kubectl's own parse of the pinned manifest (a client dry run) must
 name only those pins and hold only objects of the eight kinds that manifest is
-known to hold, so an admission webhook or any other new kind of object stops
-the run until someone has read it. The workflow also sets the Calico CNI
+known to hold, so an admission webhook configuration, or any other kind of
+object that manifest does not hold, stops the run until someone has reviewed
+what that kind does and added it to the script's list. The workflow also sets
+the Calico CNI
 plugin's `policy_setup_timeout_seconds` to 10: Calico documents that its CNI
 plugin then holds a new pod's containers until the pod's policy is programmed,
 or for at most 10 seconds, and reference run 47561157255 passed every case with

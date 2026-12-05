@@ -231,7 +231,7 @@ jobs:
             exit 1
           fi
           if ! python scripts/calico_manifest.py --check-rendered "$rendered"; then
-            echo "::error::kubectl's parse of the pinned Calico manifest was refused; the line above says why"
+            echo "::error::kubectl's parse of the pinned Calico manifest was refused; the calico_manifest lines above in this step's log say why"
             show_calico
             exit 1
           fi

@@ -35,9 +35,13 @@ at least one object must have containers. Every object must also be of a kind,
 at an API version, that the pinned release's manifest is known to hold
 (KNOWN_KINDS). An object of any other kind is refused whatever it holds: an
 admission webhook configuration or an admission policy, for one, could change
-the pods and images the cluster runs after this check has passed. On a refusal
-it prints only the API version, kind and name of each offending object and
-their count, never the manifest.
+the pods and images the cluster runs after this check has passed. An object of
+a known kind that carries a top-level `items` field is refused too: Kubernetes'
+decoder reads any object with that field as a list of further objects, whatever
+its kind says. On a refusal it prints at most the API version, kind and name of
+each offending object (kind and name for an image), with control and other
+unusual characters replaced and each field cut to 80 characters, and a count
+for each reason, never the manifest.
 
 The script never fetches anything.
 
@@ -187,6 +191,9 @@ def rendered_objects(text):
             document, position = decoder.raw_decode(text, position)
         except json.JSONDecodeError as error:
             raise ManifestError(f"the rendered output is not JSON at character {error.pos}") from None
+        except (ValueError, RecursionError) as error:
+            # A number too long to convert, or nesting too deep for the parser: not kubectl's output.
+            raise ManifestError(f"the rendered output is not JSON this script reads: {type(error).__name__}") from None
         pending = [document]
         while pending:
             item = pending.pop(0)
@@ -241,10 +248,13 @@ def check_rendered(text, pins):
     """Check kubectl's own parse of the pinned manifest: (objects, image references) on success."""
     allowed = {f"{image}@{digest}" for image, digest in pins.items()}
     objects = rendered_objects(text)
-    used, offending, unknown, references, workloads = set(), [], [], 0, 0
+    used, offending, unknown, carriers, references, workloads = set(), [], [], [], 0, 0
     for item in objects:
         if not known_kind(item):
             unknown.append(f"{printable(item.get('apiVersion'), also='/')} {label(item)}")
+        elif "items" in item:
+            # Kubernetes' decoder reads any object with an `items` field as a list of further objects.
+            carriers.append(f"{printable(item.get('apiVersion'), also='/')} {label(item)}")
         if is_schema(item):
             continue
         bad = False
@@ -264,11 +274,14 @@ def check_rendered(text, pins):
         print(f"calico_manifest: an image that is not a pin, in {name}", file=sys.stderr)
     for name in unknown:
         print(f"calico_manifest: a kind the pinned manifest is not known to hold: {name}", file=sys.stderr)
-    if offending:
-        raise ManifestError(f"{len(offending)} rendered object(s) name an image that is not exactly a pin")
-    if unknown:
-        raise ManifestError(f"{len(unknown)} rendered object(s) are of a kind the pinned Calico manifest "
-                            "is not known to hold")
+    for name in carriers:
+        print(f"calico_manifest: an object that is not a List carries items: {name}", file=sys.stderr)
+    reasons = [f"{len(names)} rendered object(s) {reason}" for names, reason in (
+        (offending, "name an image that is not exactly a pin"),
+        (unknown, "are of a kind the pinned Calico manifest is not known to hold"),
+        (carriers, "are not a List and carry items")) if names]
+    if reasons:
+        raise ManifestError("; ".join(reasons))
     if not workloads:
         raise ManifestError("the rendered output has no object with containers")
     unused = sorted(allowed - used)

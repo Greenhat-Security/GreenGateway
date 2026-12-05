@@ -335,9 +335,12 @@ eight kinds the v3.33.1 manifest holds, at the same API version:
 (`v1`). An object of any other kind is refused whatever it holds, because the
 image check cannot speak for it: an admission webhook configuration or an
 admission policy, for one, could change the pods and images the cluster runs
-after the check has passed. A Calico release whose manifest holds a new kind
-therefore stops the run until someone has read what that kind does and added it
-to the script's list and to this one. The same script sets the Calico CNI
+after the check has passed. An object of one of the eight kinds that carries a
+top-level `items` field is refused as well, because Kubernetes' decoder reads
+any object with that field as a list of further objects, whatever its kind
+says. A Calico release whose manifest holds a new kind therefore stops the run
+until someone has reviewed what that kind does and added it to the script's
+list and to this one. The same script sets the Calico CNI
 plugin's documented `policy_setup_timeout_seconds` (10 seconds, Calico's own
 example value) from the workflow's environment; it relies on Felix's
 `endpointStatusPathPrefix`, which defaults to `/var/run/calico` and which the

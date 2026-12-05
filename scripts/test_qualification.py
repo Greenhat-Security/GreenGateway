@@ -2226,7 +2226,8 @@ class ReferenceCalicoTests(unittest.TestCase):
         self.assertLess(dry_run, check)
         self.assertLess(check, applying)
         for failed in ("kubectl could not render the pinned Calico manifest",
-                       "kubectl's parse of the pinned Calico manifest was refused; the line above says why"):
+                       "kubectl's parse of the pinned Calico manifest was refused; "
+                       "the calico_manifest lines above in this step's log say why"):
             self.assertRegex(install[:applying],
                              r'echo "::error::' + re.escape(failed) + r'"\n +show_calico\n +exit 1\n')
         # The rendered file is read by the check and by nothing else.
@@ -2541,10 +2542,68 @@ class ReferenceCalicoTests(unittest.TestCase):
         stream = io.StringIO()
         with contextlib.redirect_stderr(stream), self.assertRaises(self.cm.ManifestError) as raised:
             self.check([*self.rendered_workloads(), job])
-        self.assertIn("1 rendered object(s) name an image that is not exactly a pin", str(raised.exception))
+        self.assertEqual(str(raised.exception), "1 rendered object(s) name an image that is not exactly a pin; "
+                         "1 rendered object(s) are of a kind the pinned Calico manifest is not known to hold")
         self.assertEqual(stream.getvalue().splitlines(), [
             "calico_manifest: an image that is not a pin, in Job/job",
             "calico_manifest: a kind the pinned manifest is not known to hold: batch/v1 Job/job"])
+
+    def test_the_rendered_check_refuses_a_known_kind_that_carries_items(self):
+        """Kubernetes' decoder reads any object with an `items` field as a list of further objects."""
+        hook = {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "MutatingWebhookConfiguration",
+                "metadata": {"name": "hidden"}, "webhooks": [{"name": "pods.example.com"}]}
+        for case, items in {"a webhook inside": [hook], "an empty list": [], "null": None, "a string": "x"}.items():
+            for shape in ("stream", "list"):
+                with self.subTest(case=case, shape=shape):
+                    carrier = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "carrier"},
+                               "items": items}
+                    stream = io.StringIO()
+                    with contextlib.redirect_stderr(stream), self.assertRaises(self.cm.ManifestError) as raised:
+                        self.check([self.schema_crd(), *self.rendered_workloads(), carrier], shape)
+                    self.assertEqual(str(raised.exception), "1 rendered object(s) are not a List and carry items")
+                    self.assertEqual(stream.getvalue(), "calico_manifest: an object that is not a List carries "
+                                                        "items: v1 ConfigMap/carrier\n")
+        # A workload and a CustomResourceDefinition that carry items are refused in the same way.
+        for index, named in ((0, "apiextensions.k8s.io/v1 CustomResourceDefinition/"
+                                 "felixconfigurations.crd.projectcalico.org"), (1, "apps/v1 DaemonSet/calico-node")):
+            with self.subTest(named=named):
+                objects = [self.schema_crd(), *self.rendered_workloads()]
+                objects[index]["items"] = [hook]
+                stream = io.StringIO()
+                with contextlib.redirect_stderr(stream), self.assertRaises(self.cm.ManifestError) as raised:
+                    self.check(objects)
+                self.assertEqual(str(raised.exception), "1 rendered object(s) are not a List and carry items")
+                self.assertEqual(stream.getvalue(),
+                                 f"calico_manifest: an object that is not a List carries items: {named}\n")
+        # Only a top-level `items` makes a list: the key list of a ConfigMap volume is an ordinary field.
+        objects = self.rendered_workloads()
+        objects[0]["spec"]["template"]["spec"]["volumes"] = [
+            {"name": "config", "configMap": {"name": "calico-config", "items": [{"key": "k", "path": "p"}]}}]
+        self.assertEqual(self.check(objects), (2, 4))
+
+    def test_a_refusal_prints_each_field_without_unusual_characters_and_cut_to_80(self):
+        hostile = {"apiVersion": "v1\x1b[31m\n" + "a" * 100, "kind": "Pod\x1b]0;x\x07\n‮",
+                   "metadata": {"name": "n\r\nname " + "x" * 100},
+                   "spec": {"containers": [{"name": "main", "image": "evil.example/x:latest\nforged line"}]}}
+        version, kind, name = "v1??31m?" + "a" * 72, "Pod??0?x???", "n??name?" + "x" * 72
+        self.assertEqual((len(version), len(name)), (80, 80))
+        for shape in ("stream", "list"):
+            with self.subTest(shape=shape):
+                stream = io.StringIO()
+                with contextlib.redirect_stderr(stream), self.assertRaises(self.cm.ManifestError) as raised:
+                    self.check([*self.rendered_workloads(), hostile], shape)
+                self.assertEqual(stream.getvalue(), "".join(line + "\n" for line in (
+                    f"calico_manifest: an image that is not a pin, in {kind}/{name}",
+                    f"calico_manifest: a kind the pinned manifest is not known to hold: {version} {kind}/{name}")))
+                self.assertEqual(str(raised.exception),
+                                 "1 rendered object(s) name an image that is not exactly a pin; 1 rendered object(s) "
+                                 "are of a kind the pinned Calico manifest is not known to hold")
+        # Fields that are not strings, or are missing, print as a question mark.
+        stream = io.StringIO()
+        with contextlib.redirect_stderr(stream), self.assertRaises(self.cm.ManifestError):
+            self.check([*self.rendered_workloads(), {"apiVersion": 1, "kind": None, "metadata": "none"}])
+        self.assertEqual(stream.getvalue(),
+                         "calico_manifest: a kind the pinned manifest is not known to hold: ? ?/?\n")
 
     def test_the_rendered_check_reads_image_volumes_and_ephemeral_containers(self):
         node = f"quay.io/calico/node:v3.33.1@{CALICO_PINS['quay.io/calico/node:v3.33.1']}"
@@ -2632,6 +2691,14 @@ class ReferenceCalicoTests(unittest.TestCase):
                            "a List item that is not an object": '{"kind": "List", "items": [1]}'}.items():
             with self.subTest(case=case), self.assertRaises(self.cm.ManifestError):
                 self.cm.check_rendered(text, pins)
+        # Input the JSON parser gives up on is a refusal too, not a traceback.
+        for case, text in {"nesting too deep": json.dumps(self.rendered_workloads()[0]) + "[" * 100000,
+                           "a number too long": '{"apiVersion": "v1", "kind": "ConfigMap", "data": '
+                                                + "1" * 5000 + "}"}.items():
+            with self.subTest(case=case), self.assertRaises(self.cm.ManifestError) as raised:
+                self.cm.check_rendered(text, pins)
+            self.assertRegex(str(raised.exception), r"^the rendered output is not JSON this script reads: "
+                                                    r"(RecursionError|ValueError)$")
 
     def test_the_rendered_check_ignores_image_keys_inside_a_crd_schema(self):
         crd = self.schema_crd()
@@ -2660,6 +2727,13 @@ class ReferenceCalicoTests(unittest.TestCase):
             "admissionregistration.k8s.io/v1 MutatingWebhookConfiguration/calico-hook",
             "calico_manifest: refused: 1 rendered object(s) are of a kind the pinned Calico manifest "
             "is not known to hold"])
+        # Input the JSON parser gives up on ends in one refusal line, not in a traceback.
+        rendered.write_text('{"apiVersion": "v1", "kind": "ConfigMap", "data": ' + "1" * 5000 + "}",
+                            encoding="utf-8")
+        with mock.patch.dict(os.environ, {"CALICO_IMAGES": calico_pin_list()}):
+            code, printed = captured(self.cm.main, argv)
+        self.assertEqual((code, printed), (1, "calico_manifest: refused: the rendered output is not JSON this "
+                                              "script reads: ValueError\n"))
         objects = self.rendered_workloads()
         objects[0]["spec"]["template"]["spec"]["containers"][0]["image"] = "evil.example/x:latest"
         objects[1]["spec"]["template"]["spec"]["containers"][0]["image"] = "evil.example/y:latest"
