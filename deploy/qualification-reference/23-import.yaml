@@ -104,6 +104,10 @@ spec:
             - name: standalone
               mountPath: /standalone
               readOnly: true
+            # The import copies its source into a private snapshot under the
+            # temporary directory, and the root filesystem is read-only.
+            - name: scratch
+              mountPath: /tmp
       volumes:
         - name: projected
           projected:
@@ -128,6 +132,9 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 1Mi
+        - name: scratch
+          emptyDir:
+            sizeLimit: 64Mi
         - name: standalone
           projected:
             sources:
