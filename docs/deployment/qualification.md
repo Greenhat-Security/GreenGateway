@@ -447,8 +447,9 @@ upgrade, load, alerts and the audit-outage runs belong to later parts.
   controller, TLS on the data path or the `x-request-id` passthrough the
   recovery-point marker relies on; multi-node scheduling or anti-affinity;
   paging delivery to a person; FQDN or layer-7 policy; the shipped 443-only
-  egress rule. Each operator still runs the kit on their own platform before
-  rollout.
+  egress rule; that a pod is covered by its NetworkPolicy from the instant it
+  starts (see the probe wait below). Each operator still runs the kit on their
+  own platform before rollout.
 
 To dispatch a run, pick a commit on `main` whose CI push run succeeded,
 including its `Promote checked image` job, within the last 90 days (the image
@@ -483,6 +484,21 @@ proved only when `replica-loss` passed in the same run, and the evidence notes
 say so. The evidence notes also record the commit and ref of the kit that ran
 (the job's own `GITHUB_SHA` and `GITHUB_REF`), so a run dispatched from a branch
 other than `main` can be told apart.
+
+The reference cases make every probe wait five seconds before its one
+connection attempt, through `commands` in
+`docs/deployment/qualification/reference/netpol-cases.json`. A probe pod sends
+the instant it starts, and a network plugin may apply a new pod's policy only
+after the pod has started. On the reference cluster's kindnet, a probe with the
+gateway's labels that connected at once was not blocked by the egress rules:
+both egress denials connected, while every ingress denial, which sends to a
+gateway pod that had been running for minutes, was blocked. With the wait, both
+egress denials are blocked and their controls still connect. So a passed
+`netpol` drill here shows that the reference policies are enforced once the
+plugin has applied them. It does not show that a new pod is protected from its
+first instant, and the evidence notes say so. On your own platform, run your
+cases without a wait first; if a denial then connects, you have found the same
+start-up window on your network plugin.
 
 On a cluster you supply instead, run the driver yourself. `plan` prints every
 drill's commands and contacts nothing; `run` needs `--context`,

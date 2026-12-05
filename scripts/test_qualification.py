@@ -1300,6 +1300,33 @@ class ReferenceOverlayTests(unittest.TestCase):
             self.assertIn((host, port, "allow"), targets)
         self.assertIn("dns", {case["kind"] for case in cases})
 
+    def test_the_reference_probes_wait_before_their_one_attempt(self):
+        # A probe pod sends the instant it starts, before a network plugin has
+        # necessarily applied that pod's policy: on the reference cluster an
+        # egress denial was not enforced for a probe that connected at once.
+        plan = q.load_cases(json.loads((REFERENCE_KIT / "netpol-cases.json").read_text(encoding="utf-8")))
+        self.assertEqual(plan["commands"]["tcp"], ["sh", "-c", "sleep 5; exec nc -z -w {timeout} {host} {port}"])
+        self.assertEqual(plan["commands"]["dns"], ["sh", "-c", "sleep 5; exec nslookup {host}"])
+        tcp = next(case for case in plan["cases"] if case["name"] == "egress-to-deny-target")
+        self.assertEqual(q.probe_command(plan, tcp),
+                         ["sh", "-c", "sleep 5; exec nc -z -w 5 gg-ref-deny-target.gg-ref-deps.svc.cluster.local 8080"])
+        # The wait stays far inside the probe Job's own deadline.
+        self.assertLess(5, q.probe_job(plan, tcp, "reference-render")["spec"]["activeDeadlineSeconds"] // 2)
+
+    def test_the_import_job_can_write_its_private_snapshot(self):
+        # import-standalone copies its source into a private snapshot under the
+        # temporary directory; with a read-only root filesystem it needs a
+        # writable one, or it stops with source_snapshot_failed.
+        job = next(item for item in reference_documents()
+                   if item["kind"] == "Job" and item["metadata"]["name"] == "greengateway-import")
+        spec = job["spec"]["template"]["spec"]
+        container = next(entry for entry in spec["containers"] if entry["name"] == "import")
+        self.assertIs(container["securityContext"]["readOnlyRootFilesystem"], True)
+        mount = next(entry for entry in container["volumeMounts"] if entry["mountPath"] == "/tmp")
+        self.assertFalse(mount.get("readOnly", False))
+        volume = next(entry for entry in spec["volumes"] if entry["name"] == mount["name"])
+        self.assertIn("emptyDir", volume)
+
     def test_the_reference_cases_agree_with_the_overlay_policies(self):
         model = ReferencePolicyModel(reference_documents(typed=False))
         cases = json.loads((REFERENCE_KIT / "netpol-cases.json").read_text(encoding="utf-8"))["cases"]
@@ -1828,6 +1855,10 @@ class ReferenceDriverTests(unittest.TestCase):
         self.assertIn(KIND_CIDR, drills["network_policy"]["notes"])
         self.assertIn("also covers the cluster nodes' own addresses", drills["network_policy"]["notes"])
         self.assertIn("proved only when replica-loss passed in this run", drills["network_policy"]["notes"])
+        # The cases file makes each probe wait, and the evidence says what a denial then shows.
+        self.assertIn("Each probe waits 5 s after its pod starts", drills["network_policy"]["notes"])
+        self.assertIn("not from a pod's first instant", drills["network_policy"]["notes"])
+        self.assertNotIn("Each probe waits", drills["replica_loss"]["notes"])
         # The kit that ran is named from the job's own GITHUB_SHA and GITHUB_REF, never as the release.
         for name in ("deploy_verification", "network_policy", "replica_loss"):
             self.assertIn(f"Kit revision {'f' * 40} (refs/heads/other).", drills[name]["notes"])

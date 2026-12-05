@@ -228,6 +228,26 @@ def kit_revision():
     return f"Kit revision {sha}" + (f" ({ref})" if KIT_REF.fullmatch(ref) else "") + "."
 
 
+def probe_wait_note():
+    """What a denial means when the cases file makes each probe wait before its one attempt.
+
+    A probe pod sends the instant it starts, and a network plugin may apply a new pod's policy only
+    after the pod has started. A case file that waits first therefore shows less than one that does
+    not, and the evidence says which it was."""
+    try:
+        commands = json.loads(CASES.read_text(encoding="utf-8")).get("commands") or {}
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return ""
+    waits = [int(match.group(1)) for command in commands.values() if isinstance(command, list)
+             for part in command if isinstance(part, str)
+             for match in [re.match(r"sleep ([0-9]{1,3});", part)] if match]
+    if not waits:
+        return ""
+    return (f"Each probe waits {max(waits)} s after its pod starts before its one connection attempt, so a "
+            "denial shows that the policy is enforced once the network plugin has applied it, not from a "
+            "pod's first instant.")
+
+
 def shown(part):
     """A command part as the terminal shows it: the interpreter as python, repository paths relative."""
     text = str(part)
@@ -693,6 +713,8 @@ class Run:
             if name == "network_policy" and self.cidr:
                 notes.append(f"Runner ipBlock {self.cidr}, which also covers the cluster nodes' own addresses; "
                              "the runner path is proved only when replica-loss passed in this run.")
+            if name == "network_policy" and probe_wait_note():
+                notes.append(probe_wait_note())
             if name == "replica_loss":
                 notes.append(f"Probe {self.args.probe_url}" + (", plain HTTP to a non-loopback host allowed by "
                              "--allow-plain-http" if self.args.allow_plain_http else "") + ".")
