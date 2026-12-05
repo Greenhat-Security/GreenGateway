@@ -447,8 +447,9 @@ upgrade, load, alerts and the audit-outage runs belong to later parts.
   controller, TLS on the data path or the `x-request-id` passthrough the
   recovery-point marker relies on; multi-node scheduling or anti-affinity;
   paging delivery to a person; FQDN or layer-7 policy; the shipped 443-only
-  egress rule. Each operator still runs the kit on their own platform before
-  rollout.
+  egress rule; that a pod is covered by its NetworkPolicy from the instant it
+  starts (see the probe wait below). Each operator still runs the kit on their
+  own platform before rollout.
 
 To dispatch a run, pick a commit on `main` whose CI push run succeeded,
 including its `Promote checked image` job, within the last 90 days (the image
@@ -476,13 +477,36 @@ role and grant Jobs are never in it, because a failed statement can carry a
 generated password into their logs.
 
 The run is also the check of kindnet: the `netpol` drill fails and says so when
-a denial is not enforced, and the evidence records the CNI found. The runner's
+a denial is not enforced five seconds after the probe pod starts (see the probe
+wait below), and the evidence records the CNI found. The runner's
 ingress ipBlock is the whole kind Docker network, which also holds the cluster
 node's own address, so it admits more than the runner alone; the runner path is
 proved only when `replica-loss` passed in the same run, and the evidence notes
 say so. The evidence notes also record the commit and ref of the kit that ran
 (the job's own `GITHUB_SHA` and `GITHUB_REF`), so a run dispatched from a branch
 other than `main` can be told apart.
+
+The reference cases make every probe wait five seconds before its one
+connection attempt, through `commands` in
+`docs/deployment/qualification/reference/netpol-cases.json`. Kubernetes
+requires a conformant network plugin, once it has handled a NetworkPolicy, to
+filter a new pod that the policy selects from the first instant any of its
+containers starts. On the reference cluster's kindnet the egress rules were not
+enforced for a new pod at start. In run 47451886218 each probe made its attempt
+the instant its pod started, minutes after the policies were applied: both
+egress denials connected, while every ingress denial, which sends to a gateway
+pod that had been running for minutes, was blocked. In run 47453026664, with the
+wait, both egress denials were blocked and their controls still connected. That
+is a known gap of the reference CNI, and the wait steps around it. So a passed
+`netpol` drill here shows that the reference policies are enforced for a pod
+five seconds after it starts. It does not show that a new pod is protected from
+its first instant, and the evidence notes say so.
+
+On your own platform, run your cases without a wait: a denial that connects
+there is a failure. If one does, run the cases again with a wait only to tell
+two failures apart. Only if the denial is then blocked and its control still
+connects is it a start-up gap, during which a new pod's egress is not
+restricted; otherwise the denial is not enforced at all. Treat both as findings.
 
 On a cluster you supply instead, run the driver yourself. `plan` prints every
 drill's commands and contacts nothing; `run` needs `--context`,
