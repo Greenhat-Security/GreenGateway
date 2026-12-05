@@ -315,11 +315,15 @@ the first instant its containers start. Calico is the default the #389
 specification named for that case, and the owner approved it. Only the
 open-source edition is used: the manifest names the three `quay.io/calico`
 images above and nothing else, and `scripts/calico_manifest.py` refuses a
-manifest image without a pin, a pin the manifest does not use, and any image
-left on a tag. The same script sets the Calico CNI plugin's documented
-`policy_setup_timeout_seconds` (10 seconds, Calico's own example value) from the
-workflow's environment; every other byte of the manifest is applied as Calico
-published it.
+manifest image without a pin, a pin the manifest does not use, any image left
+on a tag, and any line that could name an image in a form it does not read (a
+quoted key, a space before the colon, an explicit key, a flow mapping, or a
+backslash escape that could spell the key). The same script sets the Calico CNI
+plugin's documented `policy_setup_timeout_seconds` (10 seconds, Calico's own
+example value) from the workflow's environment; it relies on Felix's
+`endpointStatusPathPrefix`, which defaults to `/var/run/calico` and which the
+manifest leaves at that default. Every other byte of the manifest is applied as
+Calico published it.
 
 The runner image's own kind and kubectl are never used: the pinned ones come
 first on the job's `PATH`, and the driver is given the pinned kubectl

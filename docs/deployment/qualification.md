@@ -436,10 +436,14 @@ covered by them when it started. Kubernetes requires the opposite (a new pod
 affected by a NetworkPolicy is isolated before it starts), so the reference
 cluster uses Calico, installed by the workflow from its pinned release manifest
 with every image pinned by digest. The workflow also sets the Calico CNI
-plugin's `policy_setup_timeout_seconds` to 10: Calico then holds a new pod's
-containers until the pod's policy is programmed, or for at most 10 seconds,
-where its default (0) does not wait. The reference cases keep the kit's single
-attempt at pod start; no wait is added to them or to the probe.
+plugin's `policy_setup_timeout_seconds` to 10: Calico documents that its CNI
+plugin then holds a new pod's containers until the pod's policy is programmed,
+or for at most 10 seconds, and reference run 47561157255 passed every case with
+it. The setting relies on Felix's `endpointStatusPathPrefix`, which defaults to
+`/var/run/calico` and which the manifest leaves at that default; a Felix
+configuration that changes it would leave the setting without effect. The
+reference cases keep the kit's single attempt at pod start; no wait is added to
+them or to the probe.
 
 This is Part 1. It runs the drills `release` (section 0), `bootstrap`,
 `deploy-static` and `deploy-live` (section 1, `deploy_verification`), `netpol`

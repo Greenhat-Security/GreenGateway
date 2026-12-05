@@ -18,10 +18,11 @@
 # 47451886218 kindnet let a new pod's first connections past the egress
 # policies that already selected it, and Kubernetes requires a pod to be
 # isolated from the first instant its containers start. Calico is installed
-# from its release manifest with the CNI plugin's documented
-# policy_setup_timeout_seconds set, so a new pod's containers wait until its
-# policy is programmed. The reference cases keep the kit's single attempt at
-# pod start.
+# from its release manifest with the CNI plugin's policy_setup_timeout_seconds
+# set to 10: Calico documents that its CNI plugin then holds a new pod's
+# containers until the pod's policy is programmed, or for at most 10 seconds.
+# Reference run 47561157255 passed every case with it. The reference cases keep
+# the kit's single attempt at pod start.
 #
 # Manual only, on purpose: it is not a required check and never runs for a pull
 # request or a push. Inputs reach scripts only through environment variables,
@@ -84,7 +85,8 @@ jobs:
       # Calico's release manifest (manifests/calico.yaml at the release tag),
       # checked against this sha256 before anything reads it, and every image it
       # names, applied by digest: scripts/calico_manifest.py refuses an image
-      # without a pin, a pin it does not use, and anything left on a tag.
+      # without a pin, a pin it does not use, anything left on a tag, and any
+      # line that could name an image in a form it does not read.
       CALICO_VERSION: v3.33.1
       CALICO_MANIFEST_SHA256: 3368e62807b949438842e31f46c9b6df741731b4c755d0a622dd062b2cb20495
       CALICO_IMAGES: >-
@@ -92,8 +94,8 @@ jobs:
         quay.io/calico/node:v3.33.1@sha256:1820b229f4aa6192bd2fc73930fcebd724387e6b8ff944c45061e81529bbd337
         quay.io/calico/third-party-cni-plugins:v3.33.1@sha256:3e1f07559df83c36cc3ff6db7d288e8893893ea9517434d5d9cf1e326737b6f3
       # How long the Calico CNI plugin holds a new pod's containers while it
-      # waits for the pod's policy to be programmed (Calico's documented
-      # example value; 0, its default, does not wait at all).
+      # waits for the pod's policy to be programmed, at most (Calico's
+      # documented example value; without it the plugin is not asked to wait).
       CALICO_POLICY_SETUP_TIMEOUT_SECONDS: "10"
     steps:
       - name: Checkout

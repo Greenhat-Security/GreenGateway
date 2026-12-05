@@ -8,9 +8,15 @@ script then writes the manifest the workflow applies:
 
 - every `image:` line is rewritten from name:tag to name:tag@sha256:<digest>
   from the pin list, so each image is pulled by digest. It refuses a manifest
-  image that has no pin, a pin the manifest does not use, a pin without a tag
-  or a digest, and any image line it does not read exactly, so nothing can be
-  applied by tag;
+  image that has no pin, a pin the manifest does not use, and a pin without a
+  tag or a digest. It reads the manifest as text, not as YAML, so it refuses
+  every line that could spell an image some other way: any line with the word
+  "image" (in any case, but not inside a longer name such as imagePullPolicy)
+  that is not a plain `image: name:tag` line, such as a quoted key, a space
+  before the colon, an explicit `? image` key or a flow mapping; and any line
+  with an x, u or U backslash escape or a trailing backslash, with which a
+  double-quoted YAML string can spell the word. The same test runs over the
+  written manifest, which must have no image left on a tag;
 - the calico CNI plugin's configuration gains `policy_setup_timeout_seconds`,
   Calico's documented setting that holds a new pod's containers until its
   policy is programmed (or the timeout passes).
@@ -37,6 +43,13 @@ NAME = r"[a-z0-9]+(?:[._/-][a-z0-9]+)*"
 TAG = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"
 PIN = re.compile(rf"({NAME}:{TAG})@(sha256:[0-9a-f]{{64}})")
 IMAGE_LINE = re.compile(rf"^(\s*(?:-\s+)?image:[ ]+)({NAME}:{TAG})([ ]*)$")
+# The word "image" on its own, in any case: any YAML key Kubernetes reads as `image` contains it
+# unless it is spelled with escapes, which ESCAPE refuses. imagePullPolicy does not match.
+IMAGE_WORD = re.compile(r"(?<![A-Za-z0-9_])image(?![A-Za-z0-9_])", re.I)
+# A double-quoted YAML string can spell any letter with an x, u or U escape, and joins its next
+# line without a space after a trailing backslash.
+ESCAPE = re.compile(r"\\[xuU]|\\$")
+PINNED_LINE = re.compile(rf"^\s*(?:-\s+)?image:[ ]+{NAME}:{TAG}@sha256:[0-9a-f]{{64}}[ ]*$")
 CALICO_PLUGIN = re.compile(r'^(\s+)"type": "calico",$')
 TIMEOUT_KEY = "policy_setup_timeout_seconds"
 CNI_CONFIG = re.compile(r"^  cni_network_config: \|-\r?\n((?:    .*\r?\n)+)", re.M)
@@ -78,7 +91,10 @@ def pin_images(text, pins):
     lines, used = [], set()
     for number, line in enumerate(text.splitlines(keepends=True), 1):
         body, ending = split_ending(line)
-        if "image:" not in body:
+        if ESCAPE.search(body):
+            raise ManifestError(f"line {number} has an x, u or U escape or a trailing backslash, "
+                                "which could spell an image key this script does not read")
+        if not IMAGE_WORD.search(body):
             lines.append(line)
             continue
         match = IMAGE_LINE.fullmatch(body)
@@ -97,7 +113,7 @@ def pin_images(text, pins):
         raise ManifestError(f"pin {unused[0]} is not used by the manifest")
     pinned = "".join(lines)
     for line in pinned.splitlines():
-        if "image:" in line and not re.search(r"@sha256:[0-9a-f]{64}[ ]*$", line):
+        if ESCAPE.search(line) or (IMAGE_WORD.search(line) and not PINNED_LINE.fullmatch(line)):
             raise ManifestError("an image would be applied by tag")
     return pinned
 

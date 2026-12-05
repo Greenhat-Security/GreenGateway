@@ -1850,17 +1850,6 @@ class ReferenceDriverTests(unittest.TestCase):
         self.assertNotIn("f" * 40, json.dumps(evidence["release"]))
         for path in drills["deploy_verification"]["records"] + drills["replica_loss"]["records"]:
             self.assertTrue((self.records / path).is_file(), path)
-
-    def test_the_evidence_names_calico_and_its_version_on_the_reference_cluster(self):
-        # The workflow installs Calico from its manifest, which puts calico-node in kube-system,
-        # with every image pinned as name:tag@digest; the evidence keeps the name and tag.
-        pinned = "quay.io/calico/node:v3.33.1@sha256:" + "c" * 64
-        tools = FakeTools(cni=("calico-node", pinned))
-        code, output = self.run_driver(tools, *PART1_DRILLS)
-        self.assertEqual(code, 0, output)
-        evidence = json.loads((self.records / "evidence.json").read_text(encoding="utf-8"))
-        self.assertEqual(evidence["environment"]["cni"], "calico-node (calico/node:v3.33.1)")
-        self.assertEqual(q.evidence_problems(evidence), [])
         # The static check ran for real against the rendered overlay and the release digest.
         static = json.loads((self.records / "deploy-static" / "deploy.json").read_text(encoding="utf-8"))
         self.assertEqual((static["mode"], static["verdict"], static["expected"]["image_digest"]),
@@ -1886,6 +1875,17 @@ class ReferenceDriverTests(unittest.TestCase):
         for path in self.records.rglob("*"):
             if path.is_file():
                 self.assertNotIn(token.split(".")[2], path.read_text(encoding="utf-8"))
+
+    def test_the_evidence_names_calico_and_its_version_on_the_reference_cluster(self):
+        # The workflow installs Calico from its manifest, which puts calico-node in kube-system,
+        # with every image pinned as name:tag@digest; the evidence keeps the name and tag.
+        pinned = "quay.io/calico/node:v3.33.1@sha256:" + "c" * 64
+        tools = FakeTools(cni=("calico-node", pinned))
+        code, output = self.run_driver(tools, *PART1_DRILLS)
+        self.assertEqual(code, 0, output)
+        evidence = json.loads((self.records / "evidence.json").read_text(encoding="utf-8"))
+        self.assertEqual(evidence["environment"]["cni"], "calico-node (calico/node:v3.33.1)")
+        self.assertEqual(q.evidence_problems(evidence), [])
 
 
 REFERENCE_WORKFLOW = ROOT / ".github/workflows/qualification-reference.yml"
@@ -2270,6 +2270,24 @@ class ReferenceCalicoTests(unittest.TestCase):
             "flow-style image": (CALICO_MANIFEST.replace("        - name: cni-plugins\n",
                                                          "        - {name: x, image: quay.io/calico/node:v3.33.1}\n"
                                                          "        - name: cni-plugins\n"), None, "image"),
+            # Other YAML spellings of the image key, which Kubernetes reads as `image` too.
+            **{f"extra container with {form}": (
+                CALICO_MANIFEST.replace("        - name: cni-plugins\n",
+                                        f"        - name: extra\n{lines}        - name: cni-plugins\n"),
+                None, message)
+               for form, lines, message in (
+                   ("a space before the colon", "          image : evil.example/x:latest\n", "not name:tag"),
+                   ("a double-quoted key", '          "image": evil.example/x:latest\n', "not name:tag"),
+                   ("a single-quoted key", "          'image': evil.example/x:latest\n", "not name:tag"),
+                   ("a capitalised key", "          Image: evil.example/x:latest\n", "not name:tag"),
+                   ("an explicit key", "          ? image\n          : evil.example/x:latest\n", "not name:tag"),
+                   ("a JSON flow mapping", '          {"image":"evil.example/x:latest"}\n', "not name:tag"),
+                   ("a hex escape in the key", '          "im' + "\\x61" + 'ge": evil.example/x:latest\n',
+                    "escape"),
+                   ("a unicode escape in the key", '          "' + "\\u0069" + 'mage": evil.example/x:latest\n',
+                    "escape"),
+                   ("a key joined across lines", '          ? "ima' + "\\" + '\n            ge"\n'
+                                                 "          : evil.example/x:latest\n", "escape"))},
             "no images": ("kind: ConfigMap\n", None, "names no image"),
             "empty pin list": (CALICO_MANIFEST, "", "no pins"),
         }
