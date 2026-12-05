@@ -2210,7 +2210,28 @@ class ReferenceCalicoTests(unittest.TestCase):
         # Only the pinned manifest is applied; the CRD bundle is too large for a client-side apply.
         self.assertIn('cluster create --filename "$calico/calico-pinned.yaml"', install)
         self.assertNotRegex(install, r"cluster (apply|replace)")
-        self.assertEqual(install.count("--filename"), 1)
+        self.assertEqual(install.count("--filename"), 2)
+        # The authoritative check: kubectl's own parse of the pinned manifest, rendered by a client
+        # dry run to a file (never to the log) and checked, both before the create that applies it.
+        render = re.findall(r"^.*--dry-run.*$", install, re.M)
+        self.assertEqual(render, ['          if ! cluster create --dry-run=client --output json '
+                                  '--filename "$calico/calico-pinned.yaml" > "$rendered"; then'])
+        self.assertIn('\n          rendered="$RUNNER_TEMP/calico-rendered.json"\n', install)
+        pin = install.index('python scripts/calico_manifest.py --manifest "$calico/calico.yaml"')
+        dry_run = install.index(render[0].strip())
+        check = install.index('if ! python scripts/calico_manifest.py --check-rendered "$rendered"; then')
+        applying = install.index('cluster create --filename "$calico/calico-pinned.yaml"')
+        self.assertLess(install.index('rendered="$RUNNER_TEMP'), dry_run)
+        self.assertLess(pin, dry_run)
+        self.assertLess(dry_run, check)
+        self.assertLess(check, applying)
+        for failed in ("kubectl could not render the pinned Calico manifest",
+                       "kubectl's parse of the pinned Calico manifest names an image that is not exactly a pin"):
+            self.assertRegex(install[:applying],
+                             r'echo "::error::' + re.escape(failed) + r'"\n +show_calico\n +exit 1\n')
+        # The rendered file is read by the check and by nothing else.
+        self.assertEqual(install.count('"$rendered"'), 2)
+        self.assertNotRegex(install[install.index("        run: |"):], r"\bnode\b")
         waits = re.findall(r"^          wait_for \"[^\"]+\" (.*)$", install, re.M)
         self.assertEqual(waits, [
             'rollout status "daemonset/$CALICO_DAEMONSET" --namespace kube-system --timeout 300s',
@@ -2232,8 +2253,11 @@ class ReferenceCalicoTests(unittest.TestCase):
         show = re.search(r"\n          show_calico\(\) \{\n(.*?)\n          \}\n", install, re.S)
         self.assertIsNotNone(show)
         self.assertEqual(re.findall(r"cluster get (\S+)", show.group(1)), ["nodes", "pods", "events"])
-        self.assertNotRegex(install, r"(?i)\bsecrets?\b|-o yaml|-o json|--output (yaml|json)|"
-                                     r"describe|configmap|cluster logs")
+        # The one JSON output is the dry-run render, which goes to a file and never to the log.
+        rendered = ' --dry-run=client --output json --filename "$calico/calico-pinned.yaml" > "$rendered"; then'
+        self.assertEqual(install.count(rendered), 1)
+        self.assertNotRegex(install.replace(rendered, ""), r"(?i)\bsecrets?\b|-o yaml|-o json|--output (yaml|json)|"
+                                                           r"describe|configmap|cluster logs")
         self.assertEqual(install.count("show_calico\n"), install.count("::error::"))
 
     def test_every_image_is_pinned_by_digest_and_nothing_else_changes(self):
@@ -2349,6 +2373,161 @@ class ReferenceCalicoTests(unittest.TestCase):
         script = (ROOT / "scripts/calico_manifest.py").read_text(encoding="utf-8")
         imported = set(re.findall(r"^(?:import|from) ([a-z_.]+)", script, re.M))
         self.assertLessEqual(imported, {"argparse", "json", "os", "pathlib", "re", "sys"})
+
+    # kubectl's own parse of the pinned manifest, as `create --dry-run=client --output json` prints it.
+
+    @staticmethod
+    def rendered_workloads(images=None):
+        """One object of each workload kind, with pinned images in containers and initContainers."""
+        pinned = [f"{image}@{digest}" for image, digest in CALICO_PINS.items()]
+        a, b, c = images or pinned
+
+        def pod_spec(main, init):
+            return {"initContainers": [{"name": "init", "image": init}], "containers": [{"name": "main", "image": main}]}
+
+        def template(main, init):
+            return {"metadata": {"labels": {"app": "x"}}, "spec": pod_spec(main, init)}
+
+        return [
+            {"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": {"name": "calico-node"},
+             "spec": {"template": template(b, a)}},
+            {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "calico-kube-controllers"},
+             "spec": {"template": template(a, c)}},
+            {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "job"},
+             "spec": {"template": template(c, a)}},
+            {"apiVersion": "batch/v1", "kind": "CronJob", "metadata": {"name": "cron"},
+             "spec": {"jobTemplate": {"spec": {"template": template(a, b)}}}},
+            {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "pod"}, "spec": pod_spec(c, b)},
+        ]
+
+    @staticmethod
+    def pod_spec_of(item):
+        spec = item["spec"]
+        spec = spec.get("jobTemplate", {}).get("spec", spec)
+        return spec["template"]["spec"] if "template" in spec else spec
+
+    @staticmethod
+    def schema_crd():
+        return {"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition",
+                "metadata": {"name": "felixconfigurations.crd.projectcalico.org"},
+                "spec": {"versions": [{"schema": {"openAPIV3Schema": {"properties": {
+                    "image": {"type": "string", "description": "a property name, not an image"}}}}}]}}
+
+    def check(self, objects, shape="stream", pins=None):
+        if shape == "stream":
+            text = "\n".join(json.dumps(item, indent=4) for item in objects) + "\n"
+        else:
+            text = json.dumps({"apiVersion": "v1", "kind": "List", "metadata": {}, "items": objects}, indent=4)
+        return self.cm.check_rendered(text, self.cm.parse_pins(calico_pin_list() if pins is None else pins))
+
+    def test_the_rendered_check_accepts_pinned_images_in_every_workload_kind_in_both_shapes(self):
+        objects = [self.schema_crd(), *self.rendered_workloads()]
+        for shape in ("stream", "list"):
+            with self.subTest(shape=shape):
+                with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(self.check(objects, shape), (6, 10))
+                self.assertEqual(stderr.getvalue(), "")
+        # Compact output with no separator between documents is a stream too.
+        compact = "".join(json.dumps(item, separators=(",", ":")) for item in objects)
+        self.assertEqual(self.cm.check_rendered(compact, self.cm.parse_pins(calico_pin_list())), (6, 10))
+
+    def test_the_rendered_check_refuses_any_image_that_is_not_exactly_a_pin_anywhere(self):
+        node = f"quay.io/calico/node:v3.33.1@{CALICO_PINS['quay.io/calico/node:v3.33.1']}"
+        bad_images = {
+            "by tag": "quay.io/calico/node:v3.33.1",
+            "unpinned": "evil.example/x:latest@sha256:" + "f" * 64,
+            "pinned name, other digest": "quay.io/calico/node:v3.33.1@sha256:" + "f" * 64,
+            "digest without the tag": "quay.io/calico/node@" + CALICO_PINS["quay.io/calico/node:v3.33.1"],
+            "padded": f" {node}",
+        }
+        for case, bad in bad_images.items():
+            for index, where in [(index, where) for index in range(5) for where in ("containers", "initContainers")]:
+                objects = self.rendered_workloads()
+                self.pod_spec_of(objects[index])[where][0]["image"] = bad
+                for shape in ("stream", "list"):
+                    with self.subTest(case=case, kind=objects[index]["kind"], where=where, shape=shape):
+                        stream = io.StringIO()
+                        with contextlib.redirect_stderr(stream), self.assertRaises(self.cm.ManifestError) as raised:
+                            self.check(objects, shape)
+                        self.assertIn("1 rendered object(s) name an image that is not exactly a pin",
+                                      str(raised.exception))
+                        self.assertIn(f"in {objects[index]['kind']}/{objects[index]['metadata']['name']}",
+                                      stream.getvalue())
+                        self.assertNotIn(bad.strip(), stream.getvalue() + str(raised.exception))
+        # A kind the script knows nothing of, the image at any depth, and a non-string image.
+        for case, extra in {
+            "unknown kind": {"apiVersion": "example.com/v1", "kind": "Widget", "metadata": {"name": "w"},
+                             "spec": {"deep": [{"deeper": {"image": "evil.example/x:latest"}}]}},
+            "a CRD kind in another group": {"apiVersion": "example.com/v1", "kind": "CustomResourceDefinition",
+                                            "metadata": {"name": "fake"}, "spec": {"image": "evil.example/x:1"}},
+            "non-string image": {"apiVersion": "example.com/v1", "kind": "Widget", "metadata": {"name": "w"},
+                                 "spec": {"image": {"repository": "evil.example/x", "tag": "1"}}},
+            "nested List item": {"apiVersion": "v1", "kind": "List", "items": [
+                {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "p"},
+                 "spec": {"containers": [{"name": "m", "image": "evil.example/x:1"}]}}]},
+        }.items():
+            with self.subTest(case=case), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(self.cm.ManifestError) as raised:
+                    self.check([*self.rendered_workloads(), extra])
+                self.assertIn("not exactly a pin", str(raised.exception))
+
+    def test_the_rendered_check_refuses_an_unused_pin_no_workload_and_unparseable_input(self):
+        unused = calico_pin_list() + " quay.io/calico/whisker:v3.33.1@sha256:" + "d" * 64
+        with self.assertRaises(self.cm.ManifestError) as raised:
+            self.check(self.rendered_workloads(), pins=unused)
+        self.assertIn("not used", str(raised.exception))
+        only_two = [f"quay.io/calico/calico:v3.33.1@{CALICO_PINS['quay.io/calico/calico:v3.33.1']}",
+                    f"quay.io/calico/node:v3.33.1@{CALICO_PINS['quay.io/calico/node:v3.33.1']}"]
+        with self.assertRaises(self.cm.ManifestError) as raised:
+            self.check(self.rendered_workloads([*only_two, only_two[0]]))
+        self.assertIn("not used", str(raised.exception))
+        with self.assertRaises(self.cm.ManifestError) as raised:
+            self.check([self.schema_crd(), {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "c"}}])
+        self.assertIn("no object with containers", str(raised.exception))
+        pins = self.cm.parse_pins(calico_pin_list())
+        for case, text in {"empty": "", "blank": " \n\t\n", "empty List": '{"kind": "List", "items": []}',
+                           "truncated": json.dumps(self.rendered_workloads()[0])[:-5],
+                           "YAML": "kind: Pod\nmetadata:\n  name: p\n", "an array": "[]",
+                           "a string": '"image"', "trailing text": json.dumps(self.rendered_workloads()[0]) + " x",
+                           "a List item that is not an object": '{"kind": "List", "items": [1]}'}.items():
+            with self.subTest(case=case), self.assertRaises(self.cm.ManifestError):
+                self.cm.check_rendered(text, pins)
+
+    def test_the_rendered_check_ignores_image_keys_inside_a_crd_schema(self):
+        crd = self.schema_crd()
+        crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["image"]["default"] = "x:latest"
+        self.assertEqual(self.check([crd, *self.rendered_workloads()]), (6, 10))
+
+    def test_the_check_command_reads_the_rendered_file_and_prints_no_manifest(self):
+        rendered = self.directory / "calico-rendered.json"
+        rendered.write_text("\n".join(json.dumps(item) for item in [self.schema_crd(), *self.rendered_workloads()]),
+                            encoding="utf-8")
+        argv = ["--check-rendered", str(rendered)]
+        with mock.patch.dict(os.environ, {"CALICO_IMAGES": calico_pin_list()}):
+            code, printed = captured(self.cm.main, argv)
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(printed, "kubectl's parse of the pinned manifest: 6 objects, 10 image references, "
+                                  "each exactly a pin\n")
+        objects = self.rendered_workloads()
+        objects[0]["spec"]["template"]["spec"]["containers"][0]["image"] = "evil.example/x:latest"
+        objects[1]["spec"]["template"]["spec"]["containers"][0]["image"] = "evil.example/y:latest"
+        rendered.write_text(json.dumps({"kind": "List", "items": objects}), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"CALICO_IMAGES": calico_pin_list()}):
+            code, printed = captured(self.cm.main, argv)
+        self.assertEqual(code, 1)
+        self.assertEqual(printed.splitlines(), [
+            "calico_manifest: an image that is not a pin, in DaemonSet/calico-node",
+            "calico_manifest: an image that is not a pin, in Deployment/calico-kube-controllers",
+            "calico_manifest: refused: 2 rendered object(s) name an image that is not exactly a pin"])
+        for case, (environment, path) in {"no pins": ({}, rendered),
+                                          "no file": ({"CALICO_IMAGES": calico_pin_list()},
+                                                      self.directory / "missing.json")}.items():
+            with self.subTest(case=case), mock.patch.dict(os.environ, environment, clear=True):
+                code, printed = captured(self.cm.main, ["--check-rendered", str(path)])
+                self.assertEqual(code, 1, printed)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+            self.cm.main(["--check-rendered", str(rendered), "--output", str(self.directory / "x")])
+        self.assertEqual(raised.exception.code, 2)
 
 
 class WiringTests(unittest.TestCase):

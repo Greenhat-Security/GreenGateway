@@ -84,9 +84,12 @@ jobs:
       KIND_NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
       # Calico's release manifest (manifests/calico.yaml at the release tag),
       # checked against this sha256 before anything reads it, and every image it
-      # names, applied by digest: scripts/calico_manifest.py refuses an image
-      # without a pin, a pin it does not use, anything left on a tag, and any
-      # line that could name an image in a form it does not read.
+      # names, applied by digest. scripts/calico_manifest.py rewrites each
+      # `image:` line to its pin, and its text test refuses the other spellings
+      # of an image key it knows of (a first line of defence only). The
+      # authoritative check is kubectl's own parse of the pinned manifest, a
+      # client dry run before anything is applied: every image in it must be
+      # exactly a pin, and every pin must be used.
       CALICO_VERSION: v3.33.1
       CALICO_MANIFEST_SHA256: 3368e62807b949438842e31f46c9b6df741731b4c755d0a622dd062b2cb20495
       CALICO_IMAGES: >-
@@ -215,6 +218,21 @@ jobs:
           echo "${CALICO_MANIFEST_SHA256}  $calico/calico.yaml" | sha256sum --check --strict
           # The pins and the policy setup timeout come from the job's environment.
           python scripts/calico_manifest.py --manifest "$calico/calico.yaml" --output "$calico/calico-pinned.yaml"
+          # The authoritative check, before anything is applied: kubectl's own
+          # parse of the pinned manifest (a client dry run, written to a file and
+          # never to the log) must name only pinned images, each by digest. The
+          # pin script's text test above is a first line of defence only.
+          rendered="$RUNNER_TEMP/calico-rendered.json"
+          if ! cluster create --dry-run=client --output json --filename "$calico/calico-pinned.yaml" > "$rendered"; then
+            echo "::error::kubectl could not render the pinned Calico manifest"
+            show_calico
+            exit 1
+          fi
+          if ! python scripts/calico_manifest.py --check-rendered "$rendered"; then
+            echo "::error::kubectl's parse of the pinned Calico manifest names an image that is not exactly a pin"
+            show_calico
+            exit 1
+          fi
           # create, not apply: Calico's CRDs are too large for a client-side apply.
           cluster create --filename "$calico/calico-pinned.yaml"
           wait_for "Calico's DaemonSet" rollout status "daemonset/$CALICO_DAEMONSET" --namespace kube-system --timeout 300s

@@ -314,11 +314,19 @@ that already selected it, while Kubernetes requires a pod to be isolated from
 the first instant its containers start. Calico is the default the #389
 specification named for that case, and the owner approved it. Only the
 open-source edition is used: the manifest names the three `quay.io/calico`
-images above and nothing else, and `scripts/calico_manifest.py` refuses a
-manifest image without a pin, a pin the manifest does not use, any image left
-on a tag, and any line that could name an image in a form it does not read (a
-quoted key, a space before the colon, an explicit key, a flow mapping, or a
-backslash escape that could spell the key). The same script sets the Calico CNI
+images above and nothing else. `scripts/calico_manifest.py` rewrites each
+`image:` line to its pin and refuses a manifest image without a pin, a pin the
+manifest does not use and any image left on a tag. It reads the manifest as
+text, so its refusal of the other spellings of an image key it knows of (a
+quoted key, a space before the colon, an explicit key, a flow mapping, a
+backslash escape) is a first line of defence only: YAML has more spellings than
+a text test can know. The authoritative check is kubectl's own parse of the
+pinned manifest before anything is applied: the workflow renders it with
+`kubectl create --dry-run=client --output json` to a file (never to the log)
+and `scripts/calico_manifest.py --check-rendered` requires every value under an
+`image` key, in every object but a CustomResourceDefinition, to be exactly one
+of the pins, every pin to be used and at least one object to have containers;
+otherwise nothing is created. The same script sets the Calico CNI
 plugin's documented `policy_setup_timeout_seconds` (10 seconds, Calico's own
 example value) from the workflow's environment; it relies on Felix's
 `endpointStatusPathPrefix`, which defaults to `/var/run/calico` and which the

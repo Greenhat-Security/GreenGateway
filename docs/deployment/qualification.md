@@ -435,7 +435,9 @@ denials connect: a new pod that the egress policies already selected was not
 covered by them when it started. Kubernetes requires the opposite (a new pod
 affected by a NetworkPolicy is isolated before it starts), so the reference
 cluster uses Calico, installed by the workflow from its pinned release manifest
-with every image pinned by digest. The workflow also sets the Calico CNI
+with every image pinned by digest; before anything is applied, kubectl's own
+parse of the pinned manifest (a client dry run) must name only those pins. The
+workflow also sets the Calico CNI
 plugin's `policy_setup_timeout_seconds` to 10: Calico documents that its CNI
 plugin then holds a new pod's containers until the pod's policy is programmed,
 or for at most 10 seconds, and reference run 47561157255 passed every case with

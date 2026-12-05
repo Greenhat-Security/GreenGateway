@@ -3,34 +3,48 @@
 
 REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION. The reference workflow
 (.github/workflows/qualification-reference.yml) downloads calico.yaml for one
-pinned Calico release and checks its sha256 before this script reads it. This
-script then writes the manifest the workflow applies:
+pinned Calico release and checks its sha256 before this script reads it. The
+script has two modes.
+
+Pinning (--manifest, --output) writes the manifest the workflow applies:
 
 - every `image:` line is rewritten from name:tag to name:tag@sha256:<digest>
   from the pin list, so each image is pulled by digest. It refuses a manifest
   image that has no pin, a pin the manifest does not use, and a pin without a
-  tag or a digest. It reads the manifest as text, not as YAML, so it refuses
-  every line that could spell an image some other way: any line with the word
-  "image" (in any case, but not inside a longer name such as imagePullPolicy)
-  that is not a plain `image: name:tag` line, such as a quoted key, a space
-  before the colon, an explicit `? image` key or a flow mapping; and any line
-  with an x, u or U backslash escape or a trailing backslash, with which a
-  double-quoted YAML string can spell the word. The same test runs over the
-  written manifest, which must have no image left on a tag;
+  tag or a digest. This step reads the manifest as text, not as YAML, so it is
+  a first line of defence only: it refuses the other spellings of an image key
+  it knows of (any line with the word "image", in any case but not inside a
+  longer name such as imagePullPolicy, that is not a plain `image: name:tag`
+  line, and any line with an x, u or U backslash escape or a trailing
+  backslash), but YAML has more ways to spell a key than a text test can know,
+  so it does not prove that every image is pinned;
 - the calico CNI plugin's configuration gains `policy_setup_timeout_seconds`,
   Calico's documented setting that holds a new pod's containers until its
   policy is programmed (or the timeout passes).
 
 Every other byte of the manifest, line endings included, is left as it was.
+
+The check (--check-rendered) is the authoritative one. It reads what
+`kubectl create --dry-run=client --output json` printed for the pinned
+manifest, that is kubectl's own parse of it, before anything is applied: a
+stream of JSON objects or one object of kind List with `items`. In every
+object except a CustomResourceDefinition (whose `image` keys are names in a
+schema), every value under a key named exactly `image` must be one of the
+pins, the full name:tag@sha256:<64 hex> string. Every pin must be used, and
+at least one object must have containers. On a refusal it prints only the kind
+and name of each offending object and their count, never the manifest.
+
 The script never fetches anything.
 
   python scripts/calico_manifest.py --manifest calico.yaml --output calico-pinned.yaml
+  python scripts/calico_manifest.py --check-rendered calico-rendered.json
 
 Values come only from the environment:
   CALICO_IMAGES                        the pins, name:tag@sha256:<64 hex>, separated by whitespace
-  CALICO_POLICY_SETUP_TIMEOUT_SECONDS  a whole number of seconds from 1 to 60
+  CALICO_POLICY_SETUP_TIMEOUT_SECONDS  a whole number of seconds from 1 to 60 (pinning only)
 
-Exit status: 0 the pinned manifest was written, 1 refused (nothing is written).
+Exit status: 0 the pinned manifest was written or the rendered objects passed,
+1 refused (when pinning, nothing is written), 2 usage error.
 """
 import argparse
 import json
@@ -142,6 +156,91 @@ def set_policy_setup_timeout(text, seconds):
     return configured
 
 
+def rendered_objects(text):
+    """The objects kubectl printed: concatenated JSON documents, each an object, a List's items flattened."""
+    decoder, objects, position = json.JSONDecoder(), [], 0
+    while True:
+        while position < len(text) and text[position] in " \t\r\n":
+            position += 1
+        if position == len(text):
+            break
+        try:
+            document, position = decoder.raw_decode(text, position)
+        except json.JSONDecodeError as error:
+            raise ManifestError(f"the rendered output is not JSON at character {error.pos}") from None
+        pending = [document]
+        while pending:
+            item = pending.pop(0)
+            if not isinstance(item, dict):
+                raise ManifestError("the rendered output holds something that is not an object")
+            if item.get("kind") == "List" and isinstance(item.get("items"), list):
+                pending.extend(item["items"])
+            else:
+                objects.append(item)
+    if not objects:
+        raise ManifestError("the rendered output holds no object")
+    return objects
+
+
+def is_schema(item):
+    """A CustomResourceDefinition, whose `image` keys are property names in its schema, not images."""
+    return (item.get("kind") == "CustomResourceDefinition"
+            and str(item.get("apiVersion", "")).startswith("apiextensions.k8s.io/"))
+
+
+def walk(value):
+    """Every (key, value) pair in a JSON value, at any depth."""
+    pending = [value]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, dict):
+            for key, child in current.items():
+                yield key, child
+                pending.append(child)
+        elif isinstance(current, list):
+            pending.extend(current)
+
+
+def label(item):
+    """kind/name of an object, printable: never more than the two identifying fields."""
+    metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+    parts = [item.get("kind"), metadata.get("name")]
+    return "/".join(re.sub(r"[^A-Za-z0-9._-]", "?", part)[:80] if isinstance(part, str) else "?" for part in parts)
+
+
+def check_rendered(text, pins):
+    """Check kubectl's own parse of the pinned manifest: (objects, image references) on success."""
+    allowed = {f"{image}@{digest}" for image, digest in pins.items()}
+    objects = rendered_objects(text)
+    used, offending, references, workloads = set(), [], 0, 0
+    for item in objects:
+        if is_schema(item):
+            continue
+        bad = False
+        for key, value in walk(item):
+            if key == "containers" and isinstance(value, list) and value:
+                workloads += 1
+            if key != "image":
+                continue
+            references += 1
+            if isinstance(value, str) and value in allowed:
+                used.add(value)
+            else:
+                bad = True
+        if bad:
+            offending.append(label(item))
+    if offending:
+        for name in offending:
+            print(f"calico_manifest: an image that is not a pin, in {name}", file=sys.stderr)
+        raise ManifestError(f"{len(offending)} rendered object(s) name an image that is not exactly a pin")
+    if not workloads:
+        raise ManifestError("the rendered output has no object with containers")
+    unused = sorted(allowed - used)
+    if unused:
+        raise ManifestError(f"{len(unused)} pin(s) are not used by the rendered objects, such as {unused[0]}")
+    return len(objects), references
+
+
 def required(name):
     value = os.environ.get(name)
     if value is None:
@@ -151,9 +250,29 @@ def required(name):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
-    parser.add_argument("--manifest", required=True, type=Path, help="the checked calico.yaml")
-    parser.add_argument("--output", required=True, type=Path, help="where to write the pinned manifest")
+    parser.add_argument("--manifest", type=Path, help="the checked calico.yaml")
+    parser.add_argument("--output", type=Path, help="where to write the pinned manifest")
+    parser.add_argument("--check-rendered", type=Path, metavar="FILE",
+                        help="check kubectl's client dry-run JSON of the pinned manifest instead")
     arguments = parser.parse_args(argv)
+    if arguments.check_rendered is not None:
+        if arguments.manifest is not None or arguments.output is not None:
+            parser.error("--check-rendered takes no --manifest or --output")
+        try:
+            pins = parse_pins(required("CALICO_IMAGES"))
+            try:
+                text = arguments.check_rendered.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError) as error:
+                raise ManifestError(f"cannot read the rendered output: {type(error).__name__}") from None
+            objects, references = check_rendered(text, pins)
+        except ManifestError as error:
+            print(f"calico_manifest: refused: {error}", file=sys.stderr)
+            return 1
+        print(f"kubectl's parse of the pinned manifest: {objects} objects, "
+              f"{references} image references, each exactly a pin")
+        return 0
+    if arguments.manifest is None or arguments.output is None:
+        parser.error("pinning needs both --manifest and --output")
     try:
         pins = parse_pins(required("CALICO_IMAGES"))
         seconds = parse_timeout(required("CALICO_POLICY_SETUP_TIMEOUT_SECONDS"))
