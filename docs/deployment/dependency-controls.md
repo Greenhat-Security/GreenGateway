@@ -293,15 +293,45 @@ pull requests run are read-only and hold no secret.
 The manual reference run of the qualification kit (#389,
 `.github/workflows/qualification-reference.yml`, described in
 [the qualification kit](qualification.md#reference-run)) needs a throwaway
-Kubernetes cluster on its hosted runner. Its three tools are pinned inside that
-workflow only. They are deliberately not in `build-tools.json`: every CI job
-reads that contract, and none of them needs a cluster.
+Kubernetes cluster on its hosted runner. Its three tools and its network
+plugin, Calico, are pinned inside that workflow only. They are deliberately not
+in `build-tools.json`: every CI job reads that contract, and none of them needs
+a cluster.
 
 | Tool | Pin | Source and check | Licence | Why this one |
 | --- | --- | --- | --- | --- |
-| kind | `v0.33.0`, `kind-linux-amd64` sha256 `aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d` | the kubernetes-sigs/kind GitHub release; the workflow runs `sha256sum --check --strict` before the first use | Apache-2.0 | the newest kind release (2026-08-26) when Part 1 was built; creates the one-node cluster from `docs/deployment/qualification/reference/kind-config.yaml` with its default CNI, kindnet |
+| kind | `v0.33.0`, `kind-linux-amd64` sha256 `aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d` | the kubernetes-sigs/kind GitHub release; the workflow runs `sha256sum --check --strict` before the first use | Apache-2.0 | the newest kind release (2026-08-26) when Part 1 was built; creates the one-node cluster from `docs/deployment/qualification/reference/kind-config.yaml`, with kind's default CNI, kindnet, switched off |
 | kubectl | `v1.37.0`, `linux/amd64` sha256 `6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f` | `dl.k8s.io`, the checksum published beside it; checked the same way | Apache-2.0 | the same version as the node image, so there is no client and server skew |
 | kindest/node | `kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5` | the digest kind v0.33.0's release notes name for this image, matching Docker Hub's; pulled by digest | Apache-2.0 | kind v0.33.0's default node image |
+| Calico manifest | `v3.33.1`, `manifests/calico.yaml` sha256 `3368e62807b949438842e31f46c9b6df741731b4c755d0a622dd062b2cb20495` | `raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/calico.yaml`, the file at the release tag (its git blob matches the GitHub contents API for that tag); Calico publishes no checksum for it, so the sha256 is of those bytes, and the workflow runs `sha256sum --check --strict` before `scripts/calico_manifest.py` reads it | Apache-2.0 (Project Calico, open-source edition) | the reference cluster's network plugin (see below); v3.33.1 (2026-11-16) is the newest stable release, and Calico 3.33's system requirements list Kubernetes 1.35, 1.36 and 1.37, so it supports the pinned v1.37.0 |
+| Calico image | `quay.io/calico/calico:v3.33.1@sha256:fc7c26a079896ada2bea3b0bd7732430e0b095a9af726ed2150fe0894d748d4b` | quay.io's tag API and the registry's `Docker-Content-Digest` for the multi-architecture index, which matches the sha256 of the index bytes; pulled by digest | Apache-2.0 | named by the manifest for the `upgrade-ipam` and `install-cni` init containers and `calico-kube-controllers` |
+| Calico image | `quay.io/calico/node:v3.33.1@sha256:1820b229f4aa6192bd2fc73930fcebd724387e6b8ff944c45061e81529bbd337` | checked the same way | Apache-2.0 | named by the manifest for `calico-node` and its `ebpf-bootstrap` init container |
+| Calico image | `quay.io/calico/third-party-cni-plugins:v3.33.1@sha256:3e1f07559df83c36cc3ff6db7d288e8893893ea9517434d5d9cf1e326737b6f3` | checked the same way | Apache-2.0 (Calico's build of the upstream CNI plugins, also Apache-2.0) | named by the manifest for the `cni-plugins` init container |
+
+Calico replaces kind's default plugin, kindnet, because in reference run
+47451886218 kindnet let a new pod's first connections past the egress policies
+that already selected it, while Kubernetes requires a pod to be isolated from
+the first instant its containers start. Calico is the default the #389
+specification named for that case, and the owner approved it. Only the
+open-source edition is used: the manifest names the three `quay.io/calico`
+images above and nothing else. `scripts/calico_manifest.py` rewrites each
+`image:` line to its pin and refuses a manifest image without a pin, a pin the
+manifest does not use and any image left on a tag. It reads the manifest as
+text, so its refusal of the other spellings of an image key it knows of (a
+quoted key, a space before the colon, an explicit key, a flow mapping, a
+backslash escape) is a first line of defence only: YAML has more spellings than
+a text test can know. The authoritative check is kubectl's own parse of the
+pinned manifest before anything is applied: the workflow renders it with
+`kubectl create --dry-run=client --output json` to a file (never to the log)
+and `scripts/calico_manifest.py --check-rendered` requires every value under an
+`image` key, in every object but a CustomResourceDefinition, to be exactly one
+of the pins, every pin to be used and at least one object to have containers;
+otherwise nothing is created. The same script sets the Calico CNI
+plugin's documented `policy_setup_timeout_seconds` (10 seconds, Calico's own
+example value) from the workflow's environment; it relies on Felix's
+`endpointStatusPathPrefix`, which defaults to `/var/run/calico` and which the
+manifest leaves at that default. Every other byte of the manifest is applied as
+Calico published it.
 
 The runner image's own kind and kubectl are never used: the pinned ones come
 first on the job's `PATH`, and the driver is given the pinned kubectl
@@ -314,7 +344,11 @@ by digest in `deploy/qualification-reference/` and checked by
 To update a pin, take the new kind release's binary checksum and the node image
 digest from its release notes, take kubectl's checksum from `dl.k8s.io` for the
 node image's Kubernetes version, change the workflow and this table in one pull
-request, and dispatch a reference run. `ReferenceWorkflowTests` in
+request, and dispatch a reference run. To update Calico, pick a stable release
+whose system requirements list the node image's Kubernetes version, take the
+sha256 of `manifests/calico.yaml` at its tag and the index digest of every image
+that file names from quay.io, and change `CALICO_VERSION`,
+`CALICO_MANIFEST_SHA256`, `CALICO_IMAGES` and this table together. `ReferenceWorkflowTests` in
 `scripts/test_qualification.py` requires every pin in the workflow to appear
 here.
 
