@@ -31,8 +31,21 @@ stream of JSON objects or one object of kind List with `items`. In every
 object except a CustomResourceDefinition (whose `image` keys are names in a
 schema), every value under a key named exactly `image` must be one of the
 pins, the full name:tag@sha256:<64 hex> string. Every pin must be used, and
-at least one object must have containers. On a refusal it prints only the kind
-and name of each offending object and their count, never the manifest.
+at least one object must have containers. Every object must also be of a kind,
+at an API version, that the pinned release's manifest is known to hold
+(KNOWN_KINDS). An object of any other kind is refused whatever it holds: an
+admission webhook configuration or an admission policy, for one, could change
+the pods and images the cluster runs after this check has passed. An object of
+a known kind that carries a top-level `items` field is refused too: Kubernetes'
+decoder reads any object with that field as a list of further objects, whatever
+its kind says. On a refusal it prints one line for each offending object, with
+at most its API version, kind and name (kind and name for an image), control
+and other unusual characters replaced and each field cut to 80 characters. Its
+last line names every reason that applies: how many objects name an image that
+is not a pin, are of an unknown kind or carry `items`, that no object has
+containers, and how many pins are unused, with the first of those as the pin
+list spells it. Output that cannot be read as JSON objects is refused in one
+line. It never prints the manifest.
 
 The script never fetches anything.
 
@@ -68,6 +81,20 @@ CALICO_PLUGIN = re.compile(r'^(\s+)"type": "calico",$')
 TIMEOUT_KEY = "policy_setup_timeout_seconds"
 CNI_CONFIG = re.compile(r"^  cni_network_config: \|-\r?\n((?:    .*\r?\n)+)", re.M)
 MAX_TIMEOUT_SECONDS = 60
+# Every (apiVersion, kind) in manifests/calico.yaml of the pinned release, v3.33.1: 38 objects. The
+# check refuses an object of any other kind, or of one of these kinds at another API version. A
+# release whose manifest holds a new kind therefore stops the reference run until someone has read
+# what that kind does and added it here, and to docs/deployment/dependency-controls.md.
+KNOWN_KINDS = frozenset({
+    ("apiextensions.k8s.io/v1", "CustomResourceDefinition"),
+    ("apps/v1", "DaemonSet"),
+    ("apps/v1", "Deployment"),
+    ("policy/v1", "PodDisruptionBudget"),
+    ("rbac.authorization.k8s.io/v1", "ClusterRole"),
+    ("rbac.authorization.k8s.io/v1", "ClusterRoleBinding"),
+    ("v1", "ConfigMap"),
+    ("v1", "ServiceAccount"),
+})
 
 
 class ManifestError(Exception):
@@ -168,6 +195,9 @@ def rendered_objects(text):
             document, position = decoder.raw_decode(text, position)
         except json.JSONDecodeError as error:
             raise ManifestError(f"the rendered output is not JSON at character {error.pos}") from None
+        except (ValueError, RecursionError) as error:
+            # A number too long to convert, or nesting too deep for the parser: not kubectl's output.
+            raise ManifestError(f"the rendered output is not JSON this script reads: {type(error).__name__}") from None
         pending = [document]
         while pending:
             item = pending.pop(0)
@@ -201,19 +231,34 @@ def walk(value):
             pending.extend(current)
 
 
+def known_kind(item):
+    """Whether an object is of a kind, at an API version, that the pinned manifest is known to hold."""
+    version, kind = item.get("apiVersion"), item.get("kind")
+    return isinstance(version, str) and isinstance(kind, str) and (version, kind) in KNOWN_KINDS
+
+
+def printable(part, also=""):
+    """An identifying field, safe to print: its plain characters only, and never more than 80."""
+    return re.sub(rf"[^A-Za-z0-9._{also}-]", "?", part)[:80] if isinstance(part, str) else "?"
+
+
 def label(item):
     """kind/name of an object, printable: never more than the two identifying fields."""
     metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
-    parts = [item.get("kind"), metadata.get("name")]
-    return "/".join(re.sub(r"[^A-Za-z0-9._-]", "?", part)[:80] if isinstance(part, str) else "?" for part in parts)
+    return "/".join(printable(part) for part in (item.get("kind"), metadata.get("name")))
 
 
 def check_rendered(text, pins):
     """Check kubectl's own parse of the pinned manifest: (objects, image references) on success."""
     allowed = {f"{image}@{digest}" for image, digest in pins.items()}
     objects = rendered_objects(text)
-    used, offending, references, workloads = set(), [], 0, 0
+    used, offending, unknown, carriers, references, workloads = set(), [], [], [], 0, 0
     for item in objects:
+        if not known_kind(item):
+            unknown.append(f"{printable(item.get('apiVersion'), also='/')} {label(item)}")
+        elif "items" in item:
+            # Kubernetes' decoder reads any object with an `items` field as a list of further objects.
+            carriers.append(f"{printable(item.get('apiVersion'), also='/')} {label(item)}")
         if is_schema(item):
             continue
         bad = False
@@ -229,15 +274,24 @@ def check_rendered(text, pins):
                 bad = True
         if bad:
             offending.append(label(item))
-    if offending:
-        for name in offending:
-            print(f"calico_manifest: an image that is not a pin, in {name}", file=sys.stderr)
-        raise ManifestError(f"{len(offending)} rendered object(s) name an image that is not exactly a pin")
+    for name in offending:
+        print(f"calico_manifest: an image that is not a pin, in {name}", file=sys.stderr)
+    for name in unknown:
+        print(f"calico_manifest: a kind the pinned manifest is not known to hold: {name}", file=sys.stderr)
+    for name in carriers:
+        print(f"calico_manifest: an object that is not a List carries items: {name}", file=sys.stderr)
+    reasons = [f"{len(names)} rendered object(s) {reason}" for names, reason in (
+        (offending, "name an image that is not exactly a pin"),
+        (unknown, "are of a kind the pinned Calico manifest is not known to hold"),
+        (carriers, "are not a List and carry items")) if names]
     if not workloads:
-        raise ManifestError("the rendered output has no object with containers")
+        reasons.append("the rendered output has no object with containers")
     unused = sorted(allowed - used)
     if unused:
-        raise ManifestError(f"{len(unused)} pin(s) are not used by the rendered objects, such as {unused[0]}")
+        reasons.append(f"{len(unused)} pin(s) are not used by the rendered objects, such as {unused[0]}")
+    if reasons:
+        # Every reason that applies, in one line: none of them hides another.
+        raise ManifestError("; ".join(reasons))
     return len(objects), references
 
 
@@ -268,7 +322,7 @@ def main(argv=None):
         except ManifestError as error:
             print(f"calico_manifest: refused: {error}", file=sys.stderr)
             return 1
-        print(f"kubectl's parse of the pinned manifest: {objects} objects, "
+        print(f"kubectl's parse of the pinned manifest: {objects} objects, each of a known kind, "
               f"{references} image references, each exactly a pin")
         return 0
     if arguments.manifest is None or arguments.output is None:
