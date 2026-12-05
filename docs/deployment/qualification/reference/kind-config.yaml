@@ -1,10 +1,16 @@
 # REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
 #
-# The throwaway kind cluster of the #389 reference run: one node, the default
-# CNI (kindnet), and the gateway's NodePort mapped to 127.0.0.1 on the runner,
-# so the probe URL is loopback and nothing listens on the runner's public
-# address. The node image is pinned by digest where the cluster is created,
-# not here.
+# The throwaway kind cluster of the #389 reference run: one node, Calico as
+# its network plugin, and the gateway's NodePort mapped to 127.0.0.1 on the
+# runner, so the probe URL is loopback and nothing listens on the runner's
+# public address. The node image is pinned by digest where the cluster is
+# created, and Calico is installed there too, not here.
+#
+# kind's own plugin, kindnet, is switched off: in reference run 47451886218 it
+# let a new pod's first connections past the egress policies that already
+# selected it, and Kubernetes requires a pod to be isolated from its first
+# instant. Calico takes its IP pool from this podSubnet (through kubeadm's
+# configuration), and the workflow checks that it did.
 #
 # It lives beside the reference cases rather than in
 # deploy/qualification-reference because it is not a Kubernetes object, and
@@ -12,6 +18,7 @@
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 networking:
+  disableDefaultCNI: true
   # The Service range is fixed so the reference policy's egress CIDR
   # (reference/policy.json) names exactly this range.
   serviceSubnet: "10.96.0.0/16"
