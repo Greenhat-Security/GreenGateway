@@ -429,6 +429,18 @@ for the run, the reference policy `docs/deployment/qualification/reference/polic
 and the cases `docs/deployment/qualification/reference/netpol-cases.json`.
 Its evidence is labelled `reference` and is never signed off.
 
+The reference cluster's network plugin is Calico, not kind's default kindnet.
+In run 47451886218 kindnet blocked every ingress denial but let both egress
+denials connect: a new pod that the egress policies already selected was not
+covered by them when it started. Kubernetes requires the opposite (a new pod
+affected by a NetworkPolicy is isolated before it starts), so the reference
+cluster uses Calico, installed by the workflow from its pinned release manifest
+with every image pinned by digest. The workflow also sets the Calico CNI
+plugin's `policy_setup_timeout_seconds` to 10: Calico then holds a new pod's
+containers until the pod's policy is programmed, or for at most 10 seconds,
+where its default (0) does not wait. The reference cases keep the kit's single
+attempt at pod start; no wait is added to them or to the probe.
+
 This is Part 1. It runs the drills `release` (section 0), `bootstrap`,
 `deploy-static` and `deploy-live` (section 1, `deploy_verification`), `netpol`
 (section 2, `network_policy`) and `replica-loss` (section 4, `replica_loss`).
@@ -441,7 +453,7 @@ upgrade, load, alerts and the audit-outage runs belong to later parts.
   upstream, the admin listener on its own port) and passes them, and that the
   evidence format works.
 - **It does not prove:** capacity; production SLOs; the behaviour of any
-  particular CNI other than kindnet, cloud or managed database; automatic
+  CNI other than Calico, or of any cloud or managed database; automatic
   database HA; an external secret store (Kubernetes Secrets are not one); real
   identity provider behaviour such as key rotation or an outage; an ingress
   controller, TLS on the data path or the `x-request-id` passthrough the
@@ -475,8 +487,14 @@ JWKS issuer, the upstream and the deny target. The PostgreSQL servers and the
 role and grant Jobs are never in it, because a failed statement can carry a
 generated password into their logs.
 
-The run is also the check of kindnet: the `netpol` drill fails and says so when
-a denial is not enforced, and the evidence records the CNI found. The runner's
+Before the drills, the workflow waits, each with a 300-second limit, for the
+`calico-node` DaemonSet, the node, `calico-kube-controllers` and CoreDNS, and
+checks that Calico's one IP pool is the pod range of
+`docs/deployment/qualification/reference/kind-config.yaml` (Calico takes it
+from kubeadm's configuration). If any of that fails, the job log shows the
+node, the `kube-system` pods and their events. The run is also the check of
+Calico: the `netpol` drill fails and says so when a denial is not enforced, and
+the evidence records the CNI found (`calico-node` and its image's tag). The runner's
 ingress ipBlock is the whole kind Docker network, which also holds the cluster
 node's own address, so it admits more than the runner alone; the runner path is
 proved only when `replica-loss` passed in the same run, and the evidence notes
