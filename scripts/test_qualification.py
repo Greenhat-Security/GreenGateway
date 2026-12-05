@@ -2581,6 +2581,49 @@ class ReferenceCalicoTests(unittest.TestCase):
             {"name": "config", "configMap": {"name": "calico-config", "items": [{"key": "k", "path": "p"}]}}]
         self.assertEqual(self.check(objects), (2, 4))
 
+    def test_the_refusal_names_every_reason_that_applies_in_one_line(self):
+        hook = {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "MutatingWebhookConfiguration",
+                "metadata": {"name": "hook"}}
+        objects = [
+            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "tagged"},
+             "data": {"image": "evil.example/x:latest"}},
+            hook,
+            {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": "carrier"}, "items": [hook]},
+        ]
+        calico = f"quay.io/calico/calico:v3.33.1@{CALICO_PINS['quay.io/calico/calico:v3.33.1']}"
+        for shape in ("stream", "list"):
+            with self.subTest(shape=shape):
+                stream = io.StringIO()
+                with contextlib.redirect_stderr(stream), self.assertRaises(self.cm.ManifestError) as raised:
+                    self.check(objects, shape)
+                self.assertEqual(str(raised.exception), "; ".join((
+                    "1 rendered object(s) name an image that is not exactly a pin",
+                    "1 rendered object(s) are of a kind the pinned Calico manifest is not known to hold",
+                    "1 rendered object(s) are not a List and carry items",
+                    "the rendered output has no object with containers",
+                    f"3 pin(s) are not used by the rendered objects, such as {calico}")))
+                self.assertEqual(stream.getvalue().splitlines(), [
+                    "calico_manifest: an image that is not a pin, in ConfigMap/tagged",
+                    "calico_manifest: a kind the pinned manifest is not known to hold: "
+                    "admissionregistration.k8s.io/v1 MutatingWebhookConfiguration/hook",
+                    "calico_manifest: an object that is not a List carries items: v1 ServiceAccount/carrier"])
+        # An unpinned image leaves its pin unused, and both are named.
+        workloads = self.rendered_workloads()
+        workloads[0]["spec"]["template"]["spec"]["containers"][0]["image"] = "evil.example/x:latest"
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(self.cm.ManifestError) as raised:
+            self.check(workloads)
+        self.assertEqual(str(raised.exception),
+                         "1 rendered object(s) name an image that is not exactly a pin; 1 pin(s) are not used by "
+                         f"the rendered objects, such as quay.io/calico/node:v3.33.1@"
+                         f"{CALICO_PINS['quay.io/calico/node:v3.33.1']}")
+        # An object of an unknown kind beside no workload at all: both are named.
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(self.cm.ManifestError) as raised:
+            self.check([self.schema_crd(), hook])
+        self.assertEqual(str(raised.exception), "; ".join((
+            "1 rendered object(s) are of a kind the pinned Calico manifest is not known to hold",
+            "the rendered output has no object with containers",
+            f"3 pin(s) are not used by the rendered objects, such as {calico}")))
+
     def test_a_refusal_prints_each_field_without_unusual_characters_and_cut_to_80(self):
         hostile = {"apiVersion": "v1\x1b[31m\n" + "a" * 100, "kind": "Pod\x1b]0;x\x07\n‮",
                    "metadata": {"name": "n\r\nname " + "x" * 100},
@@ -2744,7 +2787,9 @@ class ReferenceCalicoTests(unittest.TestCase):
         self.assertEqual(printed.splitlines(), [
             "calico_manifest: an image that is not a pin, in DaemonSet/calico-node",
             "calico_manifest: an image that is not a pin, in Deployment/calico-kube-controllers",
-            "calico_manifest: refused: 2 rendered object(s) name an image that is not exactly a pin"])
+            "calico_manifest: refused: 2 rendered object(s) name an image that is not exactly a pin; "
+            "1 pin(s) are not used by the rendered objects, such as "
+            f"quay.io/calico/node:v3.33.1@{CALICO_PINS['quay.io/calico/node:v3.33.1']}"])
         for case, (environment, path) in {"no pins": ({}, rendered),
                                           "no file": ({"CALICO_IMAGES": calico_pin_list()},
                                                       self.directory / "missing.json")}.items():

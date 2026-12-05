@@ -38,10 +38,12 @@ admission webhook configuration or an admission policy, for one, could change
 the pods and images the cluster runs after this check has passed. An object of
 a known kind that carries a top-level `items` field is refused too: Kubernetes'
 decoder reads any object with that field as a list of further objects, whatever
-its kind says. On a refusal it prints at most the API version, kind and name of
-each offending object (kind and name for an image), with control and other
-unusual characters replaced and each field cut to 80 characters, and a count
-for each reason, never the manifest.
+its kind says. On a refusal it prints one line for each offending object, with
+at most its API version, kind and name (kind and name for an image), control
+and other unusual characters replaced and each field cut to 80 characters. Its
+last line names every reason that applies, each with a count, and for unused
+pins the first of them, which comes from the pin list. It never prints the
+manifest.
 
 The script never fetches anything.
 
@@ -280,13 +282,14 @@ def check_rendered(text, pins):
         (offending, "name an image that is not exactly a pin"),
         (unknown, "are of a kind the pinned Calico manifest is not known to hold"),
         (carriers, "are not a List and carry items")) if names]
-    if reasons:
-        raise ManifestError("; ".join(reasons))
     if not workloads:
-        raise ManifestError("the rendered output has no object with containers")
+        reasons.append("the rendered output has no object with containers")
     unused = sorted(allowed - used)
     if unused:
-        raise ManifestError(f"{len(unused)} pin(s) are not used by the rendered objects, such as {unused[0]}")
+        reasons.append(f"{len(unused)} pin(s) are not used by the rendered objects, such as {unused[0]}")
+    if reasons:
+        # Every reason that applies, in one line: none of them hides another.
+        raise ManifestError("; ".join(reasons))
     return len(objects), references
 
 
