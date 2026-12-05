@@ -41,9 +41,11 @@ decoder reads any object with that field as a list of further objects, whatever
 its kind says. On a refusal it prints one line for each offending object, with
 at most its API version, kind and name (kind and name for an image), control
 and other unusual characters replaced and each field cut to 80 characters. Its
-last line names every reason that applies, each with a count, and for unused
-pins the first of them, which comes from the pin list. It never prints the
-manifest.
+last line names every reason that applies: how many objects name an image that
+is not a pin, are of an unknown kind or carry `items`, that no object has
+containers, and how many pins are unused, with the first of those, which comes
+from the pin list. Output that cannot be read as JSON objects is refused in one
+line. It never prints the manifest.
 
 The script never fetches anything.
 
