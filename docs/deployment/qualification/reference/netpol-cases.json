@@ -5,6 +5,10 @@
   "node_selector": {
     "kubernetes.io/os": "linux"
   },
+  "commands": {
+    "tcp": ["sh", "-c", "sleep 5; exec nc -z -w {timeout} {host} {port}"],
+    "dns": ["sh", "-c", "sleep 5; exec nslookup {host}"]
+  },
   "cases": [
     {
       "name": "ingress-from-client",
