@@ -1270,7 +1270,7 @@ jobs:
       # `cargo audit` reads Cargo.lock and the advisory database and compiles
       # nothing, so this job restores no Rust cache.
       - name: Install cargo-audit
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-audit@0.22.2
           checksum: true
