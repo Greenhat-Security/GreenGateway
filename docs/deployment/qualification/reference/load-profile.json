@@ -16,8 +16,8 @@
       "concurrency": 25,
       "duration_seconds": 600,
       "slo": {
-        "p95_ms": 250,
-        "p99_ms": 500,
+        "p95_ms": 800,
+        "p99_ms": 1250,
         "max_error_rate": 0.001
       }
     },
@@ -26,9 +26,9 @@
       "concurrency": 100,
       "duration_seconds": 600,
       "slo": {
-        "p99_ms": 1000,
+        "p99_ms": 3200,
         "max_error_rate": 0.005,
-        "min_requests_per_second": 200
+        "min_requests_per_second": 70
       }
     },
     {

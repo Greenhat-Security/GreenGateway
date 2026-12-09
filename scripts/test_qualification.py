@@ -2927,10 +2927,15 @@ class ReferenceLoadOverlayTests(unittest.TestCase):
         self.assertLess(planned + self.qr.LOAD_SUITE_MARGIN_SECONDS, self.qr.TOKEN_SECONDS)
 
     def test_the_load_targets_follow_the_baseline_rule_and_match_the_runbook(self):
-        # Provisional: the #389 specification's suggested numbers, until a passing baseline run sets them.
+        # Changed on purpose: the rule applied to the baseline run 48406570871 (9 December 2026), whose measured
+        # values the runbook names; reference targets, not SLOs.
+        measured = {"steady-c25": {"p95_ms": 398.0, "p99_ms": 611.7, "error_rate": 0.0, "requests_per_second": 137.0},
+                    "peak-c100": {"p95_ms": 1122.3, "p99_ms": 1589.3, "error_rate": 0.0,
+                                  "requests_per_second": 156.1}}
         self.assertEqual(self.qr.LOAD_TARGETS, {
-            "steady-c25": {"p95_ms": 250, "p99_ms": 500, "max_error_rate": 0.001},
-            "peak-c100": {"p99_ms": 1000, "max_error_rate": 0.005, "min_requests_per_second": 200}})
+            "steady-c25": {"p95_ms": 800, "p99_ms": 1250, "max_error_rate": 0.001},
+            "peak-c100": {"p99_ms": 3200, "max_error_rate": 0.005, "min_requests_per_second": 70}})
+        self.assertEqual(self.qr.load_reference_targets(measured), self.qr.LOAD_TARGETS)
         runbook = (ROOT / "docs/deployment/qualification.md").read_text(encoding="utf-8").replace("\r\n", "\n")
         keys = {"p95": "p95_ms", "p99": "p99_ms", "error rate": "max_error_rate",
                 "throughput": "min_requests_per_second"}
@@ -2945,7 +2950,13 @@ class ReferenceLoadOverlayTests(unittest.TestCase):
         for said in ("each latency target becomes twice the baseline's measured value, rounded up to the next 50 ms",
                      "the throughput floor becomes half the baseline's measured rate, rounded down to the next 10 "
                      "requests a second", "exceeds half its suggested target (0.0005 steady, 0.0025 peak)",
-                     "reference targets for that one hosted runner only, not SLOs and not production targets"):
+                     "reference targets for that one hosted runner only, not SLOs and not production targets",
+                     "workflow run 48406570871 (9 December 2026)",
+                     "One hosted 4-vCPU VM runs the gateway, PostgreSQL, Calico and the load generator together, so "
+                     "these numbers say nothing about the gateway's capacity",
+                     "| steady-c25 | 398.0 ms | 611.7 ms | 0.000000 | 137.0 requests a second |",
+                     "| peak-c100 | 1122.3 ms | 1589.3 ms | 0.000000 | 156.1 requests a second |",
+                     "| saturation-c400 (observe only) | 3947.5 ms | 4776.6 ms | 0.006325 | 152.5 requests a second |"):
             self.assertIn(said, prose)
         # The rule a baseline run applies.
         baseline = {"steady-c25": {"p95_ms": 41.0, "p99_ms": 88.0, "error_rate": 0.0, "requests_per_second": 812.4},
@@ -3297,7 +3308,7 @@ class ReferenceLoadDriverTests(DriverHarness):
             "slo_scenarios_passed": 2, "slo_scenarios_total": 2})
         for said in ("Reference run (Part 3), not a production qualification: load passed.",
                      "Reference load profile docs/deployment/qualification/reference/load-profile.json (sha256 ",
-                     "provisional reference targets, the #389 specification's suggested numbers, which are "
+                     "reference targets set by the baseline rule from run 48406570871, which are "
                      "reference targets, not SLOs",
                      "The drill measures the gateway's request path with the caller's limits lifted",
                      "the reference-only qualification-load role has its own rate-limit rule on /reference/load",

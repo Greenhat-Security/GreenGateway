@@ -747,32 +747,44 @@ identity the limits a representative caller has.
 
 #### Load reference targets
 
-The load reference targets are provisional, the #389 specification's suggested
-numbers, until the first passing live run of `load` on the hosted runner. They
-are reference targets for that one hosted runner only, not SLOs and not
-production targets: the reference profile holds them, and a test keeps the
-profile, the driver and this table equal.
+The load reference targets come from one baseline run: the reference run's
+`load` drill in workflow run 48406570871 (9 December 2026), which ran end to
+end and missed only the earlier provisional targets (the #389 specification's
+suggested numbers). They are reference targets for that one hosted runner only,
+not SLOs and not production targets. One hosted 4-vCPU VM runs the gateway,
+PostgreSQL, Calico and the load generator together, so these numbers say
+nothing about the gateway's capacity: they only let a later reference run on
+the same kind of runner show a regression. The reference profile holds them,
+and a test keeps the profile, the driver and this table equal.
 
-| Scenario | Reference target | Provisional value |
-| --- | --- | --- |
-| steady-c25 | p95 | 250 ms |
-| steady-c25 | p99 | 500 ms |
-| steady-c25 | error rate | 0.001 |
-| peak-c100 | p99 | 1000 ms |
-| peak-c100 | error rate | 0.005 |
-| peak-c100 | throughput | 200 requests a second at least |
-| saturation-c400 | none, observe only | none |
+The baseline run measured, from its `slo-summary.json`:
 
-After that baseline run each latency target becomes twice the baseline's
-measured value, rounded up to the next 50 ms and never below 50 ms; each error
-rate stays the specification's suggested one, 0.001 steady and 0.005 peak; the
-throughput floor becomes half the baseline's measured rate, rounded down to the
-next 10 requests a second; and `saturation-c400` stays observe only. If the
+| Scenario | Measured p95 | Measured p99 | Measured error rate | Measured throughput |
+| --- | --- | --- | --- | --- |
+| steady-c25 | 398.0 ms | 611.7 ms | 0.000000 | 137.0 requests a second |
+| peak-c100 | 1122.3 ms | 1589.3 ms | 0.000000 | 156.1 requests a second |
+| saturation-c400 (observe only) | 3947.5 ms | 4776.6 ms | 0.006325 | 152.5 requests a second |
+
+The rule that turned those measurements into the reference targets: each
+latency target becomes twice the baseline's measured value, rounded up to the
+next 50 ms and never below 50 ms; each error rate stays the specification's
+suggested one, 0.001 steady and 0.005 peak; the throughput floor becomes half
+the baseline's measured rate, rounded down to the next 10 requests a second;
+and `saturation-c400` stays observe only, as in the example profile. If the
 baseline's error rate in a scenario exceeds half its suggested target (0.0005
 steady, 0.0025 peak), or half its rate rounds down below 10, no target is
-chosen from it and the run is reported instead. This section will then name
-the baseline run and its measured values, and the reference profile will hold
-the targets the rule gives.
+chosen from it and the run is reported instead. Both baseline error rates were
+0, so the suggested error rates stand.
+
+| Scenario | Reference target | Reference value |
+| --- | --- | --- |
+| steady-c25 | p95 | 800 ms |
+| steady-c25 | p99 | 1250 ms |
+| steady-c25 | error rate | 0.001 |
+| peak-c100 | p99 | 3200 ms |
+| peak-c100 | error rate | 0.005 |
+| peak-c100 | throughput | 70 requests a second at least |
+| saturation-c400 | none, observe only | none |
 
 ### Alert routing (`alert`)
 

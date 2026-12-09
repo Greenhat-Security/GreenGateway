@@ -300,14 +300,14 @@ STORAGE_SQL = (f"SELECT pg_database_size('{DATABASE}'), (SELECT coalesce(sum(siz
                f"(SELECT coalesce(sum((pg_stat_file('{WAL_ARCHIVE}/' || name)).size), 0) "
                f"FROM pg_ls_dir('{WAL_ARCHIVE}') AS name)")
 # Load reference targets of docs/deployment/qualification.md#load-reference-targets, as the profile holds them:
-# provisional, the #389 specification's suggested numbers, until the first passing live run sets them with
-# load_reference_targets(); reference targets, not SLOs.
-LOAD_TARGETS = {"steady-c25": {"p95_ms": 250, "p99_ms": 500, "max_error_rate": 0.001},
-                "peak-c100": {"p99_ms": 1000, "max_error_rate": 0.005, "min_requests_per_second": 200}}
+# what load_reference_targets() gives for the baseline run 48406570871 (9 December 2026); reference targets for
+# one shared hosted runner, not SLOs.
+LOAD_TARGETS = {"steady-c25": {"p95_ms": 800, "p99_ms": 1250, "max_error_rate": 0.001},
+                "peak-c100": {"p99_ms": 3200, "max_error_rate": 0.005, "min_requests_per_second": 70}}
 # The specification's suggested error rates, which the baseline rule keeps.
 LOAD_ERROR_RATES = {"steady-c25": 0.001, "peak-c100": 0.005}
 LOAD_SLO_SOURCE = ("Load: the reference profile docs/deployment/qualification/reference/load-profile.json, "
-                   "provisional reference targets of docs/deployment/qualification.md#load-reference-targets; "
+                   "baseline reference targets of docs/deployment/qualification.md#load-reference-targets; "
                    "reference targets, not SLOs.")
 POD_NAME = re.compile(r"[a-z0-9](?:[-a-z0-9.]{0,251}[a-z0-9])?")
 SCENARIO_NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
@@ -1943,8 +1943,8 @@ class LoadDrill:
         self.facts.update(profile_sha256=digest, planned_seconds=sum(seconds),
                           target=self.load_origin() + str(raw.get("path")))
         self.say(f"{shown(PROFILE)} is valid (run-load-suite.mjs --validate-only), sha256 {digest}, "
-                 f"{whole(float(sum(seconds)))} s of traffic in {len(steps)} steps; its targets are provisional "
-                 "reference targets, not SLOs")
+                 f"{whole(float(sum(seconds)))} s of traffic in {len(steps)} steps; its targets are reference "
+                 "targets from the baseline run 48406570871, not SLOs")
         return {"seconds": sum(seconds), "url": self.facts["target"]}
 
     def load_storage(self, when, before=None):
@@ -2063,7 +2063,7 @@ class LoadDrill:
         lane = LOAD_READ_LANE
         notes = [f"Reference load profile {shown(PROFILE)}"
                  + (f" (sha256 {self.facts['profile_sha256']})" if self.facts.get("profile_sha256") else "")
-                 + ": provisional reference targets, the #389 specification's suggested numbers, which are reference "
+                 + ": reference targets set by the baseline rule from run 48406570871, which are reference "
                  "targets, not SLOs (docs/deployment/qualification.md#load-reference-targets).",
                  "The drill measures the gateway's request path with the caller's limits lifted: on the reference "
                  f"cluster only, the reference-only {LOAD_ROLE} role has its own rate-limit rule on /reference/load "
