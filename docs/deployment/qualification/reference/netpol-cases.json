@@ -194,6 +194,42 @@
       "expect": "deny",
       "control": "admin-from-admin-client",
       "purpose": "Admin-client labels outside a management namespace are not enough."
+    },
+    {
+      "name": "metrics-from-prometheus",
+      "namespace": "gg-ref-monitoring",
+      "labels": {
+        "app.kubernetes.io/name": "gg-ref-prometheus"
+      },
+      "kind": "tcp",
+      "host": "greengateway.gg-ref.svc.cluster.local",
+      "port": 8080,
+      "expect": "allow",
+      "purpose": "The reference Prometheus's pods reach the data listener, where each replica serves /metrics."
+    },
+    {
+      "name": "metrics-from-unlabelled-pod",
+      "namespace": "gg-ref-monitoring",
+      "labels": {},
+      "kind": "tcp",
+      "host": "greengateway.gg-ref.svc.cluster.local",
+      "port": 8080,
+      "expect": "deny",
+      "control": "metrics-from-prometheus",
+      "purpose": "Another pod of the monitoring namespace is refused at the data listener."
+    },
+    {
+      "name": "metrics-label-wrong-namespace",
+      "namespace": "gg-ref-deps",
+      "labels": {
+        "app.kubernetes.io/name": "gg-ref-prometheus"
+      },
+      "kind": "tcp",
+      "host": "greengateway.gg-ref.svc.cluster.local",
+      "port": 8080,
+      "expect": "deny",
+      "control": "metrics-from-prometheus",
+      "purpose": "The Prometheus label outside the monitoring namespace is not enough."
     }
   ]
 }

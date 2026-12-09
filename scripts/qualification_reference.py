@@ -23,23 +23,31 @@ against the promoted primary. Part 2's pitr and upgrade are being built, and
 run refuses them. Part 3's load runs the reference load profile through the
 NodePort with a token of the reference-only qualification-load role, whose
 limits the reference cluster lifts: it measures the gateway's request path and
-proves nothing about rate limiting under load. Part 3's alert and audit-outage
-are being built, and run refuses them. A Part 2 or Part 3 drill needs
+proves nothing about rate limiting under load. A Part 2 or Part 3 drill needs
 bootstrap in the same run, and a selected drill that did not pass skips the
 drills that build on it.
 
-One more sub-command is internal: `failover` is the fault command of the
-db-failover drill. It runs only as the command after `qualification.py
-observe ... --`, never by hand, and is left out of --help.
+Part 3's alert drill deploys Prometheus with the shipped rules and an
+Alertmanager (deploy/qualification-reference/40-monitoring.yaml) and routes
+one synthetic alert to the receiver qualification-reference, whose webhook is
+a stub. Its audit-outage drill runs, once per audit durability mode (required,
+then best_effort, then back to required), a primary outage and an audit-only
+fault under the kit's observer, and records per-replica counts for the owner's
+box-5 decision; it decides nothing. Both need bootstrap in the same run.
+
+Two more sub-commands are internal: `failover` is the fault command of the
+db-failover drill, and `fault` holds the audit-outage drill's two fault
+commands. They run only as the command after `qualification.py observe ...
+--`, never by hand, and are left out of --help.
 
 Each observation whose markers are reconciled runs under its own run ID,
 <run-id><suffix> (MARKER_SUFFIXES: -failover now; -pitr-markers,
--pitr-restore and -upgrade when those drills are built; a Part 3 observation
-takes one of its own, such as -outage-required), because the kit's marker
-query selects the request IDs LIKE '<its run ID>-%'. replica-loss observes
-under the bare run ID, so its query would match every later observation's
-markers: it is never reconciled. The load suite's request IDs start with
-proxy-load-, so no marker query matches them.
+-pitr-restore and -upgrade when those drills are built; -rq-pri, -rq-aud,
+-be-pri and -be-aud for the audit-outage drill's four observations), because
+the kit's marker query selects the request IDs LIKE '<its run ID>-%'.
+replica-loss observes under the bare run ID, so its query would match every
+later observation's markers: it is never reconciled. The load suite's request
+IDs start with proxy-load-, so no marker query matches them.
 
 The driver never creates a cluster. Certificates, passwords, DSNs, the
 rate-limit key and the drill token's signing key are generated in a private
@@ -76,7 +84,9 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 
 import qualification as q
 from qualification import InputError
@@ -110,8 +120,8 @@ PART2 = ("db-failover", "pitr", "upgrade")
 PART3 = ("load", "alert", "audit-outage")
 # Part 2 drills run refuses until they are built.
 BEING_BUILT = ("pitr", "upgrade")
-# Part 3 drills run refuses until they are built.
-LATER = {"alert": 3, "audit-outage": 3}
+# Part 3 drills run refuses until they are built: none, since load, alert and audit-outage are all built.
+LATER = {}
 DRILLS = PART1 + PART2 + PART3
 # A drill is skipped when a selected drill it builds on did not pass. pitr finds the primary through the
 # Service, but a db-failover that failed may have left none. A Part 3 drill that scales the primary needs
@@ -121,27 +131,75 @@ NEEDS = {"bootstrap": ("release",), "deploy-live": ("release", "bootstrap"), "ne
          "replica-loss": ("release", "bootstrap", "deploy-live"),
          "db-failover": ("release", "bootstrap", "deploy-live"),
          "pitr": ("release", "bootstrap", "deploy-live", "db-failover"), "upgrade": ("release", "bootstrap"),
-         "load": ("release", "bootstrap", "deploy-live", "db-failover")}
+         "load": ("release", "bootstrap", "deploy-live", "db-failover"),
+         "alert": ("bootstrap",), "audit-outage": ("release", "bootstrap", "deploy-live", "db-failover")}
 # A drill that cannot run without another one in the same run.
 SAME_RUN = {"bootstrap": ("release", "bootstrap deploys only a release this run verified"),
             "replica-loss": ("bootstrap", "the drill token is signed with the key this run's bootstrap published"),
             **{drill: ("bootstrap", "the drill token is signed with the key this run's bootstrap published")
                for drill in PART2},
-            "load": ("bootstrap", "the load token is signed with the key this run's bootstrap published")}
+            "load": ("bootstrap", "the load token is signed with the key this run's bootstrap published"),
+            "alert": ("bootstrap", "the monitoring namespace and the gateway it scrapes are this run's"),
+            "audit-outage": ("bootstrap", "the drill token is signed with the key this run's bootstrap published")}
 EVIDENCE_PARTS = {"deploy_verification": ("release", "bootstrap", "deploy-static", "deploy-live"),
                   "network_policy": ("netpol",), "replica_loss": ("replica-loss",),
                   "database_failover": ("db-failover",), "load_slo": ("load",)}
 # Evidence entries of the Part 2 drills that are being built.
 BEING_BUILT_EVIDENCE = {"backup_pitr": "pitr", "upgrade": "upgrade"}
-# Evidence entries of the Part 3 drills that are being built.
-LATER_EVIDENCE = {"alert_delivery": "alert", "audit_outage_decision": "audit-outage"}
+# Evidence entries of the Part 3 drills that are being built: none. alert_delivery and audit_outage_decision
+# are written by monitoring_evidence().
+LATER_EVIDENCE = {}
 CNI_DAEMONSETS = ("kindnet", "calico-node", "cilium", "kube-flannel-ds", "antrea-agent", "weave-net")
 
 # Each observation whose markers are reconciled runs under <run-id><suffix>; the kit allows 48 characters.
 MARKER_SUFFIXES = {"db-failover": "-failover", "pitr-markers": "-pitr-markers", "pitr-restore": "-pitr-restore",
-                   "upgrade": "-upgrade"}
+                   "upgrade": "-upgrade",
+                   "audit-outage-required-primary": "-rq-pri", "audit-outage-required-audit-only": "-rq-aud",
+                   "audit-outage-best-effort-primary": "-be-pri", "audit-outage-best-effort-audit-only": "-be-aud"}
 KIT_RUN_ID_MAX = 48
 PART2_RUN_ID_MAX = KIT_RUN_ID_MAX - max(len(suffix) for suffix in MARKER_SUFFIXES.values())
+
+# Part 3: the alert drill's monitoring stack (40-monitoring.yaml, applied by that drill, not by bootstrap).
+MONITORING, MONITORING_FILE = "gg-ref-monitoring", "40-monitoring.yaml"
+MONITORING_DEPLOYMENTS = ("gg-ref-prometheus", "gg-ref-alertmanager", "gg-ref-alert-receiver")
+RULES = ROOT / "docs/deployment/alerts/greengateway.rules.yml"
+RULES_CONFIGMAP = "gg-ref-prometheus-rules"
+RECEIVER = "qualification-reference"
+PROMETHEUS_PORT, ALERTMANAGER_PORT, METRICS_PORT = 9090, 9093, 8080
+PROMETHEUS_SECONDS, WEBHOOK_SECONDS, MONITORING_POLL_SECONDS = 180, 60, 5.0
+ALERT_HOLD_MINUTES, ALERT_TIMEOUT_SECONDS, ALERT_POLL_SECONDS = 10, 120, 2
+FORWARD_SECONDS, HTTP_SECONDS, HTTP_LIMIT = 30, 10, 4 * 1024 * 1024
+FORWARD_ATTEMPTS, FORWARD_RETRY_SECONDS = 5, 1.0
+WEBHOOK_LINE = re.compile(r"(\S+) POST /alerts 204")
+
+# Part 3: the audit-outage drill. Each durability mode (its name in drill names, its AUDIT_DURABILITY value;
+# None is the committed manifest's default, required) runs each fault under the kit's observer.
+DURABILITY_MODES = (("required", None), ("best-effort", "best_effort"))
+OUTAGE_FAULTS = ("primary", "audit-only")
+FAULT_COMMANDS = {"primary": "primary-outage", "audit-only": "audit-only"}
+FAULT_WORDS = {"primary": "primary outage", "audit-only": "audit-only fault"}
+OUTAGE_SECONDS = AUDIT_FAULT_SECONDS = 300
+OUTAGE_BASELINE_SECONDS = 60
+# The observer's --timeout-seconds after each fault command: a restarted primary takes longer to serve again.
+OUTAGE_RECOVERY_SECONDS = {"primary": 600, "audit-only": 300}
+OUTAGE_RUN_ID_MAX = KIT_RUN_ID_MAX - max(len(MARKER_SUFFIXES[f"audit-outage-{mode}-{fault}"])
+                                         for mode, _ in DURABILITY_MODES for fault in OUTAGE_FAULTS)
+AUDIT_TABLE, RUNTIME_ROLE = "greengateway.audit_events", "greengateway"
+PRIVILEGE_SQL = f"SELECT has_table_privilege('{RUNTIME_ROLE}', '{AUDIT_TABLE}', 'INSERT')"
+REVOKE_SQL = f"REVOKE INSERT ON TABLE {AUDIT_TABLE} FROM {RUNTIME_ROLE}"
+GRANT_SQL = f"GRANT INSERT ON TABLE {AUDIT_TABLE} TO {RUNTIME_ROLE}"
+FAULT_SECONDS_MAX = 1800
+REFUSALS_METRIC, DROPPED_METRIC = "greengateway_audit_durability_refusals_total", "audit_events_dropped_total"
+QUEUE_METRIC = "greengateway_audit_queue_depth"
+# Every reason the gateway exports, each at 0 from startup (gateway/src/audit/durable.rs, audit/mod.rs).
+REFUSAL_REASONS = ("admission", "store", "timeout")
+DROP_REASONS = ("closed", "full", "control_full", "disconnected", "sink_error", "sqlite", "postgres")
+DRAIN_SECONDS = 120
+# After a mode switch's rollout, until the live pods are the new ones; old pods may still be terminating.
+SETTLE_SECONDS = 60
+# One sample of a /metrics answer: its name, its labels if any, its value, and an optional timestamp. The load
+# drill's metric_totals() and the audit-outage drill's metric_counts() both read it.
+METRIC_LINE = re.compile(r"([A-Za-z_:][A-Za-z0-9_:]*)(\{[^}]*\})?\s+(\S+)(?:\s+\S+)?")
 
 # Reference targets of docs/deployment/qualification.md#reference-run. Provisional until the first passing
 # live run sets them from its measurements (reference_target); reference targets, not SLOs.
@@ -222,8 +280,9 @@ LOAD_READ_LANE = {"RATE_LIMIT_READ_RPS": "10000", "RATE_LIMIT_READ_BURST": "2000
 LOAD_SUMMARY_KIND = "greengateway-qualification-load"
 # Bounds beyond the profile's own seconds of traffic: node's start-up, each scenario's metric reads, the summary.
 LOAD_VALIDATE_SECONDS, LOAD_SUITE_MARGIN_SECONDS = 120, 600
-# Each replica's /metrics, read through the API server's pod proxy: no port-forward, nothing on the data path.
-METRICS_PORT, LOAD_SAMPLE_SECONDS, LOAD_READ_SECONDS = 8080, 15, 20
+# Each replica's /metrics (METRICS_PORT), read through the API server's pod proxy: no port-forward, nothing on
+# the data path.
+LOAD_SAMPLE_SECONDS, LOAD_READ_SECONDS = 15, 20
 # The saturation signals of docs/deployment/operational-alerts.md#signal-contract the drill reads: the gauges'
 # maxima and the counters' increases, each summed over its label sets.
 LOAD_GAUGES = {"inflight": "greengateway_inflight_requests", "pool_waiting": "greengateway_database_pool_waiting",
@@ -253,7 +312,6 @@ LOAD_SLO_SOURCE = ("Load: the reference profile docs/deployment/qualification/re
 POD_NAME = re.compile(r"[a-z0-9](?:[-a-z0-9.]{0,251}[a-z0-9])?")
 SCENARIO_NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
 SAFE_TEXT = re.compile(r"[A-Za-z0-9 ._:/+-]{1,200}")
-METRIC_LINE = re.compile(r"([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{[^}]*\})?\s+(\S+)(?:\s+\S+)?")
 
 CONTEXT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,252}")
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -270,6 +328,10 @@ class StepFailed(Exception):
     def __init__(self, message, output=""):
         super().__init__(message)
         self.output = output
+
+
+class Unrestored(StepFailed):
+    """The audit-outage drill could not establish that a fault was undone, so it runs no further fault."""
 
 
 class Runner:
@@ -322,6 +384,79 @@ class Runner:
             raise StepFailed(f"{Path(command[0]).name} did not finish within {timeout} s; it was stopped with "
                              "everything it had started", output=(stdout or "") + (stderr or "")) from error
         return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+    @staticmethod
+    def forward(command):
+        """A `kubectl port-forward` that lives until its close(); see Forward."""
+        return Forward(command)
+
+
+class Forward:
+    """`kubectl port-forward <target> :<port> --address 127.0.0.1` on a local port kubectl chooses, read from
+    its `Forwarding from` line. A thread reads kubectl's output for the whole life of the forward, so its
+    `Handling connection` lines never fill the pipe; nothing it prints reaches the terminal."""
+
+    READY = re.compile(r"Forwarding from 127\.0\.0\.1:(\d+) -> \d+")
+
+    def __init__(self, command, seconds=FORWARD_SECONDS):
+        command = [str(part) for part in command]
+        self.port = None
+        try:
+            self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        except FileNotFoundError as error:
+            raise InputError(f"{Path(command[0]).name} was not found") from error
+        except OSError as error:
+            raise InputError(f"{Path(command[0]).name} could not be started: "
+                             f"{error.strerror or type(error).__name__}") from error
+        found = threading.Event()
+
+        def read():
+            for line in self.process.stdout:
+                if self.port is None:
+                    match = self.READY.search(line)
+                    if match:
+                        self.port = int(match.group(1))
+                        found.set()
+            found.set()
+        threading.Thread(target=read, daemon=True).start()
+        found.wait(seconds)
+        if self.port is None:
+            self.close()
+            raise StepFailed(f"kubectl port-forward to {command[command.index('port-forward') + 1]} reported no "
+                             f"local port within {seconds} s")
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(5)
+
+
+def local_get(port, path):
+    """GET http://127.0.0.1:<port><path>, the far end of a port-forward: never through a proxy and never
+    redirected. The body as text; a failure is named by its class only."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), q.NoRedirect())
+    shown_path = path.split("?")[0]
+    try:
+        with opener.open(f"http://127.0.0.1:{port}{path}", timeout=HTTP_SECONDS) as response:
+            body = response.read(HTTP_LIMIT + 1)
+    except urllib.error.HTTPError as error:
+        error.close()
+        raise StepFailed(f"GET {shown_path} answered HTTP {error.code}") from None
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        raise StepFailed(f"GET {shown_path} through the port-forward failed ({q.error_class(error)})") from None
+    if len(body) > HTTP_LIMIT:
+        raise StepFailed(f"GET {shown_path} answered more than {HTTP_LIMIT} bytes")
+    return body.decode("utf-8", errors="replace")
+
+
+def hold(seconds):
+    """A fault's planned duration."""
+    time.sleep(seconds)
 
 
 def b64url(data):
@@ -376,6 +511,12 @@ def drill_name(value):
     if value not in DRILLS:
         raise argparse.ArgumentTypeError("expected one of " + ", ".join(DRILLS))
     return value
+
+
+def fault_seconds(value):
+    if not re.fullmatch(r"[1-9][0-9]{0,3}", value) or int(value) > FAULT_SECONDS_MAX:
+        raise argparse.ArgumentTypeError(f"expected whole seconds from 1 to {FAULT_SECONDS_MAX}")
+    return int(value)
 
 
 def reference_target(measured_seconds, kind):
@@ -662,7 +803,7 @@ def metric_totals(text):
         if not match or match.group(1) not in wanted:
             continue
         try:
-            value = float(match.group(2))
+            value = float(match.group(3))
         except ValueError:
             continue
         if math.isfinite(value):
@@ -748,6 +889,822 @@ def replica_line(entry):
         words.append("restarts " + ("unknown" if entry["restarts"] is None else f"+{entry['restarts']}"))
     return (f"{entry['replica']} during the load: {', '.join(words)} ({entry['samples']} samples, "
             f"{entry['failed_reads']} failed reads)")
+
+
+# -- Part 3: alert and audit-outage ------------------------------------------------------------------------
+
+
+def safe_name(value):
+    """A name read from Prometheus, as it may appear in a job log line."""
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_:.-]{1,200}", value) else "<unexpected name>"
+
+
+def shipped_rules(text):
+    """The rule groups and the alert rules of docs/deployment/alerts/greengateway.rules.yml, in order."""
+    return (re.findall(r"^  - name: (\S+)[ \t]*$", text, re.M), re.findall(r"^      - alert: (\S+)[ \t]*$", text, re.M))
+
+
+def prometheus_problems(state):
+    """Why Prometheus's state does not yet carry the routing proof; the scraped replicas never count here."""
+    if "unreadable" in state:
+        return [f"Prometheus's API could not be read: {state['unreadable']}"]
+    problems = []
+    if state["groups_missing"]:
+        problems.append("Prometheus did not load the shipped rule groups " + ", ".join(state["groups_missing"]))
+    if state["rules_missing"]:
+        problems.append(f"{len(state['rules_missing'])} shipped alert rules are not loaded, among them "
+                        + ", ".join(state["rules_missing"][:3]))
+    if state["rules_in_error"]:
+        problems.append("shipped rules in error: " + ", ".join(state["rules_in_error"]))
+    if state["rules_not_evaluated"]:
+        problems.append(f"{len(state['rules_not_evaluated'])} shipped rules were not evaluated yet")
+    if state["alertmanagers"] < 1:
+        problems.append("Prometheus discovered no Alertmanager")
+    return problems
+
+
+def metric_counts(text):
+    """One replica's audit counters from its /metrics: durability refusals and dropped audit events by
+    reason, and the audit queue depth."""
+    refusals, dropped, depth = {}, {}, None
+    for line in text.splitlines():
+        match = METRIC_LINE.fullmatch(line.strip())
+        if not match or line.lstrip().startswith("#"):
+            continue
+        name, labels, value = match.groups()
+        try:
+            amount = float(value)
+        except ValueError:
+            continue
+        if not math.isfinite(amount):
+            continue
+        if name in (REFUSALS_METRIC, DROPPED_METRIC):
+            reason = re.search(r'reason="([a-z_]{1,32})"', labels or "")
+            if reason:
+                counted = refusals if name == REFUSALS_METRIC else dropped
+                counted[reason.group(1)] = counted.get(reason.group(1), 0) + amount
+        elif name == QUEUE_METRIC:
+            depth = (depth or 0) + amount
+    if depth is None or not refusals or not dropped:
+        raise StepFailed(f"a replica's /metrics did not export {REFUSALS_METRIC}, {DROPPED_METRIC} and {QUEUE_METRIC}")
+    return {"refusals": {key: whole(value) for key, value in refusals.items()},
+            "dropped": {key: whole(value) for key, value in dropped.items()}, "queue_depth": whole(depth)}
+
+
+def gateway_pod(pod):
+    """What the audit-outage drill reads of one gateway pod: its name, readiness, restarts, the
+    AUDIT_DURABILITY its spec sets (None: unset) and the digest its runtime reports."""
+    metadata, spec, status = (pod.get(key) or {} for key in ("metadata", "spec", "status"))
+    conditions = {c.get("type"): c.get("status") for c in status.get("conditions") or [] if isinstance(c, dict)}
+    container = next((c for c in spec.get("containers") or [] if isinstance(c, dict) and c.get("name") == CONTAINER),
+                     {})
+    durability = next((entry.get("value") for entry in container.get("env") or []
+                       if isinstance(entry, dict) and entry.get("name") == "AUDIT_DURABILITY"), None)
+    state = next((s for s in status.get("containerStatuses") or [] if isinstance(s, dict)
+                  and s.get("name") == CONTAINER), {})
+    restarts = state.get("restartCount")
+    return {"pod": str(metadata.get("name") or ""), "ready": conditions.get("Ready") == "True",
+            "restarts": restarts if type(restarts) is int else None, "durability": durability,
+            "digest": q.runtime_digest(state.get("imageID"))}
+
+
+def ordered(counts, known):
+    return [reason for reason in known if reason in counts] + sorted(set(counts) - set(known))
+
+
+def replica_deltas(before, after):
+    """Each replica's increase over one observation, paired by pod name order. A replica whose pod was
+    replaced or restarted started its counters again, so it has no deltas, and it is named in the problems."""
+    rows, problems = [], []
+    for first, last in zip(before, after):
+        row = {"replica": first["replica"], "pod": last["pod"], "restarts": last["restarts"],
+               "queue_depth_after": last["queue_depth"]}
+        if first["pod"] != last["pod"] or first["restarts"] != last["restarts"]:
+            row.update(refusals=None, dropped=None)
+            problems.append(f"{first['replica']} " + ("was replaced" if first["pod"] != last["pod"] else "restarted")
+                            + " during the observation, so its counters started again and it has no counts")
+        else:
+            for key, known in (("refusals", REFUSAL_REASONS), ("dropped", DROP_REASONS)):
+                row[key] = {reason: whole(last[key].get(reason, 0) - first[key].get(reason, 0))
+                            for reason in ordered({**first[key], **last[key]}, known)}
+        rows.append(row)
+    return rows, problems
+
+
+def outage_replica_line(words, seconds, row):
+    """One replica's counts over one audit-outage observation, without its pod name, for the job log."""
+    head = f"  {words} {seconds} s {row['replica']}: "
+    tail = f"restarts {row['restarts']}; queue {row['queue_depth_after']}"
+    if row["refusals"] is None:
+        return head + "no counts (its pod was replaced or restarted); " + tail
+    return (head + "refusals " + " ".join(f"{reason} {count}" for reason, count in row["refusals"].items())
+            + "; dropped " + " ".join(f"{reason} {count}" for reason, count in row["dropped"].items()) + "; " + tail)
+
+
+def outage_figures(observation, recorded):
+    """The probe markers of one audit-outage observation sent while its fault command ran, [fault_at,
+    fault_at + fault_command_seconds]: sent, served, not served by status or error class, and served without
+    an audit row (served, yet absent from the primary's audit events). The kit's own during_outage window
+    ends at recovery, which comes at once when nothing was disrupted, so it cannot show the last."""
+    held = {int(line.rsplit("-", 1)[1]) for line in recorded}
+    fault_at, seconds = observation.get("fault_at"), number(observation.get("fault_command_seconds"))
+    window = []
+    if fault_at and seconds is not None:
+        start = q.parse_iso(fault_at, "fault_at")
+        end = start + q.timedelta(seconds=seconds)
+        window = [marker for marker in observation.get("markers") or [] if isinstance(marker, dict)
+                  and start <= q.parse_iso(marker.get("sent_at"), "a marker") <= end]
+    served = [marker for marker in window if marker.get("ok") is True]
+    refused = {}
+    for marker in window:
+        if marker.get("ok") is not True:
+            key = str(marker["status"]) if marker.get("status") is not None else f"error:{marker.get('error')}"
+            refused[key] = refused.get(key, 0) + 1
+    return {"start": fault_at, "seconds": seconds, "sent": len(window), "served": len(served),
+            "not_served": dict(sorted(refused.items())),
+            "served_without_audit_row": sum(marker.get("seq") not in held for marker in served)}
+
+
+class MonitoringDrills:
+    """Part 3's alert and audit-outage drills (#389 boxes 3 and 5), part of Run: they use its kubectl, call,
+    step, say, kit, observation, mint_token, current_primary, psql and read_markers."""
+
+    # -- shared ----------------------------------------------------------------------------------------
+
+    def forward_command(self, target, namespace, port):
+        return self.kubectl(["port-forward", target, f":{port}", "--address", "127.0.0.1"], namespace)
+
+    @contextmanager
+    def forwarded(self, target, namespace, port):
+        """The local port of a port-forward to `target`, closed again on leaving."""
+        forward = self.runner.forward(self.forward_command(target, namespace, port))
+        try:
+            yield forward.port
+        finally:
+            forward.close()
+
+    def api_data(self, port, path):
+        """The data of one Prometheus HTTP API answer."""
+        shown_path = path.split("?")[0]
+        try:
+            document = json.loads(local_get(port, path))
+        except json.JSONDecodeError:
+            raise StepFailed(f"GET {shown_path} did not return JSON") from None
+        if not isinstance(document, dict) or document.get("status") != "success" \
+                or not isinstance(document.get("data"), dict):
+            raise StepFailed(f"GET {shown_path} did not answer success")
+        return document["data"]
+
+    # -- alert -------------------------------------------------------------------------------------------
+
+    def rules_document(self):
+        """The ConfigMap Prometheus loads its rules from, holding the shipped rule file as it is."""
+        labels = {q.MANAGED_BY[0]: q.MANAGED_BY[1], q.RUN_LABEL: self.run_id}
+        return {"apiVersion": "v1", "kind": "List", "items": [
+            {"apiVersion": "v1", "kind": "ConfigMap",
+             "metadata": {"name": RULES_CONFIGMAP, "namespace": MONITORING, "labels": labels},
+             "data": {RULES.name: RULES.read_text(encoding="utf-8")}}]}
+
+    def alert_command(self, port):
+        return self.kit("alert", "--synthetic", "--severity", "critical", "--owner", "gateway-operations",
+                        "--expect-receiver", RECEIVER, "--alertmanager-url", f"http://127.0.0.1:{port}",
+                        "--hold-minutes", str(ALERT_HOLD_MINUTES), "--timeout-seconds", str(ALERT_TIMEOUT_SECONDS),
+                        "--poll", str(ALERT_POLL_SECONDS), "--run-id", self.run_id,
+                        "--output-dir", self.records / "alert")
+
+    def alert_plan_lines(self):
+        prometheus = display(self.forward_command("deployment/gg-ref-prometheus", MONITORING, PROMETHEUS_PORT))
+        lines = [display(self.kubectl(["create", "-f", "-"])) + f"   # on stdin: ConfigMap {MONITORING}/"
+                 f"{RULES_CONFIGMAP}, holding {RULES.relative_to(ROOT).as_posix()} as it is",
+                 display(self.kubectl(["apply", "-f", OVERLAY / MONITORING_FILE]))]
+        lines += [display(self.wait_command(MONITORING, "rollout", f"deployment/{name}"))
+                  for name in MONITORING_DEPLOYMENTS]
+        return lines + [
+            prometheus + f"   # every {MONITORING_POLL_SECONDS:g} s, at most {PROMETHEUS_SECONDS} s: every "
+            "shipped rule group loaded and evaluated ok, and an Alertmanager found; the scraped replicas are a fact, "
+            "not judged",
+            display(self.forward_command("service/gg-ref-alertmanager", MONITORING, ALERTMANAGER_PORT)),
+            display(self.alert_command("<port>")),
+            display(self.kubectl(["logs", "deployment/gg-ref-alert-receiver", "--since=10m"], MONITORING))
+            + f"   # every {MONITORING_POLL_SECONDS:g} s, at most {WEBHOOK_SECONDS} s, never printed: POST /alerts "
+            "204 at or after the alert was sent",
+            prometheus + "   # GET /api/v1/alerts: the shipped rules' own alerts, routed to discard (facts only)"]
+
+    def drill_alert(self):
+        """The reference monitoring stack and one synthetic alert. Prometheus loads the shipped rules and finds
+        the Alertmanager, which routes GreenGatewayQualificationDrill to the receiver qualification-reference,
+        whose webhook stub logs that it was notified. Only the synthetic alert is routed: the rules' own
+        alerts match only the discard receiver. alert_delivery is recorded waived on the owner's Part 3
+        approval of a synthetic-alert-only drill (D13 default (a)); the routing result is recorded and
+        printed. The stack is left running on the throwaway cluster."""
+        self.facts["receiver"] = RECEIVER
+        try:
+            with self.step("rules"):
+                document = self.rules_document()
+                groups, alerts = shipped_rules(document["items"][0]["data"][RULES.name])
+                if not groups or not alerts:
+                    raise InputError(f"{RULES.relative_to(ROOT).as_posix()} names no rule group or alert rule")
+                digest = hashlib.sha256(RULES.read_bytes()).hexdigest()
+                self.call(self.kubectl(["create", "-f", "-"]), stdin=json.dumps(document), show=False)
+                self.facts.update(rules_sha256=digest, rule_groups=groups, alert_rules=len(alerts))
+                self.say(f"created the ConfigMap {MONITORING}/{RULES_CONFIGMAP} from "
+                         f"{RULES.relative_to(ROOT).as_posix()} (sha256 {digest}): {len(groups)} rule groups, "
+                         f"{len(alerts)} alert rules")
+            with self.step("monitoring"):
+                self.call(self.kubectl(["apply", "-f", OVERLAY / MONITORING_FILE]))
+                for name in MONITORING_DEPLOYMENTS:
+                    waited = self.call(self.wait_command(MONITORING, "rollout", f"deployment/{name}"), check=False)
+                    if waited.returncode:
+                        raise StepFailed(f"deployment/{name} in {MONITORING} was not ready within {WAIT_SECONDS} s")
+                self.say(f"applied {MONITORING_FILE}: Prometheus, Alertmanager and the {RECEIVER} webhook stub are "
+                         "ready")
+            with self.step("prometheus"):
+                state = self.facts["prometheus"] = self.prometheus_ready(groups, alerts)
+                scraped = f"scrapes {state['targets_up']} of {REPLICAS} gateway replicas"
+                if state["targets_up"] < REPLICAS:
+                    scraped += " (recorded, not judged: the synthetic alert's routing does not depend on it)"
+                self.say(f"Prometheus {state['version']} loaded the {len(groups)} shipped rule groups "
+                         f"({state['alert_rules']} alert rules, all evaluated ok), sends to {state['alertmanagers']} "
+                         f"Alertmanager{'s' if state['alertmanagers'] != 1 else ''}, and {scraped}")
+            with self.step("synthetic-alert"):
+                record = self.route_synthetic_alert()
+                self.facts.update(alert_sent_at=record.get("sent_at"),
+                                  alert_receivers=(record.get("alert") or {}).get("receivers"))
+                self.say(f"Alertmanager routed the synthetic {q.DRILL_ALERT} alert to "
+                         + ", ".join(safe_name(name) for name in self.facts["alert_receivers"] or [])
+                         + "; the kit's alert record says routed")
+            with self.step("webhook"):
+                try:
+                    sent = q.parse_iso(record.get("sent_at"), "sent_at")
+                except InputError:
+                    raise StepFailed("the kit's alert record holds no readable sent_at") from None
+                seconds, count = self.webhook_delivery(sent)
+                self.facts.update(webhook_notifications=count, webhook_after_seconds=seconds)
+                self.say(f"the {RECEIVER} webhook stub logged {count} notification{'s' if count != 1 else ''}, the "
+                         f"first {seconds} s after the alert was sent (a stub, not a page)")
+                self.summary = (f"{q.DRILL_ALERT} routed to {RECEIVER}, its webhook stub notified {seconds} s after "
+                                "the alert was sent; alert_delivery is recorded waived (synthetic alert only)")
+            with self.step("real-rules"):
+                active = self.facts["shipped_rules_active"] = self.active_rules()
+                if active is None:
+                    self.say("the shipped rules' own alerts could not be read; a fact only, never judged")
+                else:
+                    self.say("shipped rules active in the reference cluster (routed to discard, never delivered): "
+                             + (", ".join(f"{entry['alert']} ({entry['state']})" for entry in active) or "none"))
+        finally:
+            self.notes = self.alert_notes()
+
+    def prometheus_ready(self, groups, alerts):
+        """Prometheus's own view, read every MONITORING_POLL_SECONDS until every shipped rule is loaded and
+        evaluated ok, an Alertmanager is found and both replicas are scraped, or PROMETHEUS_SECONDS pass. The
+        scraped replicas are recorded, never judged."""
+        deadline = time.monotonic() + PROMETHEUS_SECONDS
+        while True:
+            try:
+                with self.forwarded("deployment/gg-ref-prometheus", MONITORING, PROMETHEUS_PORT) as port:
+                    state = self.prometheus_state(port, groups, alerts)
+            except StepFailed as error:
+                state = {"unreadable": str(error)}
+            if (not prometheus_problems(state) and state["targets_up"] >= REPLICAS) or time.monotonic() >= deadline:
+                break
+            time.sleep(MONITORING_POLL_SECONDS)
+        problems = prometheus_problems(state)
+        if problems:
+            raise StepFailed("; ".join(problems) + f" (read for {PROMETHEUS_SECONDS} s)")
+        return state
+
+    def prometheus_state(self, port, groups, alerts):
+        build = self.api_data(port, "/api/v1/status/buildinfo")
+        loaded = {}
+        for group in self.api_data(port, "/api/v1/rules?type=alert").get("groups") or []:
+            if isinstance(group, dict):
+                rules = loaded.setdefault(group.get("name"), {})
+                for rule in group.get("rules") or []:
+                    if isinstance(rule, dict) and rule.get("type") == "alerting":
+                        rules[rule.get("name")] = rule.get("health")
+        health = {name: value for rules in loaded.values() for name, value in rules.items()}
+        targets = [target for target in self.api_data(port, "/api/v1/targets?state=active").get("activeTargets") or []
+                   if isinstance(target, dict) and (target.get("labels") or {}).get("job") == "greengateway"]
+        managers = self.api_data(port, "/api/v1/alertmanagers").get("activeAlertmanagers") or []
+        version = build.get("version")
+        return {"version": version if isinstance(version, str) and re.fullmatch(r"[0-9A-Za-z.+-]{1,40}", version)
+                else None,
+                "groups_missing": [group for group in groups if group not in loaded],
+                "rules_missing": [alert for alert in alerts if alert not in health],
+                "rules_in_error": sorted(safe_name(name) for name, value in health.items() if value == "err"),
+                "rules_not_evaluated": sorted(safe_name(name) for name, value in health.items()
+                                              if value not in ("ok", "err")),
+                "alert_rules": sum(value == "ok" for value in health.values()),
+                "targets_up": sum(target.get("health") == "up" for target in targets), "targets": len(targets),
+                "alertmanagers": len(managers) if isinstance(managers, list) else 0}
+
+    def route_synthetic_alert(self):
+        """The kit's synthetic alert through a port-forward to the Alertmanager Service; its record."""
+        env = {key: value for key, value in os.environ.items()
+               if key not in ("ALERTMANAGER_BEARER_TOKEN", "ALERTMANAGER_URL", "GREENGATEWAY_BEARER_TOKEN")}
+        try:
+            with self.forwarded("service/gg-ref-alertmanager", MONITORING, ALERTMANAGER_PORT) as port:
+                # The kit posts at once: first see Alertmanager answer through the new forward.
+                for attempt in range(1, FORWARD_ATTEMPTS + 1):
+                    try:
+                        local_get(port, "/-/ready")
+                        break
+                    except StepFailed:
+                        if attempt == FORWARD_ATTEMPTS:
+                            raise
+                        time.sleep(FORWARD_RETRY_SECONDS)
+                result = self.call(self.alert_command(port), env=env, timeout=ALERT_TIMEOUT_SECONDS + 120, check=False)
+        finally:
+            if (self.records / "alert/alert.json").is_file():
+                self.sub_records.append("alert/alert.json")
+        record = self.read_record("alert/alert.json")
+        if result.returncode or record.get("verdict") != "routed":
+            # Exit 2 here is Alertmanager not answering through the forward: this drill's failure, so the
+            # audit-outage drill still runs.
+            why = "; ".join(str(reason) for reason in record.get("reasons") or []) or (
+                f"it stopped without a verdict (exit {result.returncode})")
+            raise StepFailed(f"qualification.py alert did not show the synthetic alert routed to {RECEIVER}: {why}")
+        return record
+
+    def webhook_delivery(self, sent):
+        """Seconds from the alert to the stub's first `POST /alerts 204` at or after it (its log has whole
+        seconds), and how many it logged, read every MONITORING_POLL_SECONDS for at most WEBHOOK_SECONDS.
+        The log is read, never printed."""
+        floor = sent.replace(microsecond=0)
+        deadline = time.monotonic() + WEBHOOK_SECONDS
+        while True:
+            output = self.call(self.kubectl(["logs", "deployment/gg-ref-alert-receiver", "--since=10m"], MONITORING),
+                               show=False, check=False).stdout
+            seen = []
+            for line in output.splitlines():
+                match = WEBHOOK_LINE.fullmatch(line.strip())
+                if match:
+                    try:
+                        at = q.parse_iso(match.group(1), "a webhook log line")
+                    except InputError:
+                        continue
+                    if at >= floor:
+                        seen.append(at)
+            if seen:
+                return round(max(0.0, (min(seen) - sent).total_seconds()), 1), len(seen)
+            if time.monotonic() >= deadline:
+                raise StepFailed(f"the {RECEIVER} webhook stub logged no notification within {WEBHOOK_SECONDS} s of "
+                                 "the alert")
+            time.sleep(MONITORING_POLL_SECONDS)
+
+    def active_rules(self):
+        """The shipped rules' alerts Prometheus holds pending or firing, or None when they cannot be read."""
+        try:
+            with self.forwarded("deployment/gg-ref-prometheus", MONITORING, PROMETHEUS_PORT) as port:
+                alerts = self.api_data(port, "/api/v1/alerts").get("alerts") or []
+        except StepFailed:
+            return None
+        found = set()
+        for alert in alerts if isinstance(alerts, list) else []:
+            if isinstance(alert, dict):
+                name, state = (alert.get("labels") or {}).get("alertname"), alert.get("state")
+                if isinstance(name, str) and q.ALERT_NAME.fullmatch(name) and state in ("pending", "firing"):
+                    found.add((name, state))
+        return [{"alert": name, "state": state} for name, state in sorted(found)]
+
+    def alert_notes(self):
+        """What this run's alert records show, and nothing they do not."""
+        mine = {step["step"]: step["status"] for step in self.steps}
+        notes = ["Synthetic alert only: the repository owner's Part 3 approval of 2026-12-09 accepted a "
+                 "synthetic-alert-only drill (the #389 specification's D13 default (a)), so alert_delivery is "
+                 "waived on that approval when the synthetic alert is routed; a real-rule drill and delivery to a "
+                 "person are not part of a reference run."]
+        state = self.facts.get("prometheus") or {}
+        if mine.get("prometheus") == "passed":
+            notes.append(f"Prometheus {state.get('version')} loaded the shipped rules "
+                         f"({RULES.relative_to(ROOT).as_posix()}, sha256 {self.facts.get('rules_sha256')}), every "
+                         f"alert rule evaluated ok, and it sent to {state.get('alertmanagers')} Alertmanager; it "
+                         f"scraped {state.get('targets_up')} of {REPLICAS} gateway replicas.")
+        if mine.get("synthetic-alert") == "passed":
+            notes.append(f"Alertmanager routed the synthetic {q.DRILL_ALERT} alert to the receiver {RECEIVER} "
+                         "(alert/alert.json).")
+        elif mine.get("synthetic-alert") == "failed":
+            notes.append(f"The synthetic {q.DRILL_ALERT} alert was not shown routed to {RECEIVER}.")
+        if mine.get("webhook") == "passed":
+            notes.append(f"The {RECEIVER} webhook stub, an nginx that logs only method, path and status, logged the "
+                         f"notification {self.facts.get('webhook_after_seconds')} s after the alert was sent: a stub, "
+                         "not a page.")
+        active = self.facts.get("shipped_rules_active")
+        if active is not None:
+            notes.append("Shipped rules active, routed to the discard receiver and never delivered: "
+                         + (", ".join(f"{entry['alert']} ({entry['state']})" for entry in active) or "none") + ".")
+        notes.append("D13: a Deployment's pods get new names and addresses on every start, which gives Prometheus no "
+                     "stable target inventory, so GreenGatewayMetricsTargetDown is not drilled and the target's "
+                     "instance label is the pod address.")
+        return notes
+
+    # -- audit-outage ------------------------------------------------------------------------------------
+
+    def outage_fault_command(self, fault, target):
+        """The fault command of one audit-outage observation: this script's internal fault sub-command."""
+        a = self.args
+        command = [sys.executable, SCRIPTS / "qualification_reference.py", "fault", "--context", a.context,
+                   "--kubectl", a.kubectl, FAULT_COMMANDS[fault]]
+        if fault == "primary":
+            return command + ["--statefulset", target, "--seconds", str(OUTAGE_SECONDS)]
+        return command + ["--pod", target, "--seconds", str(AUDIT_FAULT_SECONDS)]
+
+    def outage_observe_command(self, mode, fault, target):
+        drill = f"audit-outage-{mode}-{fault}"
+        options = ["--baseline-seconds", str(OUTAGE_BASELINE_SECONDS), "--stable-seconds", str(STABLE_SECONDS),
+                   "--timeout-seconds", str(OUTAGE_RECOVERY_SECONDS[fault])]
+        # A primary outage disrupts either mode. An audit-only fault disrupts only required, which refuses
+        # what it cannot record; best_effort keeps serving, and the flag would fail it.
+        if fault == "primary" or mode == "required":
+            options.insert(0, "--expect-disruption")
+        return self.observation(drill, self.run_id + MARKER_SUFFIXES[drill],
+                                self.records / "audit-outage" / f"{mode}-{fault}", options,
+                                self.outage_fault_command(fault, target))
+
+    def outage_reconcile_command(self, mode, fault):
+        drill, folder = f"audit-outage-{mode}-{fault}", self.records / "audit-outage" / f"{mode}-{fault}"
+        return self.kit("reconcile", "--observation", folder / f"observe-{drill}.json", "--recorded",
+                        folder / "recorded.txt", "--output-dir", folder)
+
+    def durability_command(self, value):
+        return self.kubectl(["set", "env", f"deployment/{DEPLOYMENT}", f"--containers={CONTAINER}",
+                             f"AUDIT_DURABILITY={value}" if value else "AUDIT_DURABILITY-"], NAMESPACE)
+
+    def outage_plan_lines(self):
+        lines = [display(self.kubectl(["get", "deployment", DEPLOYMENT, "-o", "json"], NAMESPACE))
+                 + "   # and its envFrom ConfigMaps: AUDIT_DURABILITY must be unset (the default, required)"]
+        for mode, value in DURABILITY_MODES:
+            if value:
+                lines += [display(self.durability_command(value)),
+                          display(self.wait_command(NAMESPACE, "rollout", f"deployment/{DEPLOYMENT}"))
+                          + f"   # then {REPLICAS} live pods, Ready, with AUDIT_DURABILITY={value} and the release "
+                          "digest"]
+            for fault in OUTAGE_FAULTS:
+                target = "<primary-statefulset>" if fault == "primary" else "<primary-pod>"
+                fault_plan = Fault(argparse.Namespace(kubectl=self.args.kubectl, context=self.args.context), None)
+                lines += [f"{mode} {fault}:",
+                          "  " + display(self.kubectl(["get", "service", PRIMARY_SERVICE, "-o", "json"], DEPS))
+                          + "   # and statefulsets: the primary through the Service's selector; psql "
+                          f"{IN_RECOVERY_SQL} must print f",
+                          "  " + display(self.forward_command("pod/<gateway-pod>", NAMESPACE, METRICS_PORT))
+                          + "   # each replica, before and after: GET /metrics, its audit refusals, drops and queue",
+                          "  GREENGATEWAY_BEARER_TOKEN=<minted for this observation> "
+                          + display(self.outage_observe_command(mode, fault, target)),
+                          "  which, after the observer's baseline, runs:"]
+                lines += [f"    fault: {line}" for line in fault_plan.plan_lines(FAULT_COMMANDS[fault], target)]
+                lines += ["  " + display(self.kubectl(["get", "statefulsets", "-o", "json"], DEPS))
+                          + f"   # and psql {PRIVILEGE_SQL}: undone, else repaired and the drill fails",
+                          "  " + display(self.kubectl(psql_arguments("<primary-pod>"), DEPS))
+                          + f"   # on stdin: SET ROLE {MIGRATION_ROLE} and the observer's audit-markers.sql, until two "
+                          "reads agree, into recorded.txt",
+                          "  " + display(self.outage_reconcile_command(mode, fault)) + "   # measured, no target"]
+        lines.append(display(self.durability_command(None))
+                     + "   # in a finally, also after a failure: the committed manifest's default, required")
+        return lines
+
+    def drill_audit_outage(self):
+        """The counts for the owner's box-5 decision. Once per durability mode, required (the committed
+        default) then best_effort, a primary outage and an audit-only fault, each the fault command of the
+        kit's observer, with each replica's audit refusals and drops read through a port-forward to its pod
+        before and after, the probe markers the primary holds, and the kit's reconcile. AUDIT_DURABILITY is
+        removed again in a finally. It decides nothing: audit_outage_decision stays not_run (D9)."""
+        self.outage = []
+        self.facts["observations"] = self.outage
+        problems, switched, restore_problem = [], False, None
+        try:
+            with self.step("durability-default"):
+                setting = self.durability_setting()
+                if setting != ("unset", None):
+                    raise StepFailed("the gateway container already sets AUDIT_DURABILITY" + (
+                        "" if setting[0] == "set" else f", or may ({setting[1]})") + ", so removing it afterwards "
+                        "would not restore the default; nothing was changed")
+                self.say("the gateway container sets no AUDIT_DURABILITY, in its env or its envFrom ConfigMaps, so "
+                         "it runs the default, required")
+            for mode, value in DURABILITY_MODES:
+                if value:
+                    switched = True
+                    with self.step(f"set-{mode}"):
+                        self.set_durability(value)
+                        self.say(f"set AUDIT_DURABILITY={value}; {REPLICAS} replicas ready on the release digest")
+                for fault in OUTAGE_FAULTS:
+                    problems += self.outage_observation(mode, value, fault)
+        finally:
+            if switched:
+                try:
+                    with self.step("restore-default"):
+                        self.set_durability(None)
+                        self.say(f"removed AUDIT_DURABILITY (the default, required); {REPLICAS} replicas ready on "
+                                 "the release digest")
+                    self.facts["durability_restored"] = True
+                except (StepFailed, InputError) as error:
+                    self.facts["durability_restored"] = False
+                    restore_problem = f"the gateway Deployment was left with AUDIT_DURABILITY=best_effort: {error}"
+                    print(f"reference audit-outage: {restore_problem}", file=sys.stderr, flush=True)
+            counted = sum("fault_window" in entry for entry in self.outage)
+            if counted:
+                self.summary = (f"counts of {counted} of {len(DURABILITY_MODES) * len(OUTAGE_FAULTS)} observations "
+                                "recorded for the owner's box-5 decision; nothing decided")
+            self.notes = self.outage_notes()
+        if restore_problem:
+            problems.append(restore_problem)
+        if problems:
+            raise StepFailed("; ".join(problems))
+
+    def outage_observation(self, mode, value, fault):
+        """One fault under the kit's observer and what is read around it. Returns the problems that fail the
+        drill but leave the next fault to run; raises Unrestored when the fault could not be undone."""
+        drill = f"audit-outage-{mode}-{fault}"
+        observed_as = self.run_id + MARKER_SUFFIXES[drill]
+        folder = self.records / "audit-outage" / f"{mode}-{fault}"
+        label, words = f"{mode} {fault}", f"{value or 'required'} {FAULT_WORDS[fault]}"
+        seconds = OUTAGE_SECONDS if fault == "primary" else AUDIT_FAULT_SECONDS
+        entry = {"mode": value or "required", "fault": fault, "fault_command": FAULT_COMMANDS[fault],
+                 "seconds": seconds, "observation": drill, "observation_run_id": observed_as}
+        self.outage.append(entry)
+        problems = []
+        with self.step(f"{label}: primary"):
+            statefulset, pod = self.outage_primary()
+            entry.update(primary_statefulset=statefulset, primary_pod=pod)
+            self.say(f"the primary Service {PRIMARY_SERVICE} selects {statefulset} (pod {pod}), at 1 ready replica "
+                     "and not in recovery")
+        with self.step(f"{label}: counts-before"):
+            before = self.replica_counters()
+            self.say(f"read the audit counters of {len(before)} replicas, each through a port-forward to its pod")
+        observation = {}
+        try:
+            with self.step(f"{label}: observe"):
+                observation = self.observe_outage(mode, fault, statefulset if fault == "primary" else pod, entry)
+        except StepFailed as error:
+            problems.append(f"{words}: {error}")
+            observation = self.read_record(f"audit-outage/{folder.name}/observe-{drill}.json")
+        try:
+            with self.step(f"{label}: restored"):
+                entry["repaired"] = repaired = self.verify_restored(statefulset, pod)
+                if repaired:
+                    self.say("repaired after the fault command: " + "; ".join(repaired))
+                    raise StepFailed("the fault command left its fault in place, and the driver repaired it: "
+                                     + "; ".join(repaired))
+                self.say(f"{statefulset} is the primary again at 1 ready replica, not in recovery, and the runtime "
+                         f"role {RUNTIME_ROLE} holds INSERT on {AUDIT_TABLE}")
+        except Unrestored:
+            raise
+        except StepFailed as error:
+            problems.append(f"{words}: {error}")
+        try:
+            with self.step(f"{label}: counts-after"):
+                after = self.drained_counters()
+                entry["replicas"], voided = replica_deltas(before, after)
+                waiting = [row["replica"] for row in after if row["queue_depth"]]
+                self.say("read the audit counters again, " + (
+                    f"with events still queued on {', '.join(waiting)} after {DRAIN_SECONDS} s" if waiting
+                    else "once every replica's audit queue was empty"))
+                for row in entry["replicas"]:
+                    print(outage_replica_line(words, seconds, row), flush=True)
+                if voided:
+                    raise StepFailed("; ".join(voided))
+        except StepFailed as error:
+            problems.append(f"{words}: {error}")
+        if not observation.get("fault_at"):
+            return problems
+        try:
+            with self.step(f"{label}: markers"):
+                lines = self.read_markers(pod, observed_as)
+                (folder / "recorded.txt").write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+                self.say(f"{pod} holds audit events for {len(lines)} of the {len(observation.get('markers') or [])} "
+                         f"probe markers (read until two reads {MARKER_READ_SECONDS} s apart agreed)")
+            with self.step(f"{label}: reconcile"):
+                reconciled = self.reconcile_outage(mode, fault)
+                window = entry["fault_window"] = outage_figures(observation, lines)
+                kit = entry["kit_reconcile"] = {key: reconciled.get(key) for key in
+                                                ("during_outage", "after_recovery", "missing_acknowledged")}
+                during = kit["during_outage"] or {}
+                classes = ", ".join(f"{key} {count}" for key, count in window["not_served"].items())
+                self.say(f"markers sent while the fault command ran {window['sent']}, served {window['served']}, not "
+                         f"served {window['sent'] - window['served']}" + (f" ({classes})" if classes else "")
+                         + f", served without an audit row {window['served_without_audit_row']}; the kit's "
+                         f"during_outage: {during.get('missing')} of {during.get('sent')} missing")
+        except StepFailed as error:
+            problems.append(f"{words}: {error}")
+        return problems
+
+    def outage_primary(self):
+        """The primary through the Service's selector (after db-failover, the promoted standby): at one ready
+        replica and out of recovery."""
+        statefulset, _, statefulsets = self.current_primary()
+        pod = f"{statefulset}-0"
+        if statefulsets[statefulset]["ready"] != 1:
+            raise StepFailed(f"{statefulset}, the primary, is not ready")
+        if self.psql(pod, sql=IN_RECOVERY_SQL).stdout.strip() != "f":
+            raise StepFailed(f"{pod} is in recovery, so it is no primary")
+        return statefulset, pod
+
+    def observe_outage(self, mode, fault, target, entry):
+        """The kit's observer with the fault command after --, in its own process group, with a drill token
+        of its own in its environment."""
+        drill = f"audit-outage-{mode}-{fault}"
+        record = f"audit-outage/{mode}-{fault}/observe-{drill}.json"
+        seconds = OUTAGE_SECONDS if fault == "primary" else AUDIT_FAULT_SECONDS
+        limit = (OUTAGE_BASELINE_SECONDS + seconds + FENCE_SECONDS + WAIT_SECONDS + OUTAGE_RECOVERY_SECONDS[fault]
+                 + STABLE_SECONDS + 120)
+        env = {key: value for key, value in os.environ.items() if key != "GREENGATEWAY_PROBE_URL"}
+        env["GREENGATEWAY_BEARER_TOKEN"] = self.mint_token()
+        try:
+            result = self.call(self.outage_observe_command(mode, fault, target), env=env, timeout=limit,
+                               check=False, session=True)
+        finally:
+            if (self.records / record).is_file():
+                self.sub_records.append(record)
+            observation = self.read_record(record)
+            entry.update({key: observation.get(key) for key in ("verdict", "fault_command_exit",
+                                                                "fault_command_seconds", "detection_seconds",
+                                                                "rto_seconds", "longest_traffic_outage_seconds")})
+        if result.returncode == 2 and not observation:
+            raise InputError("qualification.py observe refused its input (exit 2)")
+        detection = observation.get("detection_seconds")
+        self.say("the observer " + (f"saw the first unhealthy sample {detection} s after the fault and recovery "
+                                    f"{observation.get('rto_seconds')} s after it" if detection is not None
+                                    else "saw no unhealthy sample after the fault")
+                 + f"; the fault command took {observation.get('fault_command_seconds')} s (exit "
+                 f"{observation.get('fault_command_exit')}); the observation had a drill token of its own, valid for "
+                 f"at most {TOKEN_SECONDS} s")
+        if result.returncode or observation.get("verdict") != "passed":
+            raise StepFailed(f"the observation {observation.get('verdict') or 'wrote no record'}" + (
+                ": " + "; ".join(str(reason) for reason in observation.get("reasons") or [])
+                if observation.get("reasons") else ""))
+        return observation
+
+    def verify_restored(self, statefulset, pod):
+        """After a fault command, whatever it printed: the primary's StatefulSet at 1 ready replica, the
+        Service selecting it, out of recovery, and the runtime role holding INSERT on the audit table. What is
+        not so is repaired (scale to 1, GRANT) and listed; Unrestored when that cannot be established."""
+        repaired = []
+        try:
+            facts = postgres_statefulsets(self.get_json(["get", "statefulsets"], DEPS)).get(statefulset) or {}
+            if facts.get("replicas") != 1:
+                self.call(self.kubectl(["scale", f"statefulset/{statefulset}", "--replicas=1"], DEPS), show=False)
+                repaired.append(f"scaled statefulset/{statefulset} back to 1 replica")
+            if self.call(self.wait_command(DEPS, "rollout", f"statefulset/{statefulset}"), show=False,
+                         check=False).returncode:
+                raise StepFailed(f"statefulset/{statefulset} was not ready within {WAIT_SECONDS} s")
+            primary = self.current_primary()[0]
+            if primary != statefulset:
+                raise StepFailed(f"the Service {PRIMARY_SERVICE} selects {primary}, not {statefulset}")
+            if self.psql(pod, sql=IN_RECOVERY_SQL).stdout.strip() != "f":
+                raise StepFailed(f"{pod} is in recovery")
+            if self.psql(pod, sql=PRIVILEGE_SQL).stdout.strip() != "t":
+                self.psql(pod, sql=GRANT_SQL)
+                if self.psql(pod, sql=PRIVILEGE_SQL).stdout.strip() != "t":
+                    raise StepFailed(f"the runtime role {RUNTIME_ROLE} could not be granted INSERT on {AUDIT_TABLE} "
+                                     "again")
+                repaired.append(f"granted INSERT on {AUDIT_TABLE} back to the runtime role {RUNTIME_ROLE}")
+        except StepFailed as error:
+            raise Unrestored(f"the fault could not be shown undone, so no further fault runs: {error}") from None
+        return repaired
+
+    def live_gateway_pods(self):
+        pods = [gateway_pod(item) for item in items_of(self.get_json(["get", "pods", "-l", SELECTOR], NAMESPACE))
+                if not (item.get("metadata") or {}).get("deletionTimestamp")]
+        return sorted(pods, key=lambda pod: pod["pod"])
+
+    def replica_counters(self):
+        """Each live replica's audit counters, replica-1 and replica-2 in pod name order."""
+        pods = self.live_gateway_pods()
+        if len(pods) != REPLICAS:
+            raise StepFailed(f"{len(pods)} live gateway pods, expected {REPLICAS}")
+        return [dict(pod, replica=f"replica-{index}", **self.pod_counters(pod["pod"]))
+                for index, pod in enumerate(pods, 1)]
+
+    def pod_counters(self, name):
+        """One pod's /metrics through a port-forward to it, which its readiness does not gate; one retry."""
+        for attempt in (1, 2):
+            try:
+                with self.forwarded(f"pod/{name}", NAMESPACE, METRICS_PORT) as port:
+                    return metric_counts(local_get(port, "/metrics"))
+            except StepFailed as error:
+                if attempt == 2:
+                    raise StepFailed(f"a gateway replica's audit counters could not be read: {error}") from None
+
+    def drained_counters(self):
+        """Each replica's counters once its audit queue is empty, read for at most DRAIN_SECONDS."""
+        deadline = time.monotonic() + DRAIN_SECONDS
+        while True:
+            counters = self.replica_counters()
+            if all(row["queue_depth"] == 0 for row in counters) or time.monotonic() >= deadline:
+                return counters
+            time.sleep(MONITORING_POLL_SECONDS)
+
+    def reconcile_outage(self, mode, fault):
+        """The kit's reconcile with no recovery-point target: a measurement, verdict measured."""
+        drill = f"audit-outage-{mode}-{fault}"
+        record = f"audit-outage/{mode}-{fault}/reconcile-{drill}.json"
+        result = self.call(self.outage_reconcile_command(mode, fault), check=False)
+        if (self.records / record).is_file():
+            self.sub_records.append(record)
+        if result.returncode == 2:
+            raise InputError("qualification.py reconcile refused its input (exit 2)")
+        reconciled = self.read_record(record)
+        if result.returncode or reconciled.get("verdict") != "measured":
+            raise StepFailed("qualification.py reconcile wrote no measurement")
+        return reconciled
+
+    def durability_setting(self):
+        """AUDIT_DURABILITY as the gateway container gets it, from its env and envFrom ConfigMaps:
+        ('unset', None) is the default, required."""
+        deployment = self.get_json(["get", "deployment", DEPLOYMENT], NAMESPACE)
+        pod = ((deployment.get("spec") or {}).get("template") or {}).get("spec") or {}
+        containers = [c for c in pod.get("containers") or [] if isinstance(c, dict) and c.get("name") == CONTAINER]
+        if len(containers) != 1:
+            raise StepFailed(f"the Deployment {DEPLOYMENT} has no single container named {CONTAINER}")
+        configmaps = {name: self.get_json(["get", "configmap", name], NAMESPACE)
+                      for name in q.referenced_configmaps(containers[0])}
+        return q.environment_value(containers[0], "AUDIT_DURABILITY", configmaps)
+
+    def set_durability(self, value):
+        """Set AUDIT_DURABILITY on the gateway container (None removes it), and wait until the rollout is done
+        and each live pod is Ready with that setting on the release digest. AUDIT_DURABILITY is outside the
+        static configuration fingerprint, so the rolling update completes."""
+        self.call(self.durability_command(value), show=False)
+        if self.call(self.wait_command(NAMESPACE, "rollout", f"deployment/{DEPLOYMENT}"), check=False).returncode:
+            raise StepFailed(f"the gateway's rollout did not complete within {WAIT_SECONDS} s")
+        if self.durability_setting() != (("set", value) if value else ("unset", None)):
+            raise StepFailed("the gateway Deployment does not hold the AUDIT_DURABILITY setting just made")
+
+        def settled():
+            pods = self.live_gateway_pods()
+            return len(pods) == REPLICAS and all(pod["ready"] and pod["durability"] == value
+                                                 and pod["digest"] == self.args.release_digest for pod in pods)
+        if not self.poll(SETTLE_SECONDS, settled):
+            raise StepFailed(f"the live gateway pods are not {REPLICAS} Ready pods with AUDIT_DURABILITY "
+                             + (f"={value}" if value else "unset") + " on the release digest")
+
+    def outage_notes(self):
+        """The counts this run's records hold, for the owner's box-5 decision; nothing is decided here."""
+        notes = ["Not decided here (D9): audit_outage_decision stays not_run. These are counts for the owner's "
+                 "box-5 decision; nothing is decided here."]
+        for entry in self.outage:
+            words = f"AUDIT_DURABILITY={entry['mode']}, {FAULT_WORDS[entry['fault']]} of {entry['seconds']} s"
+            window, kit = entry.get("fault_window"), entry.get("kit_reconcile") or {}
+            if window is None:
+                notes.append(f"{words}: no marker counts (observation {entry.get('verdict') or 'not reached'}).")
+                continue
+            classes = ", ".join(f"{key} {count}" for key, count in window["not_served"].items())
+            counted = [row for row in entry.get("replicas") or [] if row["refusals"] is not None]
+            totals = {}
+            for key in ("refusals", "dropped"):
+                summed = {}
+                for row in counted:
+                    for reason, count in row[key].items():
+                        summed[reason] = summed.get(reason, 0) + count
+                totals[key] = ", ".join(f"{reason} {count}" for reason, count in summed.items()) or "none read"
+            per_replica = "; ".join(f"{row['replica']}: refusals {sum(row['refusals'].values())}, dropped "
+                                    f"{sum(row['dropped'].values())}" if row["refusals"] is not None
+                                    else f"{row['replica']}: no counts, replaced or restarted"
+                                    for row in entry.get("replicas") or [])
+            during = kit.get("during_outage") or {}
+            notes.append(f"{words} (observation {entry.get('verdict')}): of {window['sent']} probe markers sent while "
+                         f"the fault command ran, {window['served']} were served and "
+                         f"{window['sent'] - window['served']} were not" + (f" ({classes})" if classes else "")
+                         + f"; {window['served_without_audit_row']} were served without an audit row; the kit's "
+                         f"during_outage window: {during.get('missing')} of {during.get('sent')} missing. Durability "
+                         f"refusals ({totals['refusals']}) and dropped audit events ({totals['dropped']}) over the "
+                         f"replicas ({per_replica}).")
+        notes.append("Counts of one reference run on one shared hosted VM, not a production result. Each replica's "
+                     "counts are the increase between reads before and after its observation, which spans the 60 s "
+                     "baseline, the fault, the recovery and 60 s of stability. Dropped events include the "
+                     "observation events of kubelet probes, of the driver's own /metrics reads and, when the alert "
+                     "drill ran first, of Prometheus's scrapes (AUDIT_SUCCESSFUL_PROBES_METRICS_ONLY is false).")
+        if self.facts.get("durability_restored") is False:
+            notes.append("The gateway Deployment was left with AUDIT_DURABILITY=best_effort: removing it failed.")
+        return notes
+
+    # -- evidence ----------------------------------------------------------------------------------------
+
+    def monitoring_evidence(self, document):
+        """alert_delivery and audit_outage_decision. alert_delivery is waived when the synthetic alert was
+        routed (owner decision O4) and failed when it was not; audit_outage_decision stays not_run whatever
+        happened (D9), listing the records that hold the counts. A drill that was not selected is not_run and
+        says so."""
+        kit = kit_revision()
+        for name, drill in (("alert_delivery", "alert"), ("audit_outage_decision", "audit-outage")):
+            # A drill that was not selected says so, as write_evidence says it of load_slo.
+            result = self.results.get(drill, {"status": "not selected"})
+            entry, status = document["drills"][name], result["status"]
+            notes = [f"Reference run (Part 3), not a production qualification: {drill} {status}"
+                     + (f" ({result['why']})" if result.get("why") else "") + "."]
+            if kit:
+                notes.append(kit)
+            notes += result.get("notes") or []
+            ran = status in ("passed", "failed")
+            if name == "alert_delivery":
+                entry["status"] = {"passed": "waived", "failed": "failed"}.get(status, "not_run")
+                if ran:
+                    entry["measured"].update(alert=q.DRILL_ALERT)
+                    entry["completed_at"] = result["completed_at"]
+            else:
+                entry["status"] = "not_run"
+            if ran:
+                entry["records"] = list(result["records"])
+            entry["notes"] = " ".join(notes)
 
 
 class Kube:
@@ -1128,7 +2085,7 @@ class LoadDrill:
         return notes
 
 
-class Run(LoadDrill, Kube):
+class Run(LoadDrill, MonitoringDrills, Kube):
     def __init__(self, args, runner, records, work):
         self.args, self.runner, self.records, self.work = args, runner, records, work
         self.run_id = args.run_id
@@ -1223,8 +2180,8 @@ class Run(LoadDrill, Kube):
         if drill == "release":
             return [display(self.release_command())]
         if drill == "bootstrap":
-            lines = [display(self.kubectl(["get", "namespace", NAMESPACE, DEPS, "--ignore-not-found", "-o", "name"]))
-                     + "   # refuses namespaces that already exist",
+            lines = [display(self.kubectl(["get", "namespace", NAMESPACE, DEPS, MONITORING, "--ignore-not-found",
+                                           "-o", "name"])) + "   # refuses namespaces that already exist",
                      "docker network inspect kind --format '{{json .IPAM.Config}}'   # unless --runner-cidr",
                      "openssl: a run CA, the PostgreSQL server certificate for " + " and ".join(DATABASE_HOSTS)
                      + ", and the drill token's RS256 signing key (private temporary directory)"]
@@ -1245,6 +2202,10 @@ class Run(LoadDrill, Kube):
             return self.failover_plan_lines()
         if drill == "load":
             return self.load_plan_lines()
+        if drill == "alert":
+            return self.alert_plan_lines()
+        if drill == "audit-outage":
+            return self.outage_plan_lines()
         return [display(self.kubectl(["get", "pods", "-l", SELECTOR, "-o", "json"], NAMESPACE))
                 + "   # chooses one running gateway pod",
                 "GREENGATEWAY_BEARER_TOKEN=<minted for this run> " + display(self.observe_command("<pod>"))]
@@ -1423,18 +2384,19 @@ class Run(LoadDrill, Kube):
     def drill_bootstrap(self):
         self.facts["image"] = self.image
         with self.step("absent-namespaces"):
-            found = self.call(self.kubectl(["get", "namespace", NAMESPACE, DEPS, "--ignore-not-found", "-o", "name"]),
-                              show=False).stdout.strip()
+            found = self.call(self.kubectl(["get", "namespace", NAMESPACE, DEPS, MONITORING, "--ignore-not-found",
+                                            "-o", "name"]), show=False).stdout.strip()
             if found:
                 raise InputError("the reference namespaces already exist on this context; bootstrap never reuses "
-                                 "them (delete gg-ref and gg-ref-deps first, or run without bootstrap)")
+                                 f"them (delete gg-ref, gg-ref-deps and {MONITORING} first, or run without bootstrap)")
         with self.step("runner-cidr"):
             self.cidr, source = self.detect_runner_cidr()
             self.facts.update(runner_cidr=self.cidr, runner_cidr_source=source)
         with self.step("render"):
             rendered = {path.name: path for path in render_overlay(self.work / "overlay", self.image, self.cidr)}
             covered = [name for _, files, _ in BOOTSTRAP for name in files]
-            if covered != sorted(rendered):
+            # The alert drill applies the monitoring stack itself.
+            if covered != sorted(name for name in rendered if name != MONITORING_FILE):
                 raise InputError("the overlay's files differ from the ones bootstrap applies")
         with self.step("tls"):
             self.make_tls()
@@ -1932,6 +2894,7 @@ class Run(LoadDrill, Kube):
                                       "provisional; reference targets, not SLOs.")
         if self.results.get("load", {}).get("status") in ("passed", "failed"):
             document["slo_source"] = " ".join(part for part in (document["slo_source"], LOAD_SLO_SOURCE) if part)
+        self.monitoring_evidence(document)
         q.write_record(self.records, "evidence.json", document)
         result = self.call(self.evidence_command(), check=False)
         if result.returncode:
@@ -2108,6 +3071,193 @@ class Failover(Kube):
         return sorted(str(name) for name in names)
 
 
+class Interrupted(BaseException):
+    """SIGTERM reached a fault command; raised so that its restore still runs."""
+
+
+class Fault(Kube):
+    """The fault commands of the audit-outage drill (`fault`), run only as the command after
+    `qualification.py observe ... --`, never by hand.
+
+      primary-outage  scales the StatefulSet the Service gg-ref-postgres selects to 0, waits until its pod
+                      is gone, holds the outage for --seconds, then scales it back to 1 and waits until it
+                      is ready
+      audit-only      revokes INSERT on greengateway.audit_events from the runtime role greengateway on the
+                      primary, holds for --seconds, then grants it back
+
+    The restore runs in a finally, also when the command fails or is interrupted (SIGINT, SIGTERM). The
+    drill re-checks afterwards and repairs what is still faulted. One line per step on stdout. Exit 0
+    faulted and restored, 1 failed, 2 refused before changing anything.
+    """
+
+    def __init__(self, args, runner):
+        self.args, self.runner = args, runner
+        # observe hands its own environment, the drill token included, to its fault command: nothing this
+        # command starts gets the token, because every call is given this environment explicitly.
+        self.env = {key: value for key, value in os.environ.items() if key != "GREENGATEWAY_BEARER_TOKEN"}
+        self.steps, self.problems, self.changed = [], [], False
+
+    def scale_command(self, statefulset, replicas):
+        return self.kubectl(["scale", f"statefulset/{statefulset}", f"--replicas={replicas}"], DEPS)
+
+    def plan_lines(self, kind, target):
+        lines = [display(self.kubectl(["get", "service", PRIMARY_SERVICE, "-o", "json"], DEPS))
+                 + "   # and statefulsets; refuses (exit 2, nothing changed) unless it selects "
+                 + (target if kind == "primary-outage" else f"the StatefulSet of {target}")]
+        if kind == "primary-outage":
+            return lines + [
+                display(self.scale_command(target, 0)),
+                display(self.kubectl(["get", "pods", "-l", "<pod selector of the StatefulSet>", "-o", "json"], DEPS))
+                + f"   # until no pod is left, at most {FENCE_SECONDS} s; then the outage is held {OUTAGE_SECONDS} s",
+                display(self.scale_command(target, 1)) + "   # in a finally, also when interrupted",
+                display(self.kubectl(["rollout", "status", f"statefulset/{target}", f"--timeout={WAIT_SECONDS}s"],
+                                     DEPS))]
+        return lines + [
+            display(self.kubectl(psql_arguments(target, PRIVILEGE_SQL), DEPS)) + "   # must print t",
+            display(self.kubectl(psql_arguments(target, REVOKE_SQL), DEPS)) + "   # then has_table_privilege must "
+            f"print f; held {AUDIT_FAULT_SECONDS} s",
+            display(self.kubectl(psql_arguments(target, GRANT_SQL), DEPS)) + "   # in a finally, also when "
+            "interrupted; then has_table_privilege must print t"]
+
+    @contextmanager
+    def step(self, name):
+        started = time.monotonic()
+        entry = {"step": name, "status": "running"}
+        self.steps.append(entry)
+        try:
+            yield
+        except BaseException:
+            entry["status"] = "failed"
+            raise
+        else:
+            entry["status"] = "passed"
+        finally:
+            entry["seconds"] = round(time.monotonic() - started, 3)
+
+    def say(self, text):
+        print(f"reference fault: {self.steps[-1]['step']}: {text}", flush=True)
+
+    def restoring(self, name, action):
+        """Undo the fault; a failure is kept, never raised, so the fault command still reports it."""
+        try:
+            with self.step(name):
+                action()
+        except (StepFailed, InputError, OSError, subprocess.SubprocessError) as error:
+            detail = str(error) if isinstance(error, (StepFailed, InputError)) else (
+                getattr(error, "strerror", None) or type(error).__name__)
+            self.problems.append(f"{name}: {detail}")
+            print(f"reference fault: {name}: failed: {detail}", file=sys.stderr, flush=True)
+
+    def privilege(self, pod):
+        return self.psql(pod, sql=PRIVILEGE_SQL).stdout.strip()
+
+    def primary(self):
+        """The StatefulSet the Service selects, and its pod selector; anything else refuses."""
+        try:
+            statefulset, _, statefulsets = self.current_primary()
+        except StepFailed as error:
+            raise InputError(f"{error}; nothing was changed") from None
+        if not statefulsets[statefulset]["match"]:
+            raise InputError(f"{statefulset} has no pod selector to wait on; nothing was changed")
+        return statefulset, statefulsets[statefulset]["match"]
+
+    def primary_outage(self):
+        a = self.args
+        with self.step("preconditions"):
+            statefulset, match = self.primary()
+            if statefulset != a.statefulset:
+                raise InputError(f"the Service {PRIMARY_SERVICE} selects {statefulset}, not {a.statefulset}; nothing "
+                                 "was changed")
+            self.say(f"the Service {PRIMARY_SERVICE} selects {a.statefulset}, at 1 replica")
+        self.changed = True
+        try:
+            with self.step("scale-down"):
+                self.call(self.scale_command(a.statefulset, 0), show=False)
+                self.say(f"scaled statefulset/{a.statefulset} to 0 replicas")
+            with self.step("gone"):
+                seconds = self.wait_gone(match, FENCE_SECONDS)
+                if seconds is None:
+                    raise StepFailed(f"a pod of {a.statefulset} was still there after {FENCE_SECONDS} s")
+                self.say(f"no pod of {a.statefulset} is left after {seconds} s; the primary is down")
+            with self.step("hold"):
+                hold(a.seconds)
+                self.say(f"held the outage for {a.seconds} s")
+        finally:
+            self.restoring("scale-up", lambda: self.scale_back(a.statefulset))
+
+    def scale_back(self, statefulset):
+        started = time.monotonic()
+        self.call(self.scale_command(statefulset, 1), show=False)
+        if self.call(self.kubectl(["rollout", "status", f"statefulset/{statefulset}", f"--timeout={WAIT_SECONDS}s"],
+                                  DEPS), show=False, check=False).returncode:
+            raise StepFailed(f"statefulset/{statefulset} was not ready within {WAIT_SECONDS} s of scaling it back")
+        self.say(f"scaled statefulset/{statefulset} back to 1 replica; ready after "
+                 f"{round(time.monotonic() - started, 1)} s")
+
+    def audit_only(self):
+        a = self.args
+        with self.step("preconditions"):
+            statefulset, _ = self.primary()
+            if f"{statefulset}-0" != a.pod:
+                raise InputError(f"{a.pod} is not the pod of {statefulset}, which the Service {PRIMARY_SERVICE} "
+                                 "selects; nothing was changed")
+            if self.psql(a.pod, sql=IN_RECOVERY_SQL).stdout.strip() != "f":
+                raise InputError(f"{a.pod} is in recovery, so it is no primary; nothing was changed")
+            if self.privilege(a.pod) != "t":
+                raise InputError(f"the runtime role {RUNTIME_ROLE} holds no INSERT on {AUDIT_TABLE} to revoke; "
+                                 "nothing was changed")
+            self.say(f"{a.pod} is the primary, and the runtime role {RUNTIME_ROLE} holds INSERT on {AUDIT_TABLE}")
+        self.changed = True
+        try:
+            with self.step("revoke"):
+                self.psql(a.pod, sql=REVOKE_SQL)
+                if self.privilege(a.pod) != "f":
+                    raise StepFailed(f"the runtime role still held INSERT on {AUDIT_TABLE} after REVOKE")
+                self.say(f"revoked INSERT on {AUDIT_TABLE} from the runtime role {RUNTIME_ROLE}")
+            with self.step("hold"):
+                hold(a.seconds)
+                self.say(f"the runtime role could not insert audit events for {a.seconds} s")
+        finally:
+            self.restoring("grant", lambda: self.grant_back(a.pod))
+
+    def grant_back(self, pod):
+        self.psql(pod, sql=GRANT_SQL)
+        if self.privilege(pod) != "t":
+            raise StepFailed(f"the runtime role did not hold INSERT on {AUDIT_TABLE} after GRANT")
+        self.say(f"granted INSERT on {AUDIT_TABLE} back to the runtime role {RUNTIME_ROLE}")
+
+    def interrupted(self, signum, frame):
+        raise Interrupted()
+
+    def run(self):
+        a = self.args
+        try:
+            previous = signal.signal(signal.SIGTERM, self.interrupted)
+        except (ValueError, OSError):
+            previous = None
+        reasons = []
+        try:
+            getattr(self, a.fault.replace("-", "_"))()
+        except (StepFailed, InputError) as error:
+            reasons.append(str(error))
+        except (Interrupted, KeyboardInterrupt):
+            reasons.append("interrupted")
+        except (OSError, subprocess.SubprocessError) as error:
+            detail = getattr(error, "strerror", None) or type(error).__name__
+            reasons.append(f"a local file or process operation failed: {detail}")
+        finally:
+            if previous is not None:
+                signal.signal(signal.SIGTERM, previous)
+        reasons += self.problems
+        if not reasons:
+            print(f"reference fault: passed; {a.fault} held {a.seconds} s and undone", flush=True)
+            return 0
+        verdict = "failed" if self.changed else "refused"
+        failed = next((step["step"] for step in self.steps if step["status"] == "failed"), a.fault)
+        print(f"reference fault: {verdict} at step {failed}: {'; '.join(reasons)}", file=sys.stderr, flush=True)
+        return 1 if self.changed else 2
+
+
 def default_drills(args):
     """Every Part 1 and Part 2 drill that is built; upgrade only with a predecessor."""
     given = getattr(args, "upgrade_from_digest", None) is not None
@@ -2126,6 +3276,16 @@ def build_parser():
         failover.add_argument(option, required=True, type=pattern_argument(q.DNS_LABEL, "expected a StatefulSet name"))
     failover.add_argument("--counts", required=True, help="the count snapshot taken before the drill")
     failover.add_argument("--records-dir", required=True)
+    # The fault sub-command is internal too: the audit-outage drill's fault commands.
+    fault = commands.add_parser("fault")
+    fault.add_argument("--context", required=True, type=pattern_argument(CONTEXT, "expected a kubectl context"))
+    fault.add_argument("--kubectl", default="kubectl")
+    kinds = fault.add_subparsers(dest="fault", required=True, metavar="{primary-outage,audit-only}")
+    for kind, option, what in (("primary-outage", "--statefulset", "the primary's StatefulSet"),
+                               ("audit-only", "--pod", "the primary's pod")):
+        parser_of_kind = kinds.add_parser(kind)
+        parser_of_kind.add_argument(option, required=True, type=pattern_argument(q.DNS_LABEL, f"expected {what}"))
+        parser_of_kind.add_argument("--seconds", required=True, type=fault_seconds)
     for name, required in (("plan", False), ("run", True)):
         command = commands.add_parser(name, help="print the ordered drills and commands" if name == "plan"
                                       else "run the selected drills and write the evidence")
@@ -2185,6 +3345,10 @@ def checked(args):
         raise InputError(f"a Part 2 drill observes under its run ID plus a suffix such as "
                          f"{MARKER_SUFFIXES['db-failover']}, so --run-id may have at most {PART2_RUN_ID_MAX} "
                          "characters")
+    if "audit-outage" in selected and len(args.run_id) > OUTAGE_RUN_ID_MAX:
+        raise InputError(f"the audit-outage drill observes under its run ID plus a suffix such as "
+                         f"{MARKER_SUFFIXES['audit-outage-required-primary']}, so --run-id may have at most "
+                         f"{OUTAGE_RUN_ID_MAX} characters")
     predecessor = (args.upgrade_from_digest, args.upgrade_from_sha, args.upgrade_from_ref,
                    args.upgrade_from_evidence_dir)
     if any(value is not None for value in predecessor):
@@ -2216,6 +3380,8 @@ def main(argv=None, runner=None):
         return exit_.code if isinstance(exit_.code, int) else 2
     if args.command == "failover":
         return Failover(args, runner or Runner()).run()
+    if args.command == "fault":
+        return Fault(args, runner or Runner()).run()
     if args.drills is None:
         args.drills = default_drills(args)
     if args.command == "plan":

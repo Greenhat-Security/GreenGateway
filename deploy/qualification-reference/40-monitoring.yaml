@@ -1,0 +1,390 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# The monitoring stack of the reference run's alert drill (#389 Part 3):
+# Prometheus with the shipped alert rules, an Alertmanager, and a webhook stub
+# standing in for a receiver. Bootstrap does not apply this file; the alert
+# drill of scripts/qualification_reference.py does, after it has created the
+# ConfigMap gg-ref-monitoring/gg-ref-prometheus-rules from
+# docs/deployment/alerts/greengateway.rules.yml, so Prometheus loads the shipped
+# rules byte for byte, never a copy kept here.
+#
+# Only the drill's synthetic GreenGatewayQualificationDrill alert is routed, to
+# the receiver qualification-reference, whose webhook is the stub below: an
+# nginx that answers 204 and logs the method, path and status of each request,
+# never a body. Every other alert, the shipped rules' own included, reaches the
+# root route's receiver `discard`, which has no integration. Nothing here pages
+# a person, and the stub is not a page.
+#
+# Prometheus finds the gateway replicas through the headless Service
+# greengateway-metrics (DNS A records, refreshed every 15 s) and scrapes /metrics
+# on port 8080, which 30-network-policies.yaml admits from these Prometheus pods
+# alone. There is no reviewed target inventory: a Deployment's pods get new
+# names and addresses on every start, so `instance` stays the pod address, the
+# expected-target rules of docs/deployment/operational-alerts.md fire, and the
+# real-rule drill GreenGatewayMetricsTargetDown is not run (D13 of the #389
+# specification; docs/deployment/qualification.md, section 8).
+#
+# gg-ref-monitoring has no NetworkPolicy, as gg-ref-deps has none: its
+# workloads can open connections like any unconfined pod of this throwaway
+# cluster, and nothing proves otherwise. What stands in the way of PostgreSQL
+# there is its TLS-only pg_hba and the generated per-role passwords, none of
+# which exists in this namespace; the drill reaches the Prometheus and
+# Alertmanager APIs only through kubectl port-forward. The reference run proves
+# the gateway's boundary, not this namespace's.
+#
+# Images: Prometheus v3.14.0 (the version of the promtool pinned in
+# build-tools.json) and Alertmanager v0.35.1, each pinned by its multi-platform
+# index digest on quay.io and recorded in docs/deployment/dependency-controls.md;
+# the stub reuses the overlay's pinned nginx. The Prometheus and Alertmanager
+# images both run as nobody on a BusyBox base (GPL-2.0, recorded there too).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gg-ref-prometheus
+  namespace: gg-ref-monitoring
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+    rule_files:
+      - /etc/prometheus/rules/greengateway.rules.yml
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets: ['gg-ref-alertmanager.gg-ref-monitoring.svc.cluster.local:9093']
+    scrape_configs:
+      - job_name: greengateway
+        honor_labels: false
+        metrics_path: /metrics
+        dns_sd_configs:
+          - names: ['greengateway-metrics.gg-ref.svc.cluster.local']
+            type: A
+            port: 8080
+            refresh_interval: 15s
+        # As docs/deployment/alerts/prometheus.example.yml: only operator-owned
+        # labels. The mode is set here; instance stays the pod address (D13).
+        relabel_configs:
+          - target_label: deployment_mode
+            replacement: cluster
+          - action: labelkeep
+            regex: '__.*|job|instance|deployment_mode'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gg-ref-prometheus
+  namespace: gg-ref-monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gg-ref-prometheus
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gg-ref-prometheus
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: prometheus
+          image: quay.io/prometheus/prometheus:v3.14.0@sha256:5ce7540c3c00ef4ab0c9d2c995c6a5b9c421f44b4a115d97a2c7af3b1c21cbb0
+          imagePullPolicy: IfNotPresent
+          # No lifecycle or admin API: the drill only reads.
+          args:
+            - --config.file=/etc/prometheus/config/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=6h
+            - --web.listen-address=:9090
+          ports:
+            - name: http
+              containerPort: 9090
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: http
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus/config
+              readOnly: true
+            - name: rules
+              mountPath: /etc/prometheus/rules
+              readOnly: true
+            - name: data
+              mountPath: /prometheus
+      volumes:
+        - name: config
+          configMap:
+            name: gg-ref-prometheus
+        - name: rules
+          configMap:
+            name: gg-ref-prometheus-rules
+        - name: data
+          emptyDir:
+            sizeLimit: 512Mi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gg-ref-alertmanager
+  namespace: gg-ref-monitoring
+data:
+  alertmanager.yml: |
+    route:
+      receiver: discard
+      group_by: [alertname, qualification_run]
+      group_wait: 5s
+      group_interval: 1m
+      repeat_interval: 12h
+      routes:
+        - matchers: ['alertname="GreenGatewayQualificationDrill"']
+          receiver: qualification-reference
+    receivers:
+      # No integration: an alert routed here is dropped.
+      - name: discard
+      - name: qualification-reference
+        webhook_configs:
+          - url: http://gg-ref-alert-receiver.gg-ref-monitoring.svc.cluster.local:8080/alerts
+            send_resolved: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gg-ref-alertmanager
+  namespace: gg-ref-monitoring
+spec:
+  selector:
+    app.kubernetes.io/name: gg-ref-alertmanager
+  ports:
+    - name: http
+      port: 9093
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gg-ref-alertmanager
+  namespace: gg-ref-monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gg-ref-alertmanager
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gg-ref-alertmanager
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: alertmanager
+          image: quay.io/prometheus/alertmanager:v0.35.1@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09
+          imagePullPolicy: IfNotPresent
+          # One instance: an empty cluster address turns gossip off.
+          args:
+            - --config.file=/etc/alertmanager/config/alertmanager.yml
+            - --storage.path=/alertmanager
+            - --cluster.listen-address=
+            - --web.listen-address=:9093
+          ports:
+            - name: http
+              containerPort: 9093
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: http
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/alertmanager/config
+              readOnly: true
+            - name: data
+              mountPath: /alertmanager
+      volumes:
+        - name: config
+          configMap:
+            name: gg-ref-alertmanager
+        - name: data
+          emptyDir:
+            sizeLimit: 64Mi
+---
+# The webhook stub: 204 for POST /alerts, 200 for its readiness path, 404 for
+# anything else. Its access log line is the time, method, path and status.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gg-ref-alert-receiver
+  namespace: gg-ref-monitoring
+data:
+  receiver.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr warn;
+    events { worker_connections 64; }
+    http {
+      log_format stub '$time_iso8601 $request_method $uri $status';
+      access_log /dev/stdout stub;
+      client_body_temp_path /tmp/client_body;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      scgi_temp_path /tmp/scgi;
+      server {
+        listen 8080;
+        location = /alerts {
+          return 204;
+        }
+        location = /ready {
+          return 200;
+        }
+        location / {
+          return 404;
+        }
+      }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gg-ref-alert-receiver
+  namespace: gg-ref-monitoring
+spec:
+  selector:
+    app.kubernetes.io/name: gg-ref-alert-receiver
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gg-ref-alert-receiver
+  namespace: gg-ref-monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gg-ref-alert-receiver
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gg-ref-alert-receiver
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+          imagePullPolicy: IfNotPresent
+          # As 13-identity-and-upstream.yaml: the image's entrypoint rewrites
+          # its own configuration, which a read-only root filesystem refuses.
+          command: ["nginx", "-c", "/etc/nginx/reference/receiver.conf", "-g", "daemon off;"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx/reference
+              readOnly: true
+            - name: cache
+              mountPath: /var/cache/nginx
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: gg-ref-alert-receiver
+        - name: cache
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+# The scrape targets: one DNS A record per ready gateway replica, which the
+# Prometheus job above resolves. Headless, so nothing is load-balanced and each
+# replica is scraped on its own.
+apiVersion: v1
+kind: Service
+metadata:
+  name: greengateway-metrics
+  namespace: gg-ref
+spec:
+  clusterIP: None
+  selector:
+    app: greengateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

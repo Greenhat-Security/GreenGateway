@@ -8,9 +8,12 @@
 # deploy-static, deploy-live, netpol and replica-loss, Part 2's db-failover,
 # a scripted PostgreSQL promotion, and Part 3's load, the reference load
 # profile through the NodePort with a reference-only caller whose limits the
-# reference cluster lifts, so it proves nothing about rate limiting under load.
-# Part 2's pitr and upgrade and Part 3's alert and audit-outage are being
-# built, and the driver refuses them.
+# reference cluster lifts, so it proves nothing about rate limiting under load;
+# alert, which routes one synthetic alert through a reference Prometheus and
+# Alertmanager to a webhook stub, not a page; and audit-outage, which counts
+# what each audit durability mode refuses and drops during a primary outage
+# and an audit-only fault, for the owner's decision. Part 2's pitr and upgrade
+# are being built, and the driver refuses them.
 #
 # A reference run shows that the kit runs end to end on one conformant cluster,
 # that one promoted release deploys in cluster mode and passes these drills, and
