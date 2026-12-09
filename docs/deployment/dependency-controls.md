@@ -366,6 +366,40 @@ that file names from quay.io, and change `CALICO_VERSION`,
 `scripts/test_qualification.py` requires every pin in the workflow to appear
 here.
 
+The alert drill of Part 3 adds two images to the reference overlay, both in
+`deploy/qualification-reference/40-monitoring.yaml` and pinned there by digest
+like the other reference workloads; the owner approved them with Part 3 on
+9 December 2026. Its webhook stub reuses the overlay's pinned nginx.
+
+| Image | Pin | Source and check | Licence | Why this one |
+| --- | --- | --- | --- | --- |
+| Prometheus | `quay.io/prometheus/prometheus:v3.14.0@sha256:5ce7540c3c00ef4ab0c9d2c995c6a5b9c421f44b4a115d97a2c7af3b1c21cbb0` | quay.io's tag API and the registry's `Docker-Content-Digest` for the multi-platform index, which matches the sha256 of the index bytes (checked on 2026-12-09); pulled by digest | Apache-2.0 (Prometheus); the image's base is BusyBox, GPL-2.0 | the version of the `promtool` pinned in `build-tools.json`, 3.14.0, so the reference cluster evaluates the shipped rules with the Prometheus their rule tests use |
+| Alertmanager | `quay.io/prometheus/alertmanager:v0.35.1@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09` | checked the same way | Apache-2.0 (Alertmanager); the image's base is BusyBox, GPL-2.0 | the newest stable Alertmanager release (2026-11-24) when Part 3 was built |
+
+Prometheus 3.14 has had no patch release: the later patch releases of the 3.13
+long-term-support line and 3.15.1 carry security fixes that 3.14.0 lacks (a
+newer Go for `net/http` and `crypto/tls`, `golang.org/x/net` for HTTP/2,
+`klauspost/compress`, gRPC, and two distrusted CA certificates). The exposure is
+small: the cluster is thrown away after each reference run, nothing outside it
+connects to Prometheus, and the drill reaches its API only through
+`kubectl port-forward` on the runner's loopback. Moving to a patched release
+means moving `promtool` in `build-tools.json` with it, which is a change of its
+own.
+
+Both images are built `FROM quay.io/prometheus/busybox-<os>-<arch>` and run as
+`nobody`, as their Dockerfiles at those tags say: their binaries are
+Apache-2.0, and their base is BusyBox, under GPL-2.0. The overlay already runs
+BusyBox (the pinned `busybox:1.37.0` of the network probes and the gateway's
+init container), so this adds no new licence class. The run pulls both images
+by digest from quay.io onto its throwaway cluster; the project neither
+rebuilds nor publishes them.
+
+To update either, take the new index digest from quay.io's tag API and the
+registry's `Docker-Content-Digest`, keep Prometheus at the `promtool` version in
+`build-tools.json`, and change `40-monitoring.yaml` and this table in one pull
+request. `ReferenceMonitoringOverlayTests` in `scripts/test_qualification.py`
+requires both pins to appear here exactly as the overlay has them.
+
 
 ## Minimal production runtime
 

@@ -110,3 +110,34 @@ spec:
       ports:
         - protocol: TCP
           port: 9090
+---
+# Part 3: the reference Prometheus (40-monitoring.yaml, which the alert drill
+# applies) scrapes /metrics from each replica, through the headless Service
+# greengateway-metrics. Only its pods, in gg-ref-monitoring, are admitted, and
+# only to port 8080; the admin port stays closed to them. /metrics is on the
+# data listener and a NetworkPolicy works at layer 4, so this opens the whole
+# data listener to those pods: with no token they reach only the answers of
+# the paths exempt from authentication (the probes, /metrics, /health and
+# /version). netpol-cases.json proves the admission and two denials with
+# probes that carry the Prometheus label, and do not.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: greengateway-metrics-scrape
+  namespace: gg-ref
+spec:
+  podSelector:
+    matchLabels:
+      app: greengateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gg-ref-monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gg-ref-prometheus
+      ports:
+        - protocol: TCP
+          port: 8080

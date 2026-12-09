@@ -390,18 +390,58 @@ notification and acknowledgement times into the record's `notified_at` and
 `acknowledged_at` and the evidence's `alert_delivery.measured`. See
 [operational alerts](operational-alerts.md) for the rules and their owners.
 
+**The real-rule drill needs targets with stable names.** The example above
+relies on a reviewed target inventory like
+`docs/deployment/alerts/targets.example.rules.yml`: one
+`greengateway_monitoring:target_expected` record per replica, under an opaque
+`instance` that stays when its target leaves service discovery. A Deployment
+cannot keep such names. Its pods get new names and addresses on every start, so
+`instance` cannot be relabelled to a value that survives a restart, an inventory
+written from today's pods is wrong after the next rollout, and a scaled-away pod
+simply leaves discovery, so `up` never reads 0 for it. Drill
+`GreenGatewayMetricsTargetDown` only where each replica keeps its identity:
+StatefulSet ordinals, one Deployment per replica, or static targets. The
+[reference run](#reference-run) runs a Deployment, so it routes only a
+synthetic alert.
+
 ## 9. Audit delivery during a sustained database outage
 
-Audit delivery is bounded and best-effort while the database is unavailable:
-events wait in a queue of fixed capacity (`greengateway_audit_queue_capacity`),
-and admission or delivery failures are counted in `audit_events_dropped_total`
-rather than blocking traffic. Whether that meets your requirements is a
-decision for the audit or security owner, not a test result. Supply it with evidence: the failover
-drill's `during_outage` counts, the increase of `audit_events_dropped_total`
-over the drill window, and, if your requirements concern longer outages, a
-separate observer run (`--manual-fault`) while the qualification database stays
-unavailable for the duration you must tolerate. Record the decision and the
-deciding role in `audit_outage_decision`.
+What the gateway does with its audit records while their store fails depends on
+[`AUDIT_DURABILITY`](../configuration.md#audit_durability):
+
+- **`required`, the default.** An authentication or authorization decision is
+  acted on only once its audit record has committed. When the record cannot
+  commit (the store refuses or fails the write, the audit writer's queue is full
+  or closed, or the commit does not finish within `AUDIT_DURABILITY_TIMEOUT_MS`),
+  the request is answered `503 audit_unavailable` before any upstream, tool or
+  handler work, and `greengateway_audit_durability_refusals_total{reason}`
+  counts it by `admission`, `store` or `timeout`. Recovery needs no restart.
+- **`best_effort`, the explicit opt-out.** Decisions are queued and acted on at
+  once; a record the store later loses is only counted.
+- **In both modes,** the records written after a decision is acted on (the
+  request's observation, upstream and egress events, tool, lifecycle,
+  admin-plane and discovery events) and the decisions the MCP tool runtime and
+  the admin handlers take later keep bounded asynchronous delivery: they wait in
+  a queue of fixed capacity (`greengateway_audit_queue_capacity`) and are
+  counted on `audit_events_dropped_total{reason}` when they are lost.
+
+So the modes differ when the audit store alone fails while the rest of the
+database works: `required` refuses what it cannot record, and `best_effort`
+serves it unrecorded. During an outage of a cluster-mode primary, readiness
+fails with `storage_unavailable` and the replicas refuse protected traffic in
+both modes; what is lost then are the records written after a decision.
+
+Whether that meets your requirements is a decision for the audit or security
+owner, not a test result. Supply it with counts per replica, under the mode you
+will run: the increase of `greengateway_audit_durability_refusals_total` and
+`audit_events_dropped_total` over each fault, read from each replica's
+`/metrics`, and how many probe markers were served without an audit row. The
+failover drill's `during_outage` counts are one input; the
+[reference run](#reference-run)'s `audit-outage` drill shows how to gather the
+rest. If your requirements concern longer outages, observe a separate run
+(`--manual-fault`) while the qualification database stays unavailable for the
+duration you must tolerate. Record the decision and the deciding role in
+`audit_outage_decision`.
 
 ## 10. Check and sign off
 
@@ -458,7 +498,10 @@ Part 1 runs the drills `release` (section 0), `bootstrap`, `deploy-static` and
 [below](#database-failover-db-failover). Its point-in-time restore (`pitr`,
 section 6) and upgrade (`upgrade`, section 7) drills are being built: the
 driver refuses them for now, and their evidence entries stay `not_run` and say
-so. Load, alerts and the audit-outage runs belong to Part 3 and stay `not_run`.
+so. Part 3 adds `alert` (section 8, `alert_delivery`) and `audit-outage`
+(section 9, `audit_outage_decision`), described [below](#alert-routing-alert);
+its `load` drill (section 3, `load_slo`) is being built, and the driver refuses
+it.
 
 - **A reference run proves:** that these drills run end to end on one
   conformant cluster, that one promoted, provenance-verified release deploys in
@@ -622,6 +665,130 @@ recovery point, and never below 30 s and 5 s respectively; this section will
 then name the run and its measured values. A drill over its recovery-time
 target fails, `reconcile` fails one over its recovery-point target, and a
 failed drill's evidence keeps its measurements and its targets.
+
+### Alert routing (`alert`)
+
+The drill deploys `deploy/qualification-reference/40-monitoring.yaml` into the
+namespace `gg-ref-monitoring`, which bootstrap creates with the others:
+Prometheus v3.14.0, the version of the pinned `promtool`, loading the shipped
+rules `docs/deployment/alerts/greengateway.rules.yml` byte for byte from a
+ConfigMap the driver creates from that file; Alertmanager v0.35.1; and a webhook
+stub on the overlay's pinned nginx, which answers `204` and logs only the time,
+method, path and status of each request. Both images are pinned by digest (see
+[dependency controls](dependency-controls.md#reference-run-tools)). Prometheus
+finds the two gateway replicas through the headless Service
+`greengateway-metrics` and scrapes each one's `/metrics` on port 8080. The
+NetworkPolicy `greengateway-metrics-scrape` admits only the Prometheus pods of
+`gg-ref-monitoring` to that port, which three NetworkPolicy cases prove: an
+allow (`metrics-from-prometheus`) and two denials with it as their control (an
+unlabelled pod beside Prometheus, and the Prometheus label in `gg-ref-deps`).
+`gg-ref-monitoring` itself has no NetworkPolicy, as `gg-ref-deps` has none: its
+pods reach whatever an unconfined pod can, PostgreSQL's port included, where
+TLS and generated per-role passwords stand, none of which exists in that
+namespace. The reference run proves the gateway's boundary, not that
+namespace's.
+
+Alertmanager's root route goes to the receiver `discard`, which has no
+integration; one child route sends `GreenGatewayQualificationDrill` alone to
+`qualification-reference`, whose webhook is the stub. The driver waits at most
+180 s until Prometheus has loaded every shipped rule group, has evaluated every
+alert rule `ok` and has found the Alertmanager; how many gateway replicas it
+scrapes is printed and recorded, never judged, because the synthetic alert's
+routing does not depend on it. Then
+`qualification.py alert --synthetic --expect-receiver qualification-reference`
+posts one alert through a port-forward to the Alertmanager Service and requires
+that Alertmanager routes it to `qualification-reference`, and the driver reads
+the stub's log, at most 60 s, for the notification. The shipped rules' own
+alerts, routed to `discard`, are listed as facts: with no target inventory,
+`GreenGatewayExpectedTargetsMissing` and
+`GreenGatewayMonitoringConfigurationInvalid` are expected among them (section 8
+says why a Deployment gives none). The monitoring stack is left running on the
+throwaway cluster.
+
+- **The reference drill proves:** that Prometheus at the pinned version loads
+  and evaluates the shipped rules, that an Alertmanager with this routing sends
+  the synthetic alert to the intended receiver and to no other, and that the
+  receiver's webhook was called.
+- **It does not prove:** delivery to a person or to a paging system (the stub is
+  not a page); a real rule firing on a real condition, since a Deployment gives
+  no stable target inventory (section 8); any operator's Alertmanager routing,
+  silences or inhibitions.
+
+`alert_delivery` is recorded `waived`, with notes naming the repository owner's
+Part 3 approval of 9 December 2026 of a synthetic-alert-only drill (default (a)
+of D13 in the #389 specification); the routing result is still recorded, in
+`alert/alert.json`, and printed. When the routing fails, `alert_delivery` is
+`failed`.
+
+### Audit outage counts (`audit-outage`)
+
+Counts for the owner's decision of section 9; the drill decides nothing, and
+`audit_outage_decision` stays `not_run`. It first requires that the gateway
+container sets no `AUDIT_DURABILITY`, in its env or its envFrom ConfigMaps, so
+that the gateways run the default, `required`, and removing the setting later
+restores it. Then, once per mode, `required` and then `best_effort` (set with
+`kubectl set env` on the gateway Deployment: a rolling update, which the
+static configuration fingerprint allows because it does not compare the
+setting), it runs two faults, each as the command after `--` of
+`qualification.py observe` with a 60 s baseline, through the driver's internal
+`fault` sub-command:
+
+1. a primary outage: the StatefulSet that the Service `gg-ref-postgres` selects
+   (after `db-failover`, the promoted standby; never a fixed name) is scaled to
+   0, held at 0 for 300 s once its pod is gone, and scaled back to 1;
+2. an audit-only fault: `REVOKE INSERT ON TABLE greengateway.audit_events FROM
+   greengateway` on the primary, held for 300 s, then `GRANT` back.
+
+The observer expects a disruption from both primary outages and from the
+audit-only fault under `required`, which refuses what it cannot record;
+`best_effort` serves through its audit-only fault. Each fault is undone in a
+`finally`, also when its command is interrupted. Afterwards the driver checks
+that the primary is back at one ready replica, selected by the Service and out
+of recovery, and that the runtime role holds `INSERT` again; it repairs what is
+not, says so and fails the drill, or stops the drill when it cannot. It removes
+`AUDIT_DURABILITY` again at the end, also after a failure, and the evidence
+says so if that failed.
+
+Before and after each fault the driver reads every replica's `/metrics`
+through a port-forward to its pod, which readiness does not gate:
+`greengateway_audit_durability_refusals_total` and
+`audit_events_dropped_total` by reason, and `greengateway_audit_queue_depth`,
+read again for up to 120 s until the queue is empty. It prints one line per
+replica, without pod names, such as
+`required primary outage 300 s replica-1: refusals admission 0 store 0 timeout 0; dropped closed 0 full 0 control_full 0 disconnected 0 sink_error 0 sqlite 0 postgres 14; restarts 0; queue 0`.
+A replica replaced or restarted during a fault has no counts, and the drill
+fails. It then reads the probe markers the primary holds, as `db-failover`
+does, and runs `qualification.py reconcile` without a target. Over the window
+in which the fault command ran it counts the markers sent, served, not served
+(by status or error) and served without an audit row; the kit's own
+`during_outage` window ends at recovery, which comes at once when nothing was
+disrupted, so it cannot show the last. `audit-outage.json` holds every figure,
+and the evidence notes give each fault's totals.
+
+- **The reference drill proves:** how one release's two replicas answered and
+  counted a 300 s primary outage and a 300 s audit-only fault under each mode,
+  on the reference cluster.
+- **It does not prove:** behaviour under longer outages, under other faults (a
+  stalled rather than a refusing store, a partition) or under load; that the
+  counts hold elsewhere: they are one run on one shared hosted VM, and the
+  drops include the observation events of kubelet probes, of the driver's own
+  `/metrics` reads and, when `alert` ran first, of Prometheus's scrapes
+  (`AUDIT_SUCCESSFUL_PROBES_METRICS_ONLY` is false).
+
+Each of its four observations runs under its own run ID, the run's ID plus
+`-rq-pri`, `-rq-aud`, `-be-pri` or `-be-aud`, so a run that selects
+`audit-outage` needs a run ID of at most 41 characters (35 with a Part 2
+drill). It needs `bootstrap`, with `release`, in the same run, because its
+drill tokens are signed with the key that run's bootstrap published, and a
+selected `deploy-live` or `db-failover` that did not pass skips it. `alert`
+needs `bootstrap` in the same run too. Both run only when named: the driver's
+default selection stays the built Part 1 and Part 2 drills. On a cluster you
+supply, they need, beyond what the earlier drills need, the rights to create
+and read the monitoring stack's objects (and the Service `greengateway-metrics`
+in `gg-ref`), to read the webhook stub's log, to `port-forward` to the gateway
+pods and the monitoring workloads, to `exec` into the PostgreSQL pods, to patch
+the gateway Deployment (`kubectl set env`) and to scale the PostgreSQL
+StatefulSets.
 
 ## What CI checks
 

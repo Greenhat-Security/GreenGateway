@@ -15,7 +15,11 @@
 # gg-ref-deps holds what the gateway depends on (PostgreSQL, the JWKS issuer,
 # the upstream) and a deny target, at `baseline`. It is also the "other
 # namespace" of the NetworkPolicy cases, and the management namespace whose
-# labelled pods may reach the admin listener.
+# labelled pods may reach the admin listener. gg-ref-monitoring, at
+# `restricted`, holds the reference Prometheus and Alertmanager of the alert
+# drill (40-monitoring.yaml); bootstrap creates it with the others, so the
+# NetworkPolicy drill can place its scrape probes there before anything runs
+# in it.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -34,3 +38,12 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/audit: restricted
     greengateway-management: "true"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gg-ref-monitoring
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
