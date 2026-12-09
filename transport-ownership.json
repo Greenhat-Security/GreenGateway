@@ -610,17 +610,6 @@
         ]
       },
       {
-        "package": "crossbeam-epoch@0.9.21|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d",
-        "features": [
-          "alloc",
-          "std"
-        ],
-        "dependencies": [
-          "crossbeam-utils@0.8.23|registry+https://github.com/rust-lang/crates.io-index"
-        ]
-      },
-      {
         "package": "crossbeam-utils@0.8.23|registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6",
         "features": [
@@ -852,9 +841,7 @@
       {
         "package": "evmap@11.0.0|registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "1b8874945f036109c72242964c1174cf99434e30cfa45bf45fedc983f50046f8",
-        "features": [
-          "default"
-        ],
+        "features": [],
         "dependencies": [
           "hashbag@0.1.13|registry+https://github.com/rust-lang/crates.io-index",
           "left-right@0.11.8|registry+https://github.com/rust-lang/crates.io-index",
@@ -1173,7 +1160,7 @@
           "ipnet@2.12.2|registry+https://github.com/rust-lang/crates.io-index",
           "jsonschema@0.60.2|registry+https://github.com/rust-lang/crates.io-index",
           "jsonwebtoken@12.0.0|registry+https://github.com/rust-lang/crates.io-index",
-          "metrics-exporter-prometheus@0.18.3|registry+https://github.com/rust-lang/crates.io-index",
+          "metrics-exporter-prometheus@0.19.0|registry+https://github.com/rust-lang/crates.io-index",
           "metrics@0.25.1|registry+https://github.com/rust-lang/crates.io-index",
           "mime_guess@2.0.5|registry+https://github.com/rust-lang/crates.io-index",
           "notify@8.2.2|registry+https://github.com/rust-lang/crates.io-index",
@@ -1331,17 +1318,6 @@
         "checksum": "7040a10f52cba493ddb09926e15d10a9d8a28043708a405931fe4c6f19fac064",
         "features": [],
         "dependencies": []
-      },
-      {
-        "package": "hashbrown@0.16.1|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100",
-        "features": [
-          "default-hasher",
-          "raw-entry"
-        ],
-        "dependencies": [
-          "foldhash@0.2.0|registry+https://github.com/rust-lang/crates.io-index"
-        ]
       },
       {
         "package": "hashbrown@0.17.1|registry+https://github.com/rust-lang/crates.io-index",
@@ -2129,24 +2105,23 @@
         "dependencies": []
       },
       {
-        "package": "metrics-exporter-prometheus@0.18.3|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "1db0d8f1fc9e62caebd0319e11eaec5822b0186c171568f0480b46a0137f9108",
+        "package": "metrics-exporter-prometheus@0.19.0|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "35b1bf7b78f45da08f1b25d6ca972ba8ea827ecb212ce84ea9356ccc0d34887f",
         "features": [],
         "dependencies": [
-          "base64@0.22.1|registry+https://github.com/rust-lang/crates.io-index",
+          "base64@0.23.1|registry+https://github.com/rust-lang/crates.io-index",
           "evmap@11.0.0|registry+https://github.com/rust-lang/crates.io-index",
           "indexmap@2.14.2|registry+https://github.com/rust-lang/crates.io-index",
-          "metrics-util@0.20.4|registry+https://github.com/rust-lang/crates.io-index",
-          "metrics@0.24.6|registry+https://github.com/rust-lang/crates.io-index",
+          "metrics-util@0.21.0|registry+https://github.com/rust-lang/crates.io-index",
+          "metrics@0.25.1|registry+https://github.com/rust-lang/crates.io-index",
           "quanta@0.12.6|registry+https://github.com/rust-lang/crates.io-index",
           "thiserror@2.0.20|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
-        "package": "metrics-util@0.20.4|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "96f8722f8562635f92f8ed992f26df0532266eb03d5202607c20c0d7e9745e13",
+        "package": "metrics-util@0.21.0|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "d79fb220b4d9d7f17069360c58dfcefa37cc9d1eb455b340de00551d14139d89",
         "features": [
-          "crossbeam-epoch",
           "crossbeam-utils",
           "hashbrown",
           "quanta",
@@ -2158,24 +2133,15 @@
           "storage"
         ],
         "dependencies": [
-          "crossbeam-epoch@0.9.21|registry+https://github.com/rust-lang/crates.io-index",
           "crossbeam-utils@0.8.23|registry+https://github.com/rust-lang/crates.io-index",
-          "hashbrown@0.16.1|registry+https://github.com/rust-lang/crates.io-index",
-          "metrics@0.24.6|registry+https://github.com/rust-lang/crates.io-index",
+          "hashbrown@0.17.1|registry+https://github.com/rust-lang/crates.io-index",
+          "loom@0.7.2|registry+https://github.com/rust-lang/crates.io-index",
+          "metrics@0.25.1|registry+https://github.com/rust-lang/crates.io-index",
           "quanta@0.12.6|registry+https://github.com/rust-lang/crates.io-index",
-          "rand@0.9.5|registry+https://github.com/rust-lang/crates.io-index",
-          "rand_xoshiro@0.7.0|registry+https://github.com/rust-lang/crates.io-index",
+          "rand@0.10.2|registry+https://github.com/rust-lang/crates.io-index",
+          "rand_xoshiro@0.8.2|registry+https://github.com/rust-lang/crates.io-index",
           "rapidhash@4.5.1|registry+https://github.com/rust-lang/crates.io-index",
-          "sketches-ddsketch@0.3.1|registry+https://github.com/rust-lang/crates.io-index"
-        ]
-      },
-      {
-        "package": "metrics@0.24.6|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "89550ee9f79e88fef3119de263694973a8adb26c21d75322164fb8c493039fe2",
-        "features": [],
-        "dependencies": [
-          "portable-atomic@1.15.0|registry+https://github.com/rust-lang/crates.io-index",
-          "rapidhash@4.5.1|registry+https://github.com/rust-lang/crates.io-index"
+          "sketches-ddsketch@0.4.2|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
@@ -2892,11 +2858,11 @@
         ]
       },
       {
-        "package": "rand_xoshiro@0.7.0|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "f703f4665700daf5512dcca5f43afa6af89f09db47fb56be587f80636bda2d41",
+        "package": "rand_xoshiro@0.8.2|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "905ba3ffb2d41441ed3382287a8c9d7cde1bdf49c33db808956e9f01ebb13436",
         "features": [],
         "dependencies": [
-          "rand_core@0.9.5|registry+https://github.com/rust-lang/crates.io-index"
+          "rand_core@0.10.1|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
@@ -3716,8 +3682,8 @@
         "dependencies": []
       },
       {
-        "package": "sketches-ddsketch@0.3.1|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "0c6f73aeb92d671e0cc4dca167e59b2deb6387c375391bc99ee743f326994a2b",
+        "package": "sketches-ddsketch@0.4.2|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "e53e2f8d4e9c692f23a90208fad6a64862f413e286d533f1f649f160e2d5caee",
         "features": [],
         "dependencies": []
       },
@@ -5791,7 +5757,7 @@
             "rename": null,
             "kind": null,
             "target": null,
-            "req": "^0.18.3",
+            "req": "^0.19.0",
             "optional": false,
             "uses_default_features": false,
             "features": [],
