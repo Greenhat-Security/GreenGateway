@@ -10,20 +10,40 @@ runs the kit on their own platform.
 
   plan  print the drills in order and the commands each one runs, contacting
         nothing
-  run   run the selected Part 1 drills against one kubectl context, write their
+  run   run the selected drills against one kubectl context, write their
         records under artifacts/qualification/<run-id>/, then evidence.json, and
         check it with `qualification.py evidence --records-dir`
 
-The Part 1 drills are release (provenance of the promoted image), bootstrap
+Part 1's drills are release (provenance of the promoted image), bootstrap
 (the overlay in deploy/qualification-reference/ with generated credentials),
-deploy-static, deploy-live, netpol and replica-loss. The Part 2 and Part 3
-drills are names only: run refuses them.
+deploy-static, deploy-live, netpol and replica-loss. Part 2's db-failover
+fences the PostgreSQL primary, promotes the streaming standby and repoints the
+primary Service, under the kit's observer, and reconciles the audit markers
+against the promoted primary. Part 2's pitr and upgrade are being built, and
+run refuses them, as it refuses Part 3's drills. A Part 2 drill needs bootstrap
+in the same run, and a selected drill that did not pass skips the drills that
+build on it.
+
+One more sub-command is internal: `failover` is the fault command of the
+db-failover drill. It runs only as the command after `qualification.py
+observe ... --`, never by hand, and is left out of --help.
+
+Each observation whose markers are reconciled runs under its own run ID,
+<run-id><suffix> (MARKER_SUFFIXES: -failover now; -pitr-markers,
+-pitr-restore and -upgrade when those drills are built; a Part 3 observation
+takes one of its own, such as -outage-required), because the kit's marker
+query selects the request IDs LIKE '<its run ID>-%'. replica-loss observes
+under the bare run ID, so its query would match every later observation's
+markers: it is never reconciled.
 
 The driver never creates a cluster. Certificates, passwords, DSNs, the
 rate-limit key and the drill token's signing key are generated in a private
 temporary directory or in memory, reach the cluster only on kubectl's stdin,
 and are deleted when the run ends. The drill token reaches `qualification.py
-observe` only in GREENGATEWAY_BEARER_TOKEN. Records hold identifiers only.
+observe` only in GREENGATEWAY_BEARER_TOKEN, and the fault command passes it to
+nothing it starts. PostgreSQL is queried with psql inside its own pod, over
+the pod's socket as the image's postgres user, so no database password is
+used. Records hold identifiers only.
 
 Exit status: 0 every selected drill and the evidence check passed, 1 a drill
 failed or was skipped, or the evidence check failed, 2 invalid input or
@@ -38,12 +58,14 @@ from contextlib import contextmanager
 import hashlib
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import re
 import secrets
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -77,17 +99,78 @@ IMAGE_FILES = ("21-migrate.yaml", "23-import.yaml", "31-gateway.yaml")
 PLACEHOLDER_CIDR, CIDR_FILE = "cidr: 172.18.0.0/16", "30-network-policies.yaml"
 
 PART1 = ("release", "bootstrap", "deploy-static", "deploy-live", "netpol", "replica-loss")
-LATER = {"db-failover": 2, "pitr": 2, "upgrade": 2, "load": 3, "alert": 3, "audit-outage": 3}
-DRILLS = PART1 + tuple(LATER)
-# A drill is skipped when a selected drill it builds on did not pass.
+PART2 = ("db-failover", "pitr", "upgrade")
+# Part 2 drills run refuses until they are built.
+BEING_BUILT = ("pitr", "upgrade")
+LATER = {"load": 3, "alert": 3, "audit-outage": 3}
+DRILLS = PART1 + PART2 + tuple(LATER)
+# A drill is skipped when a selected drill it builds on did not pass. pitr finds the primary through the
+# Service, but a db-failover that failed may have left none. A Part 3 drill that scales the primary needs
+# db-failover here too when that drill is selected.
 NEEDS = {"bootstrap": ("release",), "deploy-live": ("release", "bootstrap"), "netpol": ("bootstrap",),
-         "replica-loss": ("release", "bootstrap", "deploy-live")}
+         "replica-loss": ("release", "bootstrap", "deploy-live"),
+         "db-failover": ("release", "bootstrap", "deploy-live"),
+         "pitr": ("release", "bootstrap", "deploy-live", "db-failover"), "upgrade": ("release", "bootstrap")}
 # A drill that cannot run without another one in the same run.
 SAME_RUN = {"bootstrap": ("release", "bootstrap deploys only a release this run verified"),
-            "replica-loss": ("bootstrap", "the drill token is signed with the key this run's bootstrap published")}
+            "replica-loss": ("bootstrap", "the drill token is signed with the key this run's bootstrap published"),
+            **{drill: ("bootstrap", "the drill token is signed with the key this run's bootstrap published")
+               for drill in PART2}}
 EVIDENCE_PARTS = {"deploy_verification": ("release", "bootstrap", "deploy-static", "deploy-live"),
-                  "network_policy": ("netpol",), "replica_loss": ("replica-loss",)}
+                  "network_policy": ("netpol",), "replica_loss": ("replica-loss",),
+                  "database_failover": ("db-failover",)}
+# Evidence entries of the Part 2 drills that are being built.
+BEING_BUILT_EVIDENCE = {"backup_pitr": "pitr", "upgrade": "upgrade"}
 CNI_DAEMONSETS = ("kindnet", "calico-node", "cilium", "kube-flannel-ds", "antrea-agent", "weave-net")
+
+# Each observation whose markers are reconciled runs under <run-id><suffix>; the kit allows 48 characters.
+MARKER_SUFFIXES = {"db-failover": "-failover", "pitr-markers": "-pitr-markers", "pitr-restore": "-pitr-restore",
+                   "upgrade": "-upgrade"}
+KIT_RUN_ID_MAX = 48
+PART2_RUN_ID_MAX = KIT_RUN_ID_MAX - max(len(suffix) for suffix in MARKER_SUFFIXES.values())
+
+# Reference targets of docs/deployment/qualification.md#reference-run. Provisional until the first passing
+# live run sets them from its measurements (reference_target); reference targets, not SLOs.
+REFERENCE_TARGETS = {"failover_rto_seconds": 300, "failover_rpo_seconds": 5,
+                     "restore_rto_seconds": 900, "restore_rpo_seconds": 5}
+
+# The reference PostgreSQL: the Service every client names selects the primary's pods by label.
+PRIMARY_SERVICE, POSTGRES_LABEL = "gg-ref-postgres", ("app.kubernetes.io/name", "gg-ref-postgres")
+FIRST_PRIMARY = "gg-ref-postgres-primary"
+DEPLOYMENT_ID = "qualification-reference"
+MIGRATION_ROLE = "greengateway_migrator"
+COUNTED_TABLES = ("audit_events", "connection_records", "discovery_signals", "policy_documents", "service_tokens")
+# After a failover these equal the snapshot taken before it; the others grow with the drill's own traffic.
+FAILOVER_EQUAL_TABLES = ("connection_records", "policy_documents", "service_tokens")
+# Overlay files a drill applies from its own subdirectory, each with its count of gateway image placeholders.
+DRILL_FILES = {"db-failover": {"40-migrate-check.yaml": 1}}
+CHECK_JOB, CHECK_CONTAINER = "greengateway-migrate-check", "migrate-check"
+
+POLL_SECONDS = 2.0
+FENCE_SECONDS = 120
+PROMOTE_SECONDS = 60
+ENDPOINT_SECONDS = 30
+MARKER_READ_SECONDS, MARKER_READS = 10, 6
+STABLE_SECONDS = 60
+# The whole db-failover observation, the fault command included: baseline, fault, recovery window.
+FAILOVER_OBSERVE_SECONDS = 1800
+
+STANDBY_SQL = ("SELECT pg_is_in_recovery()::text || ' ' || "
+               "coalesce((SELECT status FROM pg_stat_wal_receiver), 'none')")
+IN_RECOVERY_SQL = "SELECT pg_is_in_recovery()"
+PROMOTE_SQL = f"SELECT pg_promote(true, {PROMOTE_SECONDS})"
+# Restore check 5 of docs/deployment/backup-and-recovery.md, one row per table, as the migration role.
+COUNTS_SELECT = "\nUNION ALL ".join(f"SELECT 'count', '{table}', count(*) FROM greengateway.{table}"
+                                    for table in COUNTED_TABLES) + ";\n"
+COUNTS_SQL = f"SET ROLE {MIGRATION_ROLE};\n" + COUNTS_SELECT
+# Restore checks 2 to 5 of docs/deployment/backup-and-recovery.md.
+CHECKS_SQL = (f"SET ROLE {MIGRATION_ROLE};\n"
+              "SELECT 'binding', count(*), coalesce(min(deployment_id), '') FROM greengateway.deployment_binding;\n"
+              "SELECT 'policy_active', count(*) FROM greengateway.policy_active;\n"
+              "SELECT 'audit_stream', count(*), coalesce(max(position) - min(position) + 1, 0), "
+              "coalesce(max(position), 0) FROM greengateway.audit_stream;\n"
+              "SELECT 'projector', count(*), coalesce(max(checkpoint_position), 0) "
+              "FROM greengateway.discovery_projector_state;\n" + COUNTS_SELECT)
 
 # Bootstrap after the TLS material and the signing key exist: (step, overlay files, waits).
 BOOTSTRAP = (
@@ -122,14 +205,21 @@ IDENTITY_DEFAULTS = ("GITHUB_SHA", "GITHUB_REF", "CANDIDATE_DIGEST", "GITHUB_REP
 
 
 class StepFailed(Exception):
-    """A step ran and failed; the message is safe for a public job log."""
+    """A step ran and failed; the message is safe for a public job log. `output` is what a command that
+    was stopped had printed so far."""
+
+    def __init__(self, message, output=""):
+        super().__init__(message)
+        self.output = output
 
 
 class Runner:
     """Runs one external command. Its stdin and environment never reach the terminal or a record."""
 
-    def run(self, command, *, stdin=None, env=None, timeout=WAIT_SECONDS + 60):
+    def run(self, command, *, stdin=None, env=None, timeout=WAIT_SECONDS + 60, session=False):
         command = [str(part) for part in command]
+        if session:
+            return self.run_in_session(command, stdin, env, timeout)
         try:
             return subprocess.run(command, input=stdin, capture_output=True, text=True, encoding="utf-8",
                                   errors="replace", env=env, timeout=timeout)
@@ -140,6 +230,38 @@ class Runner:
                              f"{error.strerror or type(error).__name__}") from error
         except subprocess.TimeoutExpired as error:
             raise StepFailed(f"{Path(command[0]).name} did not finish within {timeout} s") from error
+
+    @staticmethod
+    def run_in_session(command, stdin, env, timeout):
+        """Run in a new session, so that a timeout stops the whole process group: the kit's observer and
+        the fault command it started. Without it the fault command would outlive the observer."""
+        try:
+            process = subprocess.Popen(command, stdin=subprocess.PIPE if stdin is not None else None,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                                       errors="replace", env=env, start_new_session=True)
+        except FileNotFoundError as error:
+            raise InputError(f"{Path(command[0]).name} was not found") from error
+        except OSError as error:
+            raise InputError(f"{Path(command[0]).name} could not be started: "
+                             f"{error.strerror or type(error).__name__}") from error
+        try:
+            stdout, stderr = process.communicate(stdin, timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            killpg = getattr(os, "killpg", None)
+            try:
+                if killpg is None:
+                    process.kill()
+                else:
+                    killpg(process.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                stdout, stderr = process.communicate(timeout=30)
+            except subprocess.TimeoutExpired:
+                stdout, stderr = "", ""
+            raise StepFailed(f"{Path(command[0]).name} did not finish within {timeout} s; it was stopped with "
+                             "everything it had started", output=(stdout or "") + (stderr or "")) from error
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def b64url(data):
@@ -194,6 +316,184 @@ def drill_name(value):
     if value not in DRILLS:
         raise argparse.ArgumentTypeError("expected one of " + ", ".join(DRILLS))
     return value
+
+
+def reference_target(measured_seconds, kind):
+    """The committed reference target for one value a baseline run measured: twice it, rounded up to the
+    next 30 s for a recovery time (rto) and to the next 5 s for a recovery point (rpo), never below one
+    step."""
+    step = {"rto": 30, "rpo": 5}[kind]
+    return max(step, math.ceil(2 * measured_seconds / step) * step)
+
+
+def items_of(document):
+    items = document.get("items") if isinstance(document, dict) else None
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def postgres_statefulsets(document):
+    """The reference PostgreSQL StatefulSets of a `kubectl get statefulsets -o json` document, by name."""
+    found = {}
+    for item in items_of(document):
+        name = (item.get("metadata") or {}).get("name")
+        spec = item.get("spec") or {}
+        template = spec.get("template") or {}
+        labels = (template.get("metadata") or {}).get("labels") or {}
+        if not isinstance(name, str) or labels.get(POSTGRES_LABEL[0]) != POSTGRES_LABEL[1]:
+            continue
+        containers = (template.get("spec") or {}).get("containers") or []
+        found[name] = {"labels": dict(labels),
+                       "match": dict((spec.get("selector") or {}).get("matchLabels") or {}),
+                       "replicas": spec.get("replicas"),
+                       "ready": (item.get("status") or {}).get("readyReplicas") or 0,
+                       "image": next((str(c.get("image") or "") for c in containers
+                                      if isinstance(c, dict) and c.get("name") == "postgres"), "")}
+    return found
+
+
+def serving(selector, statefulsets):
+    """The StatefulSets at one replica whose pods a Service with this selector sends traffic to."""
+    if not isinstance(selector, dict) or not selector:
+        return []
+    return sorted(name for name, facts in statefulsets.items()
+                  if facts["replicas"] == 1 and q.selector_matches({"matchLabels": selector}, facts["labels"]))
+
+
+def label_selector(labels):
+    return ",".join(f"{key}={value}" for key, value in sorted(labels.items()))
+
+
+def json_pointer(key):
+    return key.replace("~", "~0").replace("/", "~1")
+
+
+def psql_arguments(pod, sql=None):
+    """psql inside a PostgreSQL pod, over its socket as the image's postgres user (peer authentication:
+    no password exists anywhere); the SQL as one -c argument, or on stdin."""
+    command = ["exec"] + (["-i"] if sql is None else []) + [pod, "-c", "postgres", "--", "psql", "--no-psqlrc",
+                                                            "-qAt", "-v", "ON_ERROR_STOP=1", "-U", "postgres",
+                                                            "-d", DATABASE]
+    return command + (["-c", sql] if sql is not None else ["-f", "-"])
+
+
+def psql_rows(output):
+    """psql -qAt output as rows of fields; a SET command tag, if one is printed, is no row."""
+    return [line.strip().split("|") for line in output.splitlines() if line.strip() and line.strip() != "SET"]
+
+
+def plain_count(text, what):
+    if not re.fullmatch(r"0|[1-9][0-9]*", text):
+        raise StepFailed(f"{what} printed a value that is not a count")
+    return int(text)
+
+
+def parse_counts(rows, what="the count query"):
+    """Restore check 5's counts as [{"table": ..., "rows": ...}]: a table name is a value, never a key, so
+    that `service_tokens` is never read as a key that names a secret."""
+    counts = {}
+    for row in rows:
+        if len(row) != 3 or row[0] != "count" or row[1] not in COUNTED_TABLES or row[1] in counts:
+            raise StepFailed(f"{what} printed an unexpected line")
+        counts[row[1]] = plain_count(row[2], what)
+    if set(counts) != set(COUNTED_TABLES):
+        raise StepFailed(f"{what} did not print the five counts")
+    return [{"table": table, "rows": counts[table]} for table in COUNTED_TABLES]
+
+
+def counts_text(counts):
+    return ", ".join(f"{entry['table']} {entry['rows']}" for entry in counts)
+
+
+def read_counts(path):
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise InputError("--counts is not the drill's count snapshot") from error
+    counts = document.get("counts") if isinstance(document, dict) else None
+    if not isinstance(counts, list) or [entry.get("table") if isinstance(entry, dict) else None
+                                        for entry in counts] != list(COUNTED_TABLES) \
+            or not all(type(entry.get("rows")) is int and entry["rows"] >= 0 for entry in counts):
+        raise InputError("--counts does not hold the five counts")
+    return counts
+
+
+def restore_checks(output, before):
+    """Restore checks 2 to 5 of docs/deployment/backup-and-recovery.md from CHECKS_SQL's output, after a
+    failover: the control-plane counts must equal the snapshot taken before it. Returns the checks and
+    the counts; details hold counts and fixed words only."""
+    what = "the restore checks"
+    shapes = {"binding": 3, "policy_active": 2, "audit_stream": 4, "projector": 3}
+    values, counted = {}, []
+    for row in psql_rows(output):
+        if row[0] == "count":
+            counted.append(row)
+        elif row[0] in shapes and len(row) == shapes[row[0]] and row[0] not in values:
+            values[row[0]] = row[1:]
+        else:
+            raise StepFailed(f"{what} printed an unexpected line")
+    if set(values) != set(shapes):
+        raise StepFailed(f"{what} did not print every check")
+    after = parse_counts(counted, what)
+    bound = plain_count(values["binding"][0], what)
+    named = values["binding"][1] == DEPLOYMENT_ID
+    active = plain_count(values["policy_active"][0], what)
+    rows, span, head = (plain_count(value, what) for value in values["audit_stream"])
+    checkpoint = plain_count(values["projector"][1], what)
+    old = {entry["table"]: entry["rows"] for entry in before}
+    new = {entry["table"]: entry["rows"] for entry in after}
+    changed = [table for table in FAILOVER_EQUAL_TABLES if old[table] != new[table]]
+
+    def check(index, name, ok, detail):
+        return {"check": index, "name": name, "status": "passed" if ok else "failed", "detail": detail}
+    checks = [
+        check(2, "deployment binding", bound == 1 and named,
+              f"{bound} row{'s' if bound != 1 else ''}, " + (f"naming {DEPLOYMENT_ID}" if named
+                                                             else "not naming this deployment")),
+        check(3, "active policy", active == 1, f"{active} row{'s' if active != 1 else ''}"),
+        check(4, "audit stream and projector checkpoint", rows == span and checkpoint <= head,
+              f"{rows} rows, span {span}, head {head}; checkpoint {checkpoint}"),
+        check(5, "counts", not changed,
+              ", ".join(f"{table} {new[table]} (before {old[table]})" for table in FAILOVER_EQUAL_TABLES)
+              + "; " + ", ".join(f"{table} {new[table]} (before {old[table]}, not judged: the drill's own "
+                                 "traffic adds to it)" for table in COUNTED_TABLES
+                                 if table not in FAILOVER_EQUAL_TABLES)),
+    ]
+    return checks, after
+
+
+def marker_lines(output, run_id):
+    """The request IDs the marker query printed, sorted and unique; anything else fails the read."""
+    pattern = re.compile(re.escape(run_id) + r"-\d{" + str(q.MARKER_DIGITS) + "}")
+    lines = set()
+    for line in output.splitlines():
+        line = line.strip()
+        if not line or line == "SET":
+            continue
+        if not pattern.fullmatch(line):
+            raise StepFailed("the marker query printed a line that is not a marker of this observation")
+        lines.add(line)
+    return sorted(lines)
+
+
+def render_drill_files(drill, directory, image):
+    """A drill's own overlay files (deploy/qualification-reference/<drill>/) with the release under test."""
+    expected = DRILL_FILES[drill]
+    sources = sorted((OVERLAY / drill).glob("*.yaml"))
+    if [source.name for source in sources] != sorted(expected):
+        raise InputError(f"the overlay's {drill} files differ from the ones the drill applies")
+    directory.mkdir(parents=True, exist_ok=True)
+    rendered = {}
+    for source in sources:
+        text = source.read_text(encoding="utf-8")
+        if len(PLACEHOLDER_IMAGE.findall(text)) != expected[source.name]:
+            raise InputError(f"{drill}/{source.name} does not hold the gateway image placeholder exactly as expected")
+        rendered[source.name] = directory / source.name
+        rendered[source.name].write_text(PLACEHOLDER_IMAGE.sub(image, text), encoding="utf-8")
+    return rendered
+
+
+def number(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def render_overlay(directory, image, cidr):
@@ -253,11 +553,95 @@ def described(command):
     if name == "kubectl":
         while rest[:1] and rest[0] in ("--context", "--namespace"):
             rest = rest[2:]
+        if rest[:2] == ["exec", "-i"]:
+            rest = rest[:1] + rest[2:]
         return " ".join([name] + rest[:2])
     return " ".join([name] + [shown(part) for part in rest[:2]])
 
 
-class Run:
+class Kube:
+    """kubectl against one context, shared by the drills and the fault command. `env` is the environment
+    every call gets unless one is named (None: this process's own)."""
+
+    env = None
+
+    def kubectl(self, arguments, namespace=None):
+        command = [self.args.kubectl, "--context", self.args.context]
+        if namespace:
+            command += ["--namespace", namespace]
+        return command + list(arguments)
+
+    def call(self, command, *, stdin=None, env=None, timeout=WAIT_SECONDS + 60, show=True, private=False,
+             check=True, session=False):
+        try:
+            result = self.runner.run(command, stdin=stdin, env=self.env if env is None else env, timeout=timeout,
+                                     session=session)
+        except StepFailed as error:
+            if show and not private and error.output:
+                sys.stdout.write(error.output if error.output.endswith("\n") else error.output + "\n")
+            raise
+        if show and not private:
+            for stream, text in ((sys.stdout, result.stdout), (sys.stderr, result.stderr)):
+                if text:
+                    stream.write(text if text.endswith("\n") else text + "\n")
+        elif result.returncode and not private and result.stderr:
+            sys.stderr.write(result.stderr[-2000:])
+        if check and result.returncode:
+            raise StepFailed(f"{described(command)} exited {result.returncode}")
+        return result
+
+    def get_json(self, arguments, namespace=None):
+        result = self.call(self.kubectl(list(arguments) + ["-o", "json"], namespace), show=False)
+        try:
+            document = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            document = None
+        if not isinstance(document, dict):
+            raise StepFailed(f"kubectl {' '.join(arguments[:2])} did not return a JSON object")
+        return document
+
+    def psql(self, pod, *, sql=None, stdin=None, timeout=WAIT_SECONDS + 60, namespace=DEPS):
+        return self.call(self.kubectl(psql_arguments(pod, sql), namespace), stdin=stdin, timeout=timeout, show=False)
+
+    def postgres_state(self):
+        """The primary Service's selector and the reference PostgreSQL StatefulSets."""
+        selector = (self.get_json(["get", "service", PRIMARY_SERVICE], DEPS).get("spec") or {}).get("selector")
+        return (selector if isinstance(selector, dict) else {},
+                postgres_statefulsets(self.get_json(["get", "statefulsets"], DEPS)))
+
+    def current_primary(self):
+        """The StatefulSet the primary Service selects, found through its selector and never by a fixed name:
+        after db-failover it is the promoted standby. It refuses while no StatefulSet at one replica, or more
+        than one, matches, as when the primary is at 0 replicas. A Part 3 drill never scales up a
+        StatefulSet the Service does not select."""
+        selector, statefulsets = self.postgres_state()
+        chosen = serving(selector, statefulsets)
+        if len(chosen) != 1:
+            raise StepFailed(f"the Service {PRIMARY_SERVICE} selects {len(chosen)} PostgreSQL StatefulSets at "
+                             "1 replica, not one")
+        return chosen[0], selector, statefulsets
+
+    @staticmethod
+    def poll(seconds, probe):
+        """probe() every POLL_SECONDS until it returns a true value, which is returned, or `seconds` pass."""
+        deadline = time.monotonic() + seconds
+        while True:
+            value = probe()
+            if value or time.monotonic() >= deadline:
+                return value
+            time.sleep(POLL_SECONDS)
+
+    def wait_gone(self, match_labels, seconds):
+        """Seconds until no pod matches, or None. kubectl wait --for=delete errors when nothing matches."""
+        if not match_labels:
+            raise StepFailed("an empty pod selector would match every pod")
+        started = time.monotonic()
+        gone = self.poll(seconds, lambda: not items_of(self.get_json(["get", "pods", "-l",
+                                                                      label_selector(match_labels)], DEPS)))
+        return round(time.monotonic() - started, 1) if gone else None
+
+
+class Run(Kube):
     def __init__(self, args, runner, records, work):
         self.args, self.runner, self.records, self.work = args, runner, records, work
         self.run_id = args.run_id
@@ -268,12 +652,6 @@ class Run:
         self.inconclusive = False
 
     # -- commands, shared by plan and run --------------------------------------------------------
-
-    def kubectl(self, arguments, namespace=None):
-        command = [self.args.kubectl, "--context", self.args.context]
-        if namespace:
-            command += ["--namespace", namespace]
-        return command + list(arguments)
 
     def wait_command(self, namespace, how, target):
         if how == "job":
@@ -309,16 +687,47 @@ class Run:
         return self.kit("netpol", "--context", a.context, "--kubectl", a.kubectl, "--cases", CASES,
                         "--run-id", self.run_id, "--output-dir", self.records / "netpol")
 
-    def observe_command(self, pod):
+    def observation(self, drill, run_id, output_dir, options, fault):
+        """The kit's observer on the gateway's audited probe route, with a fault command after --: one shape
+        for every drill, so --allow-plain-http reaches each of them."""
         a = self.args
-        command = self.kit("observe", "--drill", "replica-loss", "--context", a.context, "--kubectl", a.kubectl,
+        command = self.kit("observe", "--drill", drill, "--context", a.context, "--kubectl", a.kubectl,
                            "--namespace", NAMESPACE, "--selector", SELECTOR, "--container", CONTAINER,
                            "--url", a.probe_url, "--replicas", str(REPLICAS), "--expect-digest", a.release_digest,
-                           "--timeout-seconds", str(OBSERVE_TIMEOUT_SECONDS), "--run-id", self.run_id,
-                           "--output-dir", self.records / "replica-loss")
+                           *options, "--run-id", run_id, "--output-dir", output_dir)
         if a.allow_plain_http:
             command.append("--allow-plain-http")
-        return command + ["--"] + self.kubectl(["delete", "pod", pod, "--wait=false"], NAMESPACE)
+        return command + ["--"] + list(fault)
+
+    def observe_command(self, pod):
+        return self.observation("replica-loss", self.run_id, self.records / "replica-loss",
+                                ["--timeout-seconds", str(OBSERVE_TIMEOUT_SECONDS)],
+                                self.kubectl(["delete", "pod", pod, "--wait=false"], NAMESPACE))
+
+    def failover_command(self, fence, promote):
+        """The db-failover fault command: this script's internal failover sub-command."""
+        a = self.args
+        return [sys.executable, SCRIPTS / "qualification_reference.py", "failover", "--context", a.context,
+                "--kubectl", a.kubectl, "--fence", fence, "--promote", promote,
+                "--counts", self.work / "failover" / "counts.json", "--records-dir", self.records / "db-failover"]
+
+    def failover_observe_command(self, fence, promote):
+        return self.observation("db-failover", self.run_id + MARKER_SUFFIXES["db-failover"],
+                                self.records / "db-failover",
+                                ["--expect-disruption", "--stable-seconds", str(STABLE_SECONDS),
+                                 "--timeout-seconds", str(OBSERVE_TIMEOUT_SECONDS)],
+                                self.failover_command(fence, promote))
+
+    def reconcile_command(self, drill, rpo_target):
+        folder = self.records / drill
+        return self.kit("reconcile", "--observation", folder / f"observe-{drill}.json", "--recorded",
+                        folder / "recorded.txt", "--rpo-target-seconds", str(rpo_target), "--output-dir", folder)
+
+    def check_job_commands(self, manifest="<rendered>/db-failover/40-migrate-check.yaml"):
+        return {"apply": self.kubectl(["apply", "-f", manifest], NAMESPACE),
+                "state": self.kubectl(["get", "job", CHECK_JOB, "-o", "json"], NAMESPACE),
+                "delete": self.kubectl(["delete", "job", CHECK_JOB, "--ignore-not-found", "--cascade=foreground",
+                                        "--wait=true", f"--timeout={WAIT_SECONDS}s"], NAMESPACE)}
 
     def evidence_command(self):
         return self.kit("evidence", self.records / "evidence.json", "--records-dir", self.records)
@@ -345,24 +754,48 @@ class Run:
             return [display(self.deploy_command(True))]
         if drill == "netpol":
             return [display(self.netpol_command())]
+        if drill == "db-failover":
+            return self.failover_plan_lines()
         return [display(self.kubectl(["get", "pods", "-l", SELECTOR, "-o", "json"], NAMESPACE))
                 + "   # chooses one running gateway pod",
                 "GREENGATEWAY_BEARER_TOKEN=<minted for this run> " + display(self.observe_command("<pod>"))]
 
+    def failover_plan_lines(self):
+        primary, standby = "<current primary>", "<standby>"
+        fault = Failover(argparse.Namespace(kubectl=self.args.kubectl, context=self.args.context), None)
+        check = self.check_job_commands()
+        lines = [display(self.kubectl(["get", "service", PRIMARY_SERVICE, "-o", "json"], DEPS))
+                 + "   # its selector names the current primary",
+                 display(self.kubectl(["get", "statefulsets", "-o", "json"], DEPS))
+                 + "   # the StatefulSet it selects, and the one other at 1 replica: the standby",
+                 display(self.kubectl(psql_arguments(f"{standby}-0", STANDBY_SQL), DEPS))
+                 + "   # must print: true streaming",
+                 display(self.kubectl(psql_arguments(f"{primary}-0"), DEPS))
+                 + "   # on stdin: the five counts of restore check 5, before the drill",
+                 "GREENGATEWAY_BEARER_TOKEN=<minted for this run> "
+                 + display(self.failover_observe_command(primary, standby)),
+                 "  which, after the observer's baseline, runs:"]
+        lines += [f"  failover: {line}" for line in fault.plan_lines(primary, standby)]
+        lines += [display(self.kubectl(["get", "service", PRIMARY_SERVICE, "-o", "json"], DEPS))
+                  + "   # and statefulsets and pods: the old primary at 0 replicas with no pod, the Service on "
+                  "the promoted standby",
+                  display(self.kubectl(psql_arguments(f"{standby}-0"), DEPS)) + f"   # on stdin: SET ROLE "
+                  f"{MIGRATION_ROLE} and the observer's audit-markers.sql (request IDs LIKE "
+                  f"'{self.run_id}{MARKER_SUFFIXES['db-failover']}-%'), until two reads {MARKER_READ_SECONDS} s "
+                  "apart agree, into recorded.txt",
+                  display(self.reconcile_command("db-failover", REFERENCE_TARGETS["failover_rpo_seconds"])),
+                  display(check["apply"]) + "   # restore check 1: gateway migrate check as the migration role",
+                  display(check["state"]) + f"   # until Complete or Failed, at most {WAIT_SECONDS} s",
+                  display(check["delete"]) + "   # pass or fail",
+                  f"  then rto_seconds is judged against the reference target "
+                  f"{REFERENCE_TARGETS['failover_rto_seconds']} s"]
+        return lines
+
     # -- running ----------------------------------------------------------------------------------
 
-    def call(self, command, *, stdin=None, env=None, timeout=WAIT_SECONDS + 60, show=True, private=False,
-             check=True):
-        result = self.runner.run(command, stdin=stdin, env=env, timeout=timeout)
-        if show and not private:
-            for stream, text in ((sys.stdout, result.stdout), (sys.stderr, result.stderr)):
-                if text:
-                    stream.write(text if text.endswith("\n") else text + "\n")
-        elif result.returncode and not private and result.stderr:
-            sys.stderr.write(result.stderr[-2000:])
-        if check and result.returncode:
-            raise StepFailed(f"{described(command)} exited {result.returncode}")
-        return result
+    def say(self, text):
+        """One line saying what the running step did, safe for a public job log."""
+        print(f"reference {self.drill}: {self.steps[-1]['step']}: {text}", flush=True)
 
     @contextmanager
     def step(self, name):
@@ -391,9 +824,10 @@ class Run:
 
     def read_record(self, record):
         try:
-            return json.loads((self.records / record).read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            document = json.loads((self.records / record).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return {}
+        return document if isinstance(document, dict) else {}
 
     def drill_release(self):
         env = {k: v for k, v in os.environ.items() if k not in IDENTITY_DEFAULTS}
@@ -594,8 +1028,268 @@ class Run:
             raise StepFailed("the observation passed without a recovery time")
         self.measured = {"rto_seconds": rto}
 
+    def drill_db_failover(self):
+        """A scripted promotion on one node, not automatic HA: fence the primary the Service selects (0
+        replicas, pod gone), pg_promote() the streaming standby, check it, repoint the Service, all as the
+        fault command of the kit's observer; then reconcile the audit markers on the promoted primary and
+        run restore check 1. A failure never scales the old primary up again: after pg_promote() reports
+        nothing, the promotion may still complete, and a restarted old primary would be a second writable
+        one. The check Job is deleted pass or fail."""
+        rto_target = REFERENCE_TARGETS["failover_rto_seconds"]
+        rpo_target = REFERENCE_TARGETS["failover_rpo_seconds"]
+        self.keep_measured = True
+        self.measured = {"rto_seconds": None, "rto_target_seconds": rto_target, "rpo_seconds": None,
+                         "rpo_target_seconds": rpo_target, "audit_markers_missing_during_outage": None}
+        folder = self.records / "db-failover"
+        observed_as = self.run_id + MARKER_SUFFIXES["db-failover"]
+        self.facts["observation_run_id"] = observed_as
+        cleanup_problem = None
+        try:
+            with self.step("drill-token"):
+                token = self.mint_token()
+                self.say(f"minted the drill token, valid for at most {TOKEN_SECONDS} s; only the observer gets "
+                         "it, in its environment")
+            with self.step("current-primary"):
+                old, _, statefulsets = self.current_primary()
+                others = sorted(name for name, facts in statefulsets.items()
+                                if name != old and facts["replicas"] == 1)
+                if len(others) != 1:
+                    raise StepFailed(f"{len(others)} other PostgreSQL StatefulSets are at 1 replica, so there is "
+                                     "no one standby to promote; nothing was fenced")
+                new = others[0]
+                self.facts.update(fenced_statefulset=old, promoted_statefulset=new)
+                self.say(f"the Service {PRIMARY_SERVICE} selects {old}; {new} is the standby to promote")
+            with self.step("standby-streaming"):
+                state = self.psql(f"{new}-0", sql=STANDBY_SQL).stdout.strip()
+                if state != "true streaming":
+                    shown_state = state if re.fullmatch(r"(true|false) [a-z]+", state) else "an unexpected answer"
+                    raise StepFailed(f"{new}-0 is not a streaming standby ({shown_state}); nothing was fenced")
+                self.say(f"{new}-0 is in recovery and streaming from the primary")
+            with self.step("counts"):
+                counts = parse_counts(psql_rows(self.psql(f"{old}-0", stdin=COUNTS_SQL).stdout))
+                snapshot = self.work / "failover" / "counts.json"
+                snapshot.parent.mkdir(mode=0o700, exist_ok=True)
+                snapshot.write_text(json.dumps({"counts": counts}), encoding="utf-8")
+                self.facts["counts_before"] = counts
+                self.say(f"on {old}-0 before the drill, as the migration role: {counts_text(counts)}")
+            env = {k: v for k, v in os.environ.items() if k != "GREENGATEWAY_PROBE_URL"}
+            env["GREENGATEWAY_BEARER_TOKEN"] = token
+            with self.step("observe"):
+                self.observe_failover(env, old, new)
+            with self.step("fenced"):
+                primary, _, statefulsets = self.current_primary()
+                fenced = statefulsets.get(old) or {}
+                if fenced.get("replicas") != 0 or fenced.get("ready") or not fenced.get("match"):
+                    raise StepFailed(f"{old} is not at 0 replicas after the drill")
+                if items_of(self.get_json(["get", "pods", "-l", label_selector(fenced["match"])], DEPS)):
+                    raise StepFailed(f"a pod of {old} exists after the drill")
+                if primary != new:
+                    raise StepFailed(f"the Service {PRIMARY_SERVICE} selects {primary}, not the promoted {new}")
+                self.facts["current_primary"] = primary
+                self.say(f"{old} is at 0 replicas with no pod, and the Service {PRIMARY_SERVICE} selects {primary}, "
+                         "the current primary")
+            with self.step("markers"):
+                lines = self.read_markers(f"{primary}-0", observed_as)
+                (folder / "recorded.txt").write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+                sent = len(self.read_record("db-failover/observe-db-failover.json").get("markers") or [])
+                self.facts.update(markers_sent=sent, markers_recorded=len(lines))
+                self.say(f"{primary}-0 holds audit events for {len(lines)} of the {sent} probe markers (read "
+                         f"until two reads {MARKER_READ_SECONDS} s apart agreed)")
+            with self.step("reconcile"):
+                reconciled = self.reconcile("db-failover", rpo_target)
+                rpo = self.measured["rpo_seconds"] = number(reconciled.get("rpo_seconds"))
+                missing = (reconciled.get("during_outage") or {}).get("missing")
+                self.measured["audit_markers_missing_during_outage"] = number(missing)
+                self.say(f"rpo_seconds {rpo} against the reference target {rpo_target} s "
+                         f"({reconciled.get('verdict')}); {missing} of the markers sent during the outage are "
+                         "missing (measured, not judged)")
+            with self.step("migrate-check"):
+                self.run_check_job()
+            with self.step("targets"):
+                rto = self.measured["rto_seconds"]
+                problems = []
+                if rto is None or rto > rto_target:
+                    problems.append(f"rto_seconds {rto} exceeds the reference target {rto_target} s")
+                if reconciled.get("verdict") != "passed":
+                    problems.append(f"rpo_seconds {rpo} exceeds the reference target {rpo_target} s")
+                if problems:
+                    raise StepFailed("; ".join(problems))
+                self.say(f"rto_seconds {rto} and rpo_seconds {rpo} are within the reference targets "
+                         f"({rto_target} s and {rpo_target} s)")
+        finally:
+            if self.check_applied:
+                try:
+                    with self.step("cleanup"):
+                        self.call(self.check_job_commands()["delete"], show=False)
+                        self.say(f"deleted the check Job {CHECK_JOB}")
+                except (StepFailed, InputError) as error:
+                    cleanup_problem = str(error)
+            if any(value is not None for key, value in self.measured.items() if not key.endswith("_target_seconds")):
+                self.summary = (f"rto_seconds={self.measured['rto_seconds']} (reference target {rto_target}), "
+                                f"rpo_seconds={self.measured['rpo_seconds']} (reference target {rpo_target}), "
+                                "audit markers missing during the outage "
+                                f"{self.measured['audit_markers_missing_during_outage']}")
+            self.notes = self.failover_notes()
+        if cleanup_problem:
+            raise StepFailed(f"the check Job {CHECK_JOB} could not be deleted: {cleanup_problem}")
+
+    def observe_failover(self, env, old, new):
+        """The kit's observer with the failover command after --; one process group, stopped whole on a
+        timeout, so the fault command never outlives it."""
+        try:
+            result = self.call(self.failover_observe_command(old, new), env=env, timeout=FAILOVER_OBSERVE_SECONDS,
+                               check=False, session=True)
+        finally:
+            for record in ("db-failover/observe-db-failover.json", "db-failover/failover.json"):
+                if (self.records / record).is_file():
+                    self.sub_records.append(record)
+        observation = self.read_record("db-failover/observe-db-failover.json")
+        fault = self.read_record("db-failover/failover.json")
+        self.measured["rto_seconds"] = number(observation.get("rto_seconds"))
+        if result.returncode == 2 and not observation:
+            raise InputError("qualification.py observe refused its input (exit 2)")
+        if result.returncode or observation.get("verdict") != "passed":
+            why = [f"the observation {observation.get('verdict') or 'wrote no record'}"
+                   + (": " + "; ".join(str(r) for r in observation.get("reasons") or []) if observation.get("reasons")
+                      else "")]
+            if fault and fault.get("verdict") != "passed":
+                failed = next((s.get("step") for s in fault.get("steps") or []
+                               if isinstance(s, dict) and s.get("status") == "failed"), None)
+                why.append(f"the failover command {fault.get('verdict')}" + (f" at step {failed}" if failed else "")
+                           + ": " + "; ".join(str(reason) for reason in fault.get("reasons") or []))
+            elif not fault:
+                why.append("the failover command wrote no record")
+            raise StepFailed("; ".join(why))
+        if fault.get("verdict") != "passed":
+            raise StepFailed("the observation passed, but the failover command did not record a promotion")
+        if self.measured["rto_seconds"] is None:
+            raise StepFailed("the observation passed without a recovery time")
+        self.say(f"the observer saw the outage {observation.get('detection_seconds')} s after the fault and "
+                 f"recovery {observation.get('rto_seconds')} s after it (rto_seconds); the failover command took "
+                 f"{observation.get('fault_command_seconds')} s")
+
+    def read_markers(self, pod, observed_as):
+        """The promoted primary's audit markers of this observation, as the migration role, read again every
+        MARKER_READ_SECONDS until two reads agree: the post-decision records drain from the replicas'
+        queues after the observer stops."""
+        stdin = f"SET ROLE {MIGRATION_ROLE};\n" + q.audit_marker_sql(observed_as)
+        previous = None
+        for attempt in range(MARKER_READS):
+            if attempt:
+                time.sleep(MARKER_READ_SECONDS)
+            lines = marker_lines(self.psql(pod, stdin=stdin).stdout, observed_as)
+            if lines == previous:
+                return lines
+            previous = lines
+        raise StepFailed(f"the audit markers did not settle: no two of {MARKER_READS} reads "
+                         f"{MARKER_READ_SECONDS} s apart agreed")
+
+    def reconcile(self, drill, rpo_target):
+        result = self.call(self.reconcile_command(drill, rpo_target), check=False)
+        record = f"{drill}/reconcile-{drill}.json"
+        if (self.records / record).is_file():
+            self.sub_records.append(record)
+        if result.returncode == 2:
+            raise InputError("qualification.py reconcile refused its input (exit 2)")
+        reconciled = self.read_record(record)
+        if result.returncode not in (0, 1) or reconciled.get("verdict") not in ("passed", "failed"):
+            raise StepFailed("qualification.py reconcile wrote no verdict")
+        return reconciled
+
+    def run_check_job(self):
+        """Restore check 1: `gateway migrate check` as the migration role, a Job of the release image. Its DSN
+        names the Service, so it runs once the Service selects the promoted primary."""
+        rendered = render_drill_files("db-failover", self.work / "drills" / "db-failover", self.image)
+        commands = self.check_job_commands(rendered["40-migrate-check.yaml"])
+        self.check_applied = True
+        self.call(commands["apply"], show=False)
+        state = self.poll(WAIT_SECONDS, self.check_job_state)
+        if state != "Complete":
+            self.show_check_job()
+            raise StepFailed(f"restore check 1 failed: the Job {CHECK_JOB} "
+                             + ("failed" if state == "Failed" else f"did not finish within {WAIT_SECONDS} s"))
+        self.say("check 1 passed: gateway migrate check, as the migration role, found the promoted primary's "
+                 "schema current for this release")
+
+    def check_job_state(self):
+        conditions = (self.get_json(["get", "job", CHECK_JOB], NAMESPACE).get("status") or {}).get("conditions")
+        for condition in conditions or []:
+            if isinstance(condition, dict) and condition.get("status") == "True" \
+                    and condition.get("type") in ("Complete", "Failed"):
+                return condition["type"]
+        return None
+
+    def show_check_job(self):
+        """Why the check Job failed: its containers' states, and the last lines of the gateway binary (which
+        redacts DSNs); never its init container's."""
+        try:
+            pods = items_of(self.get_json(["get", "pods", "-l", f"app={CHECK_JOB}"], NAMESPACE))
+        except (StepFailed, InputError):
+            pods = []
+        for pod in pods:
+            status = pod.get("status") or {}
+            for container in (status.get("initContainerStatuses") or []) + (status.get("containerStatuses") or []):
+                state = (container or {}).get("state") or {}
+                kind = next(iter(state), "unknown")
+                detail = state.get(kind) if isinstance(state.get(kind), dict) else {}
+                reason = detail.get("reason") if re.fullmatch(r"[A-Za-z]{1,64}", str(detail.get("reason"))) else None
+                code = detail.get("exitCode") if type(detail.get("exitCode")) is int else None
+                print(f"  {container.get('name')}: {kind}" + (f", {reason}" if reason else "")
+                      + (f", exit code {code}" if code is not None else ""), file=sys.stderr)
+        self.call(self.kubectl(["logs", f"job/{CHECK_JOB}", "-c", CHECK_CONTAINER, "--tail", "20"], NAMESPACE),
+                  check=False)
+
+    def failover_notes(self):
+        """What this run's records show about the failover, and nothing they do not."""
+        fault = self.read_record("db-failover/failover.json")
+        observation = self.read_record("db-failover/observe-db-failover.json")
+        theirs = {s.get("step"): s.get("status") for s in fault.get("steps") or [] if isinstance(s, dict)}
+        mine = {s["step"]: s["status"] for s in self.steps}
+        old, new = self.facts.get("fenced_statefulset"), self.facts.get("promoted_statefulset")
+        notes = ["A scripted promotion on one node, not automatic high availability."]
+        if not old:
+            notes.append("No PostgreSQL StatefulSet was chosen to fence or promote.")
+        elif theirs.get("fenced") == "passed":
+            notes.append(f"{old} was scaled to 0 replicas and its pod was gone before the promotion.")
+        elif theirs.get("fence") == "passed":
+            notes.append(f"{old} was scaled down, but its pod was not seen gone, so nothing was promoted.")
+        else:
+            notes.append(f"{old} was not fenced.")
+        if theirs.get("promote") == "passed":
+            notes.append(f"pg_promote() promoted {new}-0.")
+        if theirs.get("checks") == "passed" and theirs.get("endpoint") == "passed":
+            notes.append(f"Restore checks 2 to 5 passed on the promoted primary before the Service {PRIMARY_SERVICE} "
+                         f"was repointed; it then served {new}-0 alone.")
+        elif theirs.get("checks") == "passed":
+            notes.append(f"Restore checks 2 to 5 passed on the promoted primary, but the Service {PRIMARY_SERVICE} "
+                         "was not seen serving it.")
+        elif theirs.get("checks") == "failed":
+            notes.append("Restore checks 2 to 5 failed on the promoted primary, so the Service was not repointed.")
+        if observation.get("verdict") == "passed" and number(observation.get("detection_seconds")) is not None:
+            notes.append(f"The observer required a disruption and saw it {observation['detection_seconds']} s after "
+                         f"the fault; recovery after {observation.get('rto_seconds')} s.")
+        elif observation:
+            notes.append(f"The observation {observation.get('verdict')}"
+                         + (": " + "; ".join(str(r) for r in observation.get("reasons") or []) + "."
+                            if observation.get("reasons") else "."))
+        else:
+            notes.append("The observation was not reached.")
+        if mine.get("fenced") == "passed":
+            notes.append(f"After the drill {old} was at 0 replicas with no pod and the Service selected {new}.")
+        if mine.get("markers") == "passed":
+            notes.append(f"Audit markers were read from the promoted primary as the migration role once two reads "
+                         f"{MARKER_READ_SECONDS} s apart agreed, not once the queue-depth metric was zero.")
+        if mine.get("migrate-check") == "passed":
+            notes.append("Restore check 1 (gateway migrate check, migration role) passed after the gateways "
+                         "reconnected: its DSN names the Service, so it cannot run before the repoint.")
+        notes.append("Reference targets, provisional and not SLOs (docs/deployment/qualification.md#reference-run): "
+                     f"RTO {REFERENCE_TARGETS['failover_rto_seconds']} s, "
+                     f"RPO {REFERENCE_TARGETS['failover_rpo_seconds']} s.")
+        return notes
+
     def run_drill(self, drill):
         self.drill, self.steps, self.facts, self.sub_records, self.measured = drill, [], {}, [], {}
+        self.notes, self.summary, self.keep_measured, self.check_applied = [], "", False, False
         started, reasons, verdict = q.utc_now(), [], "passed"
         try:
             getattr(self, "drill_" + drill.replace("-", "_"))()
@@ -615,12 +1309,15 @@ class Run:
                   "records": self.sub_records, **self.facts}
         q.write_record(self.records, f"{drill}.json", record)
         if verdict == "passed":
-            print(f"reference {drill}: passed")
+            print(f"reference {drill}: passed" + (f"; {self.summary}" if self.summary else ""))
         else:
             failed = next((s["step"] for s in self.steps if s["status"] == "failed"), drill)
             print(f"reference {drill}: {verdict} at step {failed}: {'; '.join(reasons)}", file=sys.stderr)
+            if self.summary:
+                print(f"reference {drill}: measured {self.summary}", file=sys.stderr)
         return {"status": "passed" if verdict == "passed" else "failed", "completed_at": q.iso(completed),
-                "records": [f"{drill}.json"] + self.sub_records, "measured": self.measured}
+                "records": [f"{drill}.json"] + self.sub_records, "measured": self.measured,
+                "keep_measured": self.keep_measured, "notes": self.notes}
 
     def run(self, selected):
         for drill in selected:
@@ -642,9 +1339,10 @@ class Run:
     def read_cluster(self, arguments, namespace=None):
         try:
             result = self.runner.run(self.kubectl(arguments, namespace), timeout=90)
-            return json.loads(result.stdout) if result.returncode == 0 else {}
+            document = json.loads(result.stdout) if result.returncode == 0 else {}
         except (InputError, StepFailed, json.JSONDecodeError):
             return {}
+        return document if isinstance(document, dict) else {}
 
     def cluster_facts(self):
         version = self.read_cluster(["get", "--raw", "/version"]).get("gitVersion") or ""
@@ -670,10 +1368,29 @@ class Run:
                 break
         else:
             cni = "unknown (no recognised CNI DaemonSet in kube-system)" if daemonsets else ""
-        primary = self.read_cluster(["get", "statefulset", "gg-ref-postgres-primary", "-o", "json"], DEPS)
-        database = image_of(primary, "postgres")
-        database = f"{database} primary and streaming standby, scripted promotion (reference)" if database else ""
-        return {"platform": platform, "kubernetes_version": version, "cni": cni, "database_platform": database}
+        return {"platform": platform, "kubernetes_version": version, "cni": cni,
+                "database_platform": self.database_platform()}
+
+    def database_platform(self):
+        """The PostgreSQL the evidence describes, as the cluster holds it now: after db-failover the promoted
+        standby serves alone, which the Service's selector says, never a fixed name."""
+        statefulsets = postgres_statefulsets(self.read_cluster(["get", "statefulsets", "-o", "json"], DEPS))
+        image = (statefulsets.get(FIRST_PRIMARY) or {}).get("image") or next(
+            (facts["image"] for facts in statefulsets.values() if facts["image"]), "")
+        if not image:
+            return ""
+        selector = (self.read_cluster(["get", "service", PRIMARY_SERVICE, "-o", "json"], DEPS).get("spec")
+                    or {}).get("selector")
+        chosen = serving(selector, statefulsets)
+        if chosen == [FIRST_PRIMARY]:
+            state = ""
+        elif len(chosen) == 1:
+            others = ", ".join(f"{name} at {facts['replicas']} replicas" for name, facts in sorted(statefulsets.items())
+                               if name != chosen[0])
+            state = f"; after the db-failover drill the promoted standby {chosen[0]} serves alone, {others}"
+        else:
+            state = f"; the Service {PRIMARY_SERVICE} selected no single PostgreSQL StatefulSet at 1 replica"
+        return f"{image.split('@')[0]} primary and streaming standby, scripted promotion{state} (reference)"
 
     def write_evidence(self):
         document = json.loads(TEMPLATE.read_text(encoding="utf-8"))
@@ -686,16 +1403,21 @@ class Run:
         for name, parts in EVIDENCE_PARTS.items():
             drill = document["drills"][name]
             ran = [self.results[p] for p in parts if self.results.get(p, {}).get("status") in ("passed", "failed")]
-            states = ", ".join(f"{p} {self.results.get(p, {}).get('status', 'not selected')}" for p in parts)
-            notes = [f"Reference run (Part 1), not a production qualification: {states}."]
+            part = 2 if parts[0] in PART2 else 1
+            states = ", ".join(f"{p} {self.results.get(p, {}).get('status', 'not selected')}"
+                               + (f" ({self.results[p]['why']})" if part == 2 and self.results.get(p, {}).get("why")
+                                  else "") for p in parts)
+            notes = [f"Reference run (Part {part}), not a production qualification: {states}."]
             if kit:
                 notes.append(kit)
             if name == "network_policy" and self.cidr:
                 notes.append(f"Runner ipBlock {self.cidr}, which also covers the cluster nodes' own addresses; "
                              "the runner path is proved only when replica-loss passed in this run.")
-            if name == "replica_loss":
+            if name == "replica_loss" or (name == "database_failover" and ran):
                 notes.append(f"Probe {self.args.probe_url}" + (", plain HTTP to a non-loopback host allowed by "
                              "--allow-plain-http" if self.args.allow_plain_http else "") + ".")
+            for result in ran:
+                notes += result.get("notes") or []
             if any(r["status"] == "failed" for r in ran):
                 status = "failed"
             elif len(ran) == len(parts):
@@ -706,11 +1428,18 @@ class Run:
             if status != "not_run":
                 drill.update(completed_at=max(r["completed_at"] for r in ran),
                              records=[record for r in ran for record in r["records"]])
-                if "measured" in drill and status == "passed":
+                # A Part 2 drill keeps its measurements, and its targets, when it failed too.
+                if "measured" in drill and (status == "passed" or ran[-1].get("keep_measured")):
                     drill["measured"].update(ran[-1]["measured"])
         for name, drill in document["drills"].items():
-            if name not in EVIDENCE_PARTS:
-                drill["notes"] = "Not part of Part 1 of the reference run."
+            if name in BEING_BUILT_EVIDENCE:
+                drill["notes"] = (f"Not run: Part 2's {BEING_BUILT_EVIDENCE[name]} drill of the reference run is "
+                                  "being built, and the driver refuses it.")
+            elif name not in EVIDENCE_PARTS:
+                drill["notes"] = "Not part of Parts 1 and 2 of the reference run."
+        if self.results.get("db-failover", {}).get("status") in ("passed", "failed"):
+            document["slo_source"] = ("Reference targets of docs/deployment/qualification.md#reference-run, "
+                                      "provisional; reference targets, not SLOs.")
         q.write_record(self.records, "evidence.json", document)
         result = self.call(self.evidence_command(), check=False)
         if result.returncode:
@@ -718,13 +1447,196 @@ class Run:
         return result.returncode == 0
 
 
+class Failover(Kube):
+    """The fault command of the db-failover drill (`failover`), run only as the command after
+    `qualification.py observe ... --`.
+
+    It fences the StatefulSet the Service gg-ref-postgres selects (0 replicas, and its pod gone), promotes
+    the other with pg_promote(), runs restore checks 2 to 5 on it before anything can reach it, and only
+    then repoints the Service, which it watches serve the promoted pod alone. It never scales a StatefulSet
+    up. One line per step on stdout, its record in --records-dir/failover.json. Exit 0 promoted and
+    repointed, 1 failed after the fence (the deployment stays down, the old primary at 0 replicas), 2
+    refused before changing anything.
+    """
+
+    def __init__(self, args, runner):
+        self.args, self.runner = args, runner
+        # observe hands its own environment, the drill token included, to its fault command: nothing this
+        # command starts gets the token, because every call is given this environment explicitly.
+        self.env = {key: value for key, value in os.environ.items() if key != "GREENGATEWAY_BEARER_TOKEN"}
+        self.steps, self.checks, self.counts_before, self.counts_after = [], [], [], []
+        self.changed = False
+
+    def scale_command(self, fence):
+        return self.kubectl(["scale", f"statefulset/{fence}", "--replicas=0"], DEPS)
+
+    def patch_command(self, label, fenced_value, promoted_value):
+        path = f"/spec/selector/{json_pointer(label)}"
+        patch = [{"op": "test", "path": path, "value": fenced_value},
+                 {"op": "replace", "path": path, "value": promoted_value}]
+        return self.kubectl(["patch", "service", PRIMARY_SERVICE, "--type=json", "-p",
+                             json.dumps(patch, separators=(",", ":"))], DEPS)
+
+    def endpoints_command(self):
+        return self.kubectl(["get", "endpointslices", "-l", f"kubernetes.io/service-name={PRIMARY_SERVICE}",
+                             "-o", "json"], DEPS)
+
+    def plan_lines(self, fence, promote):
+        return [display(self.kubectl(["get", "service", PRIMARY_SERVICE, "-o", "json"], DEPS))
+                + f"   # and statefulsets; refuses (exit 2, nothing changed) unless it selects {fence} alone",
+                display(self.kubectl(psql_arguments(f"{promote}-0", IN_RECOVERY_SQL), DEPS)) + "   # must print t",
+                display(self.scale_command(fence)),
+                display(self.kubectl(["get", "pods", "-l", "<pod selector of the fenced StatefulSet>", "-o", "json"],
+                                     DEPS))
+                + f"   # until no pod is left, at most {FENCE_SECONDS} s; never scaled up again",
+                display(self.kubectl(psql_arguments(f"{promote}-0", PROMOTE_SQL), DEPS)) + "   # must print t",
+                display(self.kubectl(psql_arguments(f"{promote}-0"), DEPS))
+                + "   # on stdin: restore checks 2 to 5, before anything can reach the promoted primary",
+                display(self.patch_command("<label>", "<fenced value>", "<promoted value>"))
+                + "   # test, then replace: the one selector label that tells the two apart",
+                display(self.endpoints_command()) + f"   # until {promote}-0 alone is ready, at most "
+                f"{ENDPOINT_SECONDS} s"]
+
+    @contextmanager
+    def step(self, name):
+        started = time.monotonic()
+        entry = {"step": name, "status": "running"}
+        self.steps.append(entry)
+        try:
+            yield
+        except BaseException:
+            entry["status"] = "failed"
+            raise
+        else:
+            entry["status"] = "passed"
+        finally:
+            entry["seconds"] = round(time.monotonic() - started, 3)
+
+    def say(self, text):
+        print(f"reference failover: {self.steps[-1]['step']}: {text}", flush=True)
+
+    def preconditions(self):
+        a = self.args
+        selector, statefulsets = self.postgres_state()
+        fence, promote = statefulsets.get(a.fence), statefulsets.get(a.promote)
+        if fence is None or promote is None or a.fence == a.promote:
+            raise InputError(f"--fence and --promote must name two PostgreSQL StatefulSets of {DEPS}")
+        if serving(selector, statefulsets) != [a.fence]:
+            raise InputError(f"the Service {PRIMARY_SERVICE} does not select {a.fence} alone, so it is not the "
+                             "primary to fence")
+        labels = [key for key in sorted(selector) if fence["labels"].get(key) != promote["labels"].get(key)]
+        if len(labels) != 1 or promote["labels"].get(labels[0]) is None:
+            raise InputError(f"no one label of the Service's selector tells {a.fence} and {a.promote} apart")
+        if promote["replicas"] != 1 or promote["ready"] != 1:
+            raise InputError(f"{a.promote} is not at 1 ready replica")
+        if not fence["match"]:
+            raise InputError(f"{a.fence} has no pod selector to wait on")
+        if self.psql(f"{a.promote}-0", sql=IN_RECOVERY_SQL).stdout.strip() != "t":
+            raise InputError(f"{a.promote}-0 is not in recovery, so it is no standby to promote")
+        self.counts_before = read_counts(a.counts)
+        return fence, promote, labels[0]
+
+    def run(self):
+        a = self.args
+        started, verdict, reasons = q.utc_now(), "passed", []
+        try:
+            with self.step("preconditions"):
+                fence, promote, label = self.preconditions()
+                self.say(f"the Service {PRIMARY_SERVICE} selects {a.fence} alone, and {a.promote}-0 is a standby in "
+                         "recovery")
+            self.changed = True
+            with self.step("fence"):
+                self.call(self.scale_command(a.fence), show=False)
+                self.say(f"scaled statefulset/{a.fence} to 0 replicas")
+            with self.step("fenced"):
+                seconds = self.wait_gone(fence["match"], FENCE_SECONDS)
+                if seconds is None:
+                    raise StepFailed(f"a pod of {a.fence} was still there after {FENCE_SECONDS} s, so nothing was "
+                                     "promoted")
+                self.say(f"no pod of {a.fence} is left after {seconds} s; nothing here scales it up again")
+            with self.step("promote"):
+                answer = self.psql(f"{a.promote}-0", sql=PROMOTE_SQL, timeout=PROMOTE_SECONDS + 60).stdout.strip()
+                if answer != "t":
+                    raise StepFailed(f"pg_promote() did not report a promotion within {PROMOTE_SECONDS} s; {a.fence} "
+                                     "stays at 0 replicas and the Service was not repointed")
+                if self.psql(f"{a.promote}-0", sql=IN_RECOVERY_SQL).stdout.strip() != "f":
+                    raise StepFailed(f"{a.promote}-0 was still in recovery after pg_promote()")
+                self.say(f"pg_promote() promoted {a.promote}-0, which is out of recovery")
+            with self.step("checks"):
+                self.checks, self.counts_after = restore_checks(self.psql(f"{a.promote}-0", stdin=CHECKS_SQL).stdout,
+                                                                self.counts_before)
+                for check in self.checks:
+                    self.say(f"restore check {check['check']}, {check['name']}: {check['status']}; {check['detail']}")
+                failed = [str(check["check"]) for check in self.checks if check["status"] != "passed"]
+                if failed:
+                    raise StepFailed(f"restore check {', '.join(failed)} failed on the promoted primary, so the "
+                                     "Service was not repointed")
+            with self.step("repoint"):
+                self.call(self.patch_command(label, fence["labels"][label], promote["labels"][label]), show=False)
+                self.say(f"the Service {PRIMARY_SERVICE} now selects {label}={promote['labels'][label]}, the pods of "
+                         f"{a.promote}")
+            with self.step("endpoint"):
+                began = time.monotonic()
+                if not self.poll(ENDPOINT_SECONDS, lambda: self.ready_endpoints() == [f"{a.promote}-0"]):
+                    raise StepFailed(f"the Service {PRIMARY_SERVICE} did not serve {a.promote}-0 alone within "
+                                     f"{ENDPOINT_SECONDS} s")
+                self.say(f"{PRIMARY_SERVICE} serves {a.promote}-0 alone after {round(time.monotonic() - began, 1)} s")
+        except (StepFailed, InputError) as error:
+            verdict, reasons = "failed" if self.changed else "refused", [str(error)]
+        except (OSError, subprocess.SubprocessError) as error:
+            detail = getattr(error, "strerror", None) or type(error).__name__
+            verdict = "failed" if self.changed else "refused"
+            reasons = [f"a local file or process operation failed: {detail}"]
+        record = {"schema_version": q.SCHEMA_VERSION, "kind": "greengateway-qualification-reference-failover",
+                  "started_at": q.iso(started), "completed_at": q.iso(q.utc_now()), "verdict": verdict,
+                  "service": PRIMARY_SERVICE, "fenced_statefulset": a.fence, "promoted_statefulset": a.promote,
+                  "steps": self.steps, "checks": self.checks, "counts_before": self.counts_before,
+                  "counts_after": self.counts_after, "reasons": reasons}
+        try:
+            q.write_record(Path(a.records_dir), "failover.json", record)
+        except (InputError, OSError):
+            print("reference failover: its record could not be written", file=sys.stderr)
+            verdict = "failed" if self.changed else "refused"
+        if verdict == "passed":
+            print(f"reference failover: passed; {a.fence} fenced at 0 replicas, {a.promote}-0 promoted, "
+                  f"{PRIMARY_SERVICE} repointed", flush=True)
+            return 0
+        failed = next((s["step"] for s in self.steps if s["status"] == "failed"), "record")
+        print(f"reference failover: {verdict} at step {failed}: {'; '.join(reasons)}", file=sys.stderr, flush=True)
+        return 1 if verdict == "failed" else 2
+
+    def ready_endpoints(self):
+        names = []
+        for item in items_of(self.get_json(["get", "endpointslices", "-l",
+                                            f"kubernetes.io/service-name={PRIMARY_SERVICE}"], DEPS)):
+            for endpoint in item.get("endpoints") or []:
+                # An unset ready condition means ready, as the EndpointSlice API defines it.
+                if isinstance(endpoint, dict) and (endpoint.get("conditions") or {}).get("ready") is not False:
+                    names.append((endpoint.get("targetRef") or {}).get("name"))
+        return sorted(str(name) for name in names)
+
+
+def default_drills(args):
+    """Every Part 1 and Part 2 drill that is built; upgrade only with a predecessor."""
+    given = getattr(args, "upgrade_from_digest", None) is not None
+    return [drill for drill in PART1 + PART2 if drill not in BEING_BUILT and (drill != "upgrade" or given)]
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
                                      epilog="See docs/deployment/qualification.md.")
-    commands = parser.add_subparsers(dest="command", required=True)
+    # The failover sub-command is internal (the db-failover fault command) and stays out of the usage line.
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{plan,run}")
+    failover = commands.add_parser("failover")
+    failover.add_argument("--context", required=True, type=pattern_argument(CONTEXT, "expected a kubectl context"))
+    failover.add_argument("--kubectl", default="kubectl")
+    for option in ("--fence", "--promote"):
+        failover.add_argument(option, required=True, type=pattern_argument(q.DNS_LABEL, "expected a StatefulSet name"))
+    failover.add_argument("--counts", required=True, help="the count snapshot taken before the drill")
+    failover.add_argument("--records-dir", required=True)
     for name, required in (("plan", False), ("run", True)):
         command = commands.add_parser(name, help="print the ordered drills and commands" if name == "plan"
-                                      else "run the selected Part 1 drills and write the evidence")
+                                      else "run the selected drills and write the evidence")
         command.add_argument("--context", required=required, type=pattern_argument(CONTEXT, "expected a kubectl "
                              "context name"), help="kubectl context of the reference cluster (never the default)")
         command.add_argument("--kubectl", default="kubectl", help="kubectl executable (default: kubectl)")
@@ -746,10 +1658,20 @@ def build_parser():
         command.add_argument("--probe-url", default=PROBE_URL, help=f"the audited probe route (default {PROBE_URL})")
         command.add_argument("--allow-plain-http", action="store_true",
                              help="send the drill token over http to a non-loopback probe URL (recorded)")
-        command.add_argument("--drills", nargs="+", type=drill_name, default=list(PART1), metavar="DRILL",
-                             help="drills to run (default: every Part 1 drill), run in the plan's order")
+        command.add_argument("--drills", nargs="+", type=drill_name, metavar="DRILL",
+                             help="drills to run, in the plan's order (default: every Part 1 and Part 2 drill "
+                             "that is built; upgrade only with a predecessor)")
         command.add_argument("--run-id", type=q.run_id_argument, help="reuse a run ID (default: generated)")
         command.add_argument("--output-dir", help="record directory (default: artifacts/qualification/<run-id>)")
+        command.add_argument("--upgrade-from-digest", type=q.digest_argument,
+                             help="the upgrade drill's predecessor: a promoted release's OCI index digest")
+        command.add_argument("--upgrade-from-sha", type=pattern_argument(SOURCE_SHA, "expected 40 lowercase hex "
+                             "characters"), help="the commit main's CI built and promoted the predecessor from")
+        command.add_argument("--upgrade-from-ref", type=pattern_argument(SOURCE_REF, "expected refs/heads/main or "
+                             "refs/tags/vX.Y.Z"), help="the source ref of the predecessor's build")
+        command.add_argument("--upgrade-from-evidence-dir",
+                             help="the predecessor's promote run's image evidence (sbom.spdx.json, "
+                             "image-index.oci.json)")
     return parser
 
 
@@ -759,10 +1681,29 @@ def checked(args):
     if later:
         raise InputError("; ".join(f"{d} belongs to Part {LATER[d]} of the reference run, which is not built, "
                                    "so run refuses it" for d in later) + "; nothing was run")
+    building = [drill for drill in args.drills if drill in BEING_BUILT]
+    if building:
+        raise InputError("; ".join(f"{d} belongs to Part 2 of the reference run and is being built, so run "
+                                   "refuses it" for d in building) + "; nothing was run")
     selected = [drill for drill in DRILLS if drill in args.drills]
     for drill, (needed, why) in SAME_RUN.items():
         if drill in selected and needed not in selected:
             raise InputError(f"{drill} needs {needed} in the same run: {why}")
+    if any(drill in PART2 for drill in selected) and len(args.run_id) > PART2_RUN_ID_MAX:
+        raise InputError(f"a Part 2 drill observes under its run ID plus a suffix such as "
+                         f"{MARKER_SUFFIXES['db-failover']}, so --run-id may have at most {PART2_RUN_ID_MAX} "
+                         "characters")
+    predecessor = (args.upgrade_from_digest, args.upgrade_from_sha, args.upgrade_from_ref,
+                   args.upgrade_from_evidence_dir)
+    if any(value is not None for value in predecessor):
+        if any(value is None for value in predecessor):
+            raise InputError("--upgrade-from-digest, --upgrade-from-sha, --upgrade-from-ref and "
+                             "--upgrade-from-evidence-dir name the upgrade drill's predecessor together: give all "
+                             "four or none")
+        if args.upgrade_from_digest == args.release_digest:
+            raise InputError("the predecessor's digest is the release's own; an upgrade needs two releases")
+        if not Path(args.upgrade_from_evidence_dir).is_dir():
+            raise InputError("--upgrade-from-evidence-dir must be the predecessor's image evidence directory")
     if args.trusted_root and not args.gh:
         raise InputError("offline verification with --trusted-root needs an installed verifier via --gh")
     if not Path(args.evidence_dir).is_dir():
@@ -781,6 +1722,10 @@ def main(argv=None, runner=None):
         args = parser.parse_args(argv)
     except SystemExit as exit_:
         return exit_.code if isinstance(exit_.code, int) else 2
+    if args.command == "failover":
+        return Failover(args, runner or Runner()).run()
+    if args.drills is None:
+        args.drills = default_drills(args)
     if args.command == "plan":
         args.run_id = args.run_id or "<run-id>"
         defaults = {"context": "<context>", "release_digest": "<release-digest>", "repository": "<owner/repo>",
@@ -795,6 +1740,9 @@ def main(argv=None, runner=None):
         for index, drill in enumerate(DRILLS, 1):
             if drill in LATER:
                 print(f"{index:2}. {drill}: Part {LATER[drill]}, not built; run refuses it (exit 2)")
+                continue
+            if drill in BEING_BUILT:
+                print(f"{index:2}. {drill}: Part 2, being built; run refuses it (exit 2)")
                 continue
             print(f"{index:2}. {drill}" + ("" if drill in args.drills else " (not selected)"))
             for line in plan.plan_lines(drill):

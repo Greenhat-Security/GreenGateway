@@ -1082,7 +1082,7 @@ class ReferencePolicyModel:
 
 
 class ReferenceOverlayTests(unittest.TestCase):
-    """The reference overlay under deploy/qualification-reference, checked as files (#389 part 1)."""
+    """The reference overlay under deploy/qualification-reference, checked as files (#389 Parts 1 and 2)."""
 
     def setUp(self):
         self.named = objects(reference_files())
@@ -1324,6 +1324,57 @@ class ReferenceOverlayTests(unittest.TestCase):
         model.policies = []
         self.assertTrue(all(model.connects(case) for case in cases))
 
+    def test_the_failover_check_job_is_the_migrate_job_running_migrate_check(self):
+        qr = importlib.import_module("qualification_reference")
+        # A drill's own files live in a subdirectory, which bootstrap never applies.
+        self.assertEqual(sorted(path.relative_to(REFERENCE).as_posix() for path in REFERENCE.glob("*/*.yaml")),
+                         sorted(f"{drill}/{name}" for drill, files in qr.DRILL_FILES.items() for name in files))
+        self.assertEqual([path for path in REFERENCE.rglob("*") if path.is_file() and len(path.relative_to(
+            REFERENCE).parts) > 2], [])
+        path = REFERENCE / "db-failover/40-migrate-check.yaml"
+        check = q.manifest_objects([str(path)])
+        self.assertEqual([(item["kind"], item["metadata"]["name"], item["metadata"]["namespace"]) for item in check],
+                         [("Job", "greengateway-migrate-check", "gg-ref")])
+        migrate = next(item for item in reference_documents()
+                       if item["kind"] == "Job" and item["metadata"]["name"] == "greengateway-migrate")
+        job, pod, base = check[0], check[0]["spec"]["template"]["spec"], migrate["spec"]["template"]["spec"]
+        self.assertEqual({key: value for key, value in job["spec"].items() if key != "template"},
+                         {"backoffLimit": 0, "activeDeadlineSeconds": 300})
+        self.assertEqual(job["spec"]["template"]["metadata"]["labels"], {"app": "greengateway-migrate-check"})
+        container = pod["containers"][0]
+        self.assertEqual((len(pod["containers"]), container["name"], container["args"]),
+                         (1, "migrate-check", ["migrate", "check"]))
+        # Everything else is the migrate Job's: the image placeholder, the staged Secrets, the hardening. Only
+        # the migration statement timeout, which `migrate check` does not use, is left out.
+        expected = {key: value for key, value in base["containers"][0].items() if key != "env"}
+        self.assertEqual(container, dict(expected, name="migrate-check", args=["migrate", "check"]))
+        self.assertEqual([entry["name"] for entry in base["containers"][0]["env"]],
+                         ["DATABASE_MIGRATION_STATEMENT_TIMEOUT_MS"])
+        self.assertEqual({key: value for key, value in pod.items() if key != "containers"},
+                         {key: value for key, value in base.items() if key != "containers"})
+        self.assertEqual(pod_security_problems(pod, REFERENCE_NAMESPACES["gg-ref"]), [])
+        raw = q.load_documents(str(path), str(path))[0]["spec"]["template"]["spec"]
+        self.assertEqual([volume["projected"]["defaultMode"] for volume in raw["volumes"] if "projected" in volume],
+                         ["0400"])
+        self.assertEqual(q.environment_value(container, "DATABASE_TLS_MODE", self.named["ConfigMap"]),
+                         ("set", "verify"))
+        # No NetworkPolicy of the overlay selects the Job's pod, as none selects the migrate Job's.
+        self.assertFalse([name for name, policy in self.named["NetworkPolicy"].items()
+                          if q.selector_matches(policy["spec"]["podSelector"], {"app": "greengateway-migrate-check"})])
+        # The driver writes the release over exactly the one placeholder.
+        image = f"{GATEWAY_REPOSITORY}@{RELEASE}"
+        with tempfile.TemporaryDirectory() as directory:
+            text = qr.render_drill_files("db-failover", Path(directory), image)["40-migrate-check.yaml"].read_text(
+                encoding="utf-8")
+        self.assertEqual(text.count(image), 1)
+        self.assertIsNone(qr.PLACEHOLDER_IMAGE.search(text))
+
+    def test_the_standby_header_says_what_a_promotion_leaves(self):
+        header = (REFERENCE / "12-postgres-standby.yaml").read_text(encoding="utf-8").split("\napiVersion:")[0]
+        self.assertNotIn("exactly as the primary did", header)
+        for said in ("pg_promote()", "repointed the Service gg-ref-postgres", "its own wal-archive volume"):
+            self.assertIn(said, " ".join(header.replace("#", " ").split()))
+
 
 RELEASE = "sha256:" + "ab" * 32
 SOURCE_SHA = "0123456789abcdef" * 2 + "01234567"
@@ -1331,7 +1382,14 @@ SOURCE_REF = "refs/heads/main"
 RELEASE_REPOSITORY = "Greenhat-Security/GreenGateway"
 KIND_CIDR = "172.19.0.0/16"
 PART1_DRILLS = ("release", "bootstrap", "deploy-static", "deploy-live", "netpol", "replica-loss")
-LATER_DRILLS = ("db-failover", "pitr", "upgrade", "load", "alert", "audit-outage")
+PART2_DRILLS = ("db-failover", "pitr", "upgrade")
+BEING_BUILT_DRILLS = ("pitr", "upgrade")
+PART3_DRILLS = ("load", "alert", "audit-outage")
+LATER_DRILLS = PART2_DRILLS + PART3_DRILLS
+# The drills run refuses: Part 2's that are being built, and Part 3's.
+REFUSED_DRILLS = BEING_BUILT_DRILLS + PART3_DRILLS
+# The coordinator's first live selection for the failover drill.
+FAILOVER_SELECTION = ("release", "bootstrap", "deploy-static", "deploy-live", "db-failover")
 
 
 def captured(function, *args, **kwargs):
@@ -1349,24 +1407,147 @@ def decode_segment(segment):
     return json.loads(base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)))
 
 
+POSTGRES_IMAGE_PINNED = "postgres:16@sha256:" + "e" * 64
+POSTGRES_PODS = "app.kubernetes.io/name=gg-ref-postgres,postgres-instance="
+
+
+class FakePostgres:
+    """The reference PostgreSQL as kubectl shows it: the primary Service's selector, the primary and standby
+    StatefulSets and their pods, what psql answers inside each pod, and the endpoints of the Service.
+
+    The knobs choose a fault: `streaming` (the standby's answer), `promote` (pg_promote()'s answer),
+    `lingering` (polls a fenced pod stays listed), `counts_after` (the promoted primary's counts), `lost`
+    (acknowledged markers the promoted primary does not hold), `rto` (the observation's recovery time),
+    `observe` (its verdict, or None to follow the fault command) and `check_job` (the check Job's end).
+    """
+
+    def __init__(self, *, streaming="true streaming", promote="t", lingering=1, counts_after=None, lost=(),
+                 rto=5.5, observe=None, check_job="Complete", binding="qualification-reference", endpoint_lag=1,
+                 serving="primary", repoint=True):
+        # serving="standby": an earlier promotion left the standby serving and the primary following it.
+        self.selector = {"app.kubernetes.io/name": "gg-ref-postgres", "postgres-instance": serving}
+        self.replicas = {"gg-ref-postgres-primary": 1, "gg-ref-postgres-standby": 1}
+        self.in_recovery = {f"gg-ref-postgres-{name}": name != serving for name in ("primary", "standby")}
+        self.lingering, self.promoted = {}, set()
+        self.streaming, self.promote, self.lingering_polls = streaming, promote, lingering
+        self.counts = {"audit_events": 120, "connection_records": 0, "discovery_signals": 10, "policy_documents": 1,
+                       "service_tokens": 2}
+        self.counts_after = dict(self.counts, audit_events=180, discovery_signals=14, **(counts_after or {}))
+        self.lost, self.rto, self.observe, self.check_job, self.binding = set(lost), rto, observe, check_job, binding
+        self.endpoint_lag, self.check_polls, self.repoint = endpoint_lag, 1, repoint
+        self.markers, self.marker_run_id, self.deleted_jobs = [], None, []
+
+    @staticmethod
+    def labels(name):
+        return {"app.kubernetes.io/name": "gg-ref-postgres", "postgres-instance": name.rsplit("-", 1)[1]}
+
+    def selected(self):
+        return [name for name, replicas in self.replicas.items()
+                if replicas == 1 and all(self.labels(name).get(k) == v for k, v in self.selector.items())]
+
+    def statefulsets(self):
+        return {"items": [
+            {"metadata": {"name": name},
+             "spec": {"replicas": replicas, "selector": {"matchLabels": self.labels(name)},
+                      "template": {"metadata": {"labels": self.labels(name)},
+                                   "spec": {"containers": [{"name": "postgres", "image": POSTGRES_IMAGE_PINNED}]}}},
+             "status": {"readyReplicas": replicas} if replicas else {}}
+            for name, replicas in sorted(self.replicas.items())]}
+
+    def pods(self, selector):
+        instance = selector[len(POSTGRES_PODS):]
+        name = f"gg-ref-postgres-{instance}"
+        if self.replicas.get(name) == 1:
+            return {"items": [{"metadata": {"name": f"{name}-0"}, "status": {"phase": "Running"}}]}
+        if self.lingering.get(name, 0) > 0:
+            self.lingering[name] -= 1
+            return {"items": [{"metadata": {"name": f"{name}-0", "deletionTimestamp": "2026-12-09T10:00:00Z"}}]}
+        return {"items": []}
+
+    def scale(self, name, replicas):
+        if replicas == 0 and self.replicas.get(name) == 1:
+            self.lingering[name] = self.lingering_polls
+        self.replicas[name] = replicas
+
+    def patch(self, document):
+        operations = json.loads(document)
+        test, replace = operations
+        key = test["path"].rsplit("/", 1)[1]
+        if (test["op"], replace["op"], test["path"]) != ("test", "replace", replace["path"]) \
+                or self.selector.get(key) != test["value"] or not self.repoint:
+            return 1
+        self.selector[key] = replace["value"]
+        return 0
+
+    def endpoints(self):
+        if self.endpoint_lag > 0:
+            self.endpoint_lag -= 1
+            return {"items": []}
+        return {"items": [{"endpoints": [{"conditions": {"ready": True}, "targetRef": {"name": f"{name}-0"}}
+                                         for name in self.selected()]}]}
+
+    def job(self):
+        if self.check_polls > 0:
+            self.check_polls -= 1
+            return {"status": {}}
+        return {"status": {"conditions": [{"type": "SuccessCriteriaMet", "status": "True"},
+                                          {"type": self.check_job, "status": "True"}]}}
+
+    def held(self):
+        """The request IDs the database holds: every marker that was acknowledged, but the lost ones."""
+        return [f"{self.marker_run_id}-{marker['seq']:06d}" for marker in self.markers
+                if marker["ok"] and marker["seq"] not in self.lost]
+
+    def psql(self, pod, sql, stdin, qr):
+        """psql inside `pod`: (exit code, output)."""
+        name = pod.rsplit("-", 1)[0]
+        if self.replicas.get(name) != 1:
+            return 1, ""
+        if sql == qr.STANDBY_SQL:
+            return 0, (self.streaming if self.in_recovery[name] else "false none") + "\n"
+        if sql == qr.IN_RECOVERY_SQL:
+            return 0, ("t" if self.in_recovery[name] else "f") + "\n"
+        if sql == qr.PROMOTE_SQL:
+            if self.promote == "t":
+                self.in_recovery[name] = False
+                self.promoted.add(name)
+            return 0, self.promote + "\n"
+        counts = self.counts_after if name in self.promoted else self.counts
+        count_lines = "".join(f"count|{table}|{counts[table]}\n" for table in qr.COUNTED_TABLES)
+        if stdin == qr.COUNTS_SQL:
+            return 0, count_lines
+        if stdin == qr.CHECKS_SQL:
+            events = str(counts["audit_events"])
+            return 0, (f"binding|1|{self.binding}\npolicy_active|1\naudit_stream|{events}|{events}|{events}\n"
+                       f"projector|1|{counts['audit_events'] - 5}\n" + count_lines)
+        if stdin is not None and stdin.startswith("SET ROLE greengateway_migrator;\n-- GreenGateway qualification "
+                                                  "markers"):
+            return 0, "".join(line + "\n" for line in self.held())
+        raise AssertionError(f"unexpected SQL {(sql or stdin)[:60]!r}")
+
+
 class FakeTools:
     """kubectl, openssl, docker and the kit's own scripts for the reference driver; nothing leaves the process.
 
-    Every call is kept with its stdin and environment. The static deploy check
-    and the evidence check run for real (in process); the drills that need a
-    cluster write the record the real command would write, with a chosen verdict.
+    Every call is kept with its stdin and environment. The static deploy check, reconcile and the evidence
+    check run for real (in process); the drills that need a cluster write the record the real command would
+    write, with a chosen verdict. The db-failover observation runs the driver's own fault command in process,
+    with the drill token in the environment as observe would hand it over, against FakePostgres.
     """
 
     def __init__(self, *, existing="", wait_failures=(), release="passed", netpol="passed", observe="passed",
-                 cni=("kindnet", "docker.io/kindest/kindnetd:v20250512-df8de77b@sha256:" + "d" * 64)):
+                 cni=("kindnet", "docker.io/kindest/kindnetd:v20250512-df8de77b@sha256:" + "d" * 64), postgres=None):
         self.cni = cni
         self.existing, self.wait_failures = existing, set(wait_failures)
         self.release, self.netpol, self.observe = release, netpol, observe
         self.calls, self.applied, self.created, self.paths = [], [], [], []
+        self.postgres = postgres or FakePostgres()
+        self.in_fault, self.tokens, self.fault_output = False, {}, ""
 
-    def run(self, command, *, stdin=None, env=None, timeout=None):
+    def run(self, command, *, stdin=None, env=None, timeout=None, session=False):
         command = [str(part) for part in command]
-        self.calls.append(types.SimpleNamespace(command=command, stdin=stdin, env=env))
+        self.calls.append(types.SimpleNamespace(command=command, stdin=stdin, env=env, session=session,
+                                                fault=self.in_fault))
         tool = Path(command[0]).name
         if command[0] == sys.executable:
             return self.script(Path(command[1]).name, command[2:], env)
@@ -1376,12 +1557,12 @@ class FakeTools:
             return self.done(json.dumps([{"Subnet": KIND_CIDR, "Gateway": "172.19.0.1"},
                                          {"Subnet": "fc00:f853:ccd:e793::/64"}]))
         if tool == "kubectl":
-            return self.kubectl(command)
+            return self.kubectl(command, stdin)
         raise AssertionError(f"unexpected command {command[:3]}")
 
     @staticmethod
-    def done(stdout="", code=0):
-        return types.SimpleNamespace(returncode=code, stdout=stdout, stderr="")
+    def done(stdout="", code=0, stderr=""):
+        return types.SimpleNamespace(returncode=code, stdout=stdout, stderr=stderr)
 
     def openssl(self, command):
         for flag in ("-out", "-keyout"):
@@ -1393,12 +1574,13 @@ class FakeTools:
             return self.done("Modulus=" + "C3" * 256 + "\n")
         return self.done()
 
-    def kubectl(self, command):
+    def kubectl(self, command, stdin=None):
         self.assert_context(command)
         arguments = command[command.index("--context") + 2:]
         if "--namespace" in arguments:
             index = arguments.index("--namespace")
             arguments = arguments[:index] + arguments[index + 2:]
+        postgres = self.postgres
         if arguments[:2] == ["get", "namespace"]:
             return self.done(self.existing)
         if arguments[0] == "apply":
@@ -1411,6 +1593,15 @@ class FakeTools:
         if arguments[0] in ("wait", "rollout"):
             target = [part for part in arguments if "/" in part and not part.startswith("-")][-1]
             return self.done(code=1 if target in self.wait_failures else 0)
+        selector = option(arguments, "-l") if "-l" in arguments else ""
+        if arguments[:2] == ["get", "pods"] and selector.startswith(POSTGRES_PODS):
+            return self.done(json.dumps(postgres.pods(selector)))
+        if arguments[:2] == ["get", "pods"] and selector == "app=greengateway-migrate-check":
+            return self.done(json.dumps({"items": [{"status": {
+                "initContainerStatuses": [{"name": "stage-credentials",
+                                           "state": {"terminated": {"exitCode": 0, "reason": "Completed"}}}],
+                "containerStatuses": [{"name": "migrate-check",
+                                       "state": {"terminated": {"exitCode": 1, "reason": "Error"}}}]}}]}))
         if arguments[:2] == ["get", "pods"]:
             return self.done(json.dumps({"items": [
                 {"metadata": {"name": f"greengateway-5c9d7-{suffix}"}, "status": {"phase": "Running"}}
@@ -1426,9 +1617,33 @@ class FakeTools:
                     {"image": "registry.k8s.io/kube-proxy:v1.33.1"}]}}}},
                 {"metadata": {"name": self.cni[0]}, "spec": {"template": {"spec": {"containers": [
                     {"image": self.cni[1]}]}}}}]}))
-        if arguments[:2] == ["get", "statefulset"]:
-            return self.done(json.dumps({"spec": {"template": {"spec": {"containers": [
-                {"name": "postgres", "image": "postgres:16@sha256:" + "e" * 64}]}}}}))
+        if arguments[:3] == ["get", "service", "gg-ref-postgres"]:
+            return self.done(json.dumps({"spec": {"selector": dict(postgres.selector)}}))
+        if arguments[:2] == ["get", "statefulsets"]:
+            return self.done(json.dumps(postgres.statefulsets()))
+        if arguments[:2] == ["get", "endpointslices"]:
+            return self.done(json.dumps(postgres.endpoints()))
+        if arguments[:3] == ["get", "job", "greengateway-migrate-check"]:
+            return self.done(json.dumps(postgres.job()))
+        if arguments[0] == "scale":
+            postgres.scale(arguments[1].split("/", 1)[1], int(arguments[2].split("=", 1)[1]))
+            return self.done()
+        if arguments[:3] == ["patch", "service", "gg-ref-postgres"]:
+            return self.done(code=postgres.patch(option(arguments, "-p")))
+        if arguments[:2] == ["delete", "job"]:
+            postgres.deleted_jobs.append(arguments[2])
+            return self.done()
+        if arguments[0] == "logs":
+            return self.done("migrate check: schema not current\n")
+        if arguments[0] == "exec":
+            rest = arguments[1:]
+            if rest[0] == "-i":
+                rest = rest[1:]
+            pod, psql = rest[0], rest[rest.index("--") + 1:]
+            sql = psql[psql.index("-c") + 1] if "-c" in psql else None
+            code, output = postgres.psql(pod, sql, stdin if sql is None else None,
+                                         importlib.import_module("qualification_reference"))
+            return self.done(output, code, "" if code == 0 else f'pod "{pod}" is not running\n')
         raise AssertionError(f"unexpected kubectl call {arguments[:3]}")
 
     @staticmethod
@@ -1452,7 +1667,7 @@ class FakeTools:
             return self.done(code=0 if self.release == "passed" else 1)
         self.require_script(name)
         command = arguments[0]
-        if command == "evidence" or (command == "deploy" and "--manifest" in arguments):
+        if command in ("evidence", "reconcile") or (command == "deploy" and "--manifest" in arguments):
             code, output = captured(q.main, list(arguments))
             return types.SimpleNamespace(returncode=code, stdout=output, stderr="")
         directory = Path(option(arguments, "--output-dir"))
@@ -1473,13 +1688,55 @@ class FakeTools:
                       "verdict": self.netpol}
             (directory / "netpol.json").write_text(json.dumps(record), encoding="utf-8")
             return self.done(code=0 if self.netpol == "passed" else 1)
+        if command == "observe" and option(arguments, "--drill") == "db-failover":
+            return self.observe_failover(arguments, env, directory, run_id)
         if command == "observe":
             self.token = env.get("GREENGATEWAY_BEARER_TOKEN")
+            self.tokens["replica-loss"] = self.token
             record = {"kind": "greengateway-qualification-observe", "run_id": run_id, "drill": "replica-loss",
                       "verdict": self.observe, "rto_seconds": 4.0 if self.observe == "passed" else None}
             (directory / "observe-replica-loss.json").write_text(json.dumps(record), encoding="utf-8")
             return self.done(code=0 if self.observe == "passed" else 1)
         raise AssertionError(f"unexpected qualification.py {command}")
+
+    def observe_failover(self, arguments, env, directory, run_id):
+        """The kit's observer around the db-failover fault command: a baseline of 20 acknowledged probes, the
+        fault command run in process with the drill token in its environment (observe hands its own
+        environment over), 5 refused probes, then recovery. Probes are one second apart."""
+        self.tokens["db-failover"] = env.get("GREENGATEWAY_BEARER_TOKEN")
+        fault = arguments[arguments.index("--") + 1:]
+        if fault[:2] != [sys.executable, str(ROOT / "scripts" / "qualification_reference.py")]:
+            raise AssertionError("the fault command is the driver's own failover sub-command")
+        self.in_fault = True
+        try:
+            with mock.patch.dict(os.environ, {"GREENGATEWAY_BEARER_TOKEN": self.tokens["db-failover"]}):
+                self.token_in_fault_environment = os.environ.get("GREENGATEWAY_BEARER_TOKEN") == \
+                    self.tokens["db-failover"]
+                code, self.fault_output = captured(importlib.import_module("qualification_reference").main,
+                                                   fault[2:], runner=self)
+        finally:
+            self.in_fault = False
+        passed = (self.postgres.observe or ("passed" if code == 0 else "failed")) == "passed"
+        start = q.utc_now() - q.timedelta(seconds=90)
+        markers = []
+        for seq in range(1, 41):
+            sent = start + q.timedelta(seconds=seq)
+            ok = not 21 <= seq <= 25 if passed else seq <= 20
+            markers.append({"seq": seq, "sent_at": q.iso(sent), "acknowledged_at": q.iso(sent + q.timedelta(
+                milliseconds=40)), "status": 200 if ok else 503, "error": None, "ok": ok})
+        self.postgres.markers, self.postgres.marker_run_id = markers, run_id
+        record = {"schema_version": 1, "kind": "greengateway-qualification-observation", "run_id": run_id,
+                  "drill": "db-failover", "mode": "command", "fault_at": q.iso(start + q.timedelta(seconds=20.5)),
+                  "fault_command_exit": code, "fault_command_seconds": 9.2,
+                  "recovered_at": q.iso(start + q.timedelta(seconds=26)) if passed else None,
+                  "detection_seconds": 1.5 if passed else None, "rto_seconds": self.postgres.rto if passed else None,
+                  "markers": markers, "verdict": "passed" if passed else "failed",
+                  "reasons": [] if passed else ["the fault command did not exit 0",
+                                                "no disruption and recovery within --timeout-seconds"]}
+        (directory / "observe-db-failover.json").write_text(json.dumps(record), encoding="utf-8")
+        (directory / "audit-markers.sql").write_text(q.audit_marker_sql(run_id), encoding="utf-8")
+        summary = f"observation {record['verdict']}: rto_seconds={record['rto_seconds']}\n"
+        return self.done(self.fault_output + summary, code=0 if passed else 1)
 
     @staticmethod
     def require_script(name):
@@ -1493,8 +1750,8 @@ class FakeTools:
         return [call for call in self.calls if Path(call.command[0]).name == "kubectl"]
 
 
-class ReferenceDriverTests(unittest.TestCase):
-    """scripts/qualification_reference.py, the driver of the reference run, with every tool faked."""
+class DriverHarness(unittest.TestCase):
+    """Runs scripts/qualification_reference.py against FakeTools. It holds no tests of its own."""
 
     @classmethod
     def setUpClass(cls):
@@ -1506,6 +1763,8 @@ class ReferenceDriverTests(unittest.TestCase):
         self.evidence_dir = self.directory / "image-evidence"
         self.evidence_dir.mkdir()
         self.records = self.directory / "records"
+        # The waits poll at once; their bounds stay as the driver has them.
+        self.enterContext(mock.patch.multiple(self.qr, POLL_SECONDS=0, MARKER_READ_SECONDS=0))
 
     def arguments(self, *drills, records=None, extra=()):
         argv = ["run", "--context", "kind-gg-ref", "--release-digest", RELEASE, "--repository", RELEASE_REPOSITORY,
@@ -1513,26 +1772,49 @@ class ReferenceDriverTests(unittest.TestCase):
                 "--output-dir", str(records or self.records), *extra]
         return argv + (["--drills", *drills] if drills else [])
 
-    def run_driver(self, tools, *drills, extra=()):
+    def run_driver(self, tools, *drills, extra=(), records=None):
         with mock.patch.dict(os.environ, {"GITHUB_SHA": "f" * 40, "GITHUB_REF": "refs/heads/other"}):
-            return captured(self.qr.main, self.arguments(*drills, extra=extra), runner=tools)
+            return captured(self.qr.main, self.arguments(*drills, extra=extra, records=records), runner=tools)
+
+    def evidence(self, records=None):
+        return json.loads(((records or self.records) / "evidence.json").read_text(encoding="utf-8"))
+
+    def record(self, name, records=None):
+        return json.loads(((records or self.records) / name).read_text(encoding="utf-8"))
+
+
+class ReferenceDriverTests(DriverHarness):
+    """scripts/qualification_reference.py, the driver of the reference run, with every tool faked."""
 
     def test_plan_lists_the_drills_in_order_without_contacting_anything(self):
+        # Changed on purpose for Part 2: db-failover is built, so only the drills being built and Part 3's
+        # say that run refuses them.
         self.assertEqual(self.qr.DRILLS, PART1_DRILLS + LATER_DRILLS)
+        self.assertEqual((self.qr.PART2, self.qr.BEING_BUILT, tuple(self.qr.LATER)),
+                         (PART2_DRILLS, BEING_BUILT_DRILLS, PART3_DRILLS))
         tools = FakeTools()
         code, output = captured(self.qr.main, ["plan"], runner=tools)
         self.assertEqual(code, 0)
         self.assertEqual(tools.calls, [])
         positions = [output.index(f". {drill}") for drill in self.qr.DRILLS]
         self.assertEqual(positions, sorted(positions))
-        for drill in LATER_DRILLS:
+        for drill in REFUSED_DRILLS:
             line = next(line for line in output.splitlines() if f". {drill}" in line)
             self.assertIn("run refuses it", line)
+            self.assertIn("being built" if drill in BEING_BUILT_DRILLS else "Part 3, not built", line)
+        self.assertEqual(next(line for line in output.splitlines() if ". db-failover" in line), " 7. db-failover")
         self.assertIn("REFERENCE ONLY", output)
         for expected in ("image_evidence.py verify", "qualification.py deploy", "qualification.py netpol",
                          "qualification.py observe --drill replica-loss", "qualification.py evidence",
-                         "21-migrate.yaml", "job/greengateway-import", "delete pod"):
+                         "21-migrate.yaml", "job/greengateway-import", "delete pod",
+                         "qualification.py observe --drill db-failover", "--expect-disruption",
+                         "--run-id '<run-id>-failover'", "qualification_reference.py failover",
+                         "scale 'statefulset/<current primary>' --replicas=0", "pg_promote(true, 60)",
+                         "patch service gg-ref-postgres --type=json", "get endpointslices",
+                         "qualification.py reconcile", "--rpo-target-seconds 5",
+                         "db-failover/40-migrate-check.yaml", "delete job greengateway-migrate-check"):
             self.assertIn(expected, output)
+        self.assertNotIn("--replicas=1", output)
         code, output = captured(self.qr.main, ["plan", "--context", "kind-gg-ref", "--release-digest", RELEASE],
                                 runner=tools)
         self.assertEqual((code, tools.calls), (0, []))
@@ -1716,12 +1998,14 @@ class ReferenceDriverTests(unittest.TestCase):
                 tools = FakeTools()
                 code, _ = captured(self.qr.main, argv, runner=tools)
                 self.assertEqual((code, tools.calls), (2, []))
+        # Changed on purpose for Part 2: db-failover is built, and refused here only for want of bootstrap.
         for drill in LATER_DRILLS:
             with self.subTest(drill=drill):
                 tools = FakeTools()
                 code, output = captured(self.qr.main, self.arguments("netpol", drill), runner=tools)
                 self.assertEqual((code, tools.calls), (2, []))
-                self.assertIn(f"{drill} belongs to Part", output)
+                self.assertIn(f"{drill} belongs to Part" if drill in REFUSED_DRILLS
+                              else f"{drill} needs bootstrap in the same run", output)
         # A deploy only of a release this run verified; the drill token only from this run's key.
         for drills in (("bootstrap",), ("replica-loss",), ("release", "replica-loss")):
             with self.subTest(drills=drills):
@@ -1815,9 +2099,13 @@ class ReferenceDriverTests(unittest.TestCase):
         self.assertTrue((self.records / "evidence.json").is_file())
 
     def test_the_written_evidence_passes_the_evidence_check_and_is_not_signed(self):
+        # Changed on purpose for Part 2: the run takes the default selection, every Part 1 drill and
+        # db-failover, and database_failover is passed with all five measurements.
         tools = FakeTools()
-        code, output = self.run_driver(tools, *PART1_DRILLS)
+        code, output = self.run_driver(tools)
         self.assertEqual(code, 0, output)
+        self.assertEqual([json.loads((self.records / f"{drill}.json").read_text(encoding="utf-8"))["drill"]
+                          for drill in PART1_DRILLS + ("db-failover",)], list(PART1_DRILLS + ("db-failover",)))
         evidence = json.loads((self.records / "evidence.json").read_text(encoding="utf-8"))
         self.assertEqual(q.evidence_problems(evidence), [])
         self.assertEqual(quietly(q.main, ["evidence", str(self.records / "evidence.json"),
@@ -1829,26 +2117,39 @@ class ReferenceDriverTests(unittest.TestCase):
         self.assertEqual(evidence["environment"], {
             "label": "reference", "platform": "kind, 1 node", "kubernetes_version": "v1.33.1",
             "cni": "kindnet (kindest/kindnetd:v20250512-df8de77b)",
-            "database_platform": "postgres:16 primary and streaming standby, scripted promotion (reference)",
+            "database_platform": "postgres:16 primary and streaming standby, scripted promotion; after the "
+                                 "db-failover drill the promoted standby gg-ref-postgres-standby serves alone, "
+                                 "gg-ref-postgres-primary at 0 replicas (reference)",
             "deployment_mode": "cluster", "replicas": 2})
         self.assertEqual(evidence["release"], {"source_revision": SOURCE_SHA, "image_index_digest": RELEASE,
                                                "provenance_record": "release.json"})
+        self.assertIn("reference targets, not SLOs", evidence["slo_source"])
         drills = evidence["drills"]
         self.assertEqual({name: drill["status"] for name, drill in drills.items()},
-                         {name: "passed" if name in ("deploy_verification", "network_policy", "replica_loss")
+                         {name: "passed" if name in ("deploy_verification", "network_policy", "replica_loss",
+                                                     "database_failover")
                           else "not_run" for name in q.EVIDENCE_DRILLS})
         self.assertEqual(drills["deploy_verification"]["records"],
                          ["release.json", "bootstrap.json", "deploy-static.json", "deploy-static/deploy.json",
                           "deploy-live.json", "deploy-live/deploy.json"])
         self.assertEqual(drills["replica_loss"]["measured"], {"rto_seconds": 4.0})
+        self.assertEqual(drills["database_failover"]["measured"], {
+            "rto_seconds": 5.5, "rto_target_seconds": 300, "rpo_seconds": 0.0, "rpo_target_seconds": 5,
+            "audit_markers_missing_during_outage": 5})
+        for name in ("backup_pitr", "upgrade"):
+            self.assertIn("is being built", drills[name]["notes"])
+            self.assertEqual(set(drills[name]["measured"].values()), {None})
+        for name in ("load_slo", "alert_delivery", "audit_outage_decision"):
+            self.assertEqual(drills[name]["notes"], "Not part of Parts 1 and 2 of the reference run.")
         self.assertIn(KIND_CIDR, drills["network_policy"]["notes"])
         self.assertIn("also covers the cluster nodes' own addresses", drills["network_policy"]["notes"])
         self.assertIn("proved only when replica-loss passed in this run", drills["network_policy"]["notes"])
         # The kit that ran is named from the job's own GITHUB_SHA and GITHUB_REF, never as the release.
-        for name in ("deploy_verification", "network_policy", "replica_loss"):
+        for name in ("deploy_verification", "network_policy", "replica_loss", "database_failover"):
             self.assertIn(f"Kit revision {'f' * 40} (refs/heads/other).", drills[name]["notes"])
         self.assertNotIn("f" * 40, json.dumps(evidence["release"]))
-        for path in drills["deploy_verification"]["records"] + drills["replica_loss"]["records"]:
+        for path in (drills["deploy_verification"]["records"] + drills["replica_loss"]["records"]
+                     + drills["database_failover"]["records"]):
             self.assertTrue((self.records / path).is_file(), path)
         # The static check ran for real against the rendered overlay and the release digest.
         static = json.loads((self.records / "deploy-static" / "deploy.json").read_text(encoding="utf-8"))
@@ -1861,20 +2162,28 @@ class ReferenceDriverTests(unittest.TestCase):
                          ("RS256", "greengateway-qualification-reference", "greengateway-qualification-reference",
                           ["qualification-drill"]))
         self.assertLessEqual(claims["exp"] - claims["iat"], 3600)
-        observe = next(call for call in tools.calls
-                       if call.command[0] == sys.executable and call.command[2] == "observe")
+        observations = [call for call in tools.calls
+                        if call.command[0] == sys.executable and call.command[2] == "observe"]
+        self.assertEqual([option(call.command, "--drill") for call in observations], ["replica-loss", "db-failover"])
+        observe = observations[0]
         self.assertEqual(option(observe.command, "--url"), "http://127.0.0.1:30080/reference/probe")
         fault = observe.command[observe.command.index("--") + 1:]
         self.assertEqual(fault[1:5], ["--context", "kind-gg-ref", "--namespace", "gg-ref"])
         self.assertEqual(fault[5:8], ["delete", "pod", "greengateway-5c9d7-ab3cd"])
+        # Each observation got its own token, and only the observations got one.
+        self.assertEqual([call.env["GREENGATEWAY_BEARER_TOKEN"] for call in observations],
+                         [tools.tokens["replica-loss"], tools.tokens["db-failover"]])
+        self.assertNotEqual(tools.tokens["replica-loss"], tools.tokens["db-failover"])
         for call in tools.calls:
-            self.assertFalse(any(token in part for part in call.command))
-            if call is not observe and call.env is not None:
+            for minted in tools.tokens.values():
+                self.assertFalse(any(minted in part for part in call.command))
+            if not any(call is observation for observation in observations) and call.env is not None:
                 self.assertNotIn("GREENGATEWAY_BEARER_TOKEN", call.env)
-        self.assertNotIn(token, output)
-        for path in self.records.rglob("*"):
-            if path.is_file():
-                self.assertNotIn(token.split(".")[2], path.read_text(encoding="utf-8"))
+        for minted in tools.tokens.values():
+            self.assertNotIn(minted, output)
+            for path in self.records.rglob("*"):
+                if path.is_file():
+                    self.assertNotIn(minted.split(".")[2], path.read_text(encoding="utf-8"))
 
     def test_the_evidence_names_calico_and_its_version_on_the_reference_cluster(self):
         # The workflow installs Calico from its manifest, which puts calico-node in kube-system,
@@ -1886,6 +2195,501 @@ class ReferenceDriverTests(unittest.TestCase):
         evidence = json.loads((self.records / "evidence.json").read_text(encoding="utf-8"))
         self.assertEqual(evidence["environment"]["cni"], "calico-node (calico/node:v3.33.1)")
         self.assertEqual(q.evidence_problems(evidence), [])
+
+
+def joined(call):
+    return " ".join(call.command)
+
+
+class ReferenceFailoverTests(DriverHarness):
+    """The db-failover drill of the reference run (#389 Part 2) and its fault command, against FakePostgres."""
+
+    def run_failover(self, postgres, fence="gg-ref-postgres-primary", promote="gg-ref-postgres-standby"):
+        """The fault command on its own, as observe would run it, with the count snapshot the drill takes."""
+        tools = FakeTools(postgres=postgres)
+        snapshot = self.directory / "counts.json"
+        snapshot.write_text(json.dumps({"counts": [{"table": table, "rows": postgres.counts[table]}
+                                                   for table in self.qr.COUNTED_TABLES]}), encoding="utf-8")
+        folder = self.directory / "failover-records"
+        code, output = captured(self.qr.main, ["failover", "--context", "kind-gg-ref", "--kubectl", "kubectl",
+                                               "--fence", fence, "--promote", promote, "--counts", str(snapshot),
+                                               "--records-dir", str(folder)], runner=tools)
+        return code, output, tools, json.loads((folder / "failover.json").read_text(encoding="utf-8"))
+
+    @staticmethod
+    def first(tools, predicate):
+        return next(i for i, call in enumerate(tools.calls) if predicate(call))
+
+    @staticmethod
+    def last(tools, predicate):
+        return max(i for i, call in enumerate(tools.calls) if predicate(call))
+
+    def test_the_failover_command_scales_the_old_primary_to_zero(self):
+        postgres = FakePostgres()
+        code, output, tools, record = self.run_failover(postgres)
+        self.assertEqual(code, 0, output)
+        primary_pods = "get pods -l app.kubernetes.io/name=gg-ref-postgres,postgres-instance=primary"
+        order = [self.first(tools, lambda c: self.qr.IN_RECOVERY_SQL in c.command),
+                 self.first(tools, lambda c: "scale statefulset/gg-ref-postgres-primary --replicas=0" in joined(c)),
+                 self.last(tools, lambda c: primary_pods in joined(c)),
+                 self.first(tools, lambda c: self.qr.PROMOTE_SQL in c.command),
+                 self.first(tools, lambda c: c.stdin == self.qr.CHECKS_SQL),
+                 self.first(tools, lambda c: "patch service gg-ref-postgres" in joined(c)),
+                 self.last(tools, lambda c: "get endpointslices" in joined(c))]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(self.qr.PROMOTE_SQL, "SELECT pg_promote(true, 60)")
+        # The fenced pod was listed while it terminated and was gone before the promotion.
+        self.assertEqual(sum(primary_pods in joined(call) for call in tools.calls), 2)
+        self.assertEqual(postgres.pods("app.kubernetes.io/name=gg-ref-postgres,postgres-instance=primary"),
+                         {"items": []})
+        patch = next(call for call in tools.calls if "patch" in call.command)
+        self.assertEqual(json.loads(option(patch.command, "-p")), [
+            {"op": "test", "path": "/spec/selector/postgres-instance", "value": "primary"},
+            {"op": "replace", "path": "/spec/selector/postgres-instance", "value": "standby"}])
+        self.assertEqual((postgres.selector["postgres-instance"], postgres.replicas),
+                         ("standby", {"gg-ref-postgres-primary": 0, "gg-ref-postgres-standby": 1}))
+        self.assertFalse(any("--replicas=1" in joined(call) for call in tools.calls))
+        self.assertEqual(record["verdict"], "passed")
+        self.assertEqual([(step["step"], step["status"]) for step in record["steps"]],
+                         [(step, "passed") for step in ("preconditions", "fence", "fenced", "promote", "checks",
+                                                        "repoint", "endpoint")])
+        self.assertEqual([(check["check"], check["status"]) for check in record["checks"]],
+                         [(2, "passed"), (3, "passed"), (4, "passed"), (5, "passed")])
+        self.assertEqual([entry["table"] for entry in record["counts_after"]], list(self.qr.COUNTED_TABLES))
+        self.assertEqual(q.secret_findings(record), [])
+        for step in ("preconditions", "fence", "fenced", "promote", "checks", "repoint", "endpoint"):
+            self.assertIn(f"reference failover: {step}: ", output)
+        self.assertIn("reference failover: passed", output)
+        # With the Service on the standby (an earlier promotion), the roles swap: nothing is named by role.
+        postgres = FakePostgres(serving="standby")
+        code, output, tools, record = self.run_failover(postgres, fence="gg-ref-postgres-standby",
+                                                        promote="gg-ref-postgres-primary")
+        self.assertEqual(code, 0, output)
+        patch = next(call for call in tools.calls if "patch" in call.command)
+        self.assertEqual([op["value"] for op in json.loads(option(patch.command, "-p"))], ["standby", "primary"])
+        self.assertEqual(postgres.replicas, {"gg-ref-postgres-primary": 1, "gg-ref-postgres-standby": 0})
+        # Refusals change nothing and exit 2; failures after the fence exit 1 and leave the old primary at 0.
+        not_standby = FakePostgres()
+        not_standby.in_recovery["gg-ref-postgres-standby"] = False
+        cases = {
+            "the Service does not select --fence": (FakePostgres(), ("gg-ref-postgres-standby",
+                                                                    "gg-ref-postgres-primary"), 2, "preconditions"),
+            "the standby is out of recovery": (not_standby, (), 2, "preconditions"),
+            "pg_promote() reports nothing": (FakePostgres(promote="f"), (), 1, "promote"),
+            "a restore check fails": (FakePostgres(counts_after={"service_tokens": 1}), (), 1, "checks"),
+            "the binding names another deployment": (FakePostgres(binding="another-deployment"), (), 1, "checks"),
+        }
+        for case, (postgres, names, expected, failed_step) in cases.items():
+            with self.subTest(case=case):
+                code, output, tools, record = self.run_failover(postgres, *names)
+                self.assertEqual(code, expected, output)
+                self.assertEqual(record["verdict"], "refused" if expected == 2 else "failed")
+                self.assertEqual([step["step"] for step in record["steps"] if step["status"] == "failed"],
+                                 [failed_step])
+                self.assertIn(f"at step {failed_step}", output)
+                self.assertFalse(any("patch" in call.command for call in tools.calls))
+                self.assertFalse(any("--replicas=1" in joined(call) for call in tools.calls))
+                self.assertEqual(any("scale" in call.command for call in tools.calls), expected == 1)
+                self.assertNotIn("another-deployment", output + json.dumps(record))
+        self.assertIn("restore check 5 failed", self.run_failover(FakePostgres(counts_after={"service_tokens": 1}))[1])
+        # A fenced pod that does not go away stops the drill before anything is promoted.
+        with mock.patch.object(self.qr, "FENCE_SECONDS", 0):
+            code, output, tools, record = self.run_failover(FakePostgres(lingering=10))
+        self.assertEqual((code, [s["step"] for s in record["steps"] if s["status"] == "failed"]), (1, ["fenced"]))
+        self.assertFalse(any(self.qr.PROMOTE_SQL in call.command for call in tools.calls))
+
+    def test_db_failover_observes_reconciles_and_records_the_promotion(self):
+        tools = FakeTools()
+        code, output = self.run_driver(tools, *FAILOVER_SELECTION)
+        self.assertEqual(code, 0, output)
+        drill = self.record("db-failover.json")
+        observed_as = drill["run_id"] + "-failover"
+        observe = next(call for call in tools.calls
+                       if call.command[0] == sys.executable and call.command[2] == "observe")
+        command = observe.command[:observe.command.index("--")]
+        for flag, value in (("--drill", "db-failover"), ("--run-id", observed_as), ("--namespace", "gg-ref"),
+                            ("--selector", "app=greengateway"), ("--url", "http://127.0.0.1:30080/reference/probe"),
+                            ("--replicas", "2"), ("--expect-digest", RELEASE), ("--stable-seconds", "60"),
+                            ("--timeout-seconds", "600"), ("--output-dir", str(self.records / "db-failover"))):
+            self.assertEqual(option(command, flag), value, flag)
+        self.assertIn("--expect-disruption", command)
+        self.assertIs(observe.session, True)
+        fault = observe.command[observe.command.index("--") + 1:]
+        self.assertEqual(fault[:3], [sys.executable, str(ROOT / "scripts" / "qualification_reference.py"), "failover"])
+        self.assertEqual((option(fault, "--context"), option(fault, "--fence"), option(fault, "--promote"),
+                          Path(option(fault, "--records-dir"))),
+                         ("kind-gg-ref", "gg-ref-postgres-primary", "gg-ref-postgres-standby",
+                          self.records / "db-failover"))
+        # The markers are read from the promoted primary, found through the Service, as the migration role,
+        # until two reads agree.
+        reads = [call for call in tools.calls if (call.stdin or "").startswith("SET ROLE greengateway_migrator;\n--")]
+        self.assertEqual(len(reads), 2)
+        for read in reads:
+            self.assertEqual(read.stdin, "SET ROLE greengateway_migrator;\n" + q.audit_marker_sql(observed_as))
+            self.assertIn("gg-ref-postgres-standby-0", read.command)
+        recorded = (self.records / "db-failover" / "recorded.txt").read_text(encoding="utf-8").split()
+        self.assertEqual(recorded, sorted(tools.postgres.held()))
+        reconcile = next(call for call in tools.calls if call.command[0] == sys.executable
+                         and call.command[2] == "reconcile")
+        self.assertEqual((option(reconcile.command, "--rpo-target-seconds"), Path(option(reconcile.command,
+                                                                                          "--observation"))),
+                         ("5", self.records / "db-failover" / "observe-db-failover.json"))
+        # Restore check 1 runs after the observation, from the release image, and its Job is deleted.
+        applied = dict(tools.applied)
+        self.assertEqual(applied["40-migrate-check.yaml"].count(f"{GATEWAY_REPOSITORY}@{RELEASE}"), 1)
+        self.assertIsNone(self.qr.PLACEHOLDER_IMAGE.search(applied["40-migrate-check.yaml"]))
+        apply = self.first(tools, lambda c: "apply" in c.command and "40-migrate-check.yaml" in joined(c))
+        self.assertLess(tools.calls.index(observe), apply)
+        self.assertLess(apply, self.first(tools, lambda c: "delete" in c.command and "job" in c.command))
+        self.assertEqual(tools.postgres.deleted_jobs, ["greengateway-migrate-check"])
+        # The record and the evidence.
+        self.assertEqual((drill["verdict"], drill["fenced_statefulset"], drill["promoted_statefulset"],
+                          drill["current_primary"], drill["markers_sent"], drill["markers_recorded"]),
+                         ("passed", "gg-ref-postgres-primary", "gg-ref-postgres-standby", "gg-ref-postgres-standby",
+                          40, 35))
+        self.assertEqual([step["step"] for step in drill["steps"]],
+                         ["drill-token", "current-primary", "standby-streaming", "counts", "observe", "fenced",
+                          "markers", "reconcile", "migrate-check", "targets", "cleanup"])
+        failover = self.evidence()["drills"]["database_failover"]
+        self.assertEqual(failover["status"], "passed")
+        self.assertEqual(failover["measured"], {"rto_seconds": 5.5, "rto_target_seconds": 300, "rpo_seconds": 0.0,
+                                                "rpo_target_seconds": 5, "audit_markers_missing_during_outage": 5})
+        self.assertEqual(failover["records"], ["db-failover.json", "db-failover/observe-db-failover.json",
+                                               "db-failover/failover.json", "db-failover/reconcile-db-failover.json"])
+        for said in ("Reference run (Part 2), not a production qualification: db-failover passed.",
+                     "A scripted promotion on one node, not automatic high availability.",
+                     "gg-ref-postgres-primary was scaled to 0 replicas and its pod was gone before the promotion.",
+                     "pg_promote() promoted gg-ref-postgres-standby-0.", "Restore checks 2 to 5 passed",
+                     "The observer required a disruption and saw it", "not once the queue-depth metric was zero",
+                     "Restore check 1 (gateway migrate check, migration role) passed after the gateways reconnected",
+                     "Reference targets, provisional and not SLOs", "RTO 300 s, RPO 5 s."):
+            self.assertIn(said, failover["notes"])
+        self.assertEqual(quietly(q.main, ["evidence", str(self.records / "evidence.json"), "--records-dir",
+                                          str(self.records)]), 0)
+        self.assertIn("reference db-failover: passed; rto_seconds=5.5 (reference target 300), rpo_seconds=0.0 "
+                      "(reference target 5), audit markers missing during the outage 5", output)
+        for step in drill["steps"]:
+            self.assertIn(f"reference db-failover: {step['step']}: ", output)
+        # A failure before the fence: the notes claim no fence and no disruption, and the targets stay.
+        tools = FakeTools(postgres=FakePostgres(streaming="true none"))
+        records = self.directory / "not-streaming"
+        code, output = self.run_driver(tools, *FAILOVER_SELECTION, records=records)
+        self.assertEqual(code, 1, output)
+        self.assertIn("at step standby-streaming: gg-ref-postgres-standby-0 is not a streaming standby "
+                      "(true none); nothing was fenced", output)
+        self.assertFalse(any("scale" in call.command for call in tools.calls))
+        failover = self.evidence(records)["drills"]["database_failover"]
+        self.assertEqual(failover["status"], "failed")
+        self.assertEqual(failover["measured"], {"rto_seconds": None, "rto_target_seconds": 300, "rpo_seconds": None,
+                                                "rpo_target_seconds": 5, "audit_markers_missing_during_outage": None})
+        for unclaimed in ("0 replicas", "disruption", "promoted", "repointed"):
+            self.assertNotIn(unclaimed, failover["notes"])
+        self.assertIn("gg-ref-postgres-primary was not fenced.", failover["notes"])
+        self.assertIn("The observation was not reached.", failover["notes"])
+        self.assertEqual(q.evidence_problems(self.evidence(records)), [])
+
+    def test_a_failover_over_its_reference_target_fails_and_keeps_its_measurements(self):
+        tools = FakeTools(postgres=FakePostgres(rto=400))
+        code, output = self.run_driver(tools, *FAILOVER_SELECTION)
+        self.assertEqual(code, 1, output)
+        drill = self.record("db-failover.json")
+        self.assertEqual((drill["verdict"], [s["step"] for s in drill["steps"] if s["status"] == "failed"],
+                          drill["reasons"]),
+                         ("failed", ["targets"], ["rto_seconds 400 exceeds the reference target 300 s"]))
+        failover = self.evidence()["drills"]["database_failover"]
+        self.assertEqual(failover["status"], "failed")
+        self.assertEqual(failover["measured"], {"rto_seconds": 400, "rto_target_seconds": 300, "rpo_seconds": 0.0,
+                                                "rpo_target_seconds": 5, "audit_markers_missing_during_outage": 5})
+        self.assertEqual(q.evidence_problems(self.evidence()), [])
+        self.assertEqual(quietly(q.main, ["evidence", str(self.records / "evidence.json"), "--records-dir",
+                                          str(self.records)]), 0)
+        self.assertIn("reference db-failover: measured rto_seconds=400 (reference target 300)", output)
+        self.assertEqual(tools.postgres.deleted_jobs, ["greengateway-migrate-check"])
+        # Acknowledged markers lost more than 5 s before the fault miss the recovery-point target.
+        tools = FakeTools(postgres=FakePostgres(lost=range(10, 21)))
+        records = self.directory / "lost"
+        code, output = self.run_driver(tools, *FAILOVER_SELECTION, records=records)
+        self.assertEqual(code, 1, output)
+        reasons = self.record("db-failover.json", records)["reasons"]
+        self.assertEqual(len(reasons), 1)
+        self.assertRegex(reasons[0], r"^rpo_seconds 10\.\d+ exceeds the reference target 5 s$")
+        measured = self.evidence(records)["drills"]["database_failover"]["measured"]
+        self.assertGreater(measured["rpo_seconds"], 10)
+        self.assertEqual(self.record("db-failover/reconcile-db-failover.json", records)["verdict"], "failed")
+
+    def test_a_failed_promotion_never_restarts_the_old_primary(self):
+        tools = FakeTools(postgres=FakePostgres(promote="f"))
+        code, output = self.run_driver(tools, *FAILOVER_SELECTION)
+        self.assertEqual(code, 1, output)
+        self.assertFalse(any("--replicas=1" in joined(call) for call in tools.calls))
+        self.assertEqual(tools.postgres.replicas["gg-ref-postgres-primary"], 0)
+        drill = self.record("db-failover.json")
+        self.assertEqual([s["step"] for s in drill["steps"] if s["status"] == "failed"], ["observe"])
+        self.assertIn("the failover command failed at step promote: pg_promote() did not report a promotion within "
+                      "60 s", drill["reasons"][0])
+        self.assertNotIn("40-migrate-check.yaml", dict(tools.applied))
+        failover = self.evidence()["drills"]["database_failover"]
+        self.assertEqual(failover["status"], "failed")
+        self.assertIn("was scaled to 0 replicas and its pod was gone before the promotion", failover["notes"])
+        self.assertNotIn("pg_promote() promoted", failover["notes"])
+        self.assertIn("The observation failed: the fault command did not exit 0", failover["notes"])
+        # pitr builds on db-failover: a failover that failed may have left no primary.
+        self.assertIn("db-failover", self.qr.NEEDS["pitr"])
+        # A refused repoint after passing checks: the notes say the checks passed, and no repoint.
+        tools = FakeTools(postgres=FakePostgres(repoint=False))
+        records = self.directory / "repoint-refused"
+        code, output = self.run_driver(tools, *FAILOVER_SELECTION, records=records)
+        self.assertEqual(code, 1, output)
+        self.assertIn("the failover command failed at step repoint", output)
+        notes = self.evidence(records)["drills"]["database_failover"]["notes"]
+        self.assertIn("Restore checks 2 to 5 passed on the promoted primary, but the Service gg-ref-postgres was not "
+                      "seen serving it.", notes)
+        self.assertNotIn("served gg-ref-postgres-standby-0 alone", notes)
+        self.assertEqual(tools.postgres.replicas["gg-ref-postgres-primary"], 0)
+
+    def test_later_drills_find_the_current_primary_through_the_service_selector(self):
+        postgres = FakePostgres()
+        run = self.qr.Run(self.qr.build_parser().parse_args(self.arguments()), FakeTools(postgres=postgres),
+                          self.records, self.directory)
+        self.assertEqual(run.current_primary()[0], "gg-ref-postgres-primary")
+        postgres.scale("gg-ref-postgres-primary", 0)
+        postgres.selector["postgres-instance"] = "standby"
+        self.assertEqual(run.current_primary()[0], "gg-ref-postgres-standby")
+        # The primary at 0 replicas and nothing else selected, or two selected: refused, naming the count.
+        postgres.selector["postgres-instance"] = "primary"
+        with self.assertRaisesRegex(self.qr.StepFailed, "selects 0 PostgreSQL StatefulSets at 1 replica"):
+            run.current_primary()
+        postgres.scale("gg-ref-postgres-primary", 1)
+        del postgres.selector["postgres-instance"]
+        with self.assertRaisesRegex(self.qr.StepFailed, "selects 2 PostgreSQL StatefulSets at 1 replica"):
+            run.current_primary()
+
+    def test_part2_drills_refuse_without_what_they_depend_on(self):
+        for drills in (("db-failover",), ("release", "db-failover"), ("deploy-live", "db-failover")):
+            with self.subTest(drills=drills):
+                tools = FakeTools()
+                code, output = captured(self.qr.main, self.arguments(*drills), runner=tools)
+                self.assertEqual((code, tools.calls), (2, []))
+                self.assertIn("db-failover needs bootstrap in the same run", output)
+        for drill in REFUSED_DRILLS:
+            with self.subTest(drill=drill):
+                tools = FakeTools()
+                code, output = captured(self.qr.main, self.arguments("release", "bootstrap", drill), runner=tools)
+                self.assertEqual((code, tools.calls), (2, []))
+                self.assertIn(f"{drill} belongs to Part {2 if drill in BEING_BUILT_DRILLS else 3} of the reference "
+                              "run", output)
+                self.assertIn("is being built" if drill in BEING_BUILT_DRILLS else "which is not built", output)
+        # A Part 2 run ID leaves room for the longest observation suffix; a Part 1 run does not need it.
+        long_id = "reference-" + "a" * 26
+        self.assertEqual(len(long_id), 36)
+        tools = FakeTools()
+        code, output = captured(self.qr.main, self.arguments(*FAILOVER_SELECTION, extra=("--run-id", long_id)),
+                                runner=tools)
+        self.assertEqual((code, tools.calls), (2, []))
+        self.assertIn("at most 35 characters", output)
+        code, output = self.run_driver(FakeTools(), "release", extra=("--run-id", long_id),
+                                       records=self.directory / "long-id")
+        self.assertEqual(code, 0, output)
+        # A selected drill that failed skips db-failover, and the evidence says why.
+        tools = FakeTools(wait_failures={"job/greengateway-migrate"})
+        code, output = self.run_driver(tools, *FAILOVER_SELECTION)
+        self.assertEqual(code, 1, output)
+        self.assertIn("reference db-failover: skipped, bootstrap, deploy-live did not pass", output)
+        self.assertFalse(any(call.command[0] == sys.executable and call.command[2] == "observe"
+                             for call in tools.calls))
+        failover = self.evidence()["drills"]["database_failover"]
+        self.assertEqual(failover["status"], "not_run")
+        self.assertIn("db-failover skipped (bootstrap, deploy-live did not pass)", failover["notes"])
+        self.assertEqual(set(failover["measured"].values()), {None})
+        # Without --drills: every built Part 1 and Part 2 drill.
+        self.assertEqual(self.qr.default_drills(self.qr.build_parser().parse_args(self.arguments())),
+                         list(PART1_DRILLS) + ["db-failover"])
+
+    def test_each_observation_has_its_own_marker_run_id(self):
+        run_id = q.new_run_id("reference")
+        self.assertLessEqual(len(run_id), self.qr.PART2_RUN_ID_MAX)
+        observed = {name: run_id + suffix for name, suffix in self.qr.MARKER_SUFFIXES.items()}
+        self.assertEqual(len(set(observed.values())), len(observed))
+        self.assertEqual(self.qr.PART2_RUN_ID_MAX, 35)
+        for suffix in self.qr.MARKER_SUFFIXES.values():
+            self.assertTrue(q.RUN_ID.fullmatch("a" * self.qr.PART2_RUN_ID_MAX + suffix))
+        self.assertFalse(q.RUN_ID.fullmatch("a" * (self.qr.KIT_RUN_ID_MAX + 1)))
+
+        def prefix(observed_as):
+            return re.search(r"LIKE '([a-z0-9-]+)%'", q.audit_marker_sql(observed_as)).group(1)
+        markers = {name: f"{observed_as}-000001" for name, observed_as in observed.items()}
+        markers["replica-loss"] = f"{run_id}-000001"
+        for name, observed_as in observed.items():
+            with self.subTest(observation=name):
+                self.assertEqual([other for other, marker in markers.items() if marker.startswith(prefix(observed_as))],
+                                 [name])
+        # replica-loss keeps the bare run ID, so its query matches every later marker: it is never reconciled.
+        self.assertEqual(sorted(other for other, marker in markers.items() if marker.startswith(prefix(run_id))),
+                         sorted(markers))
+        self.assertIn("it is never reconciled", self.qr.__doc__)
+
+    def test_fault_commands_never_carry_the_drill_token(self):
+        tools = FakeTools()
+        code, output = self.run_driver(tools, *FAILOVER_SELECTION)
+        self.assertEqual(code, 0, output)
+        observe = next(call for call in tools.calls
+                       if call.command[0] == sys.executable and call.command[2] == "observe")
+        self.assertEqual(observe.env["GREENGATEWAY_BEARER_TOKEN"], tools.tokens["db-failover"])
+        self.assertNotIn("GREENGATEWAY_PROBE_URL", observe.env)
+        # The fault command ran with the token in its environment, as observe hands its own environment over,
+        # and gave every call it made an environment of its own without it.
+        self.assertIs(tools.token_in_fault_environment, True)
+        made = [call for call in tools.calls if call.fault]
+        self.assertGreater(len(made), 8)
+        for call in made:
+            self.assertIsInstance(call.env, dict)
+            self.assertNotIn("GREENGATEWAY_BEARER_TOKEN", call.env)
+            self.assertNotIn(tools.tokens["db-failover"], json.dumps(call.env))
+        with mock.patch.dict(os.environ, {"GREENGATEWAY_BEARER_TOKEN": "held-by-observe"}):
+            fault = self.qr.Failover(types.SimpleNamespace(kubectl="kubectl", context="kind-gg-ref"), None)
+            self.assertEqual(os.environ["GREENGATEWAY_BEARER_TOKEN"], "held-by-observe")
+        self.assertNotIn("GREENGATEWAY_BEARER_TOKEN", fault.env)
+        self.assertNotIn(tools.tokens["db-failover"], output + tools.fault_output)
+
+    def test_the_server_certificate_names_the_service_the_gateway_dials_after_a_failover(self):
+        work = self.directory / "work"
+        work.mkdir()
+        run = self.qr.Run(self.qr.build_parser().parse_args(self.arguments()), FakeTools(), self.records, work)
+        run.make_tls()
+        extensions = (work / "tls" / "extensions").read_text(encoding="utf-8")
+        self.assertEqual(self.qr.DATABASE_HOSTS[0], f"{self.qr.PRIMARY_SERVICE}.gg-ref-deps.svc.cluster.local")
+        for host in self.qr.DATABASE_HOSTS:
+            self.assertIn(f"DNS:{host}", extensions)
+        named = objects(reference_files())
+        selector = named["Service"][self.qr.PRIMARY_SERVICE]["spec"]["selector"]
+        labels = {}
+        for name in (self.qr.FIRST_PRIMARY, "gg-ref-postgres-standby"):
+            template = named["StatefulSet"][name]["spec"]["template"]
+            labels[name] = template["metadata"]["labels"]
+            volumes = {volume["name"]: volume for volume in template["spec"]["volumes"]}
+            self.assertEqual(volumes["tls"]["secret"]["secretName"], "gg-ref-postgres-tls")
+            self.assertIn("ssl_cert_file=/etc/postgresql/tls/server.crt", template["spec"]["containers"][0]["args"])
+        # One selector label tells the two apart, so repointing the Service is one replace of that label.
+        self.assertEqual([key for key in selector if labels[self.qr.FIRST_PRIMARY].get(key)
+                          != labels["gg-ref-postgres-standby"].get(key)], ["postgres-instance"])
+        self.assertTrue(q.selector_matches({"matchLabels": selector}, labels[self.qr.FIRST_PRIMARY]))
+        # The gateway's egress policy admits every reference PostgreSQL pod, the promoted standby included.
+        rule = next(rule for rule in named["NetworkPolicy"]["greengateway-boundary"]["spec"]["egress"]
+                    if any(port["port"] == 5432 for port in rule["ports"]))
+        for name in labels:
+            self.assertTrue(q.selector_matches(rule["to"][0]["podSelector"], labels[name]))
+        hba = named["ConfigMap"]["gg-ref-postgres-hba"]["data"]["pg_hba.conf"]
+        self.assertIn("local   all          postgres                peer", hba)
+
+    def test_count_records_name_tables_as_values(self):
+        # A count keyed by table name would put `service_tokens` in a key, which every record scan refuses.
+        self.assertTrue(q.secret_findings({"service_tokens": 2}))
+        output = "".join(f"count|{table}|{rows}\n" for rows, table in enumerate(self.qr.COUNTED_TABLES))
+        counts = self.qr.parse_counts(self.qr.psql_rows("SET\n" + output))
+        self.assertEqual(counts, [{"table": table, "rows": rows} for rows, table in enumerate(self.qr.COUNTED_TABLES)])
+        self.assertEqual(q.secret_findings({"counts_before": counts, "counts_after": counts}), [])
+        with tempfile.TemporaryDirectory() as directory:
+            quietly(q.write_record, Path(directory), "failover.json", {"counts_before": counts})
+            snapshot = Path(directory) / "counts.json"
+            snapshot.write_text(json.dumps({"counts": counts}), encoding="utf-8")
+            self.assertEqual(self.qr.read_counts(snapshot), counts)
+            snapshot.write_text(json.dumps({"counts": {"service_tokens": 2}}), encoding="utf-8")
+            with self.assertRaises(q.InputError):
+                self.qr.read_counts(snapshot)
+        for broken in (output + "count|audit_events|1\n", output.replace("service_tokens", "secrets"),
+                       output.replace("|0\n", "|-1\n"), "\n".join(output.splitlines()[:-1]), output + "other|1\n"):
+            with self.subTest(broken=broken[-30:]), self.assertRaises(self.qr.StepFailed):
+                self.qr.parse_counts(self.qr.psql_rows(broken))
+
+    def test_a_timed_out_observation_stops_everything_it_started(self):
+        class Process:
+            pid, returncode, made = 4242, -9, []
+
+            def __init__(self, command, **options):
+                self.options, self.killed, self.calls = options, False, 0
+                Process.made.append(self)
+
+            def communicate(self, stdin=None, timeout=None):
+                self.calls += 1
+                if self.calls == 1:
+                    raise subprocess.TimeoutExpired("observe", timeout)
+                return "reference failover: fence: scaled statefulset/gg-ref-postgres-primary to 0 replicas\n", ""
+
+            def kill(self):
+                self.killed = True
+        stopped = []
+        with mock.patch.object(self.qr.subprocess, "Popen", Process), \
+                mock.patch.object(self.qr.os, "killpg", lambda pid, sig: stopped.append(pid), create=True):
+            with self.assertRaises(self.qr.StepFailed) as raised:
+                self.qr.Runner().run([sys.executable, "observe"], timeout=1, session=True)
+        self.assertEqual(stopped, [4242])
+        self.assertIs(Process.made[-1].options["start_new_session"], True)
+        self.assertIn("did not finish within 1 s; it was stopped with everything it had started", str(raised.exception))
+        self.assertIn("reference failover: fence", raised.exception.output)
+        # Without process groups the observer itself is stopped.
+        with mock.patch.object(self.qr.subprocess, "Popen", Process), \
+                mock.patch.object(self.qr.os, "killpg", None, create=True):
+            with self.assertRaises(self.qr.StepFailed):
+                self.qr.Runner().run([sys.executable, "observe"], timeout=1, session=True)
+        self.assertIs(Process.made[-1].killed, True)
+        # The driver shows what the stopped commands had printed, then fails the step.
+
+        class Stopped:
+            @staticmethod
+            def run(command, **options):
+                raise self.qr.StepFailed("python did not finish within 1 s", output="reference failover: fence\n")
+        run = self.qr.Run(self.qr.build_parser().parse_args(self.arguments()), Stopped(), self.records, self.directory)
+        code, output = captured(lambda: self.assertRaises(self.qr.StepFailed, run.call, ["python"], session=True))
+        self.assertIn("reference failover: fence", output)
+
+    def test_a_failed_check_job_is_shown_and_deleted(self):
+        tools = FakeTools(postgres=FakePostgres(check_job="Failed"))
+        code, output = self.run_driver(tools, *FAILOVER_SELECTION)
+        self.assertEqual(code, 1, output)
+        drill = self.record("db-failover.json")
+        self.assertEqual([s["step"] for s in drill["steps"] if s["status"] == "failed"], ["migrate-check"])
+        self.assertEqual(drill["reasons"], ["restore check 1 failed: the Job greengateway-migrate-check failed"])
+        self.assertIn("  migrate-check: terminated, Error, exit code 1", output)
+        self.assertIn("migrate check: schema not current", output)
+        logs = [call for call in tools.calls if "logs" in call.command]
+        self.assertEqual([option(call.command, "-c") for call in logs], ["migrate-check"])
+        self.assertLess(tools.calls.index(logs[0]), self.first(tools, lambda c: "delete" in c.command))
+        self.assertEqual(tools.postgres.deleted_jobs, ["greengateway-migrate-check"])
+        self.assertEqual(drill["steps"][-1], dict(drill["steps"][-1], step="cleanup", status="passed"))
+        failover = self.evidence()["drills"]["database_failover"]
+        self.assertEqual((failover["status"], failover["measured"]["rto_seconds"]), ("failed", 5.5))
+        self.assertNotIn("Restore check 1", failover["notes"])
+
+    def test_predecessor_arguments_are_all_or_none_and_upgrade_waits_for_its_build(self):
+        predecessor = self.directory / "predecessor-evidence"
+        predecessor.mkdir()
+        full = ("--upgrade-from-digest", OTHER, "--upgrade-from-sha", "a" * 40, "--upgrade-from-ref",
+                "refs/heads/main", "--upgrade-from-evidence-dir", str(predecessor))
+        refused = {"a partial set": (full[:4], "give all four or none"),
+                   "the release itself": (("--upgrade-from-digest", RELEASE) + full[2:], "the release's own"),
+                   "no evidence directory": (full[:6] + ("--upgrade-from-evidence-dir", str(self.directory / "absent")),
+                                             "the predecessor's image evidence directory"),
+                   "a malformed digest": (("--upgrade-from-digest", "sha256:abc") + full[2:], "")}
+        for case, (extra, message) in refused.items():
+            with self.subTest(case=case):
+                tools = FakeTools()
+                code, output = captured(self.qr.main, self.arguments("release", extra=extra), runner=tools)
+                self.assertEqual((code, tools.calls), (2, []))
+                self.assertIn(message, output)
+        for extra in ((), full):
+            tools = FakeTools()
+            code, output = captured(self.qr.main, self.arguments("release", "bootstrap", "upgrade", extra=extra),
+                                    runner=tools)
+            self.assertEqual((code, tools.calls), (2, []))
+            self.assertIn("upgrade belongs to Part 2 of the reference run and is being built", output)
+        # A full set is accepted; upgrade stays not_run, saying why.
+        self.assertEqual(self.qr.default_drills(self.qr.build_parser().parse_args(self.arguments(extra=full))),
+                         list(PART1_DRILLS) + ["db-failover"])
+        code, output = self.run_driver(FakeTools(), "release", extra=full)
+        self.assertEqual(code, 0, output)
+        upgrade = self.evidence()["drills"]["upgrade"]
+        self.assertEqual(upgrade["status"], "not_run")
+        self.assertIn("upgrade drill of the reference run is being built", upgrade["notes"])
 
 
 REFERENCE_WORKFLOW = ROOT / ".github/workflows/qualification-reference.yml"
@@ -1913,7 +2717,7 @@ def step_named(steps, name):
 
 
 class ReferenceWorkflowTests(unittest.TestCase):
-    """The manual workflow of the reference run (#389 Part 1), read as text: nothing here runs it."""
+    """The manual workflow of the reference run (#389 Parts 1 and 2), read as text: nothing here runs it."""
 
     def setUp(self):
         self.text = REFERENCE_WORKFLOW.read_text(encoding="utf-8").replace("\r\n", "\n")
@@ -1945,24 +2749,73 @@ class ReferenceWorkflowTests(unittest.TestCase):
         self.assertNotIn("write", block.group(1))
 
     def test_inputs_reach_scripts_only_through_validated_environment_variables(self):
+        # Changed on purpose for Part 2: Part 2 drill names pass, Part 3's are still refused, and the upgrade
+        # drill's predecessor arrives in three more inputs, validated like the release's.
         inputs = re.findall(r"^      ([a-z-]+):\n        description:", self.text, re.M)
-        self.assertEqual(inputs, ["release-digest", "source-sha", "source-ref", "drills"])
+        self.assertEqual(inputs, ["release-digest", "source-sha", "source-ref", "drills", "upgrade-from-digest",
+                                  "upgrade-from-sha", "upgrade-from-ref"])
         for line in self.text.splitlines():
             if "inputs." in line:
                 with self.subTest(line=line):
                     self.assertRegex(line, r"^          [A-Z_]+: \$\{\{ inputs\.[a-z-]+ \}\}$")
         self.assertNotIn("github.event.inputs", self.text)
+        self.assertNotRegex(self.text, r"\n\s+if:[^\n]*inputs\.")
         names = [re.search(r"^      - name: (.*)$", step, re.M).group(1) for step in self.steps]
         validate = step_named(self.steps, "Validate the inputs")
         for pattern in ("^sha256:[0-9a-f]{64}$", "^[0-9a-f]{40}$", "^(refs/heads/main|refs/tags/v"):
             self.assertIn(pattern, validate)
-        for drill in PART1_DRILLS:
+        for drill in PART1_DRILLS + PART2_DRILLS:
             self.assertIn(drill, validate)
-        for drill in LATER_DRILLS:
+        for drill in PART3_DRILLS:
             self.assertNotIn(drill, validate)
-        self.assertNotRegex(validate, r"echo[^\n]*\$(RELEASE_DIGEST|SOURCE_SHA|SOURCE_REF|DRILLS)")
+        self.assertIn("release|bootstrap|deploy-static|deploy-live|netpol|replica-loss|db-failover|pitr) ;;", validate)
+        self.assertIn("upgrade) upgrade_named=true ;;", validate)
+        for check in ('[[ "$UPGRADE_FROM_REF" =~ ^(refs/heads/main|refs/tags/v',
+                      'if [[ -n "$UPGRADE_FROM_DIGEST$UPGRADE_FROM_SHA" ]]; then',
+                      '[[ "$UPGRADE_FROM_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]',
+                      '[[ "$UPGRADE_FROM_SHA" =~ ^[0-9a-f]{40}$ ]]',
+                      '[[ "$UPGRADE_FROM_DIGEST" != "$RELEASE_DIGEST" ]]', 'elif [[ "$upgrade_named" == true ]]; then'):
+            self.assertIn(check, validate)
+        self.assertNotRegex(validate, r"echo[^\n]*\$(RELEASE_DIGEST|SOURCE_SHA|SOURCE_REF|DRILLS|UPGRADE_FROM_[A-Z]+)")
         self.assertLess(names.index("Validate the inputs"), names.index("Find and download the release's image evidence"))
         self.assertEqual(names.index("Validate the inputs"), 2)
+
+    def test_the_job_and_its_drills_step_belong_to_no_one_part(self):
+        # Changed on purpose for Part 2: the job and the step lose "Part 1"; the header names Parts 1 and 2.
+        self.assertIn("\n  reference-run:\n    name: reference-run\n", self.text)
+        names = [re.search(r"^      - name: (.*)$", step, re.M).group(1) for step in self.steps]
+        self.assertIn("Run the drills", names)
+        self.assertEqual([name for name in names if "Part" in name], [])
+        header = self.text.split("\nname: qualification-reference\n", 1)[0]
+        self.assertIn("Parts 1 and 2", header)
+        self.assertIn("db-failover", header)
+
+    def test_the_predecessor_evidence_comes_only_from_a_promoting_ci_push_run(self):
+        names = [re.search(r"^      - name: (.*)$", step, re.M).group(1) for step in self.steps]
+        self.assertEqual(names.index("Find and download the predecessor's image evidence"),
+                         names.index("Find and download the release's image evidence") + 1)
+        step = step_named(self.steps, "Find and download the predecessor's image evidence")
+        self.assertIn('if [[ -z "$UPGRADE_FROM_SHA" ]]; then', step)
+        self.assertIn('echo "No predecessor release was given; the upgrade drill will not run."', step)
+        self.assertLess(step.index("exit 0"), step.index("gh api"))
+        self.assertIn("actions/workflows/ci.yml/runs?head_sha=${UPGRADE_FROM_SHA}&event=push&status=success", step)
+        self.assertIn("select(.head_branch == env.REFERENCE_BRANCH)", step)
+        self.assertIn('REFERENCE_BRANCH="${UPGRADE_FROM_REF#refs/heads/}"', step)
+        self.assertIn('select(.name == "Promote checked image") | .conclusion', step)
+        self.assertIn('[[ "$promoted" == "success" ]]', step)
+        self.assertIn('--name "image-evidence-${UPGRADE_FROM_SHA}" --dir "$RUNNER_TEMP/upgrade-from-evidence"', step)
+        for file in ("sbom.spdx.json", "image-index.oci.json"):
+            self.assertIn(file, step)
+        self.assertNotRegex(step, r"echo[^\n]*\$UPGRADE_FROM")
+        # The driver gets the predecessor only when one was given, and its evidence from that step's directory.
+        run = step_named(self.steps, "Run the drills")
+        block = run[run.index("upgrade=()"):run.index("python scripts/qualification_reference.py run")]
+        self.assertIn('if [[ -n "$UPGRADE_FROM_DIGEST" ]]; then', block)
+        for argument in ('--upgrade-from-digest "$UPGRADE_FROM_DIGEST"', '--upgrade-from-sha "$UPGRADE_FROM_SHA"',
+                         '--upgrade-from-ref "$UPGRADE_FROM_REF"',
+                         '--upgrade-from-evidence-dir "$RUNNER_TEMP/upgrade-from-evidence"'):
+            self.assertIn(argument, block)
+        self.assertIn('--output-dir "$RUNNER_TEMP/reference-records" "${upgrade[@]}" "${selected[@]}"', run)
 
     def test_kind_kubectl_and_the_node_image_are_pinned_verified_and_recorded(self):
         pins = dict(re.findall(r"^      (KIND_VERSION|KIND_SHA256|KUBECTL_VERSION|KUBECTL_SHA256|KIND_NODE_IMAGE): (\S+)$",
@@ -2016,7 +2869,8 @@ class ReferenceWorkflowTests(unittest.TestCase):
             self.assertIn(f"uses: {action}", ci)
 
     def test_the_driver_gets_the_release_identity_explicitly(self):
-        run = step_named(self.steps, "Run the Part 1 drills")
+        # Changed on purpose for Part 2: the step is "Run the drills".
+        run = step_named(self.steps, "Run the drills")
         for argument in ('--context "kind-$CLUSTER"', '--kubectl "$bin/kubectl"', '--release-digest "$RELEASE_DIGEST"',
                          '--repository "$GITHUB_REPOSITORY"', '--source-sha "$SOURCE_SHA"',
                          '--source-ref "$SOURCE_REF"', '--evidence-dir "$RUNNER_TEMP/image-evidence"',
@@ -2201,7 +3055,8 @@ class ReferenceCalicoTests(unittest.TestCase):
         names = [re.search(r"^      - name: (.*)$", step, re.M).group(1) for step in self.steps]
         cluster = names.index("Create the throwaway kind cluster")
         self.assertEqual(names[cluster + 1], "Install Calico and wait for the cluster")
-        self.assertEqual(names[cluster + 2], "Run the Part 1 drills")
+        # Changed on purpose for Part 2: the drill step is "Run the drills".
+        self.assertEqual(names[cluster + 2], "Run the drills")
         # Without a network plugin the node never becomes Ready, so kind must not wait for it.
         self.assertNotIn("--wait", step_named(self.steps, "Create the throwaway kind cluster"))
         install = step_named(self.steps, "Install Calico and wait for the cluster")
