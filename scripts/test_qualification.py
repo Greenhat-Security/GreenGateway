@@ -5220,10 +5220,28 @@ class ReferenceUpgradeTests(DriverHarness):
 
     def test_the_warm_up_request_is_one_anonymous_get_that_follows_no_redirect(self):
         # The real runner's request, against a loopback server: no token, the kit's user agent, the status code of a
-        # 200 or a 503 as it is, and a fixed class for a connection that fails, never its text.
+        # 200 or a 503 as it is, a redirect answered as its own status and never followed, and a fixed class for a
+        # connection that fails, never its text.
         target = Target()
         self.addCleanup(target.close)
+
+        class Redirect(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("location", target.url + "/readyz")
+                self.send_header("content-length", "0")
+                self.end_headers()
+        redirect = ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+        threading.Thread(target=redirect.serve_forever, daemon=True).start()
+        self.addCleanup(redirect.server_close)
+        self.addCleanup(redirect.shutdown)
         with mock.patch.dict(os.environ, dict(NO_PROXY, GREENGATEWAY_BEARER_TOKEN=TOKEN)):
+            self.assertEqual(self.qr.Runner.http_status(f"http://127.0.0.1:{redirect.server_address[1]}/readyz", 5.0),
+                             302)
+            self.assertEqual(target.requests("/readyz"), [])
             self.assertEqual(self.qr.Runner.http_status(target.url + "/readyz", 5.0), 200)
             target.healthy = False
             self.assertEqual(self.qr.Runner.http_status(target.url + "/readyz", 5.0), 503)
