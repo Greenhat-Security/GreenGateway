@@ -92,9 +92,12 @@ duplicate versions and parent chains are recorded in the Cargo policy with
 maintainer ownership and a 2027-02-22 expiry. Remove the old transport group
 when Axum converges; no license or advisory allowances are added.
 
-jsonschema 0.60.2 is built without default features (so no HTTP or file
+jsonschema 0.65.0 is built without default features (so no HTTP or file
 reference resolution) and with exactly `arbitrary-precision` and `idna`. Keep
-both. `arbitrary-precision` matches the workspace's `serde_json`
+both. 0.65.0 is the first release that builds with serde_json 1.0.155 or later
+under `arbitrary-precision`, and serde_json 1.0.157 is the first release
+without RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
+`arbitrary-precision` matches the workspace's `serde_json`
 `arbitrary_precision`: without it jsonschema cannot compare a number that does
 not fit a `u64`, `i64` or `f64` exactly, and releases before 0.60.1 panicked on
 one, for example under `type: integer`. Without `idna`, `idn-email` and
@@ -105,13 +108,14 @@ tool arguments and overlay documents before the validator sees them.
 The registry precheck bounds only local `#` reference chains, so a cycle back
 to the root `$id` through a nested `$id` resource reaches the compiler. Beside
 `unevaluatedProperties` or `unevaluatedItems`, 0.58.6 overflowed the stack on
-such a schema, which aborts the process; 0.60.2 compiles it.
+such a schema, which aborts the process; 0.60.2 and 0.65.0 compile it.
 The feature reaches jsonschema-macros only through a weak optional-dependency
 feature, so Cargo.lock and `cargo metadata` resolve jsonschema-macros,
 jsonschema-macros-core, proc-macro-crate, toml_edit, toml_parser,
 toml_datetime and winnow although none of them is built
 (`cargo tree -p gateway --target all -i jsonschema-macros` prints nothing). The
-transport inventory and the syn 2 duplicate exception record them as resolved.
+transport inventory records them as resolved, and the syn duplicate exception
+lists jsonschema-macros-core among syn 3's parents.
 
 Pull requests do not write CI caches: in a workflow that pull requests trigger,
 caches are written only by pushes to `main`. `scripts/build_tools.py check`
