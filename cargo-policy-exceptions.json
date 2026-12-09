@@ -9,7 +9,7 @@
       ],
       "owner": "GreenGateway maintainers",
       "expires": "2027-02-22",
-      "reason": "hyper-util 0.1.21, jsonwebtoken 12.0.0, reqwest 0.13.5, pem 4 (via rcgen 0.14.10), rmcp 3.12.0 and the gateway workspace pin use base64 0.23 while axum, metrics-exporter-prometheus and postgres-protocol still require 0.22.",
+      "reason": "hyper-util 0.1.21, jsonwebtoken 12.0.0, reqwest 0.13.5, pem 4 (via rcgen 0.14.10), rmcp 3.12.1 and the gateway workspace pin use base64 0.23 while axum, metrics-exporter-prometheus and postgres-protocol still require 0.22.",
       "remediation": "Re-evaluate when the listed 0.22 parent dependencies update; remove the exception once their version requirements converge on 0.23.",
       "parents": {
         "0.22.1": [
@@ -23,7 +23,7 @@
           "jsonwebtoken@12.0.0",
           "pem@4.0.0",
           "reqwest@0.13.5",
-          "rmcp@3.12.0"
+          "rmcp@3.12.1"
         ]
       }
     },
@@ -309,7 +309,7 @@
           "postgres-protocol@0.6.12",
           "proptest@1.12.0",
           "quinn-proto@0.11.19",
-          "rmcp@3.12.0",
+          "rmcp@3.12.1",
           "tokio-postgres@0.7.18",
           "tungstenite@0.30.0"
         ],

@@ -62,8 +62,8 @@
         "dependencies": []
       },
       {
-        "package": "arc-swap@1.9.2|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "c049c0be4daef0b145cb3555416b3b8ef5b7888a38aea1a3a155801fe7b0810b",
+        "package": "arc-swap@1.9.5|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5",
         "features": [],
         "dependencies": [
           "rustversion@1.0.23|registry+https://github.com/rust-lang/crates.io-index"
@@ -1152,7 +1152,7 @@
           "postgres"
         ],
         "dependencies": [
-          "arc-swap@1.9.2|registry+https://github.com/rust-lang/crates.io-index",
+          "arc-swap@1.9.5|registry+https://github.com/rust-lang/crates.io-index",
           "async-trait@0.1.92|registry+https://github.com/rust-lang/crates.io-index",
           "aws-lc-rs@1.19.0|registry+https://github.com/rust-lang/crates.io-index",
           "axum@0.8.9|registry+https://github.com/rust-lang/crates.io-index",
@@ -1185,7 +1185,7 @@
           "quote@1.0.47|registry+https://github.com/rust-lang/crates.io-index",
           "rcgen@0.14.10|registry+https://github.com/rust-lang/crates.io-index",
           "reqwest@0.13.5|registry+https://github.com/rust-lang/crates.io-index",
-          "rmcp@3.12.0|registry+https://github.com/rust-lang/crates.io-index",
+          "rmcp@3.12.1|registry+https://github.com/rust-lang/crates.io-index",
           "rusqlite@0.43.0|registry+https://github.com/rust-lang/crates.io-index",
           "rust-embed@8.14.0|registry+https://github.com/rust-lang/crates.io-index",
           "rustix@1.1.6|registry+https://github.com/rust-lang/crates.io-index",
@@ -3119,8 +3119,8 @@
         ]
       },
       {
-        "package": "rmcp@3.12.0|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "fc4fa9a7558c480e1817c0f02e9a73782001ac1f47fb9d26cc073915963282ea",
+        "package": "rmcp@3.12.1|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "cd5a841e76c67fd1268613d8117baaf6b021019b07bc152b2dca77865865fc2d",
         "features": [
           "__reqwest",
           "base64",

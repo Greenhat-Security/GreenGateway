@@ -50,13 +50,13 @@
     "npm": "11.20.0"
   },
   "overrides": {
-    "miniflare@5.20261127.0-beta": {
+    "miniflare@5.20261201.0-beta": {
       "ws": "8.23.1"
     }
   },
   "allowScripts": {
     "https://registry.npmjs.org/esbuild/-/esbuild-0.28.2.tgz": false,
     "https://registry.npmjs.org/fsevents/-/fsevents-2.3.3.tgz": false,
-    "https://registry.npmjs.org/workerd/-/workerd-1.20261127.1.tgz": false
+    "https://registry.npmjs.org/workerd/-/workerd-1.20261201.1.tgz": false
   }
 }
