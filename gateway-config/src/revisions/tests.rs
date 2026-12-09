@@ -63,11 +63,13 @@ fn name(text: &str) -> FileName {
     FileName::parse(text).expect("a portable file name")
 }
 
-/// A deny-by-default policy granting each of `roles` one permission.
+/// A deny-by-default policy granting each of `roles` one permission outside
+/// the admin API, so that removing a role takes no administrator's access
+/// (the plans that do are the `admin_access_path` tests below).
 fn policy(roles: &[&str]) -> String {
     let roles: Vec<String> = roles
         .iter()
-        .map(|role| format!("\"{role}\": {{\"permissions\": [\"admin:policy:read\"]}}"))
+        .map(|role| format!("\"{role}\": {{\"permissions\": [\"mcp:tools\"]}}"))
         .collect();
     format!(
         "{{\n  \"schema_version\": \"0.1.0\",\n  \"default_action\": \"deny\",\n  \"roles\": {{{}}}\n}}\n",
@@ -1090,6 +1092,107 @@ fn offline_every_risk_code_is_acknowledgeable_but_only_by_name() {
     assert_eq!(code(offline_acknowledgement(&[], &[])), Ok(()));
 }
 
+/// `policy`, with each role granting an admin permission instead.
+fn admin_policy(roles: &[&str]) -> String {
+    policy(roles).replace("mcp:tools", "admin:policy:write")
+}
+
+/// `files`, with `policy_text` as the policy and the manifest pinning it.
+fn with_policy(policy_text: &str) -> BTreeMap<FileName, Vec<u8>> {
+    let mut files = files(&[]);
+    let manifest = String::from_utf8(files[&name("bundle.yaml")].clone())
+        .expect("UTF-8")
+        .replace(
+            &sha256_pin(policy(&[]).as_bytes()),
+            &sha256_pin(policy_text.as_bytes()),
+        );
+    files.insert(name("bundle.yaml"), manifest.into_bytes());
+    files.insert(name("policy.json"), policy_text.as_bytes().to_vec());
+    files
+}
+
+#[test]
+fn an_admin_access_path_removal_is_planned_but_only_applied_offline() {
+    let state = TempDir::new("admin-access-path");
+    let (mut ledger, seed) = RevisionLedger::seed(
+        state.held(),
+        &read(with_policy(&admin_policy(&["auditor"]))),
+        operator(),
+        at(0),
+    )
+    .expect("seed");
+    ledger.activate(&seed.revision).expect("activate the seed");
+    let mut service = RevisionService::new(ledger, PublishedSchemasCompiler);
+
+    // Another admin role takes nobody's access: its broadening is
+    // acknowledged online like any other risk.
+    let wider = PlanSubject::Bundle(with_policy(&admin_policy(&["auditor", "operator"])));
+    let plan = service
+        .create_plan(plan_id(1), admin(), wider.clone(), at(10))
+        .expect("plan");
+    assert_eq!(plan.risk_codes, ["risk.policy_broadened"]);
+    assert!(plan.acknowledgeable_online());
+    service
+        .acknowledge(&plan.id, &admin(), &plan.risk_codes, at(11))
+        .expect("acknowledge");
+    let second = service
+        .apply(apply_request(&plan, "apply-1", wider), everything, at(12))
+        .expect("apply")
+        .revision;
+
+    // Removing an admin role can take an administrator's access: the plan
+    // carries the code, and no online request acknowledges or applies it.
+    let narrower = PlanSubject::Bundle(with_policy(&admin_policy(&["operator"])));
+    let plan = service
+        .create_plan(plan_id(2), admin(), narrower.clone(), at(20))
+        .expect("plan");
+    assert_eq!(plan.risk_codes, ["risk.admin_access_path_removed"]);
+    assert!(plan.needs_acknowledgement());
+    assert!(!plan.acknowledgeable_online());
+    assert_eq!(
+        code(service.acknowledge(&plan.id, &admin(), &plan.risk_codes, at(21))),
+        "plan.risk_not_acknowledgeable"
+    );
+    assert_eq!(
+        code(service.apply(
+            apply_request(&plan, "apply-2", narrower),
+            everything,
+            at(22)
+        )),
+        "plan.risk_not_acknowledgeable"
+    );
+    assert_eq!(revisions(&mut service), 2);
+
+    // The offline rollback to the seed removes `operator` again; it applies
+    // once the code is named, as every code is offline.
+    let target = seed.revision.clone();
+    let rollback = service
+        .create_plan(
+            PlanId::offline(),
+            operator(),
+            PlanSubject::Rollback(target.clone()),
+            at(30),
+        )
+        .expect("rollback plan");
+    assert_eq!(rollback.base, second.revision);
+    assert_eq!(rollback.risk_codes, ["risk.admin_access_path_removed"]);
+    assert_eq!(
+        code(service.apply_offline_rollback(offline_rollback(&rollback, &target, &[]), at(31))),
+        "apply.acknowledgement_required"
+    );
+    let applied = service
+        .apply_offline_rollback(
+            offline_rollback(&rollback, &target, &["risk.admin_access_path_removed"]),
+            at(32),
+        )
+        .expect("roll back offline");
+    assert_eq!(
+        applied.revision.codes.risk_codes(),
+        ["risk.admin_access_path_removed"]
+    );
+    assert_eq!(revisions(&mut service), 3);
+}
+
 /// Validators that have grown stricter since a revision was recorded: they
 /// refuse any policy granting a role named `legacy`.
 struct RefusesLegacy;
@@ -1416,7 +1519,7 @@ fn a_semantic_digest_ignores_formatting_but_not_meaning() {
             .semantic_digest
     };
     let written = policy(&["auditor"]);
-    let reformatted = "{\"roles\":{\"auditor\":{\"permissions\":[\"admin:policy:read\"]}},\"default_action\":\"deny\",\"schema_version\":\"0.1.0\"}\n";
+    let reformatted = "{\"roles\":{\"auditor\":{\"permissions\":[\"mcp:tools\"]}},\"default_action\":\"deny\",\"schema_version\":\"0.1.0\"}\n";
     assert_eq!(digest(&written), digest(reformatted));
     assert_ne!(digest(&written), digest(&policy(&["operator"])));
 }
