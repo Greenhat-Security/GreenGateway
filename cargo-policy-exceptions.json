@@ -39,7 +39,7 @@
       "remediation": "Remove this exception when fancy-regex and proptest accept the same bit-set version.",
       "parents": {
         "0.8.0": [
-          "fancy-regex@0.19.2"
+          "fancy-regex@0.20.2"
         ],
         "0.11.1": [
           "proptest@1.12.0"
@@ -214,10 +214,10 @@
         ],
         "0.3.4": [
           "ahash@0.8.12",
-          "jsonschema-value@0.60.2",
-          "jsonschema@0.60.2",
+          "jsonschema-value@0.65.0",
+          "jsonschema@0.65.0",
           "rand_core@0.9.5",
-          "referencing@0.60.2"
+          "referencing@0.65.0"
         ],
         "0.4.3": [
           "crypto-common@0.2.2",
@@ -249,7 +249,7 @@
         "0.17.1": [
           "hashlink@0.12.2",
           "indexmap@2.14.2",
-          "referencing@0.60.2"
+          "referencing@0.65.0"
         ]
       }
     },
@@ -383,7 +383,6 @@
           "der_derive@0.7.3",
           "jni-macros@0.22.4",
           "jni-sys-macros@0.4.1",
-          "jsonschema-macros-core@0.60.2",
           "rust-embed-impl@8.14.0",
           "strum_macros@0.28.0",
           "synstructure@0.13.2",
@@ -401,6 +400,7 @@
           "futures-macro@0.3.34",
           "gateway@1.0.1",
           "jiff-static@1.1.0",
+          "jsonschema-macros-core@0.65.0",
           "ref-cast-impl@1.0.27",
           "schemars_derive@1.2.2",
           "serde_derive@1.0.230",
