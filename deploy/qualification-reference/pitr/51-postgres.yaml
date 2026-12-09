@@ -7,10 +7,11 @@
 # segments into the pod (kubectl cp, through the runner), verifies the backup
 # with pg_verifybackup, moves it into place and writes the recovery settings:
 # restore_command over the copied WAL, recovery_target_time from the ConfigMap
-# gg-ref-pitr-target, recovery_target_action = 'promote', and recovery.signal.
-# The server then replays to the target and promotes. It starts from that
-# data directory, so the image's initialisation, and with it a superuser
-# password, never runs.
+# gg-ref-pitr-target, recovery_target_timeline = 'current' (the timeline the
+# base backup was taken on, which the copied WAL follows to the target),
+# recovery_target_action = 'promote', and recovery.signal. The server then
+# replays to the target and promotes. It starts from that data directory, so
+# the image's initialisation, and with it a superuser password, never runs.
 #
 # The backup's postgresql.auto.conf is removed before the copy (after a
 # failover it holds the clone's primary_conninfo), hence pg_verifybackup's
@@ -104,7 +105,7 @@ spec:
               pg_verifybackup --ignore=postgresql.auto.conf "$r/base"
               mv "$r/base" "$PGDATA"
               chmod 0700 "$PGDATA"
-              printf "restore_command = 'cp %s/wal/%%f %%p'\nrecovery_target_time = '%s'\nrecovery_target_action = 'promote'\n" "$r" "$t" > "$PGDATA/postgresql.auto.conf"
+              printf "restore_command = 'cp %s/wal/%%f %%p'\nrecovery_target_time = '%s'\nrecovery_target_timeline = 'current'\nrecovery_target_action = 'promote'\n" "$r" "$t" > "$PGDATA/postgresql.auto.conf"
               touch "$PGDATA/recovery.signal"
               echo "restore: the base backup was verified and set to recover to its target"
           env:

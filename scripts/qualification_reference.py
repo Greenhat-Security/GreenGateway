@@ -31,13 +31,14 @@ upgrade runs only when a promoted predecessor release is given
 provenance path, deploys it with a PostgreSQL of its own in the scratch
 namespace gg-ref-upgrade, reads the schema the predecessor's own migrate built
 and requires docs/deployment/upgrade-support-matrix.json to list the step from
-it to the release's schema as coordinated, then runs the coordinated upgrade
-of docs/deployment/postgres.md under the kit's observer and checks the
-schema, the active policy and the audit stream after it; the reference
-deployment is never touched, and the scratch namespace is deleted pass or
-fail. run refuses Part 3's drills. A Part 2 drill needs bootstrap in the same
-run, and a selected drill that did not pass skips the drills that build on
-it.
+it to this build's schema, which the release must reach, as coordinated, waits
+until the scratch gateway answers through its NodePort, then runs the
+coordinated upgrade of docs/deployment/postgres.md under the kit's observer
+and checks the schema, the active policy and the audit stream after it; the
+reference deployment is never touched, and the scratch namespace is deleted
+pass or fail. run refuses Part 3's drills. A Part 2 drill needs bootstrap in
+the same run, and a selected drill that did not pass skips the drills that
+build on it.
 
 Three more sub-commands are internal: `failover` is the fault command of the
 db-failover drill, `restore` the one of the pitr drill and
@@ -91,6 +92,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 
 import qualification as q
 from qualification import InputError
@@ -238,6 +241,13 @@ UPGRADE_HOST = f"{UPGRADE_POSTGRES}.{UPGRADE}.svc.cluster.local"
 UPGRADE_DEPLOYMENT_ID = "qualification-reference-upgrade"
 # The scratch gateway's audited probe route, through its NodePort, which the kind configuration maps to loopback.
 UPGRADE_URL = "http://127.0.0.1:30082/reference/probe"
+# The warm-up before the upgrade's observation. The observer's baseline needs every probe to succeed, and a NodePort
+# with externalTrafficPolicy Local can reach brand-new pods only some seconds after their rollout reports them ready
+# (kube-proxy's rules for their endpoints, Calico's policy for them). So the drill first asks the observer's own
+# address, NodePort 30082 on loopback, anonymously for /readyz, until it answers 200 WARM_UP_PASSES times in a row,
+# WARM_UP_INTERVAL_SECONDS apart, within WARM_UP_SECONDS; each request waits at most as long as the observer's do.
+UPGRADE_READY_URL = "http://127.0.0.1:30082/readyz"
+WARM_UP_PASSES, WARM_UP_INTERVAL_SECONDS, WARM_UP_SECONDS, WARM_UP_REQUEST_SECONDS = 5, 1.0, 120, 5.0
 MATRIX = ROOT / "docs/deployment/upgrade-support-matrix.json"
 UPGRADE_PROCEDURE = "coordinated"
 MIGRATE_JOB, IMPORT_JOB, UPGRADE_JOB = "greengateway-migrate", "greengateway-import", "greengateway-upgrade"
@@ -332,7 +342,32 @@ class StepFailed(Exception):
 
 
 class Runner:
-    """Runs one external command. Its stdin and environment never reach the terminal or a record."""
+    """Runs one external command, or sends the one anonymous HTTP request of the upgrade drill's warm-up. A command's
+    stdin and environment never reach the terminal or a record. It is also the clock every wait polls by, so that
+    the tests can give the driver one that does not sleep."""
+
+    @staticmethod
+    def monotonic():
+        return time.monotonic()
+
+    @staticmethod
+    def sleep(seconds):
+        time.sleep(seconds)
+
+    @staticmethod
+    def http_status(url, timeout):
+        """One anonymous GET of `url` through the kit's own opener, which follows no redirect, as the observer's probes
+        go: the status code, or `error:` and the kit's fixed class of the transport failure, never its text."""
+        request = urllib.request.Request(url, method="GET", headers={"user-agent": "greengateway-qualification/1"})
+        try:
+            with q.http_opener().open(request, timeout=timeout) as response:
+                response.read(q.MAX_RESPONSE_BYTES)
+                return response.status
+        except urllib.error.HTTPError as failure:
+            failure.close()
+            return failure.code
+        except (urllib.error.URLError, OSError, ValueError) as failure:
+            return f"error:{q.error_class(failure)}"
 
     def run(self, command, *, stdin=None, env=None, timeout=WAIT_SECONDS + 60, session=False):
         command = [str(part) for part in command]
@@ -670,13 +705,13 @@ def upgrade_step(matrix, from_schema):
     to the release's, by the coordinated procedure. Any other pair is refused before anything is drained."""
     to, steps = matrix
     if from_schema == to:
-        raise InputError(f"the predecessor already serves schema {to}, the release's: a pair without a schema change "
+        raise InputError(f"the predecessor already runs schema {to}, this build's: a pair without a schema change "
                          "has no coordinated schema step, which is what the reference drill implements; nothing was "
                          "drained")
     found = [step for step in steps if step["from"] == from_schema and step["to"] == to]
     if len(found) != 1:
         raise InputError(f"docs/deployment/upgrade-support-matrix.json lists no step from schema {from_schema}, which "
-                         f"the predecessor's own migrate built, to schema {to}, the release's, so the pair has no "
+                         f"the predecessor's own migrate built, to schema {to}, this build's, so the pair has no "
                          "supported procedure; nothing was drained")
     procedure = found[0].get("procedure")
     if procedure != UPGRADE_PROCEDURE:
@@ -917,6 +952,46 @@ def number(value):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
+def shown_answer(status, error=None):
+    """What one probe got, safe for a public log: its HTTP status, `error:` and the kit's fixed class of a transport
+    failure, or "no answer"."""
+    if type(status) is int and 100 <= status <= 599:
+        return str(status)
+    if isinstance(status, str) and re.fullmatch(r"error:[a-z]{1,16}", status):
+        return status
+    if isinstance(error, str) and re.fullmatch(r"[a-z]{1,16}", error):
+        return f"error:{error}"
+    return "no answer"
+
+
+def answers_text(answers):
+    """{answer: count} as `200 (5), error:connection (2)`."""
+    return ", ".join(f"{answer} ({count})" for answer, count in sorted(answers.items()))
+
+
+def baseline_summary(observation):
+    """Why an observation aborted on its baseline, as far as the kit's record shows it, safe for a public log: how many
+    of its traffic samples failed, what they got (status codes or the kit's error classes, with counts) and where the
+    failing ones fell; or, when every traffic sample succeeded, that a cluster sample was the unhealthy one, which the
+    record does not keep."""
+    samples = [sample for sample in observation.get("markers") or [] if isinstance(sample, dict)]
+    if not samples:
+        return "its record holds no traffic sample"
+    failing = [sample for sample in samples if sample.get("ok") is not True]
+    if not failing:
+        replicas = (observation.get("parameters") or {}).get("expected_replicas")
+        expected = f"exactly {replicas} pods" if type(replicas) is int else "the expected pods"
+        return (f"all {len(samples)} traffic samples succeeded, so a cluster sample was the unhealthy one: it did not "
+                f"show {expected}, all ready, or its kubectl call failed (the kit's record keeps no cluster samples)")
+    answers = {}
+    for sample in failing:
+        answer = shown_answer(sample.get("status"), sample.get("error"))
+        answers[answer] = answers.get(answer, 0) + 1
+    numbers = sorted(sample["seq"] for sample in failing if type(sample.get("seq")) is int)
+    where = f"; the first failing one was sample {numbers[0]} and the last sample {numbers[-1]}" if numbers else ""
+    return f"{len(failing)} of its {len(samples)} traffic samples failed: {answers_text(answers)}{where}"
+
+
 def render_overlay(directory, image, cidr):
     """The overlay with the release under test (by digest) and, when known, the runner CIDR written in."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -1044,24 +1119,28 @@ class Kube:
                              "1 replica, not one")
         return chosen[0], selector, statefulsets
 
-    @staticmethod
-    def poll(seconds, probe):
-        """probe() every POLL_SECONDS until it returns a true value, which is returned, or `seconds` pass."""
-        deadline = time.monotonic() + seconds
+    def clock(self):
+        """Seconds by the runner's clock, which every wait polls by."""
+        return self.runner.monotonic()
+
+    def poll(self, seconds, probe):
+        """probe() every POLL_SECONDS until it returns a true value, which is returned, or `seconds` pass by the
+        runner's clock."""
+        deadline = self.clock() + seconds
         while True:
             value = probe()
-            if value or time.monotonic() >= deadline:
+            if value or self.clock() >= deadline:
                 return value
-            time.sleep(POLL_SECONDS)
+            self.runner.sleep(POLL_SECONDS)
 
     def wait_gone(self, match_labels, seconds):
         """Seconds until no pod matches, or None. kubectl wait --for=delete errors when nothing matches."""
         if not match_labels:
             raise StepFailed("an empty pod selector would match every pod")
-        started = time.monotonic()
+        started = self.clock()
         gone = self.poll(seconds, lambda: not items_of(self.get_json(["get", "pods", "-l",
                                                                       label_selector(match_labels)], DEPS)))
-        return round(time.monotonic() - started, 1) if gone else None
+        return round(self.clock() - started, 1) if gone else None
 
     def ready_endpoints(self, service=PRIMARY_SERVICE, namespace=DEPS):
         """The pods a Service's EndpointSlices list as ready."""
@@ -1100,8 +1179,8 @@ class Kube:
             if not failing:
                 since.clear()
                 return None
-            since[:] = since or [time.monotonic()]
-            if time.monotonic() - since[0] >= PULL_SECONDS:
+            since[:] = since or [self.clock()]
+            if self.clock() - since[0] >= PULL_SECONDS:
                 container, reason = failing[0]
                 raise StepFailed(f"{(images or {}).get(container, f'the image of the container {container}')} could "
                                  f"not be pulled: the container {container} of the Job {name} was {reason} for "
@@ -1461,13 +1540,16 @@ class Run(Kube):
                  display(self.kubectl(["rollout", "status", f"deployment/{DEPLOYMENT}", f"--timeout={WAIT_SECONDS}s"],
                                       UPGRADE)),
                  display(self.kubectl(psql_arguments(UPGRADE_POD), UPGRADE)) + "   # on stdin: the ledger, the "
-                 "binding, the active policy and the audit stream; the matrix's step from the ledger's schema to the "
-                 "release's must be coordinated, or nothing is drained",
+                 "binding, the active policy and the audit stream; the matrix's step from the ledger's schema to this "
+                 "build's must be coordinated, or nothing is drained",
                  display(self.kubectl(["exec", UPGRADE_POD, "-c", "postgres", "--", "pg_dump", "--format=custom",
                                        f"--file={PRE_UPGRADE_DUMP}", "--no-password", "--username=postgres",
                                        DATABASE], UPGRADE)) + "   # runbook step 1, the backup",
                  display(self.kubectl(["exec", UPGRADE_POD, "-c", "postgres", "--", "pg_restore", "--list",
                                        PRE_UPGRADE_DUMP], UPGRADE)),
+                 f"GET {UPGRADE_READY_URL}   # the warm-up, without the token: until it answers 200 {WARM_UP_PASSES} "
+                 f"times in a row {WARM_UP_INTERVAL_SECONDS:g} s apart, at most {WARM_UP_SECONDS} s, through the "
+                 "observer's own address",
                  "GREENGATEWAY_BEARER_TOKEN=<minted for this run> " + display(self.upgrade_observe_command()),
                  "  which, after the observer's baseline, runs:"]
         lines += [f"  upgrade-procedure: {line}" for line in fault.plan_lines()]
@@ -1841,6 +1923,7 @@ class Run(Kube):
         self.measured["rto_seconds"] = number(observation.get("rto_seconds"))
         if result.returncode == 2 and not observation:
             raise InputError("qualification.py observe refused its input (exit 2)")
+        self.say_baseline(observation)
         if result.returncode or observation.get("verdict") != "passed":
             why = [f"the observation {observation.get('verdict') or 'wrote no record'}"
                    + (": " + "; ".join(str(r) for r in observation.get("reasons") or []) if observation.get("reasons")
@@ -1869,7 +1952,7 @@ class Run(Kube):
         previous = None
         for attempt in range(MARKER_READS):
             if attempt:
-                time.sleep(MARKER_READ_SECONDS)
+                self.runner.sleep(MARKER_READ_SECONDS)
             lines = marker_lines(self.psql(pod, stdin=stdin, namespace=namespace).stdout, observed_as)
             if lines == previous:
                 return lines
@@ -1932,7 +2015,11 @@ class Run(Kube):
             notes.append("Restore checks 2 to 5 failed on the promoted primary, so the Service was not repointed.")
         if observation.get("verdict") == "passed" and number(observation.get("detection_seconds")) is not None:
             notes.append(f"The observer required a disruption and saw it {observation['detection_seconds']} s after "
-                         f"the fault; recovery after {observation.get('rto_seconds')} s.")
+                         f"the fault; recovery after {observation.get('rto_seconds')} s (rto_seconds), and the "
+                         f"failover command took {observation.get('fault_command_seconds')} s. The kit dates each probe "
+                         "by its sending, so a probe sent during the outage that the gateway answered once the "
+                         "database was back counts from when it was sent: rto_seconds can be shorter than the "
+                         "failover command.")
         elif observation:
             notes.append(f"The observation {observation.get('verdict')}"
                          + (": " + "; ".join(str(r) for r in observation.get("reasons") or []) + "."
@@ -2086,6 +2173,7 @@ class Run(Kube):
         observation = self.read_record(record)
         if result.returncode == 2 and not observation:
             raise InputError("qualification.py observe refused its input (exit 2)")
+        self.say_baseline(observation)
         if result.returncode or observation.get("verdict") != "observed":
             raise StepFailed(f"the marker observation {observation.get('verdict') or 'wrote no record'}"
                              + (": " + "; ".join(str(r) for r in observation.get("reasons") or [])
@@ -2115,7 +2203,7 @@ class Run(Kube):
             row = (psql_rows(self.psql(pod, sql=ARCHIVER_SQL).stdout) or [[""]])[0]
             seen.update(last=row[0], failed=row[1] if len(row) > 1 else "")
             return bool(WAL_SEGMENT.fullmatch(row[0])) and row[0][:8] == last[:8] and row[0][8:] >= last[8:]
-        began = time.monotonic()
+        began = self.clock()
         if not self.poll(ARCHIVE_SECONDS, archived):
             shown = seen["last"] if ARCHIVE_NAME.fullmatch(seen["last"]) else "none"
             failed = seen["failed"] if re.fullmatch(r"[0-9]{1,10}", seen["failed"]) else "unknown"
@@ -2123,7 +2211,7 @@ class Run(Kube):
                              f"{shown}, {failed} failed attempts)")
         self.facts.update(closed_segment=last, wal_segment_bytes=size)
         self.say(f"pg_switch_wal() closed segment {last}; the archiver reported it archived after "
-                 f"{round(time.monotonic() - began, 1)} s")
+                 f"{round(self.clock() - began, 1)} s")
         return last, size
 
     def copy_wal(self, pod, directory, start, last, size):
@@ -2354,9 +2442,10 @@ class Run(Kube):
 
         The predecessor is verified by the release's own provenance path before anything deploys it. It gets a
         PostgreSQL of its own, the roles and grants of the reference bootstrap, its own migrate and the import of
-        the reference policy, and two replicas. The schema its migrate built must have a step to the release's that
-        docs/deployment/upgrade-support-matrix.json lists as coordinated, or nothing is drained. After the backup,
-        the internal upgrade-procedure sub-command drains every old replica, runs the release's migrate up and
+        the reference policy, and two replicas. The schema its migrate built must have a step to this build's, which
+        the release must reach, that docs/deployment/upgrade-support-matrix.json lists as coordinated, or nothing is
+        drained. After the backup, and once the scratch gateway answered through the observer's own address (the
+        warm-up), the internal upgrade-procedure sub-command drains every old replica, runs the release's migrate up and
         migrate check, and only then starts the release's replicas, one and then two, under the kit's observer,
         which expects the disruption: its rto_seconds is the unavailable window. Then the audit markers are
         reconciled, the schema, the active policy, the audit stream and the grants are checked, migrate check runs
@@ -2405,9 +2494,9 @@ class Run(Kube):
                                      "binding before the upgrade")
                 self.say(f"the predecessor's own migrate built schema {step['from']}; "
                          "docs/deployment/upgrade-support-matrix.json lists the step from it to schema "
-                         f"{step['to']}, the release's" + (f" ({step['migration']})" if step["migration"] else "")
-                         + f", as {step['procedure']}; active policy version {before['policy_version']}, audit "
-                         f"stream head {before['audit_head']}")
+                         f"{step['to']}" + (f" ({step['migration']})" if step["migration"] else "")
+                         + f", this build's, which the release must reach, as {step['procedure']}; active policy "
+                         f"version {before['policy_version']}, audit stream head {before['audit_head']}")
             with self.step("backup"):
                 self.backup_predecessor()
             env = {key: value for key, value in os.environ.items() if key != "GREENGATEWAY_PROBE_URL"}
@@ -2415,6 +2504,8 @@ class Run(Kube):
                 env["GREENGATEWAY_BEARER_TOKEN"] = self.mint_token()
                 self.say(f"minted the drill token, valid for at most {TOKEN_SECONDS} s; only the observer gets it, "
                          "in its environment")
+            with self.step("warm-up"):
+                self.warm_up(UPGRADE_READY_URL)
             with self.step("observe"):
                 self.observe_upgrade(env)
             with self.step("markers"):
@@ -2590,7 +2681,8 @@ class Run(Kube):
         with self.step("gateway"):
             self.apply_upgrade_file(rendered["31-gateway.yaml"])
             self.rollout_upgrade(f"deployment/{DEPLOYMENT}", "the predecessor's two replicas", predecessor)
-            self.say(f"two predecessor replicas serve in {UPGRADE}")
+            self.say(f"two predecessor replicas are ready in {UPGRADE} (kubectl rollout status); the warm-up before the "
+                     "observation shows whether they serve through NodePort 30082")
 
     def backup_predecessor(self):
         """Runbook step 1: a pg_dump of the predecessor's database beside its data directory, read back with
@@ -2609,6 +2701,36 @@ class Run(Kube):
         self.say(f"runbook step 1: pg_dump wrote a custom-format dump of the predecessor's database beside its data "
                  f"directory, and pg_restore --list reads all {tables} tables of schema greengateway in it")
 
+    def warm_up(self, url):
+        """Before the upgrade's observation: GET `url`, through the observer's own address and without the token, until
+        it answers 200 WARM_UP_PASSES times in a row, WARM_UP_INTERVAL_SECONDS apart, for at most WARM_UP_SECONDS by
+        the runner's clock. The observer aborts on any failed sample of its baseline, and the rollout's readiness does
+        not show that the NodePort reaches the new pods yet. Fails the step, before anything is drained, at the
+        bound."""
+        began, answers, streak = self.clock(), {}, 0
+        while True:
+            answer = shown_answer(self.runner.http_status(url, WARM_UP_REQUEST_SECONDS))
+            answers[answer] = answers.get(answer, 0) + 1
+            streak = streak + 1 if answer == "200" else 0
+            waited = round(self.clock() - began, 1)
+            if streak >= WARM_UP_PASSES:
+                break
+            if waited >= WARM_UP_SECONDS:
+                raise StepFailed(f"{url} did not answer 200 {WARM_UP_PASSES} times in a row within {WARM_UP_SECONDS} s "
+                                 f"({sum(answers.values())} requests: {answers_text(answers)}), so the observation was "
+                                 "not started and nothing was drained")
+            self.runner.sleep(WARM_UP_INTERVAL_SECONDS)
+        self.facts["warm_up"] = {"url": url, "seconds": waited, "requests": sum(answers.values()),
+                                 "answers": dict(sorted(answers.items()))}
+        self.say(f"{url}, the observer's address, answered 200 {WARM_UP_PASSES} times in a row "
+                 f"{WARM_UP_INTERVAL_SECONDS:g} s apart, without the token, after {waited} s and "
+                 f"{sum(answers.values())} requests ({answers_text(answers)}); the observation starts now")
+
+    def say_baseline(self, observation):
+        """One safe line on an observation that aborted on its unhealthy baseline (see baseline_summary)."""
+        if observation.get("verdict") == "aborted":
+            self.say("the observer's baseline: " + baseline_summary(observation))
+
     def observe_upgrade(self, env):
         """The upgrade-procedure sub-command under the kit's observer, in one process group stopped whole on a
         timeout. Only the observer gets the drill token."""
@@ -2624,6 +2746,7 @@ class Run(Kube):
         self.measured["unavailable_seconds"] = number(observation.get("rto_seconds"))
         if result.returncode == 2 and not observation:
             raise InputError("qualification.py observe refused its input (exit 2)")
+        self.say_baseline(observation)
         if result.returncode or observation.get("verdict") != "passed":
             why = [f"the observation {observation.get('verdict') or 'wrote no record'}"
                    + (": " + "; ".join(str(r) for r in observation.get("reasons") or []) if observation.get("reasons")
@@ -2762,22 +2885,31 @@ class Run(Kube):
             notes.append("The predecessor was not verified, so nothing deployed it.")
         if mine.get("gateway") == "passed":
             notes.append("It got a PostgreSQL of its own with verified TLS, the reference bootstrap's roles and grants, "
-                         "its own migrate up and the import of the reference policy, and two predecessor replicas "
-                         "served.")
+                         "its own migrate up and the import of the reference policy, and two predecessor replicas, "
+                         "which became ready.")
         elif self.upgrade["deployed"]:
             failed = next((s["step"] for s in self.steps if s["status"] == "failed"), None)
             notes.append(f"Its environment was not completed: step {failed} failed.")
         if step:
             notes.append(f"docs/deployment/upgrade-support-matrix.json lists the step from schema {step['from']}, which "
-                         f"the predecessor's own migrate built, to schema {step['to']}, the release's, as "
-                         f"{step['procedure']}.")
+                         f"the predecessor's own migrate built, to schema {step['to']}, this build's, which the release "
+                         f"must reach, as {step['procedure']}.")
         elif mine.get("from-schema") == "failed" and facts.get("from_schema") is not None:
             notes.append(f"The predecessor's own migrate built schema {facts['from_schema']}; "
                          "docs/deployment/upgrade-support-matrix.json lists no coordinated step from it to schema "
-                         f"{facts.get('to_schema')}, the release's, so nothing was drained.")
+                         f"{facts.get('to_schema')}, this build's, so nothing was drained.")
         if mine.get("backup") == "passed":
             notes.append(f"Runbook step 1: a pg_dump of the predecessor's database held all {facts.get('backup_tables')} "
                          "tables of its schema.")
+        if mine.get("warm-up") == "passed":
+            notes.append(f"Before the observation the predecessor's replicas served through NodePort 30082: "
+                         f"{UPGRADE_READY_URL}, the observer's address, answered 200 {WARM_UP_PASSES} times in a row "
+                         f"{WARM_UP_INTERVAL_SECONDS:g} s apart, without the token, after "
+                         f"{(facts.get('warm_up') or {}).get('seconds')} s.")
+        elif mine.get("warm-up") == "failed":
+            notes.append(f"Before the observation {UPGRADE_READY_URL}, the observer's address, did not answer 200 "
+                         f"{WARM_UP_PASSES} times in a row within {WARM_UP_SECONDS} s, so the observation was not "
+                         "started and nothing was drained.")
         if theirs.get("drained") == "passed":
             notes.append("Runbook step 2: every predecessor replica was gone before anything migrated.")
         elif theirs.get("drained") == "failed":
@@ -3106,11 +3238,11 @@ class Failover(Kube):
                 self.say(f"the Service {PRIMARY_SERVICE} now selects {label}={promote['labels'][label]}, the pods of "
                          f"{a.promote}")
             with self.step("endpoint"):
-                began = time.monotonic()
+                began = self.clock()
                 if not self.poll(ENDPOINT_SECONDS, lambda: self.ready_endpoints() == [f"{a.promote}-0"]):
                     raise StepFailed(f"the Service {PRIMARY_SERVICE} did not serve {a.promote}-0 alone within "
                                      f"{ENDPOINT_SECONDS} s")
-                self.say(f"{PRIMARY_SERVICE} serves {a.promote}-0 alone after {round(time.monotonic() - began, 1)} s")
+                self.say(f"{PRIMARY_SERVICE} serves {a.promote}-0 alone after {round(self.clock() - began, 1)} s")
         except (StepFailed, InputError) as error:
             verdict, reasons = "failed" if self.changed else "refused", [str(error)]
         except (OSError, subprocess.SubprocessError) as error:
@@ -3362,14 +3494,14 @@ class Restore(Kube):
                          "ConfigMap from stdin; the two new passwords exist in memory only")
             with self.step("postgres"):
                 self.call(self.kubectl(["apply", "-f", self.manifest("51-postgres.yaml")]), show=False)
-                began = time.monotonic()
+                began = self.clock()
                 if not self.poll(STAGE_SECONDS, self.restore_running):
                     raise StepFailed(f"the restore init container of {SCRATCH_POD} was not running within "
                                      f"{STAGE_SECONDS} s")
                 self.call(self.kubectl(["exec", SCRATCH_POD, "-c", "restore", "--", "mkdir", "-p",
                                         RESTORE_DIRECTORY], SCRATCH), show=False)
                 self.say(f"the restore init container of {SCRATCH_POD} was waiting for the copy after "
-                         f"{round(time.monotonic() - began, 1)} s")
+                         f"{round(self.clock() - began, 1)} s")
             with self.step("copy"):
                 for part in ("base", "wal"):
                     self.call(self.kubectl(["cp", Path(a.backup) / part, f"{SCRATCH_POD}:{RESTORE_DIRECTORY}/{part}",
@@ -3378,13 +3510,13 @@ class Restore(Kube):
                                         f"{RESTORE_DIRECTORY}/copied"], SCRATCH), show=False)
                 self.say(f"copied the base backup and the WAL into {SCRATCH_POD} through the runner")
             with self.step("recovery"):
-                began = time.monotonic()
+                began = self.clock()
                 if not self.poll(RECOVERY_SECONDS, self.recovered):
                     raise StepFailed(f"{SCRATCH_POD} did not recover to the target and promote within "
                                      f"{RECOVERY_SECONDS} s")
                 self.facts["last_replayed_commit"] = self.last_replayed()
                 self.say(f"{SCRATCH_POD} recovered to the target {q.iso(a.target)} and promoted after "
-                         f"{round(time.monotonic() - began, 1)} s; its last replayed commit, at "
+                         f"{round(self.clock() - began, 1)} s; its last replayed commit, at "
                          f"{self.facts['last_replayed_commit']}, is not after the target")
             with self.step("rotate"):
                 self.rotate()
@@ -3404,14 +3536,14 @@ class Restore(Kube):
                     raise StepFailed(f"restore check {', '.join(failed)} failed on the restored database, so no "
                                      "gateway started")
             with self.step("endpoint"):
-                began = time.monotonic()
+                began = self.clock()
                 if not self.poll(ENDPOINT_SECONDS,
                                  lambda: self.ready_endpoints(SCRATCH_POSTGRES, SCRATCH) == [SCRATCH_POD]):
                     raise StepFailed(f"the Service {SCRATCH_POSTGRES}, which the scratch DSNs name, did not serve "
                                      f"{SCRATCH_POD} alone within {ENDPOINT_SECONDS} s")
                 self.facts["endpoint"] = SCRATCH_POD
                 self.say(f"the Service {SCRATCH_POSTGRES}, which the scratch DSNs name, serves {SCRATCH_POD} alone "
-                         f"after {round(time.monotonic() - began, 1)} s")
+                         f"after {round(self.clock() - began, 1)} s")
             with self.step("migrate-check"):
                 self.migrate_check()
             with self.step("gateway"):
@@ -3557,19 +3689,19 @@ class UpgradeProcedure(Kube):
         try:
             with self.step("preconditions"):
                 self.preconditions()
-                self.say(f"{REPLICAS} ready replicas of the predecessor serve in {UPGRADE}, and the release's migrate "
-                         "and check Jobs are rendered and not there yet")
+                self.say(f"the Deployment {DEPLOYMENT} of {UPGRADE} runs {REPLICAS} ready replicas of the predecessor, "
+                         "and the release's migrate and check Jobs are rendered and not there yet")
             self.changed = True
             with self.step("drain"):
                 self.call(self.scale_command(0), show=False)
                 self.say(f"runbook step 2: scaled deployment/{DEPLOYMENT} to 0 replicas")
             with self.step("drained"):
-                began = time.monotonic()
+                began = self.clock()
                 if not self.poll(DRAIN_SECONDS,
                                  lambda: not items_of(self.get_json(["get", "pods", "-l", SELECTOR], UPGRADE))):
                     raise StepFailed(f"a predecessor replica was still there after {DRAIN_SECONDS} s, so nothing was "
                                      "migrated")
-                self.facts["drain_seconds"] = round(time.monotonic() - began, 1)
+                self.facts["drain_seconds"] = round(self.clock() - began, 1)
                 self.say(f"no predecessor replica is left after {self.facts['drain_seconds']} s; nothing has migrated "
                          "yet")
             with self.step("migrate"):

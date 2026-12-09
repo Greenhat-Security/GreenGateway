@@ -15,6 +15,47 @@
 #
 # The image is the placeholder of 31-gateway.yaml, which a run replaces with
 # the release under test. It needs the Secrets 21-migrate.yaml names.
+#
+# The Job's pod holds the migration DSN, so the NetworkPolicy below, applied
+# before the Job, lets it open connections only to DNS and to the reference
+# PostgreSQL pods on 5432 (the pods of both StatefulSets carry the label, so
+# the rule holds after the promotion). No other NetworkPolicy of gg-ref
+# selects this pod, and this one selects no other; it stays when the driver
+# deletes the Job.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: greengateway-migrate-check
+  namespace: gg-ref
+spec:
+  podSelector:
+    matchLabels:
+      app: greengateway-migrate-check
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gg-ref-deps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gg-ref-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+---
 apiVersion: batch/v1
 kind: Job
 metadata:

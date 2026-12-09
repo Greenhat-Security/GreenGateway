@@ -519,7 +519,12 @@ before it deletes the namespace. When the `upgrade` drill fails after its
 scratch namespace was created, the driver prints that namespace's pods and
 events, one line per container and the last lines of the gateway binary's log
 in its gateway and Jobs, never a line of PostgreSQL's or psql's log, before it
-deletes the namespace.
+deletes the namespace. When an observation with a baseline (`db-failover`,
+`pitr`'s marker window, `upgrade`) aborts because its baseline was not healthy,
+the driver prints one line from the kit's record: how many of the baseline's
+traffic samples failed, with which status codes or error classes and where, or,
+when every one succeeded, that a cluster sample was the unhealthy one, which the
+record does not keep.
 
 Before the drills, the workflow waits, each with a 300-second limit, for the
 `calico-node` DaemonSet, the node, `calico-kube-controllers` and CoreDNS, and
@@ -587,10 +592,19 @@ from the promoted primary as the migration role until two reads 10 s apart
 agree, runs `qualification.py reconcile --rpo-target-seconds 5`, and runs
 restore check 1, `gateway migrate check` as the migration role, as the Job of
 `deploy/qualification-reference/db-failover/40-migrate-check.yaml`, which it
-deletes pass or fail. psql runs inside the PostgreSQL pods, over their sockets
+deletes pass or fail. The same file's NetworkPolicy, applied before the Job,
+lets the Job's pod, which holds the migration DSN, reach only DNS and the
+reference PostgreSQL on 5432; it stays after the Job is deleted and selects no
+other pod. psql runs inside the PostgreSQL pods, over their sockets
 as the image's `postgres` user, so the drill uses no database password. Every
 step prints one line saying what it did, and the last line gives the measured
 times against the reference targets.
+
+`rto_seconds` is the kit's: it dates each probe by when it was sent, so a probe
+sent during the outage that the gateway answered once the database was back
+counts from its sending, and `rto_seconds` can be shorter than the failover
+command itself. The evidence notes give the failover command's duration beside
+it; the kit is unchanged.
 
 - **The reference drill proves:** on the reference cluster, a fenced, scripted
   promotion of a streaming standby with checks before the repoint; that the
@@ -657,8 +671,10 @@ a failover is the promoted standby, on the next timeline; a selected
    scratch CA and server certificate, new DSNs, a new rate-limit key) created
    from stdin, and the scratch PostgreSQL, whose restore init container waits
    for the copy, checks it with `pg_verifybackup` and writes `restore_command`,
-   `recovery_target_time`, `recovery_target_action = 'promote'` and
-   `recovery.signal`. It waits until the server has recovered to the target and
+   `recovery_target_time`, `recovery_target_timeline = 'current'` (the timeline
+   the base backup was taken on: 1 without `db-failover` before it, 2 after it,
+   the one the copied segments belong to), `recovery_target_action = 'promote'`
+   and `recovery.signal`. It waits until the server has recovered to the target and
    promoted, and requires its last replayed commit at or before the target.
    Before any gateway image runs there it rotates every login role's password:
    `greengateway` and `greengateway_migrator` get SCRAM verifiers of new
@@ -758,31 +774,41 @@ The driver:
    before anything is drained;
 5. takes runbook step 1, the backup: `pg_dump` of the predecessor's database
    inside its pod, read back with `pg_restore --list`;
-6. runs its internal `upgrade-procedure` sub-command as the command after `--`
+6. waits until `http://127.0.0.1:30082/readyz`, the observer's own address
+   through NodePort 30082, answers 200 five times in a row, one second apart,
+   asked without the token, for at most 120 s, and prints how long that took.
+   The rollout's readiness does not show that the NodePort, whose
+   `externalTrafficPolicy` is `Local`, already reaches the brand-new replicas,
+   and the observer's baseline aborts on any failed sample: in reference run
+   48414445366 the baseline, begun half a second after the rollout, was not
+   healthy. A scratch gateway that does not answer in time fails the drill
+   here, before anything is drained;
+7. runs its internal `upgrade-procedure` sub-command as the command after `--`
    of `qualification.py observe --drill upgrade --expect-disruption
    --baseline-seconds 30 --replicas 2 --expect-digest <release>`, which probes
    the scratch gateway's audited probe route through NodePort 30082 with the
-   drill token. The sub-command refuses unless two ready predecessor replicas
-   serve; it then drains the old fleet (scale to 0, and wait until no old pod
-   is listed, at most 120 s), runs the release's `migrate up` as the Job of
-   `40-upgrade.yaml` and then its `migrate check` as the Job of
+   drill token. The sub-command refuses unless the Deployment runs two ready
+   predecessor replicas; it then drains the old fleet (scale to 0, and wait
+   until no old pod is listed, at most 120 s), runs the release's `migrate up`
+   as the Job of `40-upgrade.yaml` and then its `migrate check` as the Job of
    `41-migrate-check.yaml`, and only once both completed sets the release's
    image, starts one replica, waits until it is ready, and scales out to two.
    After the drain a failure leaves the scratch deployment down, as section 7
    says: there is no way back to the predecessor against a migrated database;
-7. once the observer has seen the disruption and 60 s of stable recovery with
+8. once the observer has seen the disruption and 60 s of stable recovery with
    both replicas on the release's digest, reads the probe markers from the
    scratch database as the migration role until two reads 10 s apart agree,
    runs `qualification.py reconcile --rpo-target-seconds 0` (no marker
    acknowledged before the procedure began may be missing), and checks the
-   ledger at the release's schema, applied by the migration role, with
+   ledger at this build's schema, the matrix step's target, so that a release
+   at another schema fails here, applied by the migration role, with
    `migrate check` run again while the new replicas serve; the deployment
    binding; the active policy, the same version and document as before; the
    audit stream, gapless and keeping every position from before the upgrade;
-   the markers; and the runtime role's privileges on every table. Then the
-   kit's deploy verification runs against the release's digest, as section 7
-   asks;
-8. deletes the scratch namespace, pass or fail, after printing on failure its
+   the markers, every one sent after recovery among them; and the runtime
+   role's privileges on every table. Then the kit's deploy verification runs
+   against the release's digest, as section 7 asks;
+9. deletes the scratch namespace, pass or fail, after printing on failure its
    pods and events, one line per container, and the last lines of the gateway
    binary's log in its gateway and Jobs, never a line of PostgreSQL's or psql's
    log.
@@ -814,9 +840,10 @@ step, the procedure and the measured window.
   that the registry still serves the predecessor on a later day.
 
 The evidence notes of `upgrade` say only what that run's records show: the
-verification, the environment, the matrix step, the backup, each step of the
-procedure, the disruption, the checks and the deletion each appear only when
-their step passed.
+verification, the environment, the matrix step, the backup, the warm-up, each
+step of the procedure, the disruption, the checks and the deletion each appear
+only when their step passed. The predecessor's replicas are said to have become
+ready after their rollout, and to have served only once the warm-up passed.
 
 ### Reference targets
 

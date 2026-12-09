@@ -942,6 +942,12 @@ def reference_documents(typed=True):
     return [document for path in reference_files() for document in q.load_documents(str(path), str(path))]
 
 
+def failover_check_job():
+    """The Job of the db-failover drill's check Job file, which holds the Job's egress NetworkPolicy first."""
+    return next(item for item in q.manifest_objects([str(REFERENCE / "db-failover/40-migrate-check.yaml")])
+                if item["kind"] == "Job")
+
+
 def pod_templates(documents):
     """(object, pod spec) for every workload of the overlay."""
     return [(item, item["spec"]["template"]["spec"]) for item in documents if item["kind"] in POD_TEMPLATE_KINDS]
@@ -1346,11 +1352,14 @@ class ReferenceOverlayTests(unittest.TestCase):
             REFERENCE).parts) > 2], [])
         path = REFERENCE / "db-failover/40-migrate-check.yaml"
         check = q.manifest_objects([str(path)])
+        # Changed on purpose: the Job's own egress NetworkPolicy comes first, so it exists before the Job's pod.
         self.assertEqual([(item["kind"], item["metadata"]["name"], item["metadata"]["namespace"]) for item in check],
-                         [("Job", "greengateway-migrate-check", "gg-ref")])
+                         [("NetworkPolicy", "greengateway-migrate-check", "gg-ref"),
+                          ("Job", "greengateway-migrate-check", "gg-ref")])
+        self.assertEqual(failover_check_job(), check[1])
         migrate = next(item for item in reference_documents()
                        if item["kind"] == "Job" and item["metadata"]["name"] == "greengateway-migrate")
-        job, pod, base = check[0], check[0]["spec"]["template"]["spec"], migrate["spec"]["template"]["spec"]
+        job, pod, base = check[1], check[1]["spec"]["template"]["spec"], migrate["spec"]["template"]["spec"]
         self.assertEqual({key: value for key, value in job["spec"].items() if key != "template"},
                          {"backoffLimit": 0, "activeDeadlineSeconds": 300})
         self.assertEqual(job["spec"]["template"]["metadata"]["labels"], {"app": "greengateway-migrate-check"})
@@ -1366,14 +1375,33 @@ class ReferenceOverlayTests(unittest.TestCase):
         self.assertEqual({key: value for key, value in pod.items() if key != "containers"},
                          {key: value for key, value in base.items() if key != "containers"})
         self.assertEqual(pod_security_problems(pod, REFERENCE_NAMESPACES["gg-ref"]), [])
-        raw = q.load_documents(str(path), str(path))[0]["spec"]["template"]["spec"]
+        raw = q.load_documents(str(path), str(path))[1]["spec"]["template"]["spec"]
         self.assertEqual([volume["projected"]["defaultMode"] for volume in raw["volumes"] if "projected" in volume],
                          ["0400"])
         self.assertEqual(q.environment_value(container, "DATABASE_TLS_MODE", self.named["ConfigMap"]),
                          ("set", "verify"))
-        # No NetworkPolicy of the overlay selects the Job's pod, as none selects the migrate Job's.
+        # The pod holds the migration DSN. No NetworkPolicy of the overlay's own files selects it, as none selects
+        # the migrate Job's; its own policy, which selects it alone, lets it reach DNS and the reference PostgreSQL
+        # on 5432, the primary's and, after the promotion, the standby's, and nothing else.
         self.assertFalse([name for name, policy in self.named["NetworkPolicy"].items()
                           if q.selector_matches(policy["spec"]["podSelector"], {"app": "greengateway-migrate-check"})])
+        policy = check[0]["spec"]
+        self.assertEqual((policy["podSelector"], policy["policyTypes"], "ingress" in policy),
+                         ({"matchLabels": {"app": "greengateway-migrate-check"}}, ["Egress"], False))
+        for labels in ({"app": "greengateway"}, {"app": "greengateway-migrate"}, {"app": "greengateway-import"}):
+            self.assertFalse(q.selector_matches(policy["podSelector"], labels))
+        model = ReferencePolicyModel(reference_documents(typed=False) + q.load_documents(str(path), str(path)))
+        for target, port, allowed in (("dns", 53, True), ("gg-ref-postgres.gg-ref-deps.svc.cluster.local", 5432, True),
+                                      ("gg-ref-postgres-standby.gg-ref-deps.svc.cluster.local", 5432, True),
+                                      ("gg-ref-jwks.gg-ref-deps.svc.cluster.local", 8080, False),
+                                      ("gg-ref-upstream.gg-ref-deps.svc.cluster.local", 8080, False),
+                                      ("gg-ref-deny-target.gg-ref-deps.svc.cluster.local", 8080, False),
+                                      ("greengateway.gg-ref.svc.cluster.local", 8080, False), (API_SERVER, 443, False)):
+            case = {"name": f"check-{target}", "namespace": "gg-ref", "labels": {"app": "greengateway-migrate-check"},
+                    "kind": "dns" if target == "dns" else "tcp",
+                    "host": API_SERVER if target == "dns" else target, "port": port}
+            with self.subTest(target=target):
+                self.assertEqual(model.connects(case), allowed)
         # The driver writes the release over exactly the one placeholder.
         image = f"{GATEWAY_REPOSITORY}@{RELEASE}"
         with tempfile.TemporaryDirectory() as directory:
@@ -1436,13 +1464,16 @@ class FakePostgres:
     The knobs choose a fault: `streaming` (the standby's answer), `promote` (pg_promote()'s answer),
     `lingering` (polls a fenced pod stays listed), `counts_after` (the promoted primary's counts), `lost`
     (acknowledged markers the promoted primary does not hold), `rto` (the observation's recovery time),
-    `observe` (its verdict, or None to follow the fault command) and `check_job` (the check Job's end).
+    `observe` (its verdict, or None to follow the fault command; "aborted" never runs it), `check_job` (the check
+    Job's end) and `after` (what changes once the fault command has passed, before the drill checks the fence:
+    "scaled-up", the old primary back at 1 replica before its pod exists; "stray-pod", a pod of it still listed;
+    "third-primary", the Service on a third StatefulSet).
     """
 
     def __init__(self, *, streaming="true streaming", promote="t", lingering=1, counts_after=None, lost=(),
                  rto=5.5, observe=None, check_job="Complete", binding="qualification-reference", endpoint_lag=1,
                  serving="primary", repoint=True, archived=True, short_segment=None, unarchived=None,
-                 markers="observed"):
+                 markers="observed", after=None):
         # serving="standby": an earlier promotion left the standby serving and the primary following it.
         self.selector = {"app.kubernetes.io/name": "gg-ref-postgres", "postgres-instance": serving}
         self.replicas = {"gg-ref-postgres-primary": 1, "gg-ref-postgres-standby": 1}
@@ -1464,6 +1495,20 @@ class FakePostgres:
         self.archived, self.short_segment, self.unarchived = archived, short_segment, unarchived
         self.archiver_polls, self.basebackups, self.removed, self.auto_conf_removed = 0, [], [], set()
         self.pitr_markers, self.pitr_run_id, self.markers_verdict = [], None, markers
+        self.after, self.unscheduled = after, set()
+
+    def after_fault(self):
+        """The `after` knob, applied when the fault command has passed: the old primary is the fenced one."""
+        old = next(name for name, replicas in sorted(self.replicas.items()) if replicas == 0)
+        if self.after == "scaled-up":
+            self.replicas[old] = 1
+            self.unscheduled.add(old)
+        elif self.after == "stray-pod":
+            self.lingering[old] = 10 ** 6
+        elif self.after == "third-primary":
+            self.replicas["gg-ref-postgres-other"] = 1
+            self.in_recovery["gg-ref-postgres-other"], self.timelines["gg-ref-postgres-other"] = False, 1
+            self.selector["postgres-instance"] = "other"
 
     @staticmethod
     def labels(name):
@@ -1485,7 +1530,7 @@ class FakePostgres:
     def pods(self, selector):
         instance = selector[len(POSTGRES_PODS):]
         name = f"gg-ref-postgres-{instance}"
-        if self.replicas.get(name) == 1:
+        if self.replicas.get(name) == 1 and name not in self.unscheduled:
             return {"items": [{"metadata": {"name": f"{name}-0"}, "status": {"phase": "Running"}}]}
         if self.lingering.get(name, 0) > 0:
             self.lingering[name] -= 1
@@ -1802,11 +1847,21 @@ class FakeUpgrade:
     `ungranted` (tables the runtime role lacks privileges on after the upgrade), `check_again` (the second migrate
     check's end), `rollout` (the release's rollout's exit code), `exists` (a scratch namespace that is there before
     the drill), `deletable` (whether its deletion succeeds), `observe` and `rto` (the observation's verdict, None to
-    follow the procedure, and its recovery time)."""
+    follow the procedure, "aborted" to abort on the baseline, and its recovery time), `baseline` (the answers of an
+    aborted baseline's traffic samples), `warm_up` (what GET /readyz through NodePort 30082 answers once the
+    predecessor's replicas are up, in order, and 200 after them; `serving` False: never anything), `ready` (the
+    predecessor Deployment's ready replicas, when not its replicas), `kept` (the audit stream positions from before
+    the upgrade still there after it), `gap` (rows missing from the stream's span after it), `settled` (markers
+    the observer sent after recovery) and `drain_polls` (how many pod listings show an old replica after the
+    drain)."""
 
     def __init__(self, *, pull=None, jobs=None, ledger=37, release_schema=38, lost=(), policy_changed=False,
-                 ungranted=0, check_again="Complete", rollout=0, exists=False, deletable=True, observe=None, rto=50.5):
+                 ungranted=0, check_again="Complete", rollout=0, exists=False, deletable=True, observe=None, rto=50.5,
+                 warm_up=("error:connection", 503), serving=True, ready=None, kept=40, gap=0, settled=40,
+                 baseline=None, drain_polls=1):
         self.pull, self.jobs, self.ledger, self.release_schema = pull, dict(jobs or {}), ledger, release_schema
+        self.warm_up, self.serving, self.ready, self.kept, self.gap = list(warm_up), serving, ready, kept, gap
+        self.settled, self.baseline, self.readyz, self.drain_polls = settled, baseline, [], drain_polls
         self.lost, self.policy_changed, self.ungranted, self.check_again = set(lost), policy_changed, ungranted, check_again
         self.rollout_code, self.exists, self.deletable, self.observe, self.rto = rollout, exists, deletable, observe, rto
         self.applied, self.texts, self.created, self.events, self.deleted = [], {}, None, [], 0
@@ -1896,7 +1951,7 @@ class FakeUpgrade:
         if replicas and not (self.upgraded() and self.image != self.predecessor_image):
             raise AssertionError("a replica was started before the release's migrate up and migrate check completed")
         if replicas == 0 and self.replicas:
-            self.lingering = 1
+            self.lingering = self.drain_polls
         self.replicas = replicas
 
     def set_image(self, image):
@@ -1912,8 +1967,19 @@ class FakeUpgrade:
         return 0
 
     def deployment(self):
+        ready = self.replicas if self.ready is None else self.ready
         return {"spec": {"replicas": self.replicas, "template": {"spec": {"containers": [
-            {"name": "gateway", "image": self.image}]}}}, "status": {"readyReplicas": self.replicas}}
+            {"name": "gateway", "image": self.image}]}}}, "status": {"readyReplicas": ready}}
+
+    def answer(self):
+        """What one GET of /readyz through NodePort 30082 gets: no connection while no replica runs, then the
+        `warm_up` answers in order, then 200."""
+        if not self.replicas or not self.serving:
+            answer = "error:connection"
+        else:
+            answer = self.warm_up.pop(0) if self.warm_up else 200
+        self.readyz.append(answer)
+        return answer
 
     def delete_job(self, name):
         self.events.append(f"delete job {name}")
@@ -1944,9 +2010,9 @@ class FakeUpgrade:
             etag = '"sha256:' + "ef" * 32 + '"' if after and self.policy_changed else UPGRADE_ETAG
             answer = (f"ledger|{self.release_schema if after else self.ledger}\n"
                       f"binding|1|qualification-reference-upgrade\npolicy_active|1|1|{etag}\n"
-                      f"audit_stream|{rows}|{rows}|{rows}\n")
+                      f"audit_stream|{rows - (self.gap if after else 0)}|{rows}|{rows}\n")
             if "'applied_by'" in stdin:
-                answer += "applied_by|greengateway_migrator\nkept|40\n"
+                answer += f"applied_by|greengateway_migrator\nkept|{self.kept}\n"
             return answer
         if stdin is not None and stdin.startswith("SET ROLE greengateway_migrator;\n-- GreenGateway qualification "
                                                   "markers"):
@@ -1974,12 +2040,17 @@ class FakeTools:
     check run for real (in process); the drills that need a cluster write the record the real command would
     write, with a chosen verdict. The db-failover observation runs the driver's own fault command in process,
     with the drill token in the environment as observe would hand it over, against FakePostgres.
+
+    It is also the driver's clock, which moves only when the driver sleeps: every wait polls at once, and a wait
+    that never ends reaches its bound at once, so a broken guard fails a test in seconds, never by a hang. The
+    upgrade drill's warm-up GETs are kept as calls too (["GET", url]). `predecessor_identity` overrides what the
+    predecessor's verification record names.
     """
 
     def __init__(self, *, existing="", wait_failures=(), release="passed", netpol="passed", observe="passed",
                  cni=("kindnet", "docker.io/kindest/kindnetd:v20250512-df8de77b@sha256:" + "d" * 64), postgres=None,
-                 scratch=None, upgrade=None, predecessor="passed"):
-        self.cni = cni
+                 scratch=None, upgrade=None, predecessor="passed", predecessor_identity=None):
+        self.cni, self.now, self.predecessor_identity = cni, 0.0, dict(predecessor_identity or {})
         self.existing, self.wait_failures = existing, set(wait_failures)
         self.release, self.netpol, self.observe, self.predecessor = release, netpol, observe, predecessor
         self.calls, self.applied, self.created, self.paths = [], [], [], []
@@ -2005,6 +2076,20 @@ class FakeTools:
         if tool == "kubectl":
             return self.kubectl(command, stdin)
         raise AssertionError(f"unexpected command {command[:3]}")
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def http_status(self, url, timeout):
+        """The upgrade drill's warm-up: one anonymous GET of the scratch gateway's /readyz through NodePort 30082."""
+        self.calls.append(types.SimpleNamespace(command=["GET", url], stdin=None, env=None, session=False,
+                                                fault=self.in_fault))
+        if (url, timeout) != ("http://127.0.0.1:30082/readyz", 5.0):
+            raise AssertionError(f"unexpected GET {url} with a {timeout} s timeout")
+        return self.upgrade.answer()
 
     @staticmethod
     def done(stdout="", code=0, stderr=""):
@@ -2242,6 +2327,8 @@ class FakeTools:
                        "repository": option(arguments, "--repository"),
                        "signer_workflow": option(arguments, "--repository") + "/.github/workflows/publish-image.yml",
                        "sbom_sha256": "sha256:" + "c" * 64, "verifier": "gh version 2.0.0 (2026-01-01)"}
+            if output.name == "predecessor-verification":
+                verdict.update(self.predecessor_identity)
             (output / "verification.json").write_text(json.dumps(verdict), encoding="utf-8")
             return self.done(code=0 if status == "passed" else 1)
         self.require_script(name)
@@ -2292,6 +2379,8 @@ class FakeTools:
         fault = arguments[arguments.index("--") + 1:]
         if fault[:2] != [sys.executable, str(ROOT / "scripts" / "qualification_reference.py")]:
             raise AssertionError("the fault command is the driver's own failover sub-command")
+        if self.postgres.observe == "aborted":
+            return self.aborted(directory, run_id, "db-failover", "command", 2, None)
         self.in_fault = True
         try:
             with mock.patch.dict(os.environ, {"GREENGATEWAY_BEARER_TOKEN": self.tokens["db-failover"]}):
@@ -2301,6 +2390,8 @@ class FakeTools:
                                                    fault[2:], runner=self)
         finally:
             self.in_fault = False
+        if code == 0 and self.postgres.after:
+            self.postgres.after_fault()
         passed = (self.postgres.observe or ("passed" if code == 0 else "failed")) == "passed"
         start = q.utc_now() - q.timedelta(seconds=90)
         markers = []
@@ -2327,6 +2418,8 @@ class FakeTools:
         """The kit's observer over pitr's marker window, without a fault: 120 served probes one second apart,
         each acknowledged 40 ms after it was sent, which the source database keeps."""
         self.tokens["pitr"] = env.get("GREENGATEWAY_BEARER_TOKEN")
+        if self.postgres.markers_verdict == "aborted":
+            return self.aborted(directory, run_id, "pitr-markers", "duration", 2, None)
         start = q.utc_now() - q.timedelta(seconds=200)
         markers = []
         for seq in range(1, 121):
@@ -2385,6 +2478,9 @@ class FakeTools:
         fault = arguments[arguments.index("--") + 1:]
         if fault[:3] != [sys.executable, str(ROOT / "scripts" / "qualification_reference.py"), "upgrade-procedure"]:
             raise AssertionError("the fault command is the driver's own upgrade-procedure sub-command")
+        if self.upgrade.observe == "aborted":
+            return self.aborted(directory, run_id, "upgrade", "command", int(option(arguments, "--replicas")),
+                                self.upgrade.baseline)
         self.in_fault = True
         try:
             with mock.patch.dict(os.environ, {"GREENGATEWAY_BEARER_TOKEN": self.tokens["upgrade"]}):
@@ -2395,7 +2491,7 @@ class FakeTools:
         passed = (self.upgrade.observe or ("passed" if code == 0 else "failed")) == "passed"
         start = q.utc_now() - q.timedelta(seconds=200)
         markers = []
-        for seq in range(1, 121):
+        for seq in range(1, 81 + self.upgrade.settled):
             sent = start + q.timedelta(seconds=seq)
             ok = seq <= 30 or (passed and seq > 80)
             markers.append({"seq": seq, "sent_at": q.iso(sent), "acknowledged_at": q.iso(sent + q.timedelta(
@@ -2413,6 +2509,25 @@ class FakeTools:
         (directory / "audit-markers.sql").write_text(q.audit_marker_sql(run_id), encoding="utf-8")
         summary = f"observation {record['verdict']}: rto_seconds={record['rto_seconds']}\n"
         return self.done(self.upgrade_output + summary, code=0 if passed else 1)
+
+    def aborted(self, directory, run_id, drill, mode, replicas, answers):
+        """An observation that aborted on its baseline, as the kit writes it: no fault injected and no fault command
+        run, every traffic sample of the baseline among its markers, and no cluster sample. `answers`: (status, error)
+        per sample; by default two timeouts and a 503 first, then 200s."""
+        if answers is None:
+            answers = [(None, "timeout"), (None, "timeout"), (503, None)] + [(200, None)] * 28
+        start = q.utc_now() - q.timedelta(seconds=60)
+        markers = [{"seq": seq, "sent_at": q.iso(start + q.timedelta(seconds=seq)),
+                    "acknowledged_at": q.iso(start + q.timedelta(seconds=seq, milliseconds=40)), "status": status,
+                    "error": error, "ok": status == 200} for seq, (status, error) in enumerate(answers, 1)]
+        record = {"schema_version": 1, "kind": "greengateway-qualification-observation", "run_id": run_id,
+                  "drill": drill, "mode": mode, "fault_at": None, "fault_command_exit": None,
+                  "fault_command_seconds": None, "parameters": {"expected_replicas": replicas},
+                  "phases": {"observed": {"traffic": q.histogram(markers)}}, "markers": markers,
+                  "verdict": "aborted", "reasons": ["the baseline was not healthy, so no fault was injected"]}
+        (directory / f"observe-{drill}.json").write_text(json.dumps(record), encoding="utf-8")
+        (directory / "audit-markers.sql").write_text(q.audit_marker_sql(run_id), encoding="utf-8")
+        return self.done("observation aborted: \n  the baseline was not healthy, so no fault was injected\n", code=1)
 
     @staticmethod
     def require_script(name):
@@ -2439,8 +2554,9 @@ class DriverHarness(unittest.TestCase):
         self.evidence_dir = self.directory / "image-evidence"
         self.evidence_dir.mkdir()
         self.records = self.directory / "records"
-        # The waits poll at once; their bounds stay as the driver has them.
-        self.enterContext(mock.patch.multiple(self.qr, POLL_SECONDS=0, MARKER_READ_SECONDS=0))
+        # FakeTools is the driver's clock, which moves only when the driver sleeps: the waits poll at once, and their
+        # bounds stay as the driver has them, so a wait that never ends reaches its bound at once.
+        self.enterContext(mock.patch.multiple(self.qr, MARKER_READ_SECONDS=0))
 
     def arguments(self, *drills, records=None, extra=()):
         argv = ["run", "--context", "kind-gg-ref", "--release-digest", RELEASE, "--repository", RELEASE_REPOSITORY,
@@ -2514,7 +2630,9 @@ class ReferenceDriverTests(DriverHarness):
                          "--digest '<predecessor-digest>' --sha '<predecessor-sha>' --ref '<predecessor-ref>'",
                          "get namespace gg-ref-upgrade --ignore-not-found", "upgrade/00-namespace.yaml",
                          "upgrade/21-migrate.yaml", "upgrade/23-import.yaml", "upgrade/31-gateway.yaml",
-                         "pg_dump --format=custom", "pg_restore --list", "qualification.py observe --drill upgrade",
+                         "pg_dump --format=custom", "pg_restore --list",
+                         "GET http://127.0.0.1:30082/readyz   # the warm-up, without the token: until it answers 200 5 "
+                         "times in a row 1 s apart, at most 120 s", "qualification.py observe --drill upgrade",
                          "--url http://127.0.0.1:30082/reference/probe", "--run-id '<run-id>-upgrade'",
                          "qualification_reference.py upgrade-procedure", "--rpo-target-seconds 0",
                          "upgrade/41-migrate-check.yaml", "delete namespace gg-ref-upgrade --ignore-not-found --wait=true"):
@@ -3014,9 +3132,18 @@ class ReferenceFailoverTests(DriverHarness):
         # Refusals change nothing and exit 2; failures after the fence exit 1 and leave the old primary at 0.
         not_standby = FakePostgres()
         not_standby.in_recovery["gg-ref-postgres-standby"] = False
+        # The Service must select --fence alone. In these two cases every other precondition holds (--promote is a
+        # ready standby in recovery, and one selector label tells the two apart), so only that check refuses them:
+        # without it the first would fence the primary no Service sends traffic to, and the second the primary
+        # while the Service sends traffic to the standby.
+        selects_neither, selects_the_standby = FakePostgres(), FakePostgres()
+        selects_neither.selector["postgres-instance"] = "replica"
+        selects_the_standby.selector["postgres-instance"] = "standby"
         cases = {
             "the Service does not select --fence": (FakePostgres(), ("gg-ref-postgres-standby",
                                                                     "gg-ref-postgres-primary"), 2, "preconditions"),
+            "the Service selects neither StatefulSet": (selects_neither, (), 2, "preconditions"),
+            "the Service selects --promote, not --fence": (selects_the_standby, (), 2, "preconditions"),
             "the standby is out of recovery": (not_standby, (), 2, "preconditions"),
             "pg_promote() reports nothing": (FakePostgres(promote="f"), (), 1, "promote"),
             "a restore check fails": (FakePostgres(counts_after={"service_tokens": 1}), (), 1, "checks"),
@@ -3033,13 +3160,23 @@ class ReferenceFailoverTests(DriverHarness):
                 self.assertFalse(any("patch" in call.command for call in tools.calls))
                 self.assertFalse(any("--replicas=1" in joined(call) for call in tools.calls))
                 self.assertEqual(any("scale" in call.command for call in tools.calls), expected == 1)
+                self.assertEqual(any(self.qr.PROMOTE_SQL in call.command for call in tools.calls),
+                                 failed_step not in ("preconditions", "fenced"))
                 self.assertNotIn("another-deployment", output + json.dumps(record))
+        for postgres in (selects_neither, selects_the_standby):
+            self.assertEqual(postgres.replicas, {"gg-ref-postgres-primary": 1, "gg-ref-postgres-standby": 1})
+            self.assertEqual(postgres.in_recovery["gg-ref-postgres-standby"], True)
+        self.assertIn("the Service gg-ref-postgres does not select gg-ref-postgres-primary alone, so it is not the "
+                      "primary to fence", self.run_failover(selects_the_standby)[1])
         self.assertIn("restore check 5 failed", self.run_failover(FakePostgres(counts_after={"service_tokens": 1}))[1])
-        # A fenced pod that does not go away stops the drill before anything is promoted.
-        with mock.patch.object(self.qr, "FENCE_SECONDS", 0):
-            code, output, tools, record = self.run_failover(FakePostgres(lingering=10))
+        # A fenced pod that does not go away stops the drill at the fence's own bound, 120 s by the driver's clock,
+        # before anything is promoted.
+        code, output, tools, record = self.run_failover(FakePostgres(lingering=10 ** 6))
         self.assertEqual((code, [s["step"] for s in record["steps"] if s["status"] == "failed"]), (1, ["fenced"]))
+        self.assertEqual(record["reasons"], ["a pod of gg-ref-postgres-primary was still there after 120 s, so nothing "
+                                             "was promoted"])
         self.assertFalse(any(self.qr.PROMOTE_SQL in call.command for call in tools.calls))
+        self.assertEqual(tools.now, 120.0)
 
     def test_db_failover_observes_reconciles_and_records_the_promotion(self):
         tools = FakeTools()
@@ -3103,7 +3240,12 @@ class ReferenceFailoverTests(DriverHarness):
                      "A scripted promotion on one node, not automatic high availability.",
                      "gg-ref-postgres-primary was scaled to 0 replicas and its pod was gone before the promotion.",
                      "pg_promote() promoted gg-ref-postgres-standby-0.", "Restore checks 2 to 5 passed",
-                     "The observer required a disruption and saw it", "not once the queue-depth metric was zero",
+                     "The observer required a disruption and saw it",
+                     # rto_seconds 5.5 against a 9.2 s failover command: the kit dates probes by their sending.
+                     "recovery after 5.5 s (rto_seconds), and the failover command took 9.2 s. The kit dates each "
+                     "probe by its sending, so a probe sent during the outage that the gateway answered once the "
+                     "database was back counts from when it was sent: rto_seconds can be shorter than the failover "
+                     "command.", "not once the queue-depth metric was zero",
                      "Restore check 1 (gateway migrate check, migration role) passed after the gateways reconnected",
                      "Reference targets, set from the baseline runs and not SLOs", "RTO 30 s, RPO 5 s."):
             self.assertIn(said, failover["notes"])
@@ -3189,6 +3331,42 @@ class ReferenceFailoverTests(DriverHarness):
                       "seen serving it.", notes)
         self.assertNotIn("served gg-ref-postgres-standby-0 alone", notes)
         self.assertEqual(tools.postgres.replicas["gg-ref-postgres-primary"], 0)
+
+    def test_the_drill_checks_the_fence_itself_after_the_failover_command_passed(self):
+        # The failover command passed, and then, before the drill's own check, the old primary was scaled up again
+        # (its pod not created yet), a pod of it is still listed, or the Service selects a third StatefulSet. Each of
+        # the three conditions of step fenced is the only one that sees its case: the drill fails there, reads no
+        # markers, runs no check Job, and its notes never say the old primary was at 0 replicas after the drill.
+        cases = {"scaled-up": "gg-ref-postgres-primary is not at 0 replicas after the drill",
+                 "stray-pod": "a pod of gg-ref-postgres-primary exists after the drill",
+                 "third-primary": "the Service gg-ref-postgres selects gg-ref-postgres-other, not the promoted "
+                                  "gg-ref-postgres-standby"}
+        for after, said in cases.items():
+            with self.subTest(after=after):
+                tools = FakeTools(postgres=FakePostgres(after=after))
+                records = self.directory / after
+                code, output = self.run_driver(tools, *FAILOVER_SELECTION, records=records)
+                self.assertEqual(code, 1, output)
+                drill = self.record("db-failover.json", records)
+                self.assertEqual(([s["step"] for s in drill["steps"] if s["status"] == "failed"], drill["reasons"]),
+                                 (["fenced"], [said]))
+                self.assertEqual(self.record("db-failover/failover.json", records)["verdict"], "passed")
+                self.assertFalse([call for call in tools.calls
+                                  if (call.stdin or "").startswith("SET ROLE greengateway_migrator;\n--")])
+                self.assertNotIn("40-migrate-check.yaml", dict(tools.applied))
+                self.assertNotIn("current_primary", drill)
+                failover = self.evidence(records)["drills"]["database_failover"]
+                self.assertEqual(failover["status"], "failed")
+                self.assertIn("gg-ref-postgres-primary was scaled to 0 replicas and its pod was gone before the "
+                              "promotion.", failover["notes"])
+                self.assertNotIn("After the drill", failover["notes"])
+                self.assertIn(f"reference db-failover: failed at step fenced: {said}", output)
+        # Without any of them the drill passes the step and says so.
+        tools = FakeTools()
+        code, output = self.run_driver(tools, *FAILOVER_SELECTION)
+        self.assertEqual(code, 0, output)
+        self.assertIn("After the drill gg-ref-postgres-primary was at 0 replicas with no pod and the Service selected "
+                      "gg-ref-postgres-standby.", self.evidence()["drills"]["database_failover"]["notes"])
 
     def test_later_drills_find_the_current_primary_through_the_service_selector(self):
         postgres = FakePostgres()
@@ -3702,9 +3880,12 @@ class ReferencePitrTests(DriverHarness):
         scratch = tools.scratch
         value = scratch.item("gg-ref-pitr-target")["data"]["recovery-target-time"]
         self.assertRegex(value, f"^{TARGET_FORMAT}$")
+        # Recovery follows the timeline the base backup was taken on ('current'), with or without db-failover
+        # before it, and never a later one the copied history files might name.
         self.assertEqual(template.replace("\\n", "\n") % (self.qr.RESTORE_DIRECTORY, value),
                          f"restore_command = 'cp {self.qr.RESTORE_DIRECTORY}/wal/%f %p'\n"
-                         f"recovery_target_time = '{value}'\nrecovery_target_action = 'promote'\n")
+                         f"recovery_target_time = '{value}'\nrecovery_target_timeline = 'current'\n"
+                         "recovery_target_action = 'promote'\n")
         self.assertEqual(scratch.applied, ["50-namespace.yaml", "51-postgres.yaml", "52-checks.yaml",
                                            "53-gateway.yaml"])
         self.assertEqual(sorted(scratch.copied), ["base", "wal"])
@@ -4187,7 +4368,7 @@ class ReferencePitrOverlayTests(unittest.TestCase):
         names = {f"gg-ref-{suffix}": f"gg-ref-pitr-{suffix}" for suffix in (
             "database-url-runtime", "database-url-migration", "rate-limit-key", "database-ca")}
         # The check Job is db-failover's check Job with the scratch's own Secrets.
-        check = q.manifest_objects([str(REFERENCE / "db-failover/40-migrate-check.yaml")])[0]
+        check = failover_check_job()
         job = self.named["Job"]["greengateway-migrate-check"]
         self.assertEqual(job["spec"]["template"]["spec"], renamed(check["spec"]["template"]["spec"], names))
         self.assertEqual({key: value for key, value in job["spec"].items() if key != "template"},
@@ -4329,8 +4510,8 @@ class ReferencePitrOverlayTests(unittest.TestCase):
 
 UPGRADE_FILES = REFERENCE / "upgrade"
 UPGRADE_STEPS = ("predecessor-provenance", "scratch-absent", "render", "namespace", "credentials", "postgres", "roles",
-                 "config", "migrate", "grants", "import", "gateway", "from-schema", "backup", "drill-token", "observe",
-                 "markers", "reconcile", "checks", "deploy-check", "cleanup")
+                 "config", "migrate", "grants", "import", "gateway", "from-schema", "backup", "drill-token", "warm-up",
+                 "observe", "markers", "reconcile", "checks", "deploy-check", "cleanup")
 PROCEDURE_STEPS = ("preconditions", "drain", "drained", "migrate", "migrate-check", "new-replica", "scale-out")
 
 
@@ -4551,8 +4732,9 @@ class ReferenceUpgradeTests(DriverHarness):
                      "mixed-version and zero-downtime operation are not inferred.",
                      f"The predecessor {PREDECESSOR}, built and promoted by main's CI from {PREDECESSOR_SHA} "
                      "(refs/heads/main), passed the release's own verification",
-                     "lists the step from schema 37, which the predecessor's own migrate built, to schema 38, the "
-                     "release's, as coordinated.", "Runbook step 1: a pg_dump of the predecessor's database held all 60",
+                     "lists the step from schema 37, which the predecessor's own migrate built, to schema 38, this "
+                     "build's, which the release must reach, as coordinated.",
+                     "Runbook step 1: a pg_dump of the predecessor's database held all 60",
                      "Runbook step 2: every predecessor replica was gone before anything migrated.",
                      "Runbook step 3: the release's migrate up and then its migrate check",
                      "Runbook step 4: one release replica started and became ready, then two.",
@@ -4675,6 +4857,21 @@ class ReferenceUpgradeTests(DriverHarness):
                                   "disruption", "was deleted"):
                     self.assertNotIn(unclaimed, upgrade["notes"])
                 self.assertEqual(q.evidence_problems(self.evidence(records)), [])
+        # A verification that passed, but whose record names another digest, commit or ref than the drill gave it,
+        # deploys nothing either: the drill holds the record to its own arguments.
+        for field, value in (("candidate_digest", "sha256:" + "cd" * 32), ("source_sha", "c" * 40),
+                             ("source_ref", "refs/tags/v1.0.0")):
+            with self.subTest(identity=field):
+                tools = FakeTools(predecessor_identity={field: value})
+                records = self.directory / f"identity-{field}"
+                code, output = self.run_upgrade(tools, records=records)
+                self.assertEqual(code, 1, output)
+                drill = self.record("upgrade.json", records)
+                self.assertEqual(self.failed_steps(drill), ["predecessor-provenance"])
+                self.assertIn(f"the predecessor {PREDECESSOR} could not be verified", drill["reasons"][0])
+                self.assertIn("(scripts/image_evidence.py verify exited 0;", drill["reasons"][0])
+                self.assertFalse(any(self.touches_scratch(call) for call in tools.calls))
+                self.assertEqual((tools.upgrade.applied, tools.upgrade.deleted), ([], 0))
         # A predecessor the cluster cannot pull: its own migrate Job's container waits on the image, the line names
         # the image, and the scratch namespace is shown, then deleted.
         with mock.patch.object(self.qr, "PULL_SECONDS", 0):
@@ -4734,8 +4931,8 @@ class ReferenceUpgradeTests(DriverHarness):
         # Refused (exit 2) before anything is drained: no listed step from the schema the predecessor's own migrate
         # built, the release's own schema, and a listed step that another procedure takes.
         cases = {"no-step": (36, document, "docs/deployment/upgrade-support-matrix.json lists no step from schema 36, "
-                                           "which the predecessor's own migrate built, to schema 38, the release's"),
-                 "same-schema": (38, document, "the predecessor already serves schema 38, the release's"),
+                                           "which the predecessor's own migrate built, to schema 38, this build's"),
+                 "same-schema": (38, document, "the predecessor already runs schema 38, this build's"),
                  "rolling-step": (37, rolling, "the matrix's step from schema 37 to 38 is rolling, and the reference "
                                                "drill implements the coordinated procedure only")}
         for case, (ledger, content, said) in cases.items():
@@ -4761,7 +4958,7 @@ class ReferenceUpgradeTests(DriverHarness):
                                   upgrade["measured"]["procedure"]), ("failed", None, None))
                 self.assertEqual(q.evidence_problems(self.evidence(records)), [])
         self.assertIn("The predecessor's own migrate built schema 36; docs/deployment/upgrade-support-matrix.json lists "
-                      "no coordinated step from it to schema 38, the release's, so nothing was drained.",
+                      "no coordinated step from it to schema 38, this build's, so nothing was drained.",
                       self.evidence(self.directory / "no-step")["drills"]["upgrade"]["notes"])
         # A matrix without this build's schema or its steps is no matrix.
         for broken in ({}, {"this_build": {"manifest_versions": "38"}, "schema_steps": []},
@@ -4886,6 +5083,9 @@ class ReferenceUpgradeTests(DriverHarness):
         leftover.present.add("greengateway-migrate-check")
         cases = {"no predecessor replicas": (FakeUpgrade(exists=True), {},
                                              "does not run 2 ready replicas of the predecessor"),
+                 # The Deployment runs the predecessor at 2 replicas, but only one is ready: readiness alone refuses.
+                 "one predecessor replica not ready": (deployed_upgrade(ready=1), {},
+                                                       "does not run 2 ready replicas of the predecessor"),
                  "a leftover check Job": (leftover, {}, "the Job greengateway-migrate-check already exists"),
                  "unrendered files": (deployed_upgrade(), {"manifests": unrendered},
                                       "--manifests does not hold 40-upgrade.yaml rendered with the release under test"),
@@ -4929,6 +5129,14 @@ class ReferenceUpgradeTests(DriverHarness):
                     self.assertNotIn("scale 2", upgrade.events)
                     if step != "new-replica":
                         self.assertEqual((upgrade.replicas, upgrade.image), (0, upgrade.predecessor_image))
+        # An old replica that never goes stops the procedure at the drain's own bound, 120 s by the driver's clock,
+        # before anything migrates.
+        upgrade = deployed_upgrade(drain_polls=10 ** 6)
+        code, output, tools, record = self.run_procedure(upgrade)
+        self.assertEqual((code, [s["step"] for s in record["steps"] if s["status"] == "failed"], record["reasons"]),
+                         (1, ["drained"], ["a predecessor replica was still there after 120 s, so nothing was "
+                                           "migrated"]))
+        self.assertEqual((upgrade.events, tools.now), (["scale 0"], 120.0))
         output = self.run_procedure(deployed_upgrade(jobs={"greengateway-migrate-check": "Failed"}))[1]
         self.assertIn("  greengateway-migrate-check/migrate-check: terminated, Error, exit code 1, restarts 0", output)
 
@@ -4943,6 +5151,180 @@ class ReferenceUpgradeTests(DriverHarness):
         self.assertEqual((tools.upgrade.applied, tools.upgrade.deleted), ([], 0))
         self.assertFalse(any("delete" in call.command and "gg-ref-upgrade" in call.command for call in tools.calls))
         self.assertIn("reference upgrade: cleanup: nothing was created, so nothing was deleted", output)
+
+    def test_the_observation_starts_only_after_the_scratch_gateway_answers_through_its_nodeport(self):
+        # In run 48414445366 the observer's baseline began 0.5 s after the predecessor's rollout reported ready, before
+        # NodePort 30082 (externalTrafficPolicy Local, brand-new pods) reached them, and aborted. The drill now asks
+        # the observer's own address, without the token, for /readyz until it answers 200 five times in a row, one
+        # second apart, and only then starts the observer.
+        tools = FakeTools()
+        code, output = self.run_upgrade(tools)
+        self.assertEqual(code, 0, output)
+        gets = [i for i, call in enumerate(tools.calls) if call.command[0] == "GET"]
+        rollout = self.last(tools, lambda c: c.command[-2:] == ["deployment/greengateway", "--timeout=300s"]
+                            and not c.fault)
+        observe = self.first(tools, lambda c: self.kit(c, "observe", "upgrade"))
+        self.assertEqual(len(gets), 7)
+        self.assertLess(rollout, gets[0])
+        self.assertLess(gets[-1], observe)
+        self.assertLess(self.first(tools, lambda c: "pg_restore" in c.command), gets[0])
+        self.assertEqual({tuple(tools.calls[i].command) for i in gets}, {("GET", "http://127.0.0.1:30082/readyz")})
+        self.assertEqual(tools.upgrade.readyz, ["error:connection", 503, 200, 200, 200, 200, 200])
+        drill = self.record("upgrade.json")
+        self.assertEqual([step["step"] for step in drill["steps"]].index("warm-up") + 1,
+                         [step["step"] for step in drill["steps"]].index("observe"))
+        self.assertEqual(drill["warm_up"], {"url": "http://127.0.0.1:30082/readyz", "seconds": 6.0, "requests": 7,
+                                            "answers": {"200": 5, "503": 1, "error:connection": 1}})
+        self.assertIn("reference upgrade: warm-up: http://127.0.0.1:30082/readyz, the observer's address, answered 200 "
+                      "5 times in a row 1 s apart, without the token, after 6.0 s and 7 requests (200 (5), 503 (1), "
+                      "error:connection (1)); the observation starts now", output)
+        self.assertIn("reference upgrade: gateway: two predecessor replicas are ready in gg-ref-upgrade (kubectl rollout "
+                      "status); the warm-up before the observation shows whether they serve through NodePort 30082",
+                      output)
+        notes = self.evidence()["drills"]["upgrade"]["notes"]
+        self.assertIn("two predecessor replicas, which became ready.", notes)
+        self.assertIn("Before the observation the predecessor's replicas served through NodePort 30082: "
+                      "http://127.0.0.1:30082/readyz, the observer's address, answered 200 5 times in a row 1 s apart, "
+                      "without the token, after 6.0 s.", notes)
+        self.assertNotIn("replicas served.", notes)
+        # A 200 counts only in an unbroken run of five: a failure in between starts the count again.
+        tools = FakeTools(upgrade=FakeUpgrade(warm_up=(200, 200, 200, 200, "error:timeout")))
+        code, output = self.run_upgrade(tools, records=self.directory / "broken-run")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(tools.upgrade.readyz, [200, 200, 200, 200, "error:timeout", 200, 200, 200, 200, 200])
+        self.assertEqual(self.record("upgrade.json", self.directory / "broken-run")["warm_up"]["seconds"], 9.0)
+        # A scratch gateway that never answers fails the drill at the warm-up's own bound, 120 s by the driver's clock:
+        # the observer never starts, nothing is drained, and the scratch namespace is shown, then deleted.
+        tools = FakeTools(upgrade=FakeUpgrade(serving=False))
+        records = self.directory / "never-served"
+        code, output = self.run_upgrade(tools, records=records)
+        self.assertEqual(code, 1, output)
+        drill = self.record("upgrade.json", records)
+        self.assertEqual((self.failed_steps(drill), drill["reasons"]),
+                         (["warm-up"], ["http://127.0.0.1:30082/readyz did not answer 200 5 times in a row within 120 s "
+                                        "(121 requests: error:connection (121)), so the observation was not started "
+                                        "and nothing was drained"]))
+        self.assertEqual(len(tools.upgrade.readyz), 121)
+        self.assertFalse(any(self.kit(call, "observe") for call in tools.calls))
+        self.assertFalse([event for event in tools.upgrade.events if event.startswith(("scale", "set image"))])
+        self.assertIn("reference upgrade: diagnostics of gg-ref-upgrade before it is deleted", output)
+        self.assertEqual((tools.upgrade.deleted, tools.upgrade.exists), (1, False))
+        upgrade = self.evidence(records)["drills"]["upgrade"]
+        self.assertEqual((upgrade["status"], upgrade["measured"]["unavailable_seconds"]), ("failed", None))
+        self.assertIn("Before the observation http://127.0.0.1:30082/readyz, the observer's address, did not answer 200 "
+                      "5 times in a row within 120 s, so the observation was not started and nothing was drained.",
+                      upgrade["notes"])
+        for unclaimed in ("served through NodePort", "Runbook step 2", "disruption"):
+            self.assertNotIn(unclaimed, upgrade["notes"])
+        self.assertEqual(q.evidence_problems(self.evidence(records)), [])
+
+    def test_the_warm_up_request_is_one_anonymous_get_that_follows_no_redirect(self):
+        # The real runner's request, against a loopback server: no token, the kit's user agent, the status code of a
+        # 200 or a 503 as it is, and a fixed class for a connection that fails, never its text.
+        target = Target()
+        self.addCleanup(target.close)
+        with mock.patch.dict(os.environ, dict(NO_PROXY, GREENGATEWAY_BEARER_TOKEN=TOKEN)):
+            self.assertEqual(self.qr.Runner.http_status(target.url + "/readyz", 5.0), 200)
+            target.healthy = False
+            self.assertEqual(self.qr.Runner.http_status(target.url + "/readyz", 5.0), 503)
+            closed = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+            port = closed.server_address[1]
+            closed.server_close()
+            self.assertEqual(self.qr.Runner.http_status(f"http://127.0.0.1:{port}/readyz", 5.0), "error:connection")
+        sent = target.requests("/readyz")
+        self.assertEqual(len(sent), 2)
+        for headers in sent:
+            self.assertNotIn("authorization", headers)
+            self.assertEqual(headers["user-agent"], "greengateway-qualification/1")
+            self.assertNotIn(TOKEN, json.dumps(headers))
+        self.assertEqual((self.qr.shown_answer(200), self.qr.shown_answer("error:timeout"),
+                          self.qr.shown_answer("error: <html>"), self.qr.shown_answer(None, "refused"),
+                          self.qr.shown_answer(None, "Connection refused"), self.qr.shown_answer(99)),
+                         ("200", "error:timeout", "no answer", "error:refused", "no answer", "no answer"))
+
+    def test_an_aborted_baseline_is_named_in_one_safe_line(self):
+        # The upgrade's baseline: which traffic samples failed, with what, and where, read from the kit's record.
+        tools = FakeTools(upgrade=FakeUpgrade(observe="aborted"))
+        code, output = self.run_upgrade(tools)
+        self.assertEqual(code, 1, output)
+        drill = self.record("upgrade.json")
+        self.assertEqual(self.failed_steps(drill), ["observe"])
+        self.assertEqual(drill["reasons"], ["the observation aborted: the baseline was not healthy, so no fault was "
+                                            "injected; the upgrade procedure wrote no record"])
+        self.assertIn("reference upgrade: observe: the observer's baseline: 3 of its 31 traffic samples failed: 503 (1), "
+                      "error:timeout (2); the first failing one was sample 1 and the last sample 3\n", output)
+        self.assertEqual(tools.upgrade.events.count("scale 0"), 0)
+        self.assertEqual((tools.upgrade.deleted, tools.upgrade.exists), (1, False))
+        # Every traffic sample served: then a cluster sample was the unhealthy one, which the record does not keep.
+        tools = FakeTools(upgrade=FakeUpgrade(observe="aborted", baseline=[(200, None)] * 30))
+        code, output = self.run_upgrade(tools, records=self.directory / "cluster")
+        self.assertEqual(code, 1, output)
+        self.assertIn("reference upgrade: observe: the observer's baseline: all 30 traffic samples succeeded, so a "
+                      "cluster sample was the unhealthy one: it did not show exactly 2 pods, all ready, or its kubectl "
+                      "call failed (the kit's record keeps no cluster samples)\n", output)
+        # The same line for the other observations with a baseline: db-failover's and pitr's marker window.
+        for drill, tools, selection in (("db-failover", FakeTools(postgres=FakePostgres(observe="aborted")),
+                                         FAILOVER_SELECTION),
+                                        ("pitr", FakeTools(postgres=FakePostgres(markers="aborted")),
+                                         ("release", "bootstrap", "deploy-static", "deploy-live", "pitr"))):
+            with self.subTest(drill=drill):
+                code, output = self.run_driver(tools, *selection, records=self.directory / drill)
+                self.assertEqual(code, 1, output)
+                step = "observe" if drill == "db-failover" else "markers"
+                self.assertIn(f"reference {drill}: {step}: the observer's baseline: 3 of its 31 traffic samples "
+                              "failed: 503 (1), error:timeout (2); the first failing one was sample 1 and the last "
+                              "sample 3\n", output)
+                steps = self.record(f"{drill}.json", self.directory / drill)["steps"]
+                self.assertEqual([entry["step"] for entry in steps if entry["status"] == "failed"], [step])
+                # No fault was injected: nothing was fenced, and no WAL segment was closed.
+                self.assertFalse(any("scale" in call.command or self.qr.SWITCH_SQL in call.command
+                                     for call in tools.calls))
+        # The summary holds codes, fixed error classes and sample numbers only, whatever the record holds.
+        record = {"markers": [{"seq": 1, "status": "500 <script>", "error": None, "ok": False},
+                              {"seq": "x", "status": None, "error": "Connection refused by 10.0.0.1", "ok": False},
+                              {"seq": 3, "status": 200, "error": None, "ok": True}, "not a sample"],
+                  "parameters": {"expected_replicas": "two"}}
+        self.assertEqual(self.qr.baseline_summary(record), "2 of its 3 traffic samples failed: no answer (2); the first "
+                                                           "failing one was sample 1 and the last sample 1")
+        self.assertEqual(self.qr.baseline_summary({"markers": [{"seq": 1, "status": 200, "ok": True}]}),
+                         "all 1 traffic samples succeeded, so a cluster sample was the unhealthy one: it did not show "
+                         "the expected pods, all ready, or its kubectl call failed (the kit's record keeps no cluster "
+                         "samples)")
+        self.assertEqual(self.qr.baseline_summary({}), "its record holds no traffic sample")
+
+    def test_each_check_after_the_upgrade_fails_on_its_own_invariant(self):
+        # Each case breaks one invariant that only its own condition of the check sees: a release whose migrate
+        # builds another schema than the matrix's step names (the ledger), a position from before the upgrade gone
+        # from the audit stream, a gap in it, a marker sent after recovery that the database does not hold (the
+        # reconcile verdict, which judges the markers acknowledged before the drain, still passes), and no marker
+        # sent after recovery at all.
+        cases = {"release-schema": (FakeUpgrade(release_schema=39), "schema", "the ledger is at 39, migration 38"),
+                 "position-lost": (FakeUpgrade(kept=39), "audit stream", "39 of the 40 positions from before the "
+                                                                         "upgrade kept"),
+                 "gap": (FakeUpgrade(gap=1), "audit stream", "119 rows, span 120"),
+                 "marker-lost-after-recovery": (FakeUpgrade(lost={100}), "audit markers",
+                                                "and 39 of the 40 sent after recovery, are in the database"),
+                 "no-marker-after-recovery": (FakeUpgrade(settled=0), "audit markers",
+                                              "and 0 of the 0 sent after recovery, are in the database")}
+        for name, (upgrade, check, detail) in cases.items():
+            with self.subTest(case=name):
+                tools = FakeTools(upgrade=upgrade)
+                records = self.directory / name
+                code, output = self.run_upgrade(tools, records=records)
+                self.assertEqual(code, 1, output)
+                drill = self.record("upgrade.json", records)
+                self.assertEqual((self.failed_steps(drill), drill["reasons"]),
+                                 (["checks"], [f"after the upgrade the check {check} failed"]))
+                self.assertEqual([entry["check"] for entry in drill["checks"] if entry["status"] != "passed"], [check])
+                self.assertIn(detail, next(entry["detail"] for entry in drill["checks"] if entry["check"] == check))
+                if check == "audit markers":
+                    self.assertEqual(self.record("upgrade/reconcile-upgrade.json", records)["verdict"], "passed")
+                self.assertEqual((tools.upgrade.deleted, tools.upgrade.exists), (1, False))
+                upgrade = self.evidence(records)["drills"]["upgrade"]
+                self.assertEqual(upgrade["status"], "failed")
+                self.assertIn(f"After the upgrade 5 of 6 checks passed, and {check} failed", upgrade["notes"])
+                self.assertNotIn("deploy verification passed", upgrade["notes"])
+                self.assertEqual(q.evidence_problems(self.evidence(records)), [])
 
     def test_the_upgrade_helpers_read_states_matrices_and_pull_failures_exactly(self):
         answer = ("SET\nledger|37\nbinding|1|qualification-reference-upgrade\npolicy_active|1|3|" + UPGRADE_ETAG + "\n"
@@ -5113,7 +5495,7 @@ class ReferenceUpgradeOverlayTests(unittest.TestCase):
         self.assertEqual(upgrade["spec"]["template"]["spec"], migrate["spec"]["template"]["spec"])
         self.assertEqual(upgrade["spec"]["template"]["metadata"], {"labels": {"app": "greengateway-upgrade"}})
         self.assertEqual(upgrade["spec"]["template"]["spec"]["containers"][0]["args"], ["migrate", "up"])
-        check = q.manifest_objects([str(REFERENCE / "db-failover/40-migrate-check.yaml")])[0]
+        check = failover_check_job()
         mine = self.named["Job"]["greengateway-migrate-check"]
         self.assertEqual(mine["spec"]["template"]["spec"], renamed(check["spec"]["template"]["spec"]))
         self.assertEqual(mine["spec"]["template"]["spec"]["containers"][0]["args"], ["migrate", "check"])
