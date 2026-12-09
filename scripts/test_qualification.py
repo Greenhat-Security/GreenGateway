@@ -2581,6 +2581,22 @@ class ReferenceFailoverTests(DriverHarness):
         hba = named["ConfigMap"]["gg-ref-postgres-hba"]["data"]["pg_hba.conf"]
         self.assertIn("local   all          postgres                peer", hba)
 
+    def test_the_reference_targets_match_the_runbook(self):
+        runbook = (ROOT / "docs/deployment/qualification.md").read_text(encoding="utf-8")
+        rows = {name: int(value) for name, value in re.findall(
+            r"^\| (failover RTO|failover RPO|restore RTO|restore RPO) \| (\d+) s \|", runbook, re.M)}
+        self.assertEqual(rows, {"failover RTO": self.qr.REFERENCE_TARGETS["failover_rto_seconds"],
+                                "failover RPO": self.qr.REFERENCE_TARGETS["failover_rpo_seconds"],
+                                "restore RTO": self.qr.REFERENCE_TARGETS["restore_rto_seconds"],
+                                "restore RPO": self.qr.REFERENCE_TARGETS["restore_rpo_seconds"]})
+        self.assertEqual(rows, {"failover RTO": 300, "failover RPO": 5, "restore RTO": 900, "restore RPO": 5})
+        for (kind, measured), target in {("rto", 37): 90, ("rto", 45): 90, ("rto", 45.5): 120, ("rto", 0): 30,
+                                         ("rpo", 0): 5, ("rpo", 0.4): 5, ("rpo", 2.5): 5, ("rpo", 2.6): 10,
+                                         ("rpo", 7): 15}.items():
+            with self.subTest(kind=kind, measured=measured):
+                self.assertEqual(self.qr.reference_target(measured, kind), target)
+        self.assertIn("twice the measured value", runbook)
+
     def test_count_records_name_tables_as_values(self):
         # A count keyed by table name would put `service_tokens` in a key, which every record scan refuses.
         self.assertTrue(q.secret_findings({"service_tokens": 2}))

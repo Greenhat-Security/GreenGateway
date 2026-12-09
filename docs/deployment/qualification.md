@@ -451,11 +451,14 @@ configuration that changes it would leave the setting without effect. The
 reference cases keep the kit's single attempt at pod start; no wait is added to
 them or to the probe.
 
-This is Part 1. It runs the drills `release` (section 0), `bootstrap`,
-`deploy-static` and `deploy-live` (section 1, `deploy_verification`), `netpol`
-(section 2, `network_policy`) and `replica-loss` (section 4, `replica_loss`).
-Every other drill stays `not_run`: database failover, point-in-time restore,
-upgrade, load, alerts and the audit-outage runs belong to later parts.
+Part 1 runs the drills `release` (section 0), `bootstrap`, `deploy-static` and
+`deploy-live` (section 1, `deploy_verification`), `netpol` (section 2,
+`network_policy`) and `replica-loss` (section 4, `replica_loss`). Part 2 adds
+`db-failover` (section 5, `database_failover`), described
+[below](#database-failover-db-failover). Its point-in-time restore (`pitr`,
+section 6) and upgrade (`upgrade`, section 7) drills are being built: the
+driver refuses them for now, and their evidence entries stay `not_run` and say
+so. Load, alerts and the audit-outage runs belong to Part 3 and stay `not_run`.
 
 - **A reference run proves:** that these drills run end to end on one
   conformant cluster, that one promoted, provenance-verified release deploys in
@@ -482,8 +485,14 @@ gh workflow run qualification-reference.yml --repo Greenhat-Security/GreenGatewa
   -f release-digest=sha256:<index-digest> -f source-sha=<source-sha> -f source-ref=refs/heads/main
 ```
 
-The optional `drills` input takes Part 1 drill names separated by spaces; empty
-runs all six. The workflow validates every input before using it, finds that
+The optional `drills` input takes Part 1 and Part 2 drill names separated by
+spaces, and the workflow refuses Part 3's; empty runs every drill that is
+built, the six of Part 1 and `db-failover`. The optional `upgrade-from-digest`,
+`upgrade-from-sha` and `upgrade-from-ref` inputs name a promoted predecessor
+release for the upgrade drill: a digest and a commit together or neither,
+validated like the release's, and the workflow then finds and downloads that
+predecessor's image evidence the same way; the upgrade drill itself is being
+built. The workflow validates every input before using it, finds that
 CI run, downloads its `image-evidence-<source-sha>` artifact and verifies the
 release against its signed attestations with the job's own read-only token. It
 uploads one artifact, `qualification-reference-evidence-<run-id>`, holding only
@@ -495,7 +504,9 @@ allowlist of workloads chosen by label: the gateway, its `greengateway-migrate`
 and `greengateway-import` Jobs (the gateway binary, which redacts DSNs), the
 JWKS issuer, the upstream and the deny target. The PostgreSQL servers and the
 role and grant Jobs are never in it, because a failed statement can carry a
-generated password into their logs.
+generated password into their logs. When the `db-failover` drill's check Job
+fails, the driver prints its containers' states and the last lines of the
+gateway binary's log itself, before it deletes the Job.
 
 Before the drills, the workflow waits, each with a 300-second limit, for the
 `calico-node` DaemonSet, the node, `calico-kube-controllers` and CoreDNS, and
@@ -524,7 +535,93 @@ invalid input or environment (that drill is recorded as inconclusive and the
 later drills are skipped). It refuses a `--runner-cidr` that overlaps the pod or
 Service range of `docs/deployment/qualification/reference/kind-config.yaml`;
 on your own cluster, also keep it clear of your cluster's pod and Service
-ranges.
+ranges. `--upgrade-from-digest`, `--upgrade-from-sha`, `--upgrade-from-ref` and
+`--upgrade-from-evidence-dir` name the upgrade drill's predecessor, all four or
+none.
+
+### Database failover (`db-failover`)
+
+A scripted promotion on one node, not automatic high availability. The drill
+finds the current primary through the selector of the Service
+`gg-ref-postgres`, never by a fixed name, refuses unless the other PostgreSQL
+StatefulSet is a standby streaming from it, and records the five counts of
+restore check 5 as the migration role. Then, as the command after `--` of
+`qualification.py observe --drill db-failover --expect-disruption`, the
+driver's internal `failover` sub-command:
+
+1. scales the primary's StatefulSet to 0 replicas and waits until its pod is
+   gone, at most 120 s: the fence;
+2. promotes the standby with `SELECT pg_promote(true, 60)`;
+3. runs restore checks 2 to 5 of
+   [backup and recovery](backup-and-recovery.md#verify-the-restore-before-you-point-anything-at-it)
+   on the promoted server, inside its pod, before anything can reach it;
+4. repoints the Service with a JSON patch that first tests the selector's
+   current value, and waits until the Service serves the promoted pod alone.
+
+It never scales a StatefulSet up: a promotion that reports nothing may still
+complete, and a restarted old primary would be a second writable one. A
+failure after the fence leaves the reference deployment down for the rest of
+the run. The gateways reconnect through the same Service name with verified
+TLS, because the standby serves the same certificate, whose names include
+`gg-ref-postgres`. After the observer has seen the outage and 60 s of stable
+recovery, the driver checks that the old primary is at 0 replicas with no pod
+and that the Service selects the promoted standby, reads the probe markers
+from the promoted primary as the migration role until two reads 10 s apart
+agree, runs `qualification.py reconcile --rpo-target-seconds 5`, and runs
+restore check 1, `gateway migrate check` as the migration role, as the Job of
+`deploy/qualification-reference/db-failover/40-migrate-check.yaml`, which it
+deletes pass or fail. psql runs inside the PostgreSQL pods, over their sockets
+as the image's `postgres` user, so the drill uses no database password. Every
+step prints one line saying what it did, and the last line gives the measured
+times against the reference targets.
+
+- **The reference drill proves:** on the reference cluster, a fenced, scripted
+  promotion of a streaming standby with checks before the repoint; that the
+  gateways serve again through the repointed Service with
+  `DATABASE_TLS_MODE=verify`; the outage's recovery time (`rto_seconds`) and
+  recovery point (`rpo_seconds`) against the reference targets below; and how
+  many probe markers sent during the outage the promoted primary holds
+  (`audit_markers_missing_during_outage`, an input to section 9).
+- **It does not prove:** automatic failover, or any platform's own failover
+  command; fencing other than scaling a StatefulSet to 0 on one node; zero data
+  loss in general (one run, asynchronous replication, the old primary stopped
+  by Kubernetes); any managed database's behaviour; that the replicas' audit
+  queues were empty when the markers were read, since two equal reads 10 s
+  apart stand in for section 5's `greengateway_audit_queue_depth`; restore
+  check 1 before the repoint, since its DSN names the Service, so it runs once
+  the gateways have reconnected while checks 2 to 5 run before.
+
+The evidence notes of `database_failover` say only what that run's records
+show: the fence, the promotion, the checks, the repoint and the disruption each
+appear only when their step passed.
+
+Each Part 2 observation uses its own run ID, the run's ID plus a suffix
+(`-failover` here), because the marker query selects request IDs by prefix;
+`replica-loss` keeps the bare run ID and is never reconciled. A Part 2 drill
+therefore needs a run ID of at most 35 characters, and `bootstrap`, with
+`release`, in the same run, because its drill token is signed with the key that
+run's bootstrap published. A selected drill it builds on that did not pass
+skips it.
+
+### Reference targets
+
+The reference targets are provisional until the first passing live run of the
+Part 2 drills on the hosted runner. They are reference targets only, for that
+one hosted runner: reference targets are not SLOs and not production targets.
+
+| Reference target | Provisional value | Judged against |
+| --- | --- | --- |
+| failover RTO | 300 s | `db-failover`: `rto_seconds` |
+| failover RPO | 5 s | `db-failover`: `rpo_seconds` |
+| restore RTO | 900 s | `pitr` (being built): `restore_duration_seconds` |
+| restore RPO | 5 s | `pitr` (being built): `recovery_point_gap_seconds` |
+
+After that baseline run each reference target becomes twice the measured value,
+rounded up to the next 30 s for a recovery time and to the next 5 s for a
+recovery point, and never below 30 s and 5 s respectively; this section will
+then name the run and its measured values. A drill over its recovery-time
+target fails, `reconcile` fails one over its recovery-point target, and a
+failed drill's evidence keeps its measurements and its targets.
 
 ## What CI checks
 
