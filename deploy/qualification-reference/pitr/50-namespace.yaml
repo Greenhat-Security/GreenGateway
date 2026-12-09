@@ -1,0 +1,141 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# The scratch namespace of the pitr drill (#389 Part 2). The drill restores a
+# base backup of the reference primary and its WAL archive here, to a recovery
+# target time, under the backup's own DEPLOYMENT_ID and with credentials of its
+# own, starts one gateway replica against it, and deletes the namespace again,
+# pass or fail. Bootstrap never applies this directory; the drill's internal
+# `restore` sub-command applies its files in name order.
+#
+# Pod Security `restricted`. Every pod here is denied every connection in both
+# directions, and three policies admit only what the restore needs: the
+# scratch gateway reaches DNS, its own database and the JWKS issuer (never the
+# upstream, and never the reference database), the check Job reaches DNS and
+# its own database, and the scratch database admits those two and reaches
+# nothing. The runner reaches the scratch gateway's data port through NodePort
+# 30081, which the kind configuration maps to 127.0.0.1; a run writes the kind
+# Docker network over the placeholder ipBlock below, as it does for gg-ref.
+# kubectl exec and kubectl cp reach the pods through the kubelet, which no
+# NetworkPolicy governs.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gg-ref-pitr
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: gg-ref-pitr
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# The scratch gateway: its data port from the runner only; out to DNS, its own
+# database and the JWKS issuer.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: greengateway
+  namespace: gg-ref-pitr
+spec:
+  podSelector:
+    matchLabels:
+      app: greengateway
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 172.18.0.0/16
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gg-ref-pitr-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gg-ref-deps
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gg-ref-jwks
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# Restore check 1, `gateway migrate check`: out to DNS and its own database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: greengateway-migrate-check
+  namespace: gg-ref-pitr
+spec:
+  podSelector:
+    matchLabels:
+      app: greengateway-migrate-check
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gg-ref-pitr-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+# The scratch database: in from the scratch gateway and the check Job only;
+# default-deny keeps it from opening any connection.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gg-ref-pitr-postgres
+  namespace: gg-ref-pitr
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gg-ref-pitr-postgres
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [greengateway, greengateway-migrate-check]
+      ports:
+        - protocol: TCP
+          port: 5432

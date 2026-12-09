@@ -3,8 +3,10 @@
 # The throwaway kind cluster of the #389 reference run: one node, Calico as
 # its network plugin, and the gateway's NodePort mapped to 127.0.0.1 on the
 # runner, so the probe URL is loopback and nothing listens on the runner's
-# public address. The node image is pinned by digest where the cluster is
-# created, and Calico is installed there too, not here.
+# public address. NodePort 30081 is the pitr drill's scratch gateway
+# (deploy/qualification-reference/pitr/53-gateway.yaml), mapped the same way.
+# The node image is pinned by digest where the cluster is created, and Calico
+# is installed there too, not here.
 #
 # kind's own plugin, kindnet, is switched off: in reference run 47451886218 it
 # let a new pod's first connections past the egress policies that already
@@ -28,5 +30,9 @@ nodes:
     extraPortMappings:
       - containerPort: 30080
         hostPort: 30080
+        listenAddress: "127.0.0.1"
+        protocol: TCP
+      - containerPort: 30081
+        hostPort: 30081
         listenAddress: "127.0.0.1"
         protocol: TCP

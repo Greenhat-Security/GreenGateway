@@ -454,11 +454,12 @@ them or to the probe.
 Part 1 runs the drills `release` (section 0), `bootstrap`, `deploy-static` and
 `deploy-live` (section 1, `deploy_verification`), `netpol` (section 2,
 `network_policy`) and `replica-loss` (section 4, `replica_loss`). Part 2 adds
-`db-failover` (section 5, `database_failover`), described
-[below](#database-failover-db-failover). Its point-in-time restore (`pitr`,
-section 6) and upgrade (`upgrade`, section 7) drills are being built: the
-driver refuses them for now, and their evidence entries stay `not_run` and say
-so. Load, alerts and the audit-outage runs belong to Part 3 and stay `not_run`.
+`db-failover` (section 5, `database_failover`) and `pitr` (section 6,
+`backup_pitr`), described [below](#database-failover-db-failover) and
+[after it](#point-in-time-restore-pitr). Its upgrade drill (`upgrade`, section
+7) is being built: the driver refuses it for now, and its evidence entry stays
+`not_run` and says so. Load, alerts and the audit-outage runs belong to Part 3
+and stay `not_run`.
 
 - **A reference run proves:** that these drills run end to end on one
   conformant cluster, that one promoted, provenance-verified release deploys in
@@ -487,7 +488,7 @@ gh workflow run qualification-reference.yml --repo Greenhat-Security/GreenGatewa
 
 The optional `drills` input takes Part 1 and Part 2 drill names separated by
 spaces, and the workflow refuses Part 3's; empty runs every drill that is
-built, the six of Part 1 and `db-failover`. The optional `upgrade-from-digest`,
+built, the six of Part 1, `db-failover` and `pitr`. The optional `upgrade-from-digest`,
 `upgrade-from-sha` and `upgrade-from-ref` inputs name a promoted predecessor
 release for the upgrade drill: a digest and a commit together or neither,
 validated like the release's, and the workflow then finds and downloads that
@@ -506,7 +507,12 @@ JWKS issuer, the upstream and the deny target. The PostgreSQL servers and the
 role and grant Jobs are never in it, because a failed statement can carry a
 generated password into their logs. When the `db-failover` drill's check Job
 fails, the driver prints its containers' states and the last lines of the
-gateway binary's log itself, before it deletes the Job.
+gateway binary's log itself, before it deletes the Job. When the `pitr` drill
+fails after its restore began, the driver prints the scratch namespace's pods
+and events, one line per container (state, reason, exit code, restarts), which
+of a fixed list of recovery phrases the scratch PostgreSQL's log holds, never a
+line of that log, and the last lines of the scratch gateway binary's log,
+before it deletes the namespace.
 
 Before the drills, the workflow waits, each with a 300-second limit, for the
 `calico-node` DaemonSet, the node, `calico-kube-controllers` and CoreDNS, and
@@ -537,7 +543,10 @@ Service range of `docs/deployment/qualification/reference/kind-config.yaml`;
 on your own cluster, also keep it clear of your cluster's pod and Service
 ranges. `--upgrade-from-digest`, `--upgrade-from-sha`, `--upgrade-from-ref` and
 `--upgrade-from-evidence-dir` name the upgrade drill's predecessor, all four or
-none.
+none. The `pitr` drill probes its scratch gateway at
+`http://127.0.0.1:30081/readyz`, NodePort 30081, which the kind configuration
+maps to loopback beside 30080; on a cluster you supply, that address must reach
+it.
 
 ### Database failover (`db-failover`)
 
@@ -596,12 +605,90 @@ show: the fence, the promotion, the checks, the repoint and the disruption each
 appear only when their step passed.
 
 Each Part 2 observation uses its own run ID, the run's ID plus a suffix
-(`-failover` here), because the marker query selects request IDs by prefix;
-`replica-loss` keeps the bare run ID and is never reconciled. A Part 2 drill
-therefore needs a run ID of at most 35 characters, and `bootstrap`, with
-`release`, in the same run, because its drill token is signed with the key that
-run's bootstrap published. A selected drill it builds on that did not pass
-skips it.
+(`-failover` here, `-pitr-markers` and `-pitr-restore` for `pitr`), because the
+marker query selects request IDs by prefix; `replica-loss` keeps the bare run
+ID and is never reconciled. A Part 2 drill therefore needs a run ID of at most
+35 characters, and `bootstrap`, with `release`, in the same run, because its
+drill token is signed with the key that run's bootstrap published. A selected
+drill it builds on that did not pass skips it.
+
+### Point-in-time restore (`pitr`)
+
+A restore of the reference cluster's own PostgreSQL to a point in time, in the
+scratch namespace `gg-ref-pitr`, not a managed database's restore. It runs with
+or without `db-failover` before it in the same run: it backs up whichever
+StatefulSet the selector of the Service `gg-ref-postgres` selects, which after
+a failover is the promoted standby, on the next timeline; a selected
+`db-failover` that did not pass skips it. The driver:
+
+1. takes a base backup of that primary inside its pod with `pg_basebackup
+   --wal-method=stream`, over the pod's socket as `postgres` (the primary's
+   `pg_hba.conf` has a `local replication postgres peer` line for it), into a
+   directory beside the data directory, and removes the backup's
+   `postgresql.auto.conf`, which after a failover holds the clone's replication
+   connection settings;
+2. copies the backup to the runner's private work directory with `kubectl cp`;
+3. marks a window with `qualification.py observe --drill pitr-markers
+   --baseline-seconds 30 --duration-seconds 90`, without a fault, and chooses
+   the recovery target midway between the acknowledgement of one served probe
+   and the sending of the next, the middle such pair, to the millisecond;
+4. closes the WAL segment with `pg_switch_wal()` and waits, at most 120 s,
+   until `pg_stat_archiver` reports that segment archived;
+5. records the five counts of restore check 5 on the source, after the target;
+6. copies through the runner the archived segments of the backup's timeline
+   from its start to that segment, each checked to be the server's whole
+   `wal_segment_size`, and every timeline history file (after a failover, the
+   one a restore needs to follow the promotion), never a later segment;
+7. runs its internal `restore` sub-command as the command after `--` of
+   `qualification.py observe --drill pitr-restore --anonymous
+   --baseline-seconds 0 --replicas 1`, which probes the scratch gateway's
+   `/readyz` through NodePort 30081. The sub-command applies
+   `deploy/qualification-reference/pitr/`: the namespace (Pod Security
+   `restricted`) with default-deny NetworkPolicies, Secrets of its own (a
+   scratch CA and server certificate, new DSNs, a new rate-limit key) created
+   from stdin, and the scratch PostgreSQL, whose restore init container waits
+   for the copy, checks it with `pg_verifybackup` and writes `restore_command`,
+   `recovery_target_time`, `recovery_target_action = 'promote'` and
+   `recovery.signal`. It waits until the server has recovered to the target and
+   promoted, and requires its last replayed commit at or before the target.
+   Before any gateway image runs there it rotates every login role's password:
+   `greengateway` and `greengateway_migrator` get SCRAM verifiers of new
+   passwords, computed by the driver so that no password reaches PostgreSQL or a
+   log, and every other login role gets none. It then runs restore checks 2 to
+   5 inside the restored server (no count above the source's), checks that the
+   Service the scratch DSNs name serves the restored server alone, runs check 1
+   (`gateway migrate check` as the migration role) as a Job, and starts one
+   gateway replica under the backup's own `DEPLOYMENT_ID`;
+8. reads the probe markers from the restored database as the migration role and
+   runs `qualification.py reconcile --cutoff <target> --rpo-target-seconds 5`;
+9. deletes the scratch namespace, the backup beside the source's data directory
+   and the runner's copies, pass or fail.
+
+`restore_duration_seconds` is the restore observation's `rto_seconds`: from the
+restore's first command to a serving scratch replica, the time section 6 asks
+for. Every step prints one line saying what it did, the restore sub-command's
+lines start `reference restore:`, and the last line gives the measured values
+against the reference targets.
+
+- **The reference drill proves:** on the reference cluster, a restore of a
+  fresh base backup and its archived WAL to a chosen point in time, timed from
+  the first command to a serving replica; that the restored database held the
+  probe markers acknowledged before the target and none sent after it, with the
+  recovery point gap against the reference target; that the five restore checks
+  pass and one gateway starts against the restored database under its own
+  `DEPLOYMENT_ID`, with credentials of its own; and, when `db-failover` ran
+  before it, that this works on the promoted standby's timeline.
+- **It does not prove:** a restore from an object store or a managed database's
+  restore-to-timestamp; a restore of a production volume, not the reference one;
+  a restore to a point before a promotion, since a promoted standby archives
+  only what it writes; that the scratch namespace's NetworkPolicies isolate it,
+  since they are applied, not probed in this drill; a restore under load; the
+  retention of backups; that every table's rows survived, since the markers
+  stand in for the audit log and check 5 compares counts only.
+
+The evidence notes of `backup_pitr` say only what that run's records show: the
+copy, the recovery, the rotation, the checks and the serving replica each
+appear only when their step passed.
 
 ### Reference targets
 
@@ -613,8 +700,8 @@ one hosted runner: reference targets are not SLOs and not production targets.
 | --- | --- | --- |
 | failover RTO | 300 s | `db-failover`: `rto_seconds` |
 | failover RPO | 5 s | `db-failover`: `rpo_seconds` |
-| restore RTO | 900 s | `pitr` (being built): `restore_duration_seconds` |
-| restore RPO | 5 s | `pitr` (being built): `recovery_point_gap_seconds` |
+| restore RTO | 900 s | `pitr`: `restore_duration_seconds` |
+| restore RPO | 5 s | `pitr`: `recovery_point_gap_seconds` |
 
 After that baseline run each reference target becomes twice the measured value,
 rounded up to the next 30 s for a recovery time and to the next 5 s for a

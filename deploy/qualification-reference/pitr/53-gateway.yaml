@@ -1,0 +1,186 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# The one scratch gateway replica of the pitr drill: 31-gateway.yaml's pod in
+# the scratch namespace, against the restored database, with the scratch
+# namespace's own Secrets and the admin listener on loopback only. The drill
+# applies it last, once restore checks 1 to 5 have passed and every login
+# role's password has been rotated, and the kit's observer times the restore
+# until this replica answers /readyz through NodePort 30081, which the kind
+# configuration (docs/deployment/qualification/reference/kind-config.yaml)
+# maps to 127.0.0.1 on the runner. The observer probes /readyz without a
+# token: the scratch serves no proxied route, and 50-namespace.yaml admits no
+# connection to the upstream.
+#
+# The image is the placeholder of 31-gateway.yaml, which a run replaces with
+# the release under test.
+#
+# Before applying, create in gg-ref-pitr (generated per run, never committed):
+#   Secret gg-ref-pitr-database-url-runtime  database-url (the runtime role's
+#                                            DSN, its new password, host
+#                                            gg-ref-pitr-postgres.gg-ref-pitr.svc.cluster.local)
+#   Secret gg-ref-pitr-rate-limit-key        rate-limit.primary (32 new bytes)
+#   Secret gg-ref-pitr-database-ca           ca.pem (the scratch CA)
+# and apply 52-checks.yaml, which holds the two ConfigMaps this pod reads.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: greengateway
+  namespace: gg-ref-pitr
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: greengateway
+  template:
+    metadata:
+      labels:
+        app: greengateway
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: stage-credentials
+          image: busybox:1.37.0@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -eu
+            - -c
+            - |
+              umask 077
+              mkdir /run/greengateway/secrets /run/greengateway/keys /run/greengateway/tls
+              cp /projected/database-url /run/greengateway/secrets/database-url
+              cp /projected/rate-limit.primary /run/greengateway/keys/rate-limit.primary
+              cp /projected/ca.pem /run/greengateway/tls/ca.pem
+              chmod 0400 /run/greengateway/secrets/database-url /run/greengateway/keys/rate-limit.primary /run/greengateway/tls/ca.pem
+              chmod 0700 /run/greengateway/secrets /run/greengateway/keys /run/greengateway/tls
+              test "$(wc -c < /run/greengateway/keys/rate-limit.primary)" -eq 32
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+            limits:
+              cpu: 100m
+              memory: 32Mi
+          volumeMounts:
+            - name: projected
+              mountPath: /projected
+              readOnly: true
+            - name: credentials
+              mountPath: /run/greengateway
+      containers:
+        - name: gateway
+          # Placeholder; a run substitutes the verified release under test.
+          image: ghcr.io/greenhat-security/greengateway:878e6c904da65683ca72d312a529ad79984a6978@sha256:db1f8d0d344e9f552a32037301f076b9c5b6934d9db66c0b62024bd7bc355838
+          imagePullPolicy: IfNotPresent
+          env:
+            # The admin surface on loopback only, as deploy/kubernetes has it.
+            - name: ADMIN_LISTEN_ADDR
+              value: "127.0.0.1:9090"
+          envFrom:
+            - configMapRef:
+                name: greengateway-cluster
+            - configMapRef:
+                name: greengateway
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet:
+              path: /startupz
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 1
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 1
+            failureThreshold: 3
+          # /readyz is the only correct probe for a cluster-mode replica.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 1
+            failureThreshold: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: credentials
+              mountPath: /run/greengateway
+              readOnly: true
+      volumes:
+        - name: projected
+          projected:
+            defaultMode: 0400
+            sources:
+              - secret:
+                  name: gg-ref-pitr-database-url-runtime
+                  items:
+                    - key: database-url
+                      path: database-url
+              - secret:
+                  name: gg-ref-pitr-rate-limit-key
+                  items:
+                    - key: rate-limit.primary
+                      path: rate-limit.primary
+              - secret:
+                  name: gg-ref-pitr-database-ca
+                  items:
+                    - key: ca.pem
+                      path: ca.pem
+        - name: credentials
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+---
+# The scratch data path: NodePort 30081, beside the reference gateway's 30080;
+# Local keeps the client address, so the runner ipBlock rule can name it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: greengateway
+  namespace: gg-ref-pitr
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  selector:
+    app: greengateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      nodePort: 30081

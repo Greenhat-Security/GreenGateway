@@ -22,11 +22,15 @@ metadata:
   namespace: gg-ref-deps
 data:
   # TLS only: there is no `host` line, so a plaintext TCP connection matches
-  # nothing and is refused. The local line serves the image's init scripts and
-  # the readiness probe over the pod's own socket.
+  # nothing and is refused. The local lines serve the image's init scripts,
+  # the readiness probe and the drills' psql over the pod's own socket, and
+  # the pitr drill's pg_basebackup there (`all` never matches a replication
+  # connection). The standby mounts this file too, so a promoted standby
+  # allows the same.
   pg_hba.conf: |
     # TYPE  DATABASE     USER        ADDRESS     METHOD
     local   all          postgres                peer
+    local   replication  postgres                peer
     hostssl replication  replicator  0.0.0.0/0   scram-sha-256
     hostssl all          all         0.0.0.0/0   scram-sha-256
 ---

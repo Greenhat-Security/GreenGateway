@@ -6,8 +6,9 @@
 # deploy/qualification-reference/ and runs the drills with
 # scripts/qualification_reference.py: Part 1's release, bootstrap,
 # deploy-static, deploy-live, netpol and replica-loss, and Part 2's db-failover,
-# a scripted PostgreSQL promotion. Part 2's pitr and upgrade are being built,
-# and the driver refuses them.
+# a scripted PostgreSQL promotion, and pitr, a point-in-time restore into a
+# scratch namespace the drill deletes again. Part 2's upgrade is being built,
+# and the driver refuses it.
 #
 # A reference run shows that the kit runs end to end on one conformant cluster,
 # that one promoted release deploys in cluster mode and passes these drills, and

@@ -1,0 +1,211 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# The scratch PostgreSQL of the pitr drill: the pinned postgres:16 image of
+# 10-postgres-primary.yaml, TLS only, one pod, no WAL archive, no replication
+# and no persistent volume. Its init container `restore` waits until the drill
+# has copied a base backup of the reference primary and that primary's WAL
+# segments into the pod (kubectl cp, through the runner), verifies the backup
+# with pg_verifybackup, moves it into place and writes the recovery settings:
+# restore_command over the copied WAL, recovery_target_time from the ConfigMap
+# gg-ref-pitr-target, recovery_target_action = 'promote', and recovery.signal.
+# The server then replays to the target and promotes. It starts from that
+# data directory, so the image's initialisation, and with it a superuser
+# password, never runs.
+#
+# The backup's postgresql.auto.conf is removed before the copy (after a
+# failover it holds the clone's primary_conninfo), hence pg_verifybackup's
+# --ignore. max_connections stays the source's 100: a server in recovery
+# refuses settings below those of the primary that wrote the WAL. The hba
+# file admits the two application roles over TLS only, and no replication;
+# the drill rotates every login role's password before any gateway image
+# starts here.
+#
+# Before applying, create in gg-ref-pitr (generated per run, never committed):
+#   Secret gg-ref-pitr-postgres-tls  server.crt, server.key, ca.pem: a scratch
+#                                    CA of its own and a server certificate for
+#                                    gg-ref-pitr-postgres.gg-ref-pitr.svc.cluster.local
+#   ConfigMap gg-ref-pitr-target     recovery-target-time, YYYY-MM-DD HH:MM:SS.mmm+00
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gg-ref-pitr-postgres-hba
+  namespace: gg-ref-pitr
+data:
+  # TLS only: no `host` line and no replication line. The local line serves
+  # the drill's psql and the readiness probe over the pod's own socket.
+  pg_hba.conf: |
+    # TYPE  DATABASE      USER                                ADDRESS     METHOD
+    local   all           postgres                                        peer
+    hostssl greengateway  greengateway,greengateway_migrator  0.0.0.0/0   scram-sha-256
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gg-ref-pitr-postgres
+  namespace: gg-ref-pitr
+spec:
+  selector:
+    app.kubernetes.io/name: gg-ref-pitr-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: gg-ref-pitr-postgres
+  namespace: gg-ref-pitr
+spec:
+  serviceName: gg-ref-pitr-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gg-ref-pitr-postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gg-ref-pitr-postgres
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Waits for the drill's copy, at most 900 s, then sets the backup up to
+        # recover to the target. It stops the pod on anything unexpected.
+        - name: restore
+          image: postgres:16@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -eu
+            - -c
+            - |
+              r=/var/lib/postgresql/data/restore
+              mkdir -p "$r"
+              i=0
+              until [ -f "$r/copied" ]; do
+                i=$((i + 1))
+                if [ "$i" -gt 900 ]; then echo "restore: no copy arrived within 900 s" >&2; exit 1; fi
+                sleep 1
+              done
+              t="$(cat /etc/pitr/recovery-target-time)"
+              printf '%s\n' "$t" | grep -Eqx '[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}\+00'
+              test ! -e "$PGDATA"
+              pg_verifybackup --ignore=postgresql.auto.conf "$r/base"
+              mv "$r/base" "$PGDATA"
+              chmod 0700 "$PGDATA"
+              printf "restore_command = 'cp %s/wal/%%f %%p'\nrecovery_target_time = '%s'\nrecovery_target_action = 'promote'\n" "$r" "$t" > "$PGDATA/postgresql.auto.conf"
+              touch "$PGDATA/recovery.signal"
+              echo "restore: the base backup was verified and set to recover to its target"
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: target
+              mountPath: /etc/pitr
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: postgres
+          image: postgres:16@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94
+          imagePullPolicy: IfNotPresent
+          args:
+            - postgres
+            - -c
+            - ssl=on
+            - -c
+            - ssl_cert_file=/etc/postgresql/tls/server.crt
+            - -c
+            - ssl_key_file=/etc/postgresql/tls/server.key
+            - -c
+            - hba_file=/etc/postgresql/hba/pg_hba.conf
+            - -c
+            - max_connections=100
+            - -c
+            - archive_mode=off
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "--username=postgres", "--dbname=greengateway"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: tls
+              mountPath: /etc/postgresql/tls
+              readOnly: true
+            - name: hba
+              mountPath: /etc/postgresql/hba
+              readOnly: true
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # The base backup, the copied WAL and the restored data directory, gone
+        # with the pod.
+        - name: data
+          emptyDir:
+            sizeLimit: 4Gi
+        # Kubernetes publishes the key 0440 root:999 with fsGroup set, which
+        # PostgreSQL accepts for a root-owned key.
+        - name: tls
+          secret:
+            secretName: gg-ref-pitr-postgres-tls
+            defaultMode: 0400
+        - name: hba
+          configMap:
+            name: gg-ref-pitr-postgres-hba
+        - name: target
+          configMap:
+            name: gg-ref-pitr-target
+        - name: run
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

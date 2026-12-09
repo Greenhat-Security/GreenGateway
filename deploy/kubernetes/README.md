@@ -27,7 +27,9 @@ the project's own [reference run](../../docs/deployment/qualification.md#referen
 of the qualification kit on a throwaway kind cluster: its gateway image is a
 placeholder the run replaces with the release under test, its credentials are
 generated at run time, and its PostgreSQL is one primary with a streaming
-standby on a single-node cluster. Do not deploy it.
+standby on a single-node cluster. Its subdirectories hold what one drill
+applies on its own, such as the scratch namespace a point-in-time restore runs
+in and deletes again. Do not deploy it.
 
 The Connections example remains single-replica SQLite. Apply the same network
 policy with it and provide private keys through the deployment secret manager.
