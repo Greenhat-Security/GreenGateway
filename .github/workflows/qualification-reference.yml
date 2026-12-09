@@ -1,21 +1,24 @@
 # REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
 #
-# The reference run of the qualification kit, Parts 1 and 2 (#389). It creates
+# The reference run of the qualification kit, Parts 1 to 3 (#389). It creates
 # a throwaway one-node kind cluster on a hosted runner, verifies a release that
 # main's CI promoted, deploys it in cluster mode from
 # deploy/qualification-reference/ and runs the drills with
 # scripts/qualification_reference.py: Part 1's release, bootstrap,
-# deploy-static, deploy-live, netpol and replica-loss, and Part 2's db-failover,
-# a scripted PostgreSQL promotion. Part 2's pitr and upgrade are being built,
-# and the driver refuses them.
+# deploy-static, deploy-live, netpol and replica-loss, Part 2's db-failover,
+# a scripted PostgreSQL promotion, and Part 3's load, the reference load
+# profile through the NodePort with a reference-only caller whose limits the
+# reference cluster lifts, so it proves nothing about rate limiting under load.
+# Part 2's pitr and upgrade and Part 3's alert and audit-outage are being
+# built, and the driver refuses them.
 #
 # A reference run shows that the kit runs end to end on one conformant cluster,
 # that one promoted release deploys in cluster mode and passes these drills, and
 # that the evidence format works. It qualifies no production platform and
 # measures no capacity or SLO: one shared hosted VM, one node, Calico,
 # Kubernetes Secrets, a static JWKS on nginx, a scripted promotion instead of
-# automatic database HA. See "Reference run" in
-# docs/deployment/qualification.md.
+# automatic database HA, load targets that are reference targets. See
+# "Reference run" in docs/deployment/qualification.md.
 #
 # The cluster's network plugin is Calico, not kind's default kindnet: in run
 # 47451886218 kindnet let a new pod's first connections past the egress
@@ -29,9 +32,10 @@
 #
 # Manual only, on purpose: it is not a required check and never runs for a pull
 # request or a push. Inputs reach scripts only through environment variables,
-# and each is validated before anything uses it. Only evidence.json is
-# uploaded, and only after `qualification.py evidence` accepts it; the raw drill
-# records, generated credentials and the drill token never leave the runner.
+# and each is validated before anything uses it. Only evidence.json, and the
+# load drill's slo-summary.json when that drill ran, are uploaded, and only
+# after `qualification.py evidence` has accepted them; the raw drill records,
+# generated credentials and the drill tokens never leave the runner.
 #
 # kind, kubectl, the kindest/node image, Calico's manifest and its images are
 # pinned here, by version and sha256 or digest, and recorded with their reasons
@@ -55,7 +59,7 @@ name: qualification-reference
         type: string
         default: refs/heads/main
       drills:
-        description: Part 1 and Part 2 drills to run, separated by spaces (empty runs every drill that is built)
+        description: Drills to run, separated by spaces (empty runs every built Part 1 and Part 2 drill; Part 3's run only when named)
         required: false
         type: string
         default: ""
@@ -128,7 +132,9 @@ jobs:
         uses: ./.github/actions/build-tools
         with:
           rust: none
-          node: 'false'
+          # The pinned Node.js of .node-version, for the load drill's
+          # scripts/run-load-suite.mjs.
+          node: 'true'
       - name: Validate the inputs
         env:
           RELEASE_DIGEST: ${{ inputs.release-digest }}
@@ -148,14 +154,14 @@ jobs:
             || { echo "::error::source-ref must be refs/heads/main or refs/tags/vMAJOR.MINOR.PATCH"; exit 2; }
           names='^[a-z -]*$'
           [[ "$DRILLS" =~ $names ]] \
-            || { echo "::error::drills holds only Part 1 and Part 2 drill names separated by spaces"; exit 2; }
+            || { echo "::error::drills holds only reference drill names separated by spaces"; exit 2; }
           set -f
           upgrade_named=false
           for drill in $DRILLS; do
             case "$drill" in
-              release|bootstrap|deploy-static|deploy-live|netpol|replica-loss|db-failover|pitr) ;;
+              release|bootstrap|deploy-static|deploy-live|netpol|replica-loss|db-failover|pitr|load|alert|audit-outage) ;;
               upgrade) upgrade_named=true ;;
-              *) echo "::error::drills holds a name that is not a Part 1 or Part 2 drill"; exit 2 ;;
+              *) echo "::error::drills holds a name that is not a reference drill"; exit 2 ;;
             esac
           done
           # The upgrade drill's predecessor: a digest and a commit together, or neither.
@@ -257,9 +263,10 @@ jobs:
       - name: Install Calico and wait for the cluster
         timeout-minutes: 25
         env:
-          # Calico's DaemonSet. It is named here, outside the script, because
-          # scripts/build_tools.py reads the word on its own in a job's commands
-          # as a use of Node.js, which this job does not set up.
+          # Calico's DaemonSet. It is named here, outside the script, so that
+          # this step's commands never hold the word that scripts/build_tools.py
+          # reads, on its own, as a use of Node.js: this job sets Node.js up for
+          # the load drill, and this step runs none.
           CALICO_DAEMONSET: calico-node
         run: |
           cluster() { "$RUNNER_TEMP/reference-bin/kubectl" --context "kind-$CLUSTER" "$@"; }
@@ -356,9 +363,11 @@ jobs:
           # Pod status, events, and the container logs of an allowlist of
           # workloads chosen by label: the gateway and its migrate and import
           # Jobs (the gateway binary, which redacts DSNs), the JWKS issuer, the
-          # upstream and the deny target. The PostgreSQL servers and the role
-          # and grant Jobs are never selected: a failed statement can carry a
-          # generated password into their logs.
+          # upstream and the deny target, and in gg-ref-monitoring Prometheus,
+          # Alertmanager and the alert receiver stub, which handle no
+          # credential. The PostgreSQL servers and the role and grant Jobs are
+          # never selected: a failed statement can carry a generated password
+          # into their logs.
           cluster() { "$RUNNER_TEMP/reference-bin/kubectl" --context "kind-$CLUSTER" "$@"; }
           show() {
             echo "::group::$1"
@@ -371,6 +380,7 @@ jobs:
           }
           show gg-ref 'app in (greengateway, greengateway-migrate, greengateway-import)'
           show gg-ref-deps 'app.kubernetes.io/name in (gg-ref-jwks, gg-ref-upstream, gg-ref-deny-target)'
+          show gg-ref-monitoring 'app.kubernetes.io/name in (gg-ref-prometheus, gg-ref-alertmanager, gg-ref-alert-receiver)'
       - name: Check the evidence
         id: evidence
         if: ${{ always() && steps.cluster.outcome == 'success' }}
@@ -378,11 +388,21 @@ jobs:
           records="$RUNNER_TEMP/reference-records"
           [[ -s "$records/evidence.json" ]] || { echo "::error::the driver wrote no evidence.json"; exit 1; }
           python scripts/qualification.py evidence "$records/evidence.json" --records-dir "$records"
+          # The load drill's slo-summary.json is uploaded too, so it must be one
+          # of the records the check above has just scanned.
+          if [[ -e "$records/slo-summary.json" ]]; then
+            python -c 'import json, sys; sys.exit("slo-summary.json" not in json.load(open(sys.argv[1], encoding="utf-8"))["drills"]["load_slo"]["records"])' "$records/evidence.json" \
+              || { echo "::error::slo-summary.json is not among the records the evidence check scanned"; exit 1; }
+          fi
       - name: Upload the checked evidence
         if: ${{ always() && steps.evidence.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qualification-reference-evidence-${{ github.run_id }}
-          path: ${{ runner.temp }}/reference-records/evidence.json
+          # Exactly these two files, at the artifact's root; slo-summary.json
+          # exists only when the load drill ran.
+          path: |
+            ${{ runner.temp }}/reference-records/evidence.json
+            ${{ runner.temp }}/reference-records/slo-summary.json
           if-no-files-found: error
           retention-days: 7

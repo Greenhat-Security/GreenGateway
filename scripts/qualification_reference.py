@@ -20,9 +20,13 @@ deploy-static, deploy-live, netpol and replica-loss. Part 2's db-failover
 fences the PostgreSQL primary, promotes the streaming standby and repoints the
 primary Service, under the kit's observer, and reconciles the audit markers
 against the promoted primary. Part 2's pitr and upgrade are being built, and
-run refuses them, as it refuses Part 3's drills. A Part 2 drill needs bootstrap
-in the same run, and a selected drill that did not pass skips the drills that
-build on it.
+run refuses them. Part 3's load runs the reference load profile through the
+NodePort with a token of the reference-only qualification-load role, whose
+limits the reference cluster lifts: it measures the gateway's request path and
+proves nothing about rate limiting under load. Part 3's alert and audit-outage
+are being built, and run refuses them. A Part 2 or Part 3 drill needs
+bootstrap in the same run, and a selected drill that did not pass skips the
+drills that build on it.
 
 One more sub-command is internal: `failover` is the fault command of the
 db-failover drill. It runs only as the command after `qualification.py
@@ -34,7 +38,8 @@ Each observation whose markers are reconciled runs under its own run ID,
 takes one of its own, such as -outage-required), because the kit's marker
 query selects the request IDs LIKE '<its run ID>-%'. replica-loss observes
 under the bare run ID, so its query would match every later observation's
-markers: it is never reconciled.
+markers: it is never reconciled. The load suite's request IDs start with
+proxy-load-, so no marker query matches them.
 
 The driver never creates a cluster. Certificates, passwords, DSNs, the
 rate-limit key and the drill token's signing key are generated in a private
@@ -69,7 +74,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import urllib.parse
 
 import qualification as q
 from qualification import InputError
@@ -100,27 +107,34 @@ PLACEHOLDER_CIDR, CIDR_FILE = "cidr: 172.18.0.0/16", "30-network-policies.yaml"
 
 PART1 = ("release", "bootstrap", "deploy-static", "deploy-live", "netpol", "replica-loss")
 PART2 = ("db-failover", "pitr", "upgrade")
+PART3 = ("load", "alert", "audit-outage")
 # Part 2 drills run refuses until they are built.
 BEING_BUILT = ("pitr", "upgrade")
-LATER = {"load": 3, "alert": 3, "audit-outage": 3}
-DRILLS = PART1 + PART2 + tuple(LATER)
+# Part 3 drills run refuses until they are built.
+LATER = {"alert": 3, "audit-outage": 3}
+DRILLS = PART1 + PART2 + PART3
 # A drill is skipped when a selected drill it builds on did not pass. pitr finds the primary through the
 # Service, but a db-failover that failed may have left none. A Part 3 drill that scales the primary needs
-# db-failover here too when that drill is selected.
+# db-failover here too when that drill is selected; load needs it because a failover that failed leaves the
+# deployment down.
 NEEDS = {"bootstrap": ("release",), "deploy-live": ("release", "bootstrap"), "netpol": ("bootstrap",),
          "replica-loss": ("release", "bootstrap", "deploy-live"),
          "db-failover": ("release", "bootstrap", "deploy-live"),
-         "pitr": ("release", "bootstrap", "deploy-live", "db-failover"), "upgrade": ("release", "bootstrap")}
+         "pitr": ("release", "bootstrap", "deploy-live", "db-failover"), "upgrade": ("release", "bootstrap"),
+         "load": ("release", "bootstrap", "deploy-live", "db-failover")}
 # A drill that cannot run without another one in the same run.
 SAME_RUN = {"bootstrap": ("release", "bootstrap deploys only a release this run verified"),
             "replica-loss": ("bootstrap", "the drill token is signed with the key this run's bootstrap published"),
             **{drill: ("bootstrap", "the drill token is signed with the key this run's bootstrap published")
-               for drill in PART2}}
+               for drill in PART2},
+            "load": ("bootstrap", "the load token is signed with the key this run's bootstrap published")}
 EVIDENCE_PARTS = {"deploy_verification": ("release", "bootstrap", "deploy-static", "deploy-live"),
                   "network_policy": ("netpol",), "replica_loss": ("replica-loss",),
-                  "database_failover": ("db-failover",)}
+                  "database_failover": ("db-failover",), "load_slo": ("load",)}
 # Evidence entries of the Part 2 drills that are being built.
 BEING_BUILT_EVIDENCE = {"backup_pitr": "pitr", "upgrade": "upgrade"}
+# Evidence entries of the Part 3 drills that are being built.
+LATER_EVIDENCE = {"alert_delivery": "alert", "audit_outage_decision": "audit-outage"}
 CNI_DAEMONSETS = ("kindnet", "calico-node", "cilium", "kube-flannel-ds", "antrea-agent", "weave-net")
 
 # Each observation whose markers are reconciled runs under <run-id><suffix>; the kit allows 48 characters.
@@ -196,6 +210,51 @@ GENERATED = ((DEPS, "Secret", "gg-ref-postgres-tls"), (DEPS, "Secret", "gg-ref-p
              (NAMESPACE, "Secret", "gg-ref-rate-limit-key"), (NAMESPACE, "Secret", "gg-ref-database-ca"),
              (NAMESPACE, "ConfigMap", "gg-ref-reference-policy"))
 
+# Part 3's load drill (docs/deployment/qualification.md#load-load): the reference load profile through the
+# NodePort the probes use, with a token of the reference-only qualification-load role. On the reference cluster
+# only, that role's rate-limit rule on /reference/load and the global read lane of 20-gateway-config.yaml are
+# set high enough never to bind on one VM: the drill measures the gateway's request path with the caller's
+# limits lifted, and proves nothing about rate limiting under load.
+PROFILE = KIT / "reference/load-profile.json"
+LOAD_SUITE = SCRIPTS / "run-load-suite.mjs"
+LOAD_ROLE, LOAD_SUBJECT = "qualification-load", "qualification-reference-load"
+LOAD_READ_LANE = {"RATE_LIMIT_READ_RPS": "10000", "RATE_LIMIT_READ_BURST": "20000"}
+LOAD_SUMMARY_KIND = "greengateway-qualification-load"
+# Bounds beyond the profile's own seconds of traffic: node's start-up, each scenario's metric reads, the summary.
+LOAD_VALIDATE_SECONDS, LOAD_SUITE_MARGIN_SECONDS = 120, 600
+# Each replica's /metrics, read through the API server's pod proxy: no port-forward, nothing on the data path.
+METRICS_PORT, LOAD_SAMPLE_SECONDS, LOAD_READ_SECONDS = 8080, 15, 20
+# The saturation signals of docs/deployment/operational-alerts.md#signal-contract the drill reads: the gauges'
+# maxima and the counters' increases, each summed over its label sets.
+LOAD_GAUGES = {"inflight": "greengateway_inflight_requests", "pool_waiting": "greengateway_database_pool_waiting",
+               "audit_queue": "greengateway_audit_queue_depth"}
+LOAD_COUNTERS = {"pool_timeouts": "greengateway_database_pool_timeouts_total",
+                 "audit_dropped": "audit_events_dropped_total",
+                 "durability_refusals": "greengateway_audit_durability_refusals_total"}
+LOAD_SIGNAL_WORDS = {"inflight": "in-flight", "pool_waiting": "pool waiting", "audit_queue": "audit queue",
+                     "pool_timeouts": "pool timeouts", "audit_dropped": "audit dropped",
+                     "durability_refusals": "durability refusals"}
+# Every served request is audited, and on a hosted runner the disk under the database volume is the limit: the
+# database, its pg_wal and its WAL archive, as the superuser over the pod's socket, before and after the load.
+POSTGRES_DATA, WAL_ARCHIVE = "/var/lib/postgresql/data", "/var/lib/postgresql/wal-archive"
+STORAGE_SQL = (f"SELECT pg_database_size('{DATABASE}'), (SELECT coalesce(sum(size), 0) FROM pg_ls_waldir()), "
+               f"(SELECT coalesce(sum((pg_stat_file('{WAL_ARCHIVE}/' || name)).size), 0) "
+               f"FROM pg_ls_dir('{WAL_ARCHIVE}') AS name)")
+# Load reference targets of docs/deployment/qualification.md#load-reference-targets, as the profile holds them:
+# provisional, the #389 specification's suggested numbers, until the first passing live run sets them with
+# load_reference_targets(); reference targets, not SLOs.
+LOAD_TARGETS = {"steady-c25": {"p95_ms": 250, "p99_ms": 500, "max_error_rate": 0.001},
+                "peak-c100": {"p99_ms": 1000, "max_error_rate": 0.005, "min_requests_per_second": 200}}
+# The specification's suggested error rates, which the baseline rule keeps.
+LOAD_ERROR_RATES = {"steady-c25": 0.001, "peak-c100": 0.005}
+LOAD_SLO_SOURCE = ("Load: the reference profile docs/deployment/qualification/reference/load-profile.json, "
+                   "provisional reference targets of docs/deployment/qualification.md#load-reference-targets; "
+                   "reference targets, not SLOs.")
+POD_NAME = re.compile(r"[a-z0-9](?:[-a-z0-9.]{0,251}[a-z0-9])?")
+SCENARIO_NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
+SAFE_TEXT = re.compile(r"[A-Za-z0-9 ._:/+-]{1,200}")
+METRIC_LINE = re.compile(r"([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{[^}]*\})?\s+(\S+)(?:\s+\S+)?")
+
 CONTEXT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,252}")
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
 SOURCE_SHA = re.compile(r"[0-9a-f]{40}")
@@ -216,13 +275,13 @@ class StepFailed(Exception):
 class Runner:
     """Runs one external command. Its stdin and environment never reach the terminal or a record."""
 
-    def run(self, command, *, stdin=None, env=None, timeout=WAIT_SECONDS + 60, session=False):
+    def run(self, command, *, stdin=None, env=None, timeout=WAIT_SECONDS + 60, session=False, cwd=None):
         command = [str(part) for part in command]
         if session:
-            return self.run_in_session(command, stdin, env, timeout)
+            return self.run_in_session(command, stdin, env, timeout, cwd)
         try:
             return subprocess.run(command, input=stdin, capture_output=True, text=True, encoding="utf-8",
-                                  errors="replace", env=env, timeout=timeout)
+                                  errors="replace", env=env, timeout=timeout, cwd=cwd)
         except FileNotFoundError as error:
             raise InputError(f"{Path(command[0]).name} was not found") from error
         except OSError as error:
@@ -232,13 +291,14 @@ class Runner:
             raise StepFailed(f"{Path(command[0]).name} did not finish within {timeout} s") from error
 
     @staticmethod
-    def run_in_session(command, stdin, env, timeout):
+    def run_in_session(command, stdin, env, timeout, cwd=None):
         """Run in a new session, so that a timeout stops the whole process group: the kit's observer and
-        the fault command it started. Without it the fault command would outlive the observer."""
+        the fault command it started, or the load suite and its load generators. Without it they would
+        outlive the command that was stopped."""
         try:
             process = subprocess.Popen(command, stdin=subprocess.PIPE if stdin is not None else None,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                                       errors="replace", env=env, start_new_session=True)
+                                       errors="replace", env=env, start_new_session=True, cwd=cwd)
         except FileNotFoundError as error:
             raise InputError(f"{Path(command[0]).name} was not found") from error
         except OSError as error:
@@ -559,6 +619,137 @@ def described(command):
     return " ".join([name] + [shown(part) for part in rest[:2]])
 
 
+# -- the load drill's readings, formatted for one safe line each ---------------------------------------------
+
+def load_reference_targets(baseline):
+    """The load reference targets a baseline run sets, by the #389 Part 3 rule: each latency target twice the
+    baseline's measured value, rounded up to the next 50 ms (never below 50 ms); each error rate the #389
+    specification's suggested one; the throughput floor half the baseline's measured rate, rounded down to the
+    next 10 requests a second. `baseline` maps each scenario of LOAD_TARGETS to its measured p95_ms, p99_ms,
+    error_rate and requests_per_second. It chooses nothing, and raises ValueError, when a baseline error rate
+    exceeds half its suggested target, or when the floor would be below 10: that run is reported instead."""
+    targets = {}
+    for scenario, slo in LOAD_TARGETS.items():
+        measured, suggested = baseline[scenario], LOAD_ERROR_RATES[scenario]
+        if measured["error_rate"] > suggested / 2:
+            raise ValueError(f"{scenario}: the baseline error rate {measured['error_rate']} exceeds half of the "
+                             f"suggested {suggested}, so no target is chosen from it")
+        chosen = {key: max(50, math.ceil(2 * measured[key] / 50) * 50)
+                  for key in ("p50_ms", "p95_ms", "p99_ms") if key in slo}
+        chosen["max_error_rate"] = suggested
+        if "min_requests_per_second" in slo:
+            floor = math.floor(measured["requests_per_second"] / 2 / 10) * 10
+            if floor < 10:
+                raise ValueError(f"{scenario}: half the baseline rate {measured['requests_per_second']} rounds "
+                                 "down below 10 requests a second, so no floor is chosen from it")
+            chosen["min_requests_per_second"] = floor
+        targets[scenario] = chosen
+    return targets
+
+
+def metrics_path(pod):
+    """A gateway pod's /metrics through the API server's pod proxy: no port-forward and no local port."""
+    return f"/api/v1/namespaces/{NAMESPACE}/pods/{pod}:{METRICS_PORT}/proxy/metrics"
+
+
+def metric_totals(text):
+    """The load drill's signals in one /metrics answer, each summed over its label sets, or None when the
+    answer holds none of them. A counter family that is absent counts 0; a gauge that is absent is left out."""
+    wanted = {name: key for key, name in {**LOAD_GAUGES, **LOAD_COUNTERS}.items()}
+    totals = {}
+    for line in (text or "").splitlines():
+        match = METRIC_LINE.fullmatch(line.strip())
+        if not match or match.group(1) not in wanted:
+            continue
+        try:
+            value = float(match.group(2))
+        except ValueError:
+            continue
+        if math.isfinite(value):
+            key = wanted[match.group(1)]
+            totals[key] = totals.get(key, 0.0) + value
+    if not totals:
+        return None
+    for key in LOAD_COUNTERS:
+        totals.setdefault(key, 0.0)
+    return totals
+
+
+def whole(value):
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
+def size_text(count):
+    return f"{count / 2 ** 30:.2f} GiB" if count >= 2 ** 30 else f"{count / 2 ** 20:.1f} MiB"
+
+
+def storage_line(storage, before=None):
+    """The current primary's storage in one line; with `before`, each change since then."""
+    def size(key):
+        text = size_text(storage[key])
+        if before is not None:
+            change = storage[key] - before[key]
+            text += f" ({'+' if change >= 0 else '-'}{size_text(abs(change))})"
+        return text
+    return (f"database {DATABASE} {size('database_bytes')}, pg_wal {size('wal_bytes')}, WAL archive "
+            f"{size('archive_bytes')} on {storage['pod']}, the current primary; {size('available_bytes')} free of "
+            f"{size_text(storage['filesystem_bytes'])} on the filesystem under its data volume")
+
+
+def scenario_facts(scenario):
+    """One scenario of slo-summary.json as the drill's record keeps it: names, verdicts and numbers only."""
+    measured = scenario.get("measured") if isinstance(scenario.get("measured"), dict) else {}
+    latency = measured.get("latency_ms") if isinstance(measured.get("latency_ms"), dict) else {}
+    slo = scenario.get("slo") if isinstance(scenario.get("slo"), dict) else None
+    name = scenario.get("name")
+    return {"name": name if isinstance(name, str) and SCENARIO_NAME.fullmatch(name) else "unnamed",
+            "verdict": scenario.get("verdict") if scenario.get("verdict") in ("passed", "failed", "observed")
+            else "unjudged",
+            "p95_ms": number(latency.get("p95")), "p99_ms": number(latency.get("p99")),
+            "error_rate": number(measured.get("error_rate")),
+            "requests_per_second": number(measured.get("requests_per_second")),
+            "completed": number(measured.get("completed")),
+            "targets": {key: number(value) for key, value in slo.items()} if slo else None,
+            "failures": [text if isinstance(text, str) and SAFE_TEXT.fullmatch(text) else "not shown"
+                         for text in scenario.get("failures") or []]}
+
+
+def scenario_line(facts):
+    """`steady-c25 passed: p95 41.0 ms, p99 88.0 ms, error rate 0.000000, 812.4 rps (reference targets ...)`"""
+    def shown_number(value, form, unit=""):
+        return "unmeasured" if value is None else f"{value:{form}}{unit}"
+    figures = [f"p95 {shown_number(facts['p95_ms'], '.1f', ' ms')}",
+               f"p99 {shown_number(facts['p99_ms'], '.1f', ' ms')}",
+               f"error rate {shown_number(facts['error_rate'], '.6f')}",
+               f"{shown_number(facts['requests_per_second'], '.1f')} rps"]
+    targets = facts["targets"]
+    if targets:
+        words = [f"{key[:3]} {whole(float(targets[key]))} ms" for key in ("p50_ms", "p95_ms", "p99_ms")
+                 if targets.get(key) is not None]
+        if targets.get("max_error_rate") is not None:
+            words.append(f"error rate {targets['max_error_rate']:g}")
+        if targets.get("min_requests_per_second") is not None:
+            words.append(f"at least {targets['min_requests_per_second']:g} rps")
+        tail = "(reference targets " + ", ".join(words) + ")"
+    else:
+        tail = "(observe only, no target)"
+    return f"{facts['name']} {facts['verdict']}: {', '.join(figures)} {tail}"
+
+
+def replica_line(entry):
+    """`replica-1 during the load: in-flight max 31, ..., restarts +0 (104 samples, 0 failed reads)`"""
+    words = [f"{LOAD_SIGNAL_WORDS[key]} max " + ("unread" if entry[f"{key}_max"] is None
+                                                  else str(whole(entry[f"{key}_max"]))) for key in LOAD_GAUGES]
+    words += [f"{LOAD_SIGNAL_WORDS[key]} " + ("unknown" if entry[f"{key}_increase"] is None
+                                              else f"+{whole(entry[f'{key}_increase'])}") for key in LOAD_COUNTERS]
+    if entry["replaced"]:
+        words.append("replaced during the load")
+    else:
+        words.append("restarts " + ("unknown" if entry["restarts"] is None else f"+{entry['restarts']}"))
+    return (f"{entry['replica']} during the load: {', '.join(words)} ({entry['samples']} samples, "
+            f"{entry['failed_reads']} failed reads)")
+
+
 class Kube:
     """kubectl against one context, shared by the drills and the fault command. `env` is the environment
     every call gets unless one is named (None: this process's own)."""
@@ -572,10 +763,12 @@ class Kube:
         return command + list(arguments)
 
     def call(self, command, *, stdin=None, env=None, timeout=WAIT_SECONDS + 60, show=True, private=False,
-             check=True, session=False):
+             check=True, session=False, cwd=None):
+        # A working directory is named only for the load suite, which starts its generator by a relative path.
+        where = {} if cwd is None else {"cwd": cwd}
         try:
             result = self.runner.run(command, stdin=stdin, env=self.env if env is None else env, timeout=timeout,
-                                     session=session)
+                                     session=session, **where)
         except StepFailed as error:
             if show and not private and error.output:
                 sys.stdout.write(error.output if error.output.endswith("\n") else error.output + "\n")
@@ -641,7 +834,301 @@ class Kube:
         return round(time.monotonic() - started, 1) if gone else None
 
 
-class Run(Kube):
+class LoadSampler:
+    """Each gateway replica's saturation signals while the load suite runs: its /metrics, read through the API
+    server's pod proxy before the load, every LOAD_SAMPLE_SECONDS during it, and after it. No port-forward and
+    no local port: nothing here is on the data path. A read that fails is counted, never fatal."""
+
+    def __init__(self, run, pods):
+        self.run, self.pods = run, list(pods)
+        self.readings = {pod: [] for pod in self.pods}
+        self.failed = {pod: 0 for pod in self.pods}
+        self.stopping = threading.Event()
+        self.thread = None
+
+    def command(self, pod):
+        return self.run.kubectl(["get", "--raw", metrics_path(pod)])
+
+    def sample(self):
+        for pod in self.pods:
+            try:
+                result = self.run.call(self.command(pod), timeout=LOAD_READ_SECONDS, show=False, private=True,
+                                       check=False)
+            except (StepFailed, InputError):
+                result = None
+            totals = metric_totals(result.stdout) if result is not None and result.returncode == 0 else None
+            if totals is None:
+                self.failed[pod] += 1
+            else:
+                self.readings[pod].append(totals)
+
+    def loop(self):
+        while not self.stopping.wait(LOAD_SAMPLE_SECONDS):
+            self.sample()
+
+    def start(self):
+        self.sample()
+        self.thread = threading.Thread(target=self.loop, name="load-sampler", daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        if self.thread is None:
+            return
+        self.stopping.set()
+        self.thread.join()
+        self.thread = None
+        self.sample()
+
+
+class LoadDrill:
+    """Part 3's load drill, one part of Run: the reference load profile through the NodePort the probes use."""
+
+    def load_origin(self):
+        """The probe URL's origin: on the reference cluster the NodePort on loopback, never a port-forward."""
+        parsed = urllib.parse.urlsplit(self.args.probe_url)
+        return f"{parsed.scheme}://{parsed.netloc}"
+
+    def load_suite_command(self, validate=False):
+        command = ["node", LOAD_SUITE, "--profile", PROFILE]
+        if validate:
+            return command + ["--validate-only"]
+        return command + ["--output-dir", self.records / "load"] + (
+            ["--allow-plain-http"] if self.args.allow_plain_http else [])
+
+    def load_plan_lines(self):
+        primary = "<current primary>-0"
+        return [display(self.load_suite_command(validate=True)) + "   # from the repository root: refuses an "
+                "invalid profile (exit 2) and sends nothing",
+                display(self.kubectl(["get", "service", PRIMARY_SERVICE, "-o", "json"], DEPS))
+                + "   # and statefulsets: its selector names the current primary",
+                display(self.kubectl(psql_arguments(primary, STORAGE_SQL), DEPS))
+                + "   # the database, pg_wal and WAL archive sizes, before and after the load",
+                display(self.kubectl(["exec", primary, "-c", "postgres", "--", "df", "-Pk", POSTGRES_DATA], DEPS))
+                + "   # the free space under the database volume, before and after the load",
+                display(self.kubectl(["get", "pods", "-l", SELECTOR, "-o", "json"], NAMESPACE))
+                + f"   # the {REPLICAS} running replicas and their restarts, before and after the load",
+                display(self.kubectl(["get", "--raw", metrics_path("<pod>")]))
+                + f"   # each replica's saturation signals: before, every {LOAD_SAMPLE_SECONDS} s during, after",
+                f"GREENGATEWAY_BASE_URL={self.load_origin()} GREENGATEWAY_BEARER_TOKEN=<minted for the {LOAD_ROLE} "
+                "role> " + display(self.load_suite_command()) + "   # from the repository root, no port-forward",
+                f"  then {display([self.records / 'load' / 'slo-summary.json'])} is copied beside evidence.json"]
+
+    def drill_load(self):
+        """The reference load profile through the NodePort, never a port-forward, with a token of the
+        reference-only qualification-load role. On the reference cluster that role's rate-limit rule on
+        /reference/load and the global read lane are set high enough never to bind on one VM, so the drill
+        measures the gateway's request path with the caller's limits lifted and proves nothing about rate
+        limiting under load. The suite's slo-summary.json is copied beside evidence.json. Each replica's
+        saturation signals are read while the suite runs, and the database's storage before and after it;
+        those reads never fail the drill. Exit 2 of the suite after its traffic began fails this drill only,
+        so the drills after it still run."""
+        self.keep_measured = True
+        self.measured = {"profile_sha256": None, "slo_scenarios_passed": None, "slo_scenarios_total": None}
+        self.facts.update(profile=shown(PROFILE), load_role=LOAD_ROLE)
+        sampler, sent = None, False
+        try:
+            with self.step("profile"):
+                profile = self.load_profile()
+            with self.step("storage-before"):
+                self.facts["storage_before"] = self.load_storage("before")
+            with self.step("load-token"):
+                token = self.mint_token(LOAD_ROLE, LOAD_SUBJECT)
+                self.say(f"minted a token for the reference-only {LOAD_ROLE} role, valid for at most "
+                         f"{TOKEN_SECONDS} s; only the load suite gets it, in its environment")
+            with self.step("replicas"):
+                self.load_pods = self.gateway_pods()
+                if len(self.load_pods) != REPLICAS:
+                    raise StepFailed(f"{len(self.load_pods)} running gateway pods before the load, expected "
+                                     f"{REPLICAS}")
+                sampler = LoadSampler(self, sorted(self.load_pods))
+                sampler.start()
+                self.say(f"{REPLICAS} running gateway replicas; each one's /metrics is read through the API "
+                         f"server's pod proxy before the load, every {LOAD_SAMPLE_SECONDS} s during it and after it")
+            with self.step("suite"):
+                sent = True
+                self.run_load_suite(token, profile)
+            with self.step("summary"):
+                self.read_load_summary()
+        finally:
+            if sampler is not None:
+                sampler.stop()
+                with self.step("saturation"):
+                    self.report_saturation(sampler)
+            if sent:
+                with self.step("storage-after"):
+                    self.facts["storage_after"] = self.load_storage("after", self.facts.get("storage_before"))
+            if self.measured["slo_scenarios_total"] is not None:
+                self.summary = (f"{self.measured['slo_scenarios_passed']} of {self.measured['slo_scenarios_total']} "
+                                "scenarios met their reference targets (reference targets, not SLOs)")
+            self.notes = self.load_notes(sent)
+
+    def load_profile(self):
+        """The reference profile, validated by run-load-suite.mjs itself before anything is sent (it refuses an
+        invalid one, exit 2), its sha256, and the seconds of traffic it plans, which bound the suite."""
+        try:
+            data = PROFILE.read_bytes()
+            raw = json.loads(data.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise InputError("the reference load profile cannot be read as JSON") from error
+        if not isinstance(raw, dict):
+            raise InputError("the reference load profile is not a JSON object")
+        steps = ([raw["warmup"]] if raw.get("warmup") is not None else []) + list(raw.get("scenarios") or [])
+        seconds = [number(step.get("duration_seconds")) if isinstance(step, dict) else None for step in steps]
+        if not steps or any(value is None or value <= 0 for value in seconds):
+            raise InputError("every step of the reference load profile must be timed by duration_seconds, so that "
+                             "the driver can bound the load suite")
+        result = self.call(self.load_suite_command(validate=True), timeout=LOAD_VALIDATE_SECONDS, show=False,
+                           check=False, cwd=ROOT)
+        if result.returncode or "profile valid; no traffic sent" not in result.stdout:
+            raise InputError(f"run-load-suite.mjs refused the reference load profile (exit {result.returncode})")
+        digest = hashlib.sha256(data).hexdigest()
+        self.measured["profile_sha256"] = digest
+        self.facts.update(profile_sha256=digest, planned_seconds=sum(seconds),
+                          target=self.load_origin() + str(raw.get("path")))
+        self.say(f"{shown(PROFILE)} is valid (run-load-suite.mjs --validate-only), sha256 {digest}, "
+                 f"{whole(float(sum(seconds)))} s of traffic in {len(steps)} steps; its targets are provisional "
+                 "reference targets, not SLOs")
+        return {"seconds": sum(seconds), "url": self.facts["target"]}
+
+    def load_storage(self, when, before=None):
+        """The current primary's database, pg_wal and WAL archive sizes and the free space under its data
+        volume, through psql and df inside its pod (no password); a read that fails is said, never fatal."""
+        try:
+            pod = f"{self.current_primary()[0]}-0"
+            rows = psql_rows(self.psql(pod, sql=STORAGE_SQL).stdout)
+            if len(rows) != 1 or len(rows[0]) != 3:
+                raise StepFailed("the storage query printed an unexpected line")
+            database, wal, archive = (plain_count(value, "the storage query") for value in rows[0])
+            lines = self.call(self.kubectl(["exec", pod, "-c", "postgres", "--", "df", "-Pk", POSTGRES_DATA], DEPS),
+                              show=False).stdout.strip().splitlines()
+            fields = lines[-1].split() if len(lines) >= 2 else []
+            if len(fields) < 6:
+                raise StepFailed("df printed an unexpected line")
+            size, available = (plain_count(fields[index], "df") * 1024 for index in (1, 3))
+        except (StepFailed, InputError) as error:
+            self.say(f"the storage could not be read {when} the load: {error}")
+            return None
+        storage = {"pod": pod, "database_bytes": database, "wal_bytes": wal, "archive_bytes": archive,
+                   "filesystem_bytes": size, "available_bytes": available}
+        self.say(storage_line(storage, before if before and before.get("pod") == pod else None))
+        return storage
+
+    def gateway_pods(self):
+        """The running, not terminating gateway pods by name, each with its gateway container's restarts."""
+        pods = {}
+        for item in items_of(self.get_json(["get", "pods", "-l", SELECTOR], NAMESPACE)):
+            metadata, status = item.get("metadata") or {}, item.get("status") or {}
+            name = metadata.get("name")
+            if not isinstance(name, str) or not POD_NAME.fullmatch(name) or status.get("phase") != "Running" \
+                    or metadata.get("deletionTimestamp"):
+                continue
+            pods[name] = sum(entry["restartCount"] for entry in status.get("containerStatuses") or []
+                             if isinstance(entry, dict) and entry.get("name") == CONTAINER
+                             and type(entry.get("restartCount")) is int)
+        return pods
+
+    def run_load_suite(self, token, profile):
+        """run-load-suite.mjs from the repository root (it starts scripts/proxy-load.mjs by a relative path), in
+        its own process group so that a timeout stops its generators too. The token and the target reach it only
+        in its environment."""
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GREENGATEWAY_")}
+        env.update(GREENGATEWAY_BASE_URL=self.load_origin(), GREENGATEWAY_BEARER_TOKEN=token)
+        result = self.call(self.load_suite_command(), env=env, timeout=profile["seconds"] + LOAD_SUITE_MARGIN_SECONDS,
+                           check=False, session=True, cwd=ROOT)
+        self.facts["suite_exit"] = result.returncode
+        if result.returncode == 2:
+            raise StepFailed("run-load-suite.mjs stopped before it wrote its summary (exit 2); its lines above say why")
+        if result.returncode not in (0, 1):
+            raise StepFailed(f"run-load-suite.mjs exited {result.returncode}")
+        self.say(f"run-load-suite.mjs sent the reference profile to {profile['url']}, where the probes go (no "
+                 f"port-forward), and exited {result.returncode}")
+
+    def read_load_summary(self):
+        """slo-summary.json of this profile, copied beside evidence.json; one line per scenario."""
+        try:
+            data = (self.records / "load" / "slo-summary.json").read_bytes()
+            summary = json.loads(data.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            raise StepFailed("run-load-suite.mjs wrote no readable slo-summary.json") from None
+        if not isinstance(summary, dict) or summary.get("kind") != LOAD_SUMMARY_KIND:
+            raise StepFailed("slo-summary.json is not the load suite's summary")
+        if summary.get("profile_sha256") != self.facts.get("profile_sha256"):
+            raise StepFailed("slo-summary.json names another profile than the one this drill validated")
+        if q.secret_findings(summary):
+            raise StepFailed("slo-summary.json holds secret-shaped content, so it was not copied")
+        passed, total = summary.get("slo_scenarios_passed"), summary.get("slo_scenarios_total")
+        if not (type(passed) is int and type(total) is int and 0 <= passed <= total):
+            raise StepFailed("slo-summary.json does not count its scenarios")
+        (self.records / "slo-summary.json").write_bytes(data)
+        self.sub_records.append("slo-summary.json")
+        self.measured.update(slo_scenarios_passed=passed, slo_scenarios_total=total)
+        scenarios = [scenario_facts(entry) for entry in summary.get("scenarios") or [] if isinstance(entry, dict)]
+        self.facts.update(scenarios=scenarios, summary_sha256=hashlib.sha256(data).hexdigest())
+        for scenario in scenarios:
+            print("  " + scenario_line(scenario), flush=True)
+        self.say(f"{passed} of {total} scenarios with reference targets met them (reference targets, not SLOs); "
+                 f"slo-summary.json is beside evidence.json, sha256 {self.facts['summary_sha256']}")
+        missed = [f"{scenario['name']} ({'; '.join(scenario['failures']) or 'failed'})" for scenario in scenarios
+                  if scenario["verdict"] == "failed"]
+        if self.facts.get("suite_exit") != 0 or summary.get("verdict") != "passed" or missed or passed != total:
+            raise StepFailed("the load suite missed a reference target: " + ("; ".join(missed) or
+                                                                              f"{passed} of {total} met them"))
+
+    def report_saturation(self, sampler):
+        """One line per replica: its signals' maxima and increases during the load, and its restarts."""
+        try:
+            after = self.gateway_pods()
+        except (StepFailed, InputError):
+            after = None
+        replicas = []
+        for index, pod in enumerate(sampler.pods, 1):
+            readings, before = sampler.readings[pod], self.load_pods.get(pod)
+            restarts = after[pod] - before if after is not None and pod in after and before is not None else None
+            entry = {"replica": f"replica-{index}", "pod": pod, "samples": len(readings),
+                     "failed_reads": sampler.failed[pod], "restarts": restarts,
+                     "replaced": after is not None and pod not in after}
+            for key in LOAD_GAUGES:
+                values = [reading[key] for reading in readings if key in reading]
+                entry[f"{key}_max"] = max(values) if values else None
+            for key in LOAD_COUNTERS:
+                # A restart resets a counter, so its increase is known only when the replica never restarted.
+                increase = readings[-1][key] - readings[0][key] if len(readings) >= 2 and restarts == 0 else None
+                entry[f"{key}_increase"] = increase if increase is None or increase >= 0 else None
+            replicas.append(entry)
+            print("  " + replica_line(entry), flush=True)
+        self.facts["replicas"] = replicas
+        self.say(f"read {sum(entry['samples'] for entry in replicas)} samples of {len(replicas)} replicas through "
+                 f"the API server's pod proxy, {sum(entry['failed_reads'] for entry in replicas)} reads failed; "
+                 "these reads never fail the drill")
+
+    def load_notes(self, sent):
+        """What this run's records show about the load, and the limits of what it can show."""
+        lane = LOAD_READ_LANE
+        notes = [f"Reference load profile {shown(PROFILE)}"
+                 + (f" (sha256 {self.facts['profile_sha256']})" if self.facts.get("profile_sha256") else "")
+                 + ": provisional reference targets, the #389 specification's suggested numbers, which are reference "
+                 "targets, not SLOs (docs/deployment/qualification.md#load-reference-targets).",
+                 "The drill measures the gateway's request path with the caller's limits lifted: on the reference "
+                 f"cluster only, the reference-only {LOAD_ROLE} role has its own rate-limit rule on /reference/load "
+                 f"and the global read lane is RATE_LIMIT_READ_RPS {lane['RATE_LIMIT_READ_RPS']} with "
+                 f"RATE_LIMIT_READ_BURST {lane['RATE_LIMIT_READ_BURST']}, high enough never to bind on one VM, so it "
+                 "proves nothing about rate limiting under load. The drill role keeps 50 requests a second, and the "
+                 "shipped defaults are unchanged.",
+                 "One shared hosted VM runs the cluster, PostgreSQL and the load generator, and one client address "
+                 f"sends through {self.load_origin()}, never a port-forward: not a capacity result."]
+        if not sent:
+            notes.append("The load suite was not started.")
+        elif self.facts.get("suite_exit") == 2:
+            notes.append("The load suite stopped before it wrote its summary (exit 2).")
+        notes += [scenario_line(scenario) + "." for scenario in self.facts.get("scenarios") or []]
+        notes += [replica_line(entry) + "." for entry in self.facts.get("replicas") or []]
+        before, after = self.facts.get("storage_before"), self.facts.get("storage_after")
+        if before and after and before["pod"] == after["pod"]:
+            notes.append("Storage after the load: " + storage_line(after, before) + ".")
+        return notes
+
+
+class Run(LoadDrill, Kube):
     def __init__(self, args, runner, records, work):
         self.args, self.runner, self.records, self.work = args, runner, records, work
         self.run_id = args.run_id
@@ -756,6 +1243,8 @@ class Run(Kube):
             return [display(self.netpol_command())]
         if drill == "db-failover":
             return self.failover_plan_lines()
+        if drill == "load":
+            return self.load_plan_lines()
         return [display(self.kubectl(["get", "pods", "-l", SELECTOR, "-o", "json"], NAMESPACE))
                 + "   # chooses one running gateway pod",
                 "GREENGATEWAY_BEARER_TOKEN=<minted for this run> " + display(self.observe_command("<pod>"))]
@@ -988,11 +1477,11 @@ class Run(Kube):
             if any(r.get("expect") == "deny" and r.get("observed") == "connected" for r in failing):
                 print("  a denial was not enforced: this CNI does not enforce the reference NetworkPolicies")
 
-    def mint_token(self):
+    def mint_token(self, role=DRILL_ROLE, subject="qualification-reference-drill"):
         now = int(time.time())
         header = {"alg": "RS256", "typ": "JWT", "kid": self.kid}
-        claims = {"iss": ISSUER, "aud": AUDIENCE, "sub": "qualification-reference-drill", "iat": now,
-                  "exp": now + TOKEN_SECONDS, "jti": f"{self.run_id}-{secrets.token_hex(8)}", "roles": [DRILL_ROLE]}
+        claims = {"iss": ISSUER, "aud": AUDIENCE, "sub": subject, "iat": now,
+                  "exp": now + TOKEN_SECONDS, "jti": f"{self.run_id}-{secrets.token_hex(8)}", "roles": [role]}
         signing_input = b64url(json.dumps(header, separators=(",", ":")).encode()) + "." + \
             b64url(json.dumps(claims, separators=(",", ":")).encode())
         signature = self.work / "tls" / "drill-token.sig"
@@ -1403,9 +1892,9 @@ class Run(Kube):
         for name, parts in EVIDENCE_PARTS.items():
             drill = document["drills"][name]
             ran = [self.results[p] for p in parts if self.results.get(p, {}).get("status") in ("passed", "failed")]
-            part = 2 if parts[0] in PART2 else 1
+            part = 3 if parts[0] in PART3 else 2 if parts[0] in PART2 else 1
             states = ", ".join(f"{p} {self.results.get(p, {}).get('status', 'not selected')}"
-                               + (f" ({self.results[p]['why']})" if part == 2 and self.results.get(p, {}).get("why")
+                               + (f" ({self.results[p]['why']})" if part > 1 and self.results.get(p, {}).get("why")
                                   else "") for p in parts)
             notes = [f"Reference run (Part {part}), not a production qualification: {states}."]
             if kit:
@@ -1435,11 +1924,14 @@ class Run(Kube):
             if name in BEING_BUILT_EVIDENCE:
                 drill["notes"] = (f"Not run: Part 2's {BEING_BUILT_EVIDENCE[name]} drill of the reference run is "
                                   "being built, and the driver refuses it.")
-            elif name not in EVIDENCE_PARTS:
-                drill["notes"] = "Not part of Parts 1 and 2 of the reference run."
+            elif name in LATER_EVIDENCE:
+                drill["notes"] = (f"Not run: Part 3's {LATER_EVIDENCE[name]} drill of the reference run is being "
+                                  "built, and the driver refuses it.")
         if self.results.get("db-failover", {}).get("status") in ("passed", "failed"):
             document["slo_source"] = ("Reference targets of docs/deployment/qualification.md#reference-run, "
                                       "provisional; reference targets, not SLOs.")
+        if self.results.get("load", {}).get("status") in ("passed", "failed"):
+            document["slo_source"] = " ".join(part for part in (document["slo_source"], LOAD_SLO_SOURCE) if part)
         q.write_record(self.records, "evidence.json", document)
         result = self.call(self.evidence_command(), check=False)
         if result.returncode:
@@ -1660,7 +2152,7 @@ def build_parser():
                              help="send the drill token over http to a non-loopback probe URL (recorded)")
         command.add_argument("--drills", nargs="+", type=drill_name, metavar="DRILL",
                              help="drills to run, in the plan's order (default: every Part 1 and Part 2 drill "
-                             "that is built; upgrade only with a predecessor)")
+                             "that is built, upgrade only with a predecessor; Part 3's run only when named)")
         command.add_argument("--run-id", type=q.run_id_argument, help="reuse a run ID (default: generated)")
         command.add_argument("--output-dir", help="record directory (default: artifacts/qualification/<run-id>)")
         command.add_argument("--upgrade-from-digest", type=q.digest_argument,
@@ -1679,8 +2171,8 @@ def checked(args):
     """Refusals that need more than one argument; nothing has been contacted yet."""
     later = [drill for drill in args.drills if drill in LATER]
     if later:
-        raise InputError("; ".join(f"{d} belongs to Part {LATER[d]} of the reference run, which is not built, "
-                                   "so run refuses it" for d in later) + "; nothing was run")
+        raise InputError("; ".join(f"{d} belongs to Part {LATER[d]} of the reference run, which is not built in "
+                                   f"full: {d} is being built, so run refuses it" for d in later) + "; nothing was run")
     building = [drill for drill in args.drills if drill in BEING_BUILT]
     if building:
         raise InputError("; ".join(f"{d} belongs to Part 2 of the reference run and is being built, so run "
@@ -1739,7 +2231,7 @@ def main(argv=None, runner=None):
         print("it qualifies no production platform. plan contacts nothing; run runs the drills in this order.")
         for index, drill in enumerate(DRILLS, 1):
             if drill in LATER:
-                print(f"{index:2}. {drill}: Part {LATER[drill]}, not built; run refuses it (exit 2)")
+                print(f"{index:2}. {drill}: Part {LATER[drill]}, being built; run refuses it (exit 2)")
                 continue
             if drill in BEING_BUILT:
                 print(f"{index:2}. {drill}: Part 2, being built; run refuses it (exit 2)")

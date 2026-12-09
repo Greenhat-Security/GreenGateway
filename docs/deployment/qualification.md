@@ -458,7 +458,10 @@ Part 1 runs the drills `release` (section 0), `bootstrap`, `deploy-static` and
 [below](#database-failover-db-failover). Its point-in-time restore (`pitr`,
 section 6) and upgrade (`upgrade`, section 7) drills are being built: the
 driver refuses them for now, and their evidence entries stay `not_run` and say
-so. Load, alerts and the audit-outage runs belong to Part 3 and stay `not_run`.
+so. Part 3 adds `load` (section 3, `load_slo`), described
+[below](#load-load); its alert (`alert`, section 8) and audit-outage
+(`audit-outage`, section 9) drills are being built, refused by the driver for
+now, and their evidence entries stay `not_run` and say so.
 
 - **A reference run proves:** that these drills run end to end on one
   conformant cluster, that one promoted, provenance-verified release deploys in
@@ -485,9 +488,9 @@ gh workflow run qualification-reference.yml --repo Greenhat-Security/GreenGatewa
   -f release-digest=sha256:<index-digest> -f source-sha=<source-sha> -f source-ref=refs/heads/main
 ```
 
-The optional `drills` input takes Part 1 and Part 2 drill names separated by
-spaces, and the workflow refuses Part 3's; empty runs every drill that is
-built, the six of Part 1 and `db-failover`. The optional `upgrade-from-digest`,
+The optional `drills` input takes reference drill names separated by spaces;
+empty runs every built Part 1 and Part 2 drill, the six of Part 1 and
+`db-failover`; Part 3's run only when named. The optional `upgrade-from-digest`,
 `upgrade-from-sha` and `upgrade-from-ref` inputs name a promoted predecessor
 release for the upgrade drill: a digest and a commit together or neither,
 validated like the release's, and the workflow then finds and downloads that
@@ -496,15 +499,19 @@ built. The workflow validates every input before using it, finds that
 CI run, downloads its `image-evidence-<source-sha>` artifact and verifies the
 release against its signed attestations with the job's own read-only token. It
 uploads one artifact, `qualification-reference-evidence-<run-id>`, holding only
-`evidence.json`, kept for 7 days, and only after
-`qualification.py evidence --records-dir` accepts it. The raw drill records,
-the generated credentials and the drill token never leave the runner. On
-failure the job log shows pod status and events, and the container logs of an
-allowlist of workloads chosen by label: the gateway, its `greengateway-migrate`
-and `greengateway-import` Jobs (the gateway binary, which redacts DSNs), the
-JWKS issuer, the upstream and the deny target. The PostgreSQL servers and the
-role and grant Jobs are never in it, because a failed statement can carry a
-generated password into their logs. When the `db-failover` drill's check Job
+`evidence.json` and, when the `load` drill ran, its `slo-summary.json`, kept for
+7 days, and only after `qualification.py evidence --records-dir` has accepted
+the evidence and scanned the summary as one of its records. The raw drill
+records, the generated credentials and the drill tokens never leave the runner.
+The Node.js of `.node-version`, set up by the shared build-tools action, runs
+the load suite. On failure the job log shows pod status and events, and the
+container logs of an allowlist of workloads chosen by label: the gateway, its
+`greengateway-migrate` and `greengateway-import` Jobs (the gateway binary,
+which redacts DSNs), the JWKS issuer, the upstream and the deny target, and in
+`gg-ref-monitoring` Prometheus, Alertmanager and the alert receiver stub. The
+PostgreSQL servers and the role and grant Jobs are never in it, because a
+failed statement can carry a generated password into their logs.
+When the `db-failover` drill's check Job
 fails, the driver prints its containers' states and the last lines of the
 gateway binary's log itself, before it deletes the Job.
 
@@ -623,6 +630,110 @@ then name the run and its measured values. A drill over its recovery-time
 target fails, `reconcile` fails one over its recovery-point target, and a
 failed drill's evidence keeps its measurements and its targets.
 
+### Load (`load`)
+
+Part 3's `load` drill runs section 3's load suite with the reference profile
+`docs/deployment/qualification/reference/load-profile.json` against the
+NodePort the probes use, `http://127.0.0.1:30080`, never through a
+port-forward. The profile sends `GET /reference/load` through the gateway to
+the reference upstream: a 60 s warm-up at concurrency 10, `steady-c25` and
+`peak-c100` for 600 s each with reference targets, and `saturation-c400` for
+300 s, observe only, which records where latency bends; 26 minutes of traffic
+from one generator process on the runner. The drill:
+
+1. validates the profile with `run-load-suite.mjs --validate-only`, which sends
+   nothing, and records its sha256;
+2. reads, on the current primary found through the Service `gg-ref-postgres`,
+   the size of the database, of its `pg_wal` and of its WAL archive, and the
+   free space under its data volume, with psql and df inside the pod as the
+   image's `postgres` user: every served request writes audit records
+   (`auth.success`, `authz.allowed` and `http.request_observed` at least), and
+   on the hosted runner its disk is the limit;
+3. mints a token for the reference-only `qualification-load` role, valid for at
+   most an hour, which reaches the load suite only in
+   `GREENGATEWAY_BEARER_TOKEN`;
+4. reads each replica's `/metrics` through the API server's pod proxy, not a
+   port-forward, before the load, every 15 s during it and after it;
+5. runs `node scripts/run-load-suite.mjs --profile ...` from the repository
+   root with `GREENGATEWAY_BASE_URL` set to the NodePort, in its own process
+   group so that a timeout stops its generators too, and copies its
+   `slo-summary.json` beside `evidence.json`;
+6. prints one line per scenario with its p95 and p99 latency, error rate and
+   throughput against its reference targets; one line per replica with the
+   maxima of `greengateway_inflight_requests`,
+   `greengateway_database_pool_waiting` and `greengateway_audit_queue_depth`,
+   the increases of `greengateway_database_pool_timeouts_total`,
+   `audit_events_dropped_total` and
+   `greengateway_audit_durability_refusals_total`, and its restarts; and the
+   storage again, with its growth.
+
+Every step prints one line saying what it did. The storage and metric reads
+never fail the drill; a missed reference target, a suite that could not finish
+and a summary that does not match the validated profile do. A suite that stops
+after its traffic began fails `load` alone, so the drills after it still run.
+The `load_slo` evidence records the reference profile's sha256 and how many
+scenarios with reference targets met them, its notes carry the same figures,
+and its `slo_source` names the reference profile.
+
+The caller's limits are lifted for this drill, on the throwaway reference
+cluster only. The load generator is one client address, and the global read
+lane, enforced for every request before authentication and keyed by client
+address, defaults to 50 requests a second with a burst of 100, at which almost
+every request would be answered `429`. The reference configuration
+(`deploy/qualification-reference/20-gateway-config.yaml`) therefore sets
+`RATE_LIMIT_READ_RPS` to 10000 and `RATE_LIMIT_READ_BURST` to 20000, and the
+reference policy gives the `qualification-load` role its own rate-limit rule on
+`/reference/load` at the same values, high enough never to bind on one VM. The
+drill role keeps its 50 requests a second with a burst of 100, and the shipped
+defaults, examples and gateway code are unchanged; a test keeps the raised
+values inside the reference overlay. The reference drill measures the gateway's
+request path with the caller's limits lifted, and proves nothing about rate
+limiting under load. Section 3's advice for your own run stands: give the drill
+identity the limits a representative caller has.
+
+- **The reference drill proves:** that the kit's load mode runs end to end
+  against a cluster-mode deployment, and what the gateway's request path
+  (authentication, authorization with its audit commits, the shared rate
+  limiter and the proxy to the reference upstream) delivered at these
+  concurrencies on that one hosted VM: tail latency, error rate and throughput
+  against the reference targets below, where latency bends at concurrency 400,
+  and each replica's saturation signals meanwhile.
+- **It does not prove:** capacity, since one shared hosted VM runs the cluster,
+  PostgreSQL and the load generator; production SLOs, since these reference
+  targets are reference targets and not SLOs; anything about rate limiting under
+  load, since the caller's limits are lifted; the behaviour of many client
+  addresses, of an ingress controller or of TLS on the data path; any route but
+  `/reference/load`.
+
+#### Load reference targets
+
+The load reference targets are provisional, the #389 specification's suggested
+numbers, until the first passing live run of `load` on the hosted runner. They
+are reference targets for that one hosted runner only, not SLOs and not
+production targets: the reference profile holds them, and a test keeps the
+profile, the driver and this table equal.
+
+| Scenario | Reference target | Provisional value |
+| --- | --- | --- |
+| steady-c25 | p95 | 250 ms |
+| steady-c25 | p99 | 500 ms |
+| steady-c25 | error rate | 0.001 |
+| peak-c100 | p99 | 1000 ms |
+| peak-c100 | error rate | 0.005 |
+| peak-c100 | throughput | 200 requests a second at least |
+| saturation-c400 | none, observe only | none |
+
+After that baseline run each latency target becomes twice the baseline's
+measured value, rounded up to the next 50 ms and never below 50 ms; each error
+rate stays the specification's suggested one, 0.001 steady and 0.005 peak; the
+throughput floor becomes half the baseline's measured rate, rounded down to the
+next 10 requests a second; and `saturation-c400` stays observe only. If the
+baseline's error rate in a scenario exceeds half its suggested target (0.0005
+steady, 0.0025 peak), or half its rate rounds down below 10, no target is
+chosen from it and the run is reported instead. This section will then name
+the baseline run and its measured values, and the reference profile will hold
+the targets the rule gives.
+
 ## What CI checks
 
 The required `dev-traffic-smoke` job runs `scripts/test_qualification.py`,
@@ -633,8 +744,9 @@ regressions, the probe-Job shape and outcome rules, recovery and
 recovery-point arithmetic, the observer and alert commands against loopback
 servers, the load profile mode end to end against a loopback target, and the
 secret scan. The same tests check the reference overlay against the deploy
-checks, run the reference driver against fake tools, and read the reference
-workflow for its triggers, permissions, input handling, pins and upload. None
+checks, validate the reference load profile, run the reference driver against
+fake tools, and read the reference workflow for its triggers, permissions,
+input handling, pins and upload. None
 of it contacts a cluster, so none of it is qualification evidence. The
 [reference run](#reference-run) is the only workflow that does, and only when
 someone dispatches it; it is not a required check.

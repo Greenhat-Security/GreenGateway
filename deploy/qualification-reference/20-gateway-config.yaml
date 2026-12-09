@@ -60,6 +60,18 @@ data:
   SHUTDOWN_DRAIN_DELAY_MS: "5000"
   SHUTDOWN_TIMEOUT_MS: "30000"
   AUDIT_DRAIN_TIMEOUT_MS: "5000"
+  # The load drill's caller limits, lifted on this throwaway reference cluster
+  # only. The global read lane is enforced before authentication and keyed by
+  # client address, and the load generator is one address, so its default of
+  # 50 requests a second with a burst of 100 would answer almost every request
+  # 429. Here it is set high enough never to bind on one VM, like the reference
+  # policy's rule for the qualification-load role on /reference/load: the drill
+  # measures the gateway's request path with the caller's limits lifted and
+  # proves nothing about rate limiting under load. The drill role keeps its 50
+  # a second, the write lane keeps its default, and no shipped default or
+  # example changes.
+  RATE_LIMIT_READ_RPS: "10000"
+  RATE_LIMIT_READ_BURST: "20000"
 ---
 # What the import Job reads as the standalone deployment it imports: only the
 # reference policy, which the run publishes as the ConfigMap

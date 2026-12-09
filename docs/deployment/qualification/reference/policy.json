@@ -6,6 +6,9 @@
   "roles": {
     "qualification-drill": {
       "permissions": ["reference:load", "reference:probe"]
+    },
+    "qualification-load": {
+      "permissions": ["reference:load"]
     }
   },
   "routes": [
@@ -31,6 +34,13 @@
       "path": "/reference/**",
       "requests_per_second": 50,
       "burst": 100
+    },
+    {
+      "principal": {"roles": ["qualification-load"]},
+      "methods": ["GET"],
+      "path": "/reference/load",
+      "requests_per_second": 10000,
+      "burst": 20000
     }
   ]
 }
