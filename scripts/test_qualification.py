@@ -1659,7 +1659,7 @@ class FakeScratch:
     """
 
     def __init__(self, *, recovery=("error", "t", "f"), stopped=False, replay="true", rotation=True, higher=None,
-                 check_job="Complete", rollout=0, rto=95.5, observe=None, exists=False):
+                 check_job="Complete", rollout=0, rto=45.5, observe=None, exists=False):
         self.recovery, self.stopped, self.replay, self.rotation = list(recovery), stopped, replay, rotation
         self.higher, self.check_job, self.rollout, self.rto, self.observe = higher, check_job, rollout, rto, observe
         self.exists, self.applied, self.copied, self.touched, self.promoted = exists, [], [], False, False
@@ -2867,10 +2867,10 @@ class ReferenceDriverTests(DriverHarness):
                           "deploy-live.json", "deploy-live/deploy.json"])
         self.assertEqual(drills["replica_loss"]["measured"], {"rto_seconds": 4.0})
         self.assertEqual(drills["database_failover"]["measured"], {
-            "rto_seconds": 5.5, "rto_target_seconds": 300, "rpo_seconds": 0.0, "rpo_target_seconds": 5,
+            "rto_seconds": 5.5, "rto_target_seconds": 30, "rpo_seconds": 0.0, "rpo_target_seconds": 5,
             "audit_markers_missing_during_outage": 5})
         self.assertEqual(drills["backup_pitr"]["measured"], {
-            "restore_duration_seconds": 95.5, "rto_target_seconds": 900, "recovery_point_gap_seconds": 0.48,
+            "restore_duration_seconds": 45.5, "rto_target_seconds": 60, "recovery_point_gap_seconds": 0.48,
             "rpo_target_seconds": 5, "restore_checks_passed": 5})
         # No predecessor was given, so upgrade was not selected, and its entry says why.
         self.assertIn("upgrade not selected", drills["upgrade"]["notes"])
@@ -3095,7 +3095,7 @@ class ReferenceFailoverTests(DriverHarness):
                           "markers", "reconcile", "migrate-check", "targets", "cleanup"])
         failover = self.evidence()["drills"]["database_failover"]
         self.assertEqual(failover["status"], "passed")
-        self.assertEqual(failover["measured"], {"rto_seconds": 5.5, "rto_target_seconds": 300, "rpo_seconds": 0.0,
+        self.assertEqual(failover["measured"], {"rto_seconds": 5.5, "rto_target_seconds": 30, "rpo_seconds": 0.0,
                                                 "rpo_target_seconds": 5, "audit_markers_missing_during_outage": 5})
         self.assertEqual(failover["records"], ["db-failover.json", "db-failover/observe-db-failover.json",
                                                "db-failover/failover.json", "db-failover/reconcile-db-failover.json"])
@@ -3105,11 +3105,11 @@ class ReferenceFailoverTests(DriverHarness):
                      "pg_promote() promoted gg-ref-postgres-standby-0.", "Restore checks 2 to 5 passed",
                      "The observer required a disruption and saw it", "not once the queue-depth metric was zero",
                      "Restore check 1 (gateway migrate check, migration role) passed after the gateways reconnected",
-                     "Reference targets, provisional and not SLOs", "RTO 300 s, RPO 5 s."):
+                     "Reference targets, set from the baseline runs and not SLOs", "RTO 30 s, RPO 5 s."):
             self.assertIn(said, failover["notes"])
         self.assertEqual(quietly(q.main, ["evidence", str(self.records / "evidence.json"), "--records-dir",
                                           str(self.records)]), 0)
-        self.assertIn("reference db-failover: passed; rto_seconds=5.5 (reference target 300), rpo_seconds=0.0 "
+        self.assertIn("reference db-failover: passed; rto_seconds=5.5 (reference target 30), rpo_seconds=0.0 "
                       "(reference target 5), audit markers missing during the outage 5", output)
         for step in drill["steps"]:
             self.assertIn(f"reference db-failover: {step['step']}: ", output)
@@ -3123,7 +3123,7 @@ class ReferenceFailoverTests(DriverHarness):
         self.assertFalse(any("scale" in call.command for call in tools.calls))
         failover = self.evidence(records)["drills"]["database_failover"]
         self.assertEqual(failover["status"], "failed")
-        self.assertEqual(failover["measured"], {"rto_seconds": None, "rto_target_seconds": 300, "rpo_seconds": None,
+        self.assertEqual(failover["measured"], {"rto_seconds": None, "rto_target_seconds": 30, "rpo_seconds": None,
                                                 "rpo_target_seconds": 5, "audit_markers_missing_during_outage": None})
         for unclaimed in ("0 replicas", "disruption", "promoted", "repointed"):
             self.assertNotIn(unclaimed, failover["notes"])
@@ -3138,15 +3138,15 @@ class ReferenceFailoverTests(DriverHarness):
         drill = self.record("db-failover.json")
         self.assertEqual((drill["verdict"], [s["step"] for s in drill["steps"] if s["status"] == "failed"],
                           drill["reasons"]),
-                         ("failed", ["targets"], ["rto_seconds 400 exceeds the reference target 300 s"]))
+                         ("failed", ["targets"], ["rto_seconds 400 exceeds the reference target 30 s"]))
         failover = self.evidence()["drills"]["database_failover"]
         self.assertEqual(failover["status"], "failed")
-        self.assertEqual(failover["measured"], {"rto_seconds": 400, "rto_target_seconds": 300, "rpo_seconds": 0.0,
+        self.assertEqual(failover["measured"], {"rto_seconds": 400, "rto_target_seconds": 30, "rpo_seconds": 0.0,
                                                 "rpo_target_seconds": 5, "audit_markers_missing_during_outage": 5})
         self.assertEqual(q.evidence_problems(self.evidence()), [])
         self.assertEqual(quietly(q.main, ["evidence", str(self.records / "evidence.json"), "--records-dir",
                                           str(self.records)]), 0)
-        self.assertIn("reference db-failover: measured rto_seconds=400 (reference target 300)", output)
+        self.assertIn("reference db-failover: measured rto_seconds=400 (reference target 30)", output)
         self.assertEqual(tools.postgres.deleted_jobs, ["greengateway-migrate-check"])
         # Acknowledged markers lost more than 5 s before the fault miss the recovery-point target.
         tools = FakeTools(postgres=FakePostgres(lost=range(10, 21)))
@@ -3352,20 +3352,38 @@ class ReferenceFailoverTests(DriverHarness):
         self.assertIn("local   all          postgres                peer", hba)
 
     def test_the_reference_targets_match_the_runbook(self):
+        # Changed on purpose: the targets are no longer provisional. Each is the rule applied to the larger value
+        # of the two passing baseline runs the runbook names for it, and the code, the runbook and the rule agree.
         runbook = (ROOT / "docs/deployment/qualification.md").read_text(encoding="utf-8")
-        rows = {name: int(value) for name, value in re.findall(
-            r"^\| (failover RTO|failover RPO|restore RTO|restore RPO) \| (\d+) s \|", runbook, re.M)}
-        self.assertEqual(rows, {"failover RTO": self.qr.REFERENCE_TARGETS["failover_rto_seconds"],
-                                "failover RPO": self.qr.REFERENCE_TARGETS["failover_rpo_seconds"],
-                                "restore RTO": self.qr.REFERENCE_TARGETS["restore_rto_seconds"],
-                                "restore RPO": self.qr.REFERENCE_TARGETS["restore_rpo_seconds"]})
-        self.assertEqual(rows, {"failover RTO": 300, "failover RPO": 5, "restore RTO": 900, "restore RPO": 5})
-        for (kind, measured), target in {("rto", 37): 90, ("rto", 45): 90, ("rto", 45.5): 120, ("rto", 0): 30,
-                                         ("rpo", 0): 5, ("rpo", 0.4): 5, ("rpo", 2.5): 5, ("rpo", 2.6): 10,
-                                         ("rpo", 7): 15}.items():
-            with self.subTest(kind=kind, measured=measured):
-                self.assertEqual(self.qr.reference_target(measured, kind), target)
-        self.assertIn("twice the measured value", runbook)
+        rows = {name: (int(value), runs) for name, value, runs in re.findall(
+            r"^\| (failover RTO|failover RPO|restore RTO|restore RPO) \| (\d+) s \| [^|]+ \| ([^|]+) \|$", runbook, re.M)}
+        keys = {"failover RTO": "failover_rto_seconds", "failover RPO": "failover_rpo_seconds",
+                "restore RTO": "restore_rto_seconds", "restore RPO": "restore_rpo_seconds"}
+        targets = {name: value for name, (value, _) in rows.items()}
+        self.assertEqual(targets, {name: self.qr.REFERENCE_TARGETS[key] for name, key in keys.items()})
+        self.assertEqual(targets, {"failover RTO": 30, "failover RPO": 5, "restore RTO": 60, "restore RPO": 5})
+        measured = {name: dict(re.findall(r"(\d{11}): (\d+(?:\.\d+)?) s", runs)) for name, (_, runs) in rows.items()}
+        self.assertEqual(measured, {
+            "failover RTO": {"48380567866": "2.0", "48392506221": "1.999"},
+            "failover RPO": {"48380567866": "0.0", "48392506221": "0.0"},
+            "restore RTO": {"48392538238": "17.998", "48392506221": "18.0"},
+            "restore RPO": {"48392538238": "0.485", "48392506221": "0.491"}})
+        for name, values in measured.items():
+            with self.subTest(target=name):
+                self.assertEqual(self.qr.reference_target(max(float(value) for value in values.values()),
+                                                          name.split()[1].lower()), targets[name])
+        for (kind, value), target in {("rto", 37): 90, ("rto", 45): 90, ("rto", 45.5): 120, ("rto", 0): 30,
+                                      ("rto", 2.0): 30, ("rto", 18.0): 60, ("rpo", 0): 5, ("rpo", 0.4): 5,
+                                      ("rpo", 0.491): 5, ("rpo", 2.5): 5, ("rpo", 2.6): 10, ("rpo", 7): 15}.items():
+            with self.subTest(kind=kind, measured=value):
+                self.assertEqual(self.qr.reference_target(value, kind), target)
+        section = " ".join(runbook.split("### Reference targets", 1)[1].split("\n## ", 1)[0].split())
+        for said in ("twice the larger value its two baseline runs measured, rounded up to the next 30 s for a "
+                     "recovery time and to the next 5 s for a recovery point",
+                     "reference targets, not SLOs and not production targets",
+                     "The `upgrade` drill has no reference target"):
+            self.assertIn(said, section)
+        self.assertNotIn("provisional", section)
 
     def test_count_records_name_tables_as_values(self):
         # A count keyed by table name would put `service_tokens` in a key, which every record scan refuses.
@@ -3780,7 +3798,7 @@ class ReferencePitrTests(DriverHarness):
         self.assertEqual(tools.scratch.applied, ["50-namespace.yaml", "51-postgres.yaml"])
         pitr = self.evidence()["drills"]["backup_pitr"]
         self.assertEqual(pitr["status"], "failed")
-        self.assertEqual(pitr["measured"], {"restore_duration_seconds": None, "rto_target_seconds": 900,
+        self.assertEqual(pitr["measured"], {"restore_duration_seconds": None, "rto_target_seconds": 60,
                                             "recovery_point_gap_seconds": None, "rpo_target_seconds": 5,
                                             "restore_checks_passed": None})
         self.assertIn("The scratch server did not reach the recovery target and promote.", pitr["notes"])
@@ -3854,7 +3872,7 @@ class ReferencePitrTests(DriverHarness):
                                   "markers-restored", "reconcile", "targets", "cleanup"])
                 for step in drill["steps"]:
                     self.assertIn(f"reference pitr: {step['step']}: ", output)
-                self.assertIn("reference pitr: passed; restore_duration_seconds=95.5 (reference target 900), "
+                self.assertIn("reference pitr: passed; restore_duration_seconds=45.5 (reference target 60), "
                               "recovery_point_gap_seconds=0.48 (reference target 5), restore checks passed 5 of 5",
                               output)
                 restore = self.record("pitr-restore/restore.json", records)
@@ -3862,7 +3880,7 @@ class ReferencePitrTests(DriverHarness):
                     self.assertIn(f"reference restore: {step['step']}: ", output)
                 pitr = self.evidence(records)["drills"]["backup_pitr"]
                 self.assertEqual(pitr["status"], "passed")
-                self.assertEqual(pitr["measured"], {"restore_duration_seconds": 95.5, "rto_target_seconds": 900,
+                self.assertEqual(pitr["measured"], {"restore_duration_seconds": 45.5, "rto_target_seconds": 60,
                                                     "recovery_point_gap_seconds": 0.48, "rpo_target_seconds": 5,
                                                     "restore_checks_passed": 5})
                 self.assertEqual(pitr["records"], ["pitr.json", "pitr-markers/observe-pitr-markers.json",
@@ -3878,7 +3896,7 @@ class ReferencePitrTests(DriverHarness):
                              "under the backup's DEPLOYMENT_ID qualification-reference",
                              "default-deny NetworkPolicies admitting only its own database and the JWKS issuer "
                              "(applied, not probed in this drill)", "The scratch namespace gg-ref-pitr was deleted",
-                             "Reference targets, provisional and not SLOs", "RTO 900 s, RPO 5 s."):
+                             "Reference targets, set from the baseline runs and not SLOs", "RTO 60 s, RPO 5 s."):
                     self.assertIn(said, pitr["notes"])
                 self.assertEqual(("which db-failover had promoted earlier in this run" in pitr["notes"],
                                   "00000002.history" in pitr["notes"]), (timeline == 2, timeline == 2))
@@ -3893,13 +3911,13 @@ class ReferencePitrTests(DriverHarness):
         self.assertEqual(code, 1, output)
         drill = self.record("pitr.json")
         self.assertEqual((self.failed_steps(drill), drill["reasons"]),
-                         (["targets"], ["restore_duration_seconds 1000 exceeds the reference target 900 s"]))
+                         (["targets"], ["restore_duration_seconds 1000 exceeds the reference target 60 s"]))
         pitr = self.evidence()["drills"]["backup_pitr"]
         self.assertEqual((pitr["status"], pitr["measured"]),
-                         ("failed", {"restore_duration_seconds": 1000, "rto_target_seconds": 900,
+                         ("failed", {"restore_duration_seconds": 1000, "rto_target_seconds": 60,
                                      "recovery_point_gap_seconds": 0.48, "rpo_target_seconds": 5,
                                      "restore_checks_passed": 5}))
-        self.assertIn("reference pitr: measured restore_duration_seconds=1000 (reference target 900)", output)
+        self.assertIn("reference pitr: measured restore_duration_seconds=1000 (reference target 60)", output)
         self.assertEqual(quietly(q.main, ["evidence", str(self.records / "evidence.json"), "--records-dir",
                                           str(self.records)]), 0)
         self.assertEqual(tools.scratch.deleted, 1)

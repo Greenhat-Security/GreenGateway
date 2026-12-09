@@ -146,10 +146,11 @@ MARKER_SUFFIXES = {"db-failover": "-failover", "pitr-markers": "-pitr-markers", 
 KIT_RUN_ID_MAX = 48
 PART2_RUN_ID_MAX = KIT_RUN_ID_MAX - max(len(suffix) for suffix in MARKER_SUFFIXES.values())
 
-# Reference targets of docs/deployment/qualification.md#reference-run. Provisional until the first passing
-# live run sets them from its measurements (reference_target); reference targets, not SLOs.
-REFERENCE_TARGETS = {"failover_rto_seconds": 300, "failover_rpo_seconds": 5,
-                     "restore_rto_seconds": 900, "restore_rpo_seconds": 5}
+# The reference targets, not SLOs, of docs/deployment/qualification.md#reference-run for the one hosted runner:
+# each is reference_target() of the larger value that the two passing baseline runs the section names for it
+# measured. The upgrade drill has none; its unavailable window is measured, not judged.
+REFERENCE_TARGETS = {"failover_rto_seconds": 30, "failover_rpo_seconds": 5,
+                     "restore_rto_seconds": 60, "restore_rpo_seconds": 5}
 
 # The reference PostgreSQL: the Service every client names selects the primary's pods by label.
 PRIMARY_SERVICE, POSTGRES_LABEL = "gg-ref-postgres", ("app.kubernetes.io/name", "gg-ref-postgres")
@@ -1946,7 +1947,8 @@ class Run(Kube):
         if mine.get("migrate-check") == "passed":
             notes.append("Restore check 1 (gateway migrate check, migration role) passed after the gateways "
                          "reconnected: its DSN names the Service, so it cannot run before the repoint.")
-        notes.append("Reference targets, provisional and not SLOs (docs/deployment/qualification.md#reference-run): "
+        notes.append("Reference targets, set from the baseline runs and not SLOs "
+                     "(docs/deployment/qualification.md#reference-run): "
                      f"RTO {REFERENCE_TARGETS['failover_rto_seconds']} s, "
                      f"RPO {REFERENCE_TARGETS['failover_rpo_seconds']} s.")
         return notes
@@ -2340,7 +2342,8 @@ class Run(Kube):
                             if self.pitr["backed_up"] else "") + ".")
         elif self.pitr["cleanup"]:
             notes.append(f"Cleanup failed: {self.pitr['cleanup']}.")
-        notes.append("Reference targets, provisional and not SLOs (docs/deployment/qualification.md#reference-run): "
+        notes.append("Reference targets, set from the baseline runs and not SLOs "
+                     "(docs/deployment/qualification.md#reference-run): "
                      f"RTO {REFERENCE_TARGETS['restore_rto_seconds']} s, "
                      f"RPO {REFERENCE_TARGETS['restore_rpo_seconds']} s.")
         return notes
@@ -2965,8 +2968,8 @@ class Run(Kube):
             if name not in EVIDENCE_PARTS:
                 drill["notes"] = "Not part of Parts 1 and 2 of the reference run."
         if any(self.results.get(drill, {}).get("status") in ("passed", "failed") for drill in ("db-failover", "pitr")):
-            document["slo_source"] = ("Reference targets of docs/deployment/qualification.md#reference-run, "
-                                      "provisional; reference targets, not SLOs.")
+            document["slo_source"] = ("Reference targets of docs/deployment/qualification.md#reference-run, set "
+                                      "from its baseline runs; reference targets, not SLOs.")
         q.write_record(self.records, "evidence.json", document)
         result = self.call(self.evidence_command(), check=False)
         if result.returncode:

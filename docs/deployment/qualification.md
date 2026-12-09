@@ -820,23 +820,28 @@ their step passed.
 
 ### Reference targets
 
-The reference targets are provisional until the first passing live run of the
-Part 2 drills on the hosted runner. They are reference targets only, for that
-one hosted runner: reference targets are not SLOs and not production targets.
+The reference targets come from passing baseline runs of the Part 2 drills on
+the hosted runner, two for each drill, dispatched from the branch that built
+them on 9 December 2026 (run 48392506221 ran both drills). They hold for that
+one hosted runner only: reference targets, not SLOs and not production targets.
 
-| Reference target | Provisional value | Judged against |
-| --- | --- | --- |
-| failover RTO | 300 s | `db-failover`: `rto_seconds` |
-| failover RPO | 5 s | `db-failover`: `rpo_seconds` |
-| restore RTO | 900 s | `pitr`: `restore_duration_seconds` |
-| restore RPO | 5 s | `pitr`: `recovery_point_gap_seconds` |
+| Reference target | Value | Judged against | Baseline runs: measured |
+| --- | --- | --- | --- |
+| failover RTO | 30 s | `db-failover`: `rto_seconds` | 48380567866: 2.0 s; 48392506221: 1.999 s |
+| failover RPO | 5 s | `db-failover`: `rpo_seconds` | 48380567866: 0.0 s; 48392506221: 0.0 s |
+| restore RTO | 60 s | `pitr`: `restore_duration_seconds` | 48392538238: 17.998 s; 48392506221: 18.0 s |
+| restore RPO | 5 s | `pitr`: `recovery_point_gap_seconds` | 48392538238: 0.485 s; 48392506221: 0.491 s |
 
-After that baseline run each reference target becomes twice the measured value,
+Each reference target is twice the larger value its two baseline runs measured,
 rounded up to the next 30 s for a recovery time and to the next 5 s for a
-recovery point, and never below 30 s and 5 s respectively; this section will
-then name the run and its measured values. A drill over its recovery-time
-target fails, `reconcile` fails one over its recovery-point target, and a
-failed drill's evidence keeps its measurements and its targets.
+recovery point, and never below 30 s and 5 s respectively: twice 2.0 s gives
+the 30 s failover RTO, twice 18.0 s the 60 s restore RTO, and both recovery
+points stay at the 5 s floor. A drill over its recovery-time target fails,
+`reconcile` fails one over its recovery-point target, and a failed drill's
+evidence keeps its measurements and its targets. The `upgrade` drill has no
+reference target: its `unavailable_seconds` is measured and recorded, not
+judged; a target for it would come from baseline runs of its own, by the same
+rule.
 
 ## What CI checks
 
