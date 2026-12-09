@@ -158,6 +158,7 @@ PROMETHEUS_PORT, ALERTMANAGER_PORT, METRICS_PORT = 9090, 9093, 8080
 PROMETHEUS_SECONDS, WEBHOOK_SECONDS, MONITORING_POLL_SECONDS = 180, 60, 5.0
 ALERT_HOLD_MINUTES, ALERT_TIMEOUT_SECONDS, ALERT_POLL_SECONDS = 10, 120, 2
 FORWARD_SECONDS, HTTP_SECONDS, HTTP_LIMIT = 30, 10, 4 * 1024 * 1024
+FORWARD_ATTEMPTS, FORWARD_RETRY_SECONDS = 5, 1.0
 WEBHOOK_LINE = re.compile(r"(\S+) POST /alerts 204")
 
 # Part 3: the audit-outage drill. Each durability mode (its name in drill names, its AUDIT_DURABILITY value;
@@ -1017,6 +1018,15 @@ class MonitoringDrills:
                if key not in ("ALERTMANAGER_BEARER_TOKEN", "ALERTMANAGER_URL", "GREENGATEWAY_BEARER_TOKEN")}
         try:
             with self.forwarded("service/gg-ref-alertmanager", MONITORING, ALERTMANAGER_PORT) as port:
+                # The kit posts at once: first see Alertmanager answer through the new forward.
+                for attempt in range(1, FORWARD_ATTEMPTS + 1):
+                    try:
+                        local_get(port, "/-/ready")
+                        break
+                    except StepFailed:
+                        if attempt == FORWARD_ATTEMPTS:
+                            raise
+                        time.sleep(FORWARD_RETRY_SECONDS)
                 result = self.call(self.alert_command(port), env=env, timeout=ALERT_TIMEOUT_SECONDS + 120, check=False)
         finally:
             if (self.records / "alert/alert.json").is_file():

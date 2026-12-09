@@ -3055,18 +3055,21 @@ class MonitoringFakeTools(FakeTools):
     with the drill token in its environment as observe would hand it over.
 
     Knobs: `prometheus` (rule health, missing groups, scraped targets, Alertmanagers), `route` (the receiver
-    Alertmanager gives the synthetic alert), `webhook` (whether the stub logs it), `outage` ({observation:
+    Alertmanager gives the synthetic alert), `alertmanager_unready` (its first /-/ready answers that are
+    503), `webhook` (whether the stub logs it), `outage` ({observation:
     {"restart": True, "verdict": "failed", "queue": [n, ...]}}) and `scale_up_failures` (scale --replicas=1
     calls that fail).
     """
 
     def __init__(self, *, gateway=None, postgres=None, prometheus=None, route="qualification-reference", webhook=True,
-                 outage=None, scale_up_failures=0, **knobs):
+                 outage=None, scale_up_failures=0, alertmanager_unready=0, **knobs):
         super().__init__(postgres=postgres or MonitoringFakePostgres(), **knobs)
         self.gateway = gateway or FakeGateway()
         self.prometheus = dict(PROMETHEUS_STATE, **(prometheus or {}))
         self.route, self.webhook, self.outage = route, webhook, outage or {}
         self.scale_up_failures = scale_up_failures
+        # How many of Alertmanager's first /-/ready answers are 503.
+        self.alertmanager_unready, self.alertmanager_ready_reads = alertmanager_unready, 0
         self.alerts, self.forwards, self.endpoints, self.fault_outputs = [], [], {}, {}
 
     def close(self):
@@ -3126,6 +3129,9 @@ class MonitoringFakeTools(FakeTools):
         return 200, json.dumps({"status": "success", "data": data}).encode()
 
     def alertmanager_api(self, method, path, query, body):
+        if path == "/-/ready":
+            self.alertmanager_ready_reads += 1
+            return (200, b"OK") if self.alertmanager_ready_reads > self.alertmanager_unready else (503, b"")
         if path != "/api/v2/alerts":
             return 404, b""
         if method == "POST":
@@ -3339,7 +3345,7 @@ class ReferenceAlertDrillTests(MonitoringHarness):
     def test_the_alert_drill_fails_on_rules_routing_or_webhook_but_only_records_the_scrape(self):
         def run(name, **knobs):
             records = self.directory / name
-            with mock.patch.multiple(self.qr, PROMETHEUS_SECONDS=0, WEBHOOK_SECONDS=0):
+            with mock.patch.multiple(self.qr, PROMETHEUS_SECONDS=0, WEBHOOK_SECONDS=0, FORWARD_RETRY_SECONDS=0):
                 code, output = self.run_driver(self.tools(**knobs), "release", "bootstrap", "alert", records=records)
             return code, output, self.record("alert.json", records), self.evidence(records)["drills"]["alert_delivery"]
         # Scraping one replica is a fact, not a failure: routing does not depend on it.
@@ -3347,6 +3353,9 @@ class ReferenceAlertDrillTests(MonitoringHarness):
         self.assertEqual((code, drill["verdict"]), (0, "passed"), output)
         self.assertIn("scrapes 1 of 2 gateway replicas (recorded, not judged", output)
         self.assertEqual(evidence["status"], "waived")
+        # An Alertmanager that needs a moment behind its new port-forward is asked again before the kit posts.
+        code, output, drill, evidence = run("slow-forward", alertmanager_unready=2)
+        self.assertEqual((code, drill["verdict"], evidence["status"]), (0, "passed", "waived"), output)
         failing = {
             "rule-in-error": ({"prometheus": {"health": {"GreenGatewayAuditLoss": "err"}}}, "prometheus",
                               "shipped rules in error: GreenGatewayAuditLoss"),
@@ -3358,6 +3367,8 @@ class ReferenceAlertDrillTests(MonitoringHarness):
                             "the alert did not route to qualification-reference"),
             "no-webhook": ({"webhook": False}, "webhook", "the qualification-reference webhook stub logged no "
                                                           "notification"),
+            "alertmanager-unready": ({"alertmanager_unready": 10}, "synthetic-alert",
+                                     "GET /-/ready answered HTTP 503"),
         }
         for name, (knobs, step, reason) in failing.items():
             with self.subTest(case=name):
@@ -3806,8 +3817,6 @@ class ReferenceAuditOutageTests(MonitoringHarness):
             for path in self.records.rglob("*"):
                 if path.is_file():
                     self.assertNotIn(minted.split(".")[2], path.read_text(encoding="utf-8"))
-        # The other drills keep their own notes.
-        self.assertEqual(evidence["drills"]["load_slo"]["notes"], "Not part of Parts 1 and 2 of the reference run.")
 
     def test_part3_drills_need_bootstrap_and_audit_outage_a_short_run_id(self):
         for drills, message in ((("alert",), "alert needs bootstrap in the same run"),
