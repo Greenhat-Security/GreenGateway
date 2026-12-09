@@ -1,0 +1,153 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# The upgrade drill's predecessor bootstrap: the predecessor release imports
+# the committed reference policy (docs/deployment/qualification/reference/policy.json)
+# as the scratch deployment's first policy document, with
+# `gateway import-standalone --apply` as the migration role, as 23-import.yaml
+# does for the reference deployment. Cluster mode has no "no policy" state,
+# so the predecessor's replicas start only after it; a predecessor that does
+# not accept the reference policy fails the drill here, before anything is
+# upgraded. The drill applies it after the grants of 22-grants.yaml.
+#
+# The image below is the placeholder of 31-gateway.yaml, which the drill
+# replaces with the verified predecessor. Before applying, publish the policy
+# in gg-ref-upgrade as the ConfigMap gg-ref-upgrade-reference-policy (key
+# policy.json); the Secrets are those of 21-migrate.yaml in this directory.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: greengateway-import
+  namespace: gg-ref-upgrade
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: greengateway-import
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: stage-credentials
+          image: busybox:1.37.0@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -eu
+            - -c
+            - |
+              umask 077
+              mkdir /run/greengateway/secrets /run/greengateway/keys /run/greengateway/tls
+              cp /projected/database-url /run/greengateway/secrets/database-url
+              cp /projected/rate-limit.primary /run/greengateway/keys/rate-limit.primary
+              cp /projected/ca.pem /run/greengateway/tls/ca.pem
+              chmod 0400 /run/greengateway/secrets/database-url /run/greengateway/keys/rate-limit.primary /run/greengateway/tls/ca.pem
+              chmod 0700 /run/greengateway/secrets /run/greengateway/keys /run/greengateway/tls
+              test "$(wc -c < /run/greengateway/keys/rate-limit.primary)" -eq 32
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+            limits:
+              cpu: 100m
+              memory: 32Mi
+          volumeMounts:
+            - name: projected
+              mountPath: /projected
+              readOnly: true
+            - name: credentials
+              mountPath: /run/greengateway
+      containers:
+        - name: import
+          image: ghcr.io/greenhat-security/greengateway:878e6c904da65683ca72d312a529ad79984a6978@sha256:db1f8d0d344e9f552a32037301f076b9c5b6934d9db66c0b62024bd7bc355838
+          imagePullPolicy: IfNotPresent
+          args: ["import-standalone", "--from", "/standalone/standalone.env", "--apply"]
+          envFrom:
+            - configMapRef:
+                name: greengateway-cluster
+          env:
+            - name: DATABASE_STATEMENT_TIMEOUT_MS
+              value: "60000"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          volumeMounts:
+            - name: credentials
+              mountPath: /run/greengateway
+              readOnly: true
+            - name: standalone
+              mountPath: /standalone
+              readOnly: true
+            # The import copies its source into a private snapshot under the
+            # temporary directory, and the root filesystem is read-only.
+            - name: scratch
+              mountPath: /tmp
+      volumes:
+        - name: projected
+          projected:
+            defaultMode: 0400
+            sources:
+              - secret:
+                  name: gg-ref-upgrade-database-url-migration
+                  items:
+                    - key: database-url
+                      path: database-url
+              - secret:
+                  name: gg-ref-upgrade-rate-limit-key
+                  items:
+                    - key: rate-limit.primary
+                      path: rate-limit.primary
+              - secret:
+                  name: gg-ref-upgrade-database-ca
+                  items:
+                    - key: ca.pem
+                      path: ca.pem
+        - name: credentials
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: scratch
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: standalone
+          projected:
+            sources:
+              - configMap:
+                  name: greengateway-standalone
+                  items:
+                    - key: standalone.env
+                      path: standalone.env
+              - configMap:
+                  name: gg-ref-upgrade-reference-policy
+                  items:
+                    - key: policy.json
+                      path: policy.json

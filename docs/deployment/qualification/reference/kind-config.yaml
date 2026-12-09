@@ -4,7 +4,9 @@
 # its network plugin, and the gateway's NodePort mapped to 127.0.0.1 on the
 # runner, so the probe URL is loopback and nothing listens on the runner's
 # public address. NodePort 30081 is the pitr drill's scratch gateway
-# (deploy/qualification-reference/pitr/53-gateway.yaml), mapped the same way.
+# (deploy/qualification-reference/pitr/53-gateway.yaml) and NodePort 30082 the
+# upgrade drill's (deploy/qualification-reference/upgrade/31-gateway.yaml),
+# each mapped the same way.
 # The node image is pinned by digest where the cluster is created, and Calico
 # is installed there too, not here.
 #
@@ -34,5 +36,9 @@ nodes:
         protocol: TCP
       - containerPort: 30081
         hostPort: 30081
+        listenAddress: "127.0.0.1"
+        protocol: TCP
+      - containerPort: 30082
+        hostPort: 30082
         listenAddress: "127.0.0.1"
         protocol: TCP

@@ -1,0 +1,155 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# The scratch namespace of the upgrade drill (#389 Part 2). The drill deploys a
+# promoted predecessor release here, with a PostgreSQL of its own, two gateway
+# replicas and the predecessor's own schema, then upgrades it to the release
+# under test by the coordinated procedure of docs/deployment/postgres.md and
+# deletes the namespace again, pass or fail. The reference deployment in
+# gg-ref is never touched, so later drills can still use it. Bootstrap never
+# applies this directory; the drill applies its files in name order.
+#
+# Pod Security `restricted`. Every pod here is denied every connection in both
+# directions, and three policies admit only what the drill needs: the scratch
+# gateway reaches DNS, its own database, the JWKS issuer and the test upstream
+# (never the reference database), the one-shot Jobs reach DNS and their own
+# database, and the scratch database admits those and reaches nothing. The
+# runner reaches the scratch gateway's data port through NodePort 30082, which
+# the kind configuration maps to 127.0.0.1; a run writes the kind Docker
+# network over the placeholder ipBlock below, as it does for gg-ref. kubectl
+# exec reaches the pods through the kubelet, which no NetworkPolicy governs.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gg-ref-upgrade
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: gg-ref-upgrade
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# The scratch gateway: its data port from the runner only; out to DNS, its own
+# database, the JWKS issuer and the upstream of the probe route.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: greengateway
+  namespace: gg-ref-upgrade
+spec:
+  podSelector:
+    matchLabels:
+      app: greengateway
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 172.18.0.0/16
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gg-ref-upgrade-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gg-ref-deps
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [gg-ref-jwks, gg-ref-upstream]
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# The one-shot Jobs: the predecessor's migrate and import, and the release's
+# migrate and check Jobs of the upgrade. Out to DNS and their own database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: greengateway-jobs
+  namespace: gg-ref-upgrade
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - greengateway-migrate
+          - greengateway-import
+          - greengateway-upgrade
+          - greengateway-migrate-check
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gg-ref-upgrade-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+# The scratch database: in from the scratch gateway and the Jobs only;
+# default-deny keeps it from opening any connection.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gg-ref-upgrade-postgres
+  namespace: gg-ref-upgrade
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gg-ref-upgrade-postgres
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  - greengateway
+                  - greengateway-migrate
+                  - greengateway-import
+                  - greengateway-upgrade
+                  - greengateway-migrate-check
+      ports:
+        - protocol: TCP
+          port: 5432

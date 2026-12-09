@@ -454,12 +454,12 @@ them or to the probe.
 Part 1 runs the drills `release` (section 0), `bootstrap`, `deploy-static` and
 `deploy-live` (section 1, `deploy_verification`), `netpol` (section 2,
 `network_policy`) and `replica-loss` (section 4, `replica_loss`). Part 2 adds
-`db-failover` (section 5, `database_failover`) and `pitr` (section 6,
-`backup_pitr`), described [below](#database-failover-db-failover) and
-[after it](#point-in-time-restore-pitr). Its upgrade drill (`upgrade`, section
-7) is being built: the driver refuses it for now, and its evidence entry stays
-`not_run` and says so. Load, alerts and the audit-outage runs belong to Part 3
-and stay `not_run`.
+`db-failover` (section 5, `database_failover`), `pitr` (section 6,
+`backup_pitr`) and `upgrade` (section 7, `upgrade`), described
+[below](#database-failover-db-failover), [after it](#point-in-time-restore-pitr)
+and [last](#upgrade-upgrade). `upgrade` runs only when a promoted predecessor
+release is given; without one, its evidence entry stays `not_run` and says why.
+Load, alerts and the audit-outage runs belong to Part 3 and stay `not_run`.
 
 - **A reference run proves:** that these drills run end to end on one
   conformant cluster, that one promoted, provenance-verified release deploys in
@@ -487,15 +487,18 @@ gh workflow run qualification-reference.yml --repo Greenhat-Security/GreenGatewa
 ```
 
 The optional `drills` input takes Part 1 and Part 2 drill names separated by
-spaces, and the workflow refuses Part 3's; empty runs every drill that is
-built, the six of Part 1, `db-failover` and `pitr`. The optional `upgrade-from-digest`,
-`upgrade-from-sha` and `upgrade-from-ref` inputs name a promoted predecessor
-release for the upgrade drill: a digest and a commit together or neither,
-validated like the release's, and the workflow then finds and downloads that
-predecessor's image evidence the same way; the upgrade drill itself is being
-built. The workflow validates every input before using it, finds that
-CI run, downloads its `image-evidence-<source-sha>` artifact and verifies the
-release against its signed attestations with the job's own read-only token. It
+spaces, and the workflow refuses Part 3's; empty runs the six of Part 1,
+`db-failover` and `pitr`, and `upgrade` too when a predecessor is given. The
+optional `upgrade-from-digest`, `upgrade-from-sha` and `upgrade-from-ref` inputs
+name a promoted predecessor release for the upgrade drill: a digest and a
+commit together or neither, validated like the release's, and the workflow then
+finds and downloads that predecessor's image evidence the same way, and the
+drill verifies the predecessor against its signed attestations before it
+deploys it ([the pair](#upgrade-upgrade) the reference run uses). Naming
+`upgrade` without them is refused. The workflow validates every input before
+using it, finds that CI run, downloads its `image-evidence-<source-sha>`
+artifact and verifies the release against its signed attestations with the
+job's own read-only token. It
 uploads one artifact, `qualification-reference-evidence-<run-id>`, holding only
 `evidence.json`, kept for 7 days, and only after
 `qualification.py evidence --records-dir` accepts it. The raw drill records,
@@ -512,7 +515,11 @@ fails after its restore began, the driver prints the scratch namespace's pods
 and events, one line per container (state, reason, exit code, restarts), which
 of a fixed list of recovery phrases the scratch PostgreSQL's log holds, never a
 line of that log, and the last lines of the scratch gateway binary's log,
-before it deletes the namespace.
+before it deletes the namespace. When the `upgrade` drill fails after its
+scratch namespace was created, the driver prints that namespace's pods and
+events, one line per container and the last lines of the gateway binary's log
+in its gateway and Jobs, never a line of PostgreSQL's or psql's log, before it
+deletes the namespace.
 
 Before the drills, the workflow waits, each with a 300-second limit, for the
 `calico-node` DaemonSet, the node, `calico-kube-controllers` and CoreDNS, and
@@ -544,9 +551,10 @@ on your own cluster, also keep it clear of your cluster's pod and Service
 ranges. `--upgrade-from-digest`, `--upgrade-from-sha`, `--upgrade-from-ref` and
 `--upgrade-from-evidence-dir` name the upgrade drill's predecessor, all four or
 none. The `pitr` drill probes its scratch gateway at
-`http://127.0.0.1:30081/readyz`, NodePort 30081, which the kind configuration
-maps to loopback beside 30080; on a cluster you supply, that address must reach
-it.
+`http://127.0.0.1:30081/readyz`, NodePort 30081, and the `upgrade` drill its
+own at `http://127.0.0.1:30082/reference/probe`, NodePort 30082, which the kind
+configuration maps to loopback beside 30080; on a cluster you supply, those
+addresses must reach them.
 
 ### Database failover (`db-failover`)
 
@@ -605,12 +613,13 @@ show: the fence, the promotion, the checks, the repoint and the disruption each
 appear only when their step passed.
 
 Each Part 2 observation uses its own run ID, the run's ID plus a suffix
-(`-failover` here, `-pitr-markers` and `-pitr-restore` for `pitr`), because the
-marker query selects request IDs by prefix; `replica-loss` keeps the bare run
-ID and is never reconciled. A Part 2 drill therefore needs a run ID of at most
-35 characters, and `bootstrap`, with `release`, in the same run, because its
-drill token is signed with the key that run's bootstrap published. A selected
-drill it builds on that did not pass skips it.
+(`-failover` here, `-pitr-markers` and `-pitr-restore` for `pitr`, `-upgrade`
+for `upgrade`), because the marker query selects request IDs by prefix;
+`replica-loss` keeps the bare run ID and is never reconciled. A Part 2 drill
+therefore needs a run ID of at most 35 characters, and `bootstrap`, with
+`release`, in the same run, because its drill token is signed with the key that
+run's bootstrap published. A selected drill it builds on that did not pass
+skips it.
 
 ### Point-in-time restore (`pitr`)
 
@@ -689,6 +698,125 @@ against the reference targets.
 The evidence notes of `backup_pitr` say only what that run's records show: the
 copy, the recovery, the rotation, the checks and the serving replica each
 appear only when their step passed.
+
+### Upgrade (`upgrade`)
+
+A coordinated upgrade of one promoted pair on one node, in the scratch
+namespace `gg-ref-upgrade` (`deploy/qualification-reference/upgrade/`), so that
+the reference deployment in `gg-ref` stays as it was for the drills after it.
+It runs only when a promoted predecessor release is given: the workflow's
+`upgrade-from-digest`, `upgrade-from-sha` and `upgrade-from-ref` inputs, or the
+driver's four `--upgrade-from-*` arguments. Without one it is not selected, and
+its evidence entry stays `not_run` and says why.
+
+The pair the reference run uses: the predecessor
+`ffa32b34b6151cf1fb4955514fdfaab9727ef40d` (the merge of #875), which main's CI
+run 46284363581 built and promoted as
+`ghcr.io/greenhat-security/greengateway@sha256:dc030f1f97ff8d033593c436e45be3caa14cd7654788f3d3c912da9b9e43afc5`,
+at schema 37, upgraded to a promoted release at schema 38, the schema this
+checkout's `docs/deployment/upgrade-support-matrix.json` names as this build's.
+The matrix lists the step from 37 to 38 (`policy_evidence_runs`) as
+coordinated, which is the procedure the drill implements. The predecessor's
+`image-evidence` artifact, which the workflow downloads to verify it, expires on
+27 February 2027; after that, or once this build's schema moves on, the pair
+must be replaced by a newer promoted predecessor whose schema has a coordinated
+step to this build's.
+
+```sh
+gh workflow run qualification-reference.yml --repo Greenhat-Security/GreenGateway --ref main \
+  -f release-digest=sha256:<index-digest> -f source-sha=<source-sha> -f source-ref=refs/heads/main \
+  -f upgrade-from-digest=sha256:dc030f1f97ff8d033593c436e45be3caa14cd7654788f3d3c912da9b9e43afc5 \
+  -f upgrade-from-sha=ffa32b34b6151cf1fb4955514fdfaab9727ef40d -f upgrade-from-ref=refs/heads/main
+```
+
+The driver:
+
+1. verifies the predecessor with `scripts/image_evidence.py verify`, the
+   release's own path, for its digest, commit and ref: its provenance, SBOM
+   predicate and SBOM bytes. A predecessor that does not verify, as one the
+   registry no longer serves would not, fails the drill, and nothing deploys
+   it;
+2. refuses a `gg-ref-upgrade` namespace that already exists, renders the
+   files (the predecessor into `21-migrate.yaml`, `23-import.yaml` and
+   `31-gateway.yaml`, the release into `40-upgrade.yaml` and
+   `41-migrate-check.yaml`, the runner's network into `00-namespace.yaml`) and
+   generates a scratch CA of its own and a server certificate;
+3. builds the predecessor's environment the way bootstrap builds the reference
+   deployment's: the namespace (Pod Security `restricted`) with default-deny
+   NetworkPolicies, Secrets of its own created from stdin, a PostgreSQL of its
+   own on the pinned image with verified TLS, the two application roles
+   created over the pod's socket with SCRAM verifiers the driver computes and
+   the grants of `11-bootstrap-roles.yaml`, the configuration of
+   `20-gateway-config.yaml` under its own `DEPLOYMENT_ID`,
+   `qualification-reference-upgrade`, the predecessor's own `migrate up`, the
+   grants of `22-grants.yaml` (checked on every table), the predecessor's
+   import of the reference policy, and two predecessor replicas. A container
+   that cannot pull its image for 90 s fails its step and names the image;
+4. reads the schema the predecessor's own migrate built from the ledger and
+   requires the matrix to list exactly one step from it to this build's
+   schema, by the coordinated procedure; any other pair is refused (exit 2)
+   before anything is drained;
+5. takes runbook step 1, the backup: `pg_dump` of the predecessor's database
+   inside its pod, read back with `pg_restore --list`;
+6. runs its internal `upgrade-procedure` sub-command as the command after `--`
+   of `qualification.py observe --drill upgrade --expect-disruption
+   --baseline-seconds 30 --replicas 2 --expect-digest <release>`, which probes
+   the scratch gateway's audited probe route through NodePort 30082 with the
+   drill token. The sub-command refuses unless two ready predecessor replicas
+   serve; it then drains the old fleet (scale to 0, and wait until no old pod
+   is listed, at most 120 s), runs the release's `migrate up` as the Job of
+   `40-upgrade.yaml` and then its `migrate check` as the Job of
+   `41-migrate-check.yaml`, and only once both completed sets the release's
+   image, starts one replica, waits until it is ready, and scales out to two.
+   After the drain a failure leaves the scratch deployment down, as section 7
+   says: there is no way back to the predecessor against a migrated database;
+7. once the observer has seen the disruption and 60 s of stable recovery with
+   both replicas on the release's digest, reads the probe markers from the
+   scratch database as the migration role until two reads 10 s apart agree,
+   runs `qualification.py reconcile --rpo-target-seconds 0` (no marker
+   acknowledged before the procedure began may be missing), and checks the
+   ledger at the release's schema, applied by the migration role, with
+   `migrate check` run again while the new replicas serve; the deployment
+   binding; the active policy, the same version and document as before; the
+   audit stream, gapless and keeping every position from before the upgrade;
+   the markers; and the runtime role's privileges on every table. Then the
+   kit's deploy verification runs against the release's digest, as section 7
+   asks;
+8. deletes the scratch namespace, pass or fail, after printing on failure its
+   pods and events, one line per container, and the last lines of the gateway
+   binary's log in its gateway and Jobs, never a line of PostgreSQL's or psql's
+   log.
+
+`unavailable_seconds` is the observation's `rto_seconds`: from the procedure's
+first command until the deployment served again on the release's digest, the
+unavailable window section 7 asks for, which a coordinated upgrade makes
+greater than zero. The drill has no reference target: the window is measured
+and recorded, not judged, and only the observer's 600-second limit bounds it.
+Every step prints one line saying what it did, the sub-command's lines start
+`reference upgrade-procedure:`, and the last line gives the pair, the schema
+step, the procedure and the measured window.
+
+- **The reference drill proves:** on the reference cluster, one coordinated
+  upgrade of one promoted pair, schema 37 to 38, on one node, by the procedure
+  the matrix lists for that step: the predecessor verified before anything ran
+  it, every old replica gone before the release's migration, the release's
+  `migrate up` and `migrate check` before any new replica, and the deployment
+  serving again on the release's digest with its schema current, its active
+  policy unchanged and its audit stream continuous across the upgrade, with the
+  unavailable window measured.
+- **It does not prove:** any other pair, or another release upgraded from this
+  predecessor; a rolling upgrade, mixed-version operation or zero-downtime
+  operation, which a coordinated upgrade does not attempt; an upgrade under
+  load; an upgrade of a production database, not the reference scratch one; a
+  way back, since there is no schema downgrade
+  ([the rollback boundary](rollback-boundary.md)); that the scratch namespace's
+  NetworkPolicies isolate it, since they are applied, not probed in this drill;
+  that the registry still serves the predecessor on a later day.
+
+The evidence notes of `upgrade` say only what that run's records show: the
+verification, the environment, the matrix step, the backup, each step of the
+procedure, the disruption, the checks and the deletion each appear only when
+their step passed.
 
 ### Reference targets
 
