@@ -843,7 +843,10 @@ The evidence notes of `upgrade` say only what that run's records show: the
 verification, the environment, the matrix step, the backup, the warm-up, each
 step of the procedure, the disruption, the checks and the deletion each appear
 only when their step passed. The predecessor's replicas are said to have become
-ready after their rollout, and to have served only once the warm-up passed.
+ready after their rollout. The warm-up's note says only that the observer's
+address answered 200 five times in a row: through a NodePort whose
+`externalTrafficPolicy` is `Local`, those answers can all come from one replica,
+so the note never says that both replicas served.
 
 ### Reference targets
 

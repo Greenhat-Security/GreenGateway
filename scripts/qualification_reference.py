@@ -2682,7 +2682,7 @@ class Run(Kube):
             self.apply_upgrade_file(rendered["31-gateway.yaml"])
             self.rollout_upgrade(f"deployment/{DEPLOYMENT}", "the predecessor's two replicas", predecessor)
             self.say(f"two predecessor replicas are ready in {UPGRADE} (kubectl rollout status); the warm-up before the "
-                     "observation shows whether they serve through NodePort 30082")
+                     "observation shows whether the observer's address through NodePort 30082 answers")
 
     def backup_predecessor(self):
         """Runbook step 1: a pg_dump of the predecessor's database beside its data directory, read back with
@@ -2902,8 +2902,8 @@ class Run(Kube):
             notes.append(f"Runbook step 1: a pg_dump of the predecessor's database held all {facts.get('backup_tables')} "
                          "tables of its schema.")
         if mine.get("warm-up") == "passed":
-            notes.append(f"Before the observation the predecessor's replicas served through NodePort 30082: "
-                         f"{UPGRADE_READY_URL}, the observer's address, answered 200 {WARM_UP_PASSES} times in a row "
+            notes.append(f"Before the observation {UPGRADE_READY_URL}, the observer's address through NodePort 30082, "
+                         f"answered 200 {WARM_UP_PASSES} times in a row "
                          f"{WARM_UP_INTERVAL_SECONDS:g} s apart, without the token, after "
                          f"{(facts.get('warm_up') or {}).get('seconds')} s.")
         elif mine.get("warm-up") == "failed":

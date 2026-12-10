@@ -1971,9 +1971,15 @@ class FakeUpgrade:
         return {"spec": {"replicas": self.replicas, "template": {"spec": {"containers": [
             {"name": "gateway", "image": self.image}]}}}, "status": {"readyReplicas": ready}}
 
+    # More warm-up requests than any test needs (the 120 s bound, one request a second, allows 121): a warm-up that
+    # lost its bound fails here at once instead of asking forever.
+    WARM_UP_REQUEST_CAP = 200
+
     def answer(self):
         """What one GET of /readyz through NodePort 30082 gets: no connection while no replica runs, then the
-        `warm_up` answers in order, then 200."""
+        `warm_up` answers in order, then 200. Raises after WARM_UP_REQUEST_CAP requests."""
+        if len(self.readyz) >= self.WARM_UP_REQUEST_CAP:
+            raise AssertionError(f"the warm-up sent more than {self.WARM_UP_REQUEST_CAP} requests: it lost its bound")
         if not self.replicas or not self.serving:
             answer = "error:connection"
         else:
@@ -5179,14 +5185,17 @@ class ReferenceUpgradeTests(DriverHarness):
                       "5 times in a row 1 s apart, without the token, after 6.0 s and 7 requests (200 (5), 503 (1), "
                       "error:connection (1)); the observation starts now", output)
         self.assertIn("reference upgrade: gateway: two predecessor replicas are ready in gg-ref-upgrade (kubectl rollout "
-                      "status); the warm-up before the observation shows whether they serve through NodePort 30082",
+                      "status); the warm-up before the observation shows whether the observer's address through NodePort 30082 "
+                      "answers",
                       output)
         notes = self.evidence()["drills"]["upgrade"]["notes"]
         self.assertIn("two predecessor replicas, which became ready.", notes)
-        self.assertIn("Before the observation the predecessor's replicas served through NodePort 30082: "
-                      "http://127.0.0.1:30082/readyz, the observer's address, answered 200 5 times in a row 1 s apart, "
-                      "without the token, after 6.0 s.", notes)
-        self.assertNotIn("replicas served.", notes)
+        self.assertIn("Before the observation http://127.0.0.1:30082/readyz, the observer's address through NodePort "
+                      "30082, answered 200 5 times in a row 1 s apart, without the token, after 6.0 s.", notes)
+        # Five 200s through an externalTrafficPolicy Local NodePort can all come from one replica: the notes claim
+        # only that the observer's address answered, never that the replicas served.
+        for unclaimed in ("replicas served", "served through NodePort"):
+            self.assertNotIn(unclaimed, notes)
         # A 200 counts only in an unbroken run of five: a failure in between starts the count again.
         tools = FakeTools(upgrade=FakeUpgrade(warm_up=(200, 200, 200, 200, "error:timeout")))
         code, output = self.run_upgrade(tools, records=self.directory / "broken-run")
