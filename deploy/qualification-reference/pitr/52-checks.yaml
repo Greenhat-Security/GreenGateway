@@ -1,0 +1,187 @@
+# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
+#
+# Restore check 1 of the pitr drill, `gateway migrate check` as the migration
+# role (docs/deployment/backup-and-recovery.md), against the restored scratch
+# database, and the gateway configuration the scratch namespace shares with
+# the scratch gateway of 53-gateway.yaml.
+#
+# The two ConfigMaps are 20-gateway-config.yaml's, value for value, so the
+# scratch runs under the backup's own DEPLOYMENT_ID, qualification-reference:
+# the restored deployment binding refuses any other. Only the credentials
+# differ, and the global read lane, which keeps its default here: the load
+# drill lifts it for the reference deployment's replicas alone. The Job is
+# the check Job of db-failover/40-migrate-check.yaml with the scratch
+# namespace's own Secrets, which name the scratch database
+# gg-ref-pitr-postgres.gg-ref-pitr.svc.cluster.local and its own CA.
+#
+# The drill's internal `restore` sub-command applies this file only after
+# restore checks 2 to 5 have passed inside the restored server and every login
+# role's password has been rotated, and waits for the Job. The image is the
+# placeholder of 31-gateway.yaml, which a run replaces with the release under
+# test.
+#
+# Before applying, create in gg-ref-pitr (generated per run, never committed):
+#   Secret gg-ref-pitr-database-url-migration  database-url (the migration
+#                                              role's DSN, its new password)
+#   Secret gg-ref-pitr-rate-limit-key          rate-limit.primary (32 new bytes)
+#   Secret gg-ref-pitr-database-ca             ca.pem (the scratch CA)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: greengateway-cluster
+  namespace: gg-ref-pitr
+data:
+  STATE_BACKEND: "postgres"
+  DEPLOYMENT_ID: "qualification-reference"
+  CONNECTION_SECRETS_ROOT: "/run/greengateway/keys"
+  RATE_LIMIT_KEYRING: '[{"id":"rate-v1","file":"rate-limit.primary","role":"primary"}]'
+  DATABASE_URL_FILE: "/run/greengateway/secrets/database-url"
+  DATABASE_TLS_MODE: "verify"
+  DATABASE_TLS_CA_FILE: "/run/greengateway/tls/ca.pem"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: greengateway
+  namespace: gg-ref-pitr
+data:
+  LISTEN_ADDR: "0.0.0.0:8080"
+  AUTH_ENABLED: "true"
+  AUTH_MODE: "required"
+  JWT_JWKS_URL: "http://gg-ref-jwks.gg-ref-deps.svc.cluster.local:8080/.well-known/jwks.json"
+  JWT_ISSUER: "greengateway-qualification-reference"
+  JWT_AUDIENCE: "greengateway-qualification-reference"
+  # 50-namespace.yaml admits no connection to this upstream: the scratch
+  # gateway serves /readyz, never a proxied route.
+  UPSTREAM_ROUTES: '[{"path_prefix":"/reference/","upstream_url":"http://gg-ref-upstream.gg-ref-deps.svc.cluster.local:8080"}]'
+  EGRESS_DENY_PRIVATE_IPS: "true"
+  # Pool sizing: 1 replica plus a 25% surge of 1 pod, at 10 each, plus
+  # headroom, against the scratch server's max_connections=100
+  # (scripts/pool_sizing.py examples).
+  DATABASE_POOL_MAX: "10"
+  DATABASE_CONNECT_TIMEOUT_MS: "5000"
+  DATABASE_ACQUIRE_TIMEOUT_MS: "5000"
+  DATABASE_STATEMENT_TIMEOUT_MS: "15000"
+  DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS: "30000"
+  DATABASE_LOCK_TIMEOUT_MS: "5000"
+  DATABASE_AUTO_MIGRATE: "false"
+  CLUSTER_HEARTBEAT_MS: "5000"
+  CLUSTER_MEMBER_STALE_MS: "30000"
+  CLUSTER_MAINTENANCE_INTERVAL_MS: "60000"
+  CLUSTER_MAINTENANCE_LEASE_TTL_MS: "15000"
+  SHUTDOWN_DRAIN_DELAY_MS: "5000"
+  SHUTDOWN_TIMEOUT_MS: "30000"
+  AUDIT_DRAIN_TIMEOUT_MS: "5000"
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: greengateway-migrate-check
+  namespace: gg-ref-pitr
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app: greengateway-migrate-check
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: stage-credentials
+          image: busybox:1.37.0@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -eu
+            - -c
+            - |
+              umask 077
+              mkdir /run/greengateway/secrets /run/greengateway/keys /run/greengateway/tls
+              cp /projected/database-url /run/greengateway/secrets/database-url
+              cp /projected/rate-limit.primary /run/greengateway/keys/rate-limit.primary
+              cp /projected/ca.pem /run/greengateway/tls/ca.pem
+              chmod 0400 /run/greengateway/secrets/database-url /run/greengateway/keys/rate-limit.primary /run/greengateway/tls/ca.pem
+              chmod 0700 /run/greengateway/secrets /run/greengateway/keys /run/greengateway/tls
+              test "$(wc -c < /run/greengateway/keys/rate-limit.primary)" -eq 32
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+            limits:
+              cpu: 100m
+              memory: 32Mi
+          volumeMounts:
+            - name: projected
+              mountPath: /projected
+              readOnly: true
+            - name: credentials
+              mountPath: /run/greengateway
+      containers:
+        - name: migrate-check
+          image: ghcr.io/greenhat-security/greengateway:878e6c904da65683ca72d312a529ad79984a6978@sha256:db1f8d0d344e9f552a32037301f076b9c5b6934d9db66c0b62024bd7bc355838
+          imagePullPolicy: IfNotPresent
+          args: ["migrate", "check"]
+          envFrom:
+            - configMapRef:
+                name: greengateway-cluster
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          volumeMounts:
+            - name: credentials
+              mountPath: /run/greengateway
+              readOnly: true
+      volumes:
+        - name: projected
+          projected:
+            defaultMode: 0400
+            sources:
+              - secret:
+                  name: gg-ref-pitr-database-url-migration
+                  items:
+                    - key: database-url
+                      path: database-url
+              - secret:
+                  name: gg-ref-pitr-rate-limit-key
+                  items:
+                    - key: rate-limit.primary
+                      path: rate-limit.primary
+              - secret:
+                  name: gg-ref-pitr-database-ca
+                  items:
+                    - key: ca.pem
+                      path: ca.pem
+        - name: credentials
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi

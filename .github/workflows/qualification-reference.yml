@@ -6,14 +6,18 @@
 # deploy/qualification-reference/ and runs the drills with
 # scripts/qualification_reference.py: Part 1's release, bootstrap,
 # deploy-static, deploy-live, netpol and replica-loss, Part 2's db-failover,
-# a scripted PostgreSQL promotion, and Part 3's load, the reference load
-# profile through the NodePort with a reference-only caller whose limits the
-# reference cluster lifts, so it proves nothing about rate limiting under load;
-# alert, which routes one synthetic alert through a reference Prometheus and
-# Alertmanager to a webhook stub, not a page; and audit-outage, which counts
-# what each audit durability mode refuses and drops during a primary outage
-# and an audit-only fault, for the owner's decision. Part 2's pitr and upgrade
-# are being built, and the driver refuses them.
+# a scripted PostgreSQL promotion, pitr, a point-in-time restore into a
+# scratch namespace the drill deletes again, and, when the upgrade-from inputs
+# name a promoted predecessor release, upgrade, a coordinated upgrade from that
+# predecessor to the release in a scratch namespace of its own, which the drill
+# deletes again too, and Part 3's load, the reference load profile through the
+# NodePort with a reference-only caller whose limits the reference cluster
+# lifts, so it proves nothing about rate limiting under load; alert, which
+# routes one synthetic alert through a reference Prometheus and Alertmanager
+# to a webhook stub, not a page; and audit-outage, which counts what each
+# audit durability mode refuses and drops during a primary outage and an
+# audit-only fault, for the owner's decision. Part 3's drills run only when
+# the drills input names them.
 #
 # A reference run shows that the kit runs end to end on one conformant cluster,
 # that one promoted release deploys in cluster mode and passes these drills, and
@@ -62,7 +66,7 @@ name: qualification-reference
         type: string
         default: refs/heads/main
       drills:
-        description: Drills to run, separated by spaces (empty runs every built Part 1 and Part 2 drill; Part 3's run only when named)
+        description: Drills to run, separated by spaces (empty runs every Part 1 and Part 2 drill, upgrade only with the upgrade-from inputs; Part 3's run only when named)
         required: false
         type: string
         default: ""

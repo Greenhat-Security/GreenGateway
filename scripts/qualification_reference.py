@@ -19,13 +19,29 @@ Part 1's drills are release (provenance of the promoted image), bootstrap
 deploy-static, deploy-live, netpol and replica-loss. Part 2's db-failover
 fences the PostgreSQL primary, promotes the streaming standby and repoints the
 primary Service, under the kit's observer, and reconciles the audit markers
-against the promoted primary. Part 2's pitr and upgrade are being built, and
-run refuses them. Part 3's load runs the reference load profile through the
+against the promoted primary. Part 2's pitr takes a base backup of the
+current primary (whichever the primary Service selects, so it runs with or
+without db-failover before it), marks a window with probe markers, closes the
+WAL segment after it, copies the backup and the WAL through the runner into
+the scratch namespace gg-ref-pitr, restores there to a target time between
+two markers under the kit's observer, and reconciles the restored markers
+against that target; the scratch namespace is deleted pass or fail. Part 2's
+upgrade runs only when a promoted predecessor release is given
+(--upgrade-from-*): it verifies the predecessor by the release's own
+provenance path, deploys it with a PostgreSQL of its own in the scratch
+namespace gg-ref-upgrade, reads the schema the predecessor's own migrate built
+and requires docs/deployment/upgrade-support-matrix.json to list the step from
+it to this build's schema, which the release must reach, as coordinated, waits
+until the scratch gateway answers through its NodePort, then runs the
+coordinated upgrade of docs/deployment/postgres.md under the kit's observer
+and checks the schema, the active policy and the audit stream after it; the
+reference deployment is never touched, and the scratch namespace is deleted
+pass or fail. Part 3's load runs the reference load profile through the
 NodePort with a token of the reference-only qualification-load role, whose
 limits the reference cluster lifts: it measures the gateway's request path and
-proves nothing about rate limiting under load. A Part 2 or Part 3 drill needs
-bootstrap in the same run, and a selected drill that did not pass skips the
-drills that build on it.
+proves nothing about rate limiting under load. Part 3's drills run only when
+they are named. A Part 2 or Part 3 drill needs bootstrap in the same run, and
+a selected drill that did not pass skips the drills that build on it.
 
 Part 3's alert drill deploys Prometheus with the shipped rules and an
 Alertmanager (deploy/qualification-reference/40-monitoring.yaml) and routes
@@ -35,28 +51,32 @@ then best_effort, then back to required), a primary outage and an audit-only
 fault under the kit's observer, and records per-replica counts for the owner's
 box-5 decision; it decides nothing. Both need bootstrap in the same run.
 
-Two more sub-commands are internal: `failover` is the fault command of the
-db-failover drill, and `fault` holds the audit-outage drill's two fault
-commands. They run only as the command after `qualification.py observe ...
---`, never by hand, and are left out of --help.
+Four more sub-commands are internal: `failover` is the fault command of the
+db-failover drill, `restore` the one of the pitr drill, `upgrade-procedure`
+the one of the upgrade drill, and `fault` holds the audit-outage drill's two
+fault commands. They run only as the command after `qualification.py observe
+... --`, never by hand, and are left out of --help.
 
 Each observation whose markers are reconciled runs under its own run ID,
-<run-id><suffix> (MARKER_SUFFIXES: -failover now; -pitr-markers,
--pitr-restore and -upgrade when those drills are built; -rq-pri, -rq-aud,
--be-pri and -be-aud for the audit-outage drill's four observations), because
-the kit's marker query selects the request IDs LIKE '<its run ID>-%'.
-replica-loss observes under the bare run ID, so its query would match every
-later observation's markers: it is never reconciled. The load suite's request
-IDs start with proxy-load-, so no marker query matches them.
+<run-id><suffix> (MARKER_SUFFIXES: -failover, -pitr-markers, -pitr-restore
+and -upgrade; -rq-pri, -rq-aud, -be-pri and -be-aud for the audit-outage
+drill's four observations), because the kit's marker query selects the
+request IDs LIKE '<its run ID>-%'. replica-loss observes under the bare
+run ID, so its query would match every later observation's markers:
+it is never reconciled. The load suite's request IDs start with proxy-load-,
+so no marker query matches them.
 
 The driver never creates a cluster. Certificates, passwords, DSNs, the
 rate-limit key and the drill token's signing key are generated in a private
 temporary directory or in memory, reach the cluster only on kubectl's stdin,
 and are deleted when the run ends. The drill token reaches `qualification.py
-observe` only in GREENGATEWAY_BEARER_TOKEN, and the fault command passes it to
-nothing it starts. PostgreSQL is queried with psql inside its own pod, over
+observe` only in GREENGATEWAY_BEARER_TOKEN, and the fault commands pass it to
+nothing they start. PostgreSQL is queried with psql inside its own pod, over
 the pod's socket as the image's postgres user, so no database password is
-used. Records hold identifiers only.
+used; the pitr and upgrade drills' new passwords reach their scratch
+databases only as SCRAM verifiers computed here. The base backup passes
+through the runner's private work directory and is deleted there and on the
+source. Records hold identifiers only.
 
 Exit status: 0 every selected drill and the evidence check passed, 1 a drill
 failed or was skipped, or the evidence check failed, 2 invalid input or
@@ -68,7 +88,9 @@ run exits 2.
 import argparse
 import base64
 from contextlib import contextmanager
+from datetime import timezone
 import hashlib
+import hmac
 import ipaddress
 import json
 import math
@@ -109,6 +131,7 @@ TOKEN_SECONDS = 3600
 DATABASE_HOSTS = ("gg-ref-postgres.gg-ref-deps.svc.cluster.local",
                   "gg-ref-postgres-standby.gg-ref-deps.svc.cluster.local")
 DATABASE = "greengateway"
+RUNTIME_ROLE, MIGRATION_ROLE = "greengateway", "greengateway_migrator"
 WAIT_SECONDS = 300
 OBSERVE_TIMEOUT_SECONDS = 600
 PLACEHOLDER_IMAGE = re.compile(r"ghcr\.io/greenhat-security/greengateway:[0-9a-f]{40}@sha256:[0-9a-f]{64}")
@@ -118,8 +141,6 @@ PLACEHOLDER_CIDR, CIDR_FILE = "cidr: 172.18.0.0/16", "30-network-policies.yaml"
 PART1 = ("release", "bootstrap", "deploy-static", "deploy-live", "netpol", "replica-loss")
 PART2 = ("db-failover", "pitr", "upgrade")
 PART3 = ("load", "alert", "audit-outage")
-# Part 2 drills run refuses until they are built.
-BEING_BUILT = ("pitr", "upgrade")
 # Part 3 drills run refuses until they are built: none, since load, alert and audit-outage are all built.
 LATER = {}
 DRILLS = PART1 + PART2 + PART3
@@ -143,9 +164,8 @@ SAME_RUN = {"bootstrap": ("release", "bootstrap deploys only a release this run 
             "audit-outage": ("bootstrap", "the drill token is signed with the key this run's bootstrap published")}
 EVIDENCE_PARTS = {"deploy_verification": ("release", "bootstrap", "deploy-static", "deploy-live"),
                   "network_policy": ("netpol",), "replica_loss": ("replica-loss",),
-                  "database_failover": ("db-failover",), "load_slo": ("load",)}
-# Evidence entries of the Part 2 drills that are being built.
-BEING_BUILT_EVIDENCE = {"backup_pitr": "pitr", "upgrade": "upgrade"}
+                  "database_failover": ("db-failover",), "backup_pitr": ("pitr",), "upgrade": ("upgrade",),
+                  "load_slo": ("load",)}
 # Evidence entries of the Part 3 drills that are being built: none. alert_delivery and audit_outage_decision
 # are written by monitoring_evidence().
 LATER_EVIDENCE = {}
@@ -184,7 +204,7 @@ OUTAGE_BASELINE_SECONDS = 60
 OUTAGE_RECOVERY_SECONDS = {"primary": 600, "audit-only": 300}
 OUTAGE_RUN_ID_MAX = KIT_RUN_ID_MAX - max(len(MARKER_SUFFIXES[f"audit-outage-{mode}-{fault}"])
                                          for mode, _ in DURABILITY_MODES for fault in OUTAGE_FAULTS)
-AUDIT_TABLE, RUNTIME_ROLE = "greengateway.audit_events", "greengateway"
+AUDIT_TABLE = "greengateway.audit_events"
 PRIVILEGE_SQL = f"SELECT has_table_privilege('{RUNTIME_ROLE}', '{AUDIT_TABLE}', 'INSERT')"
 REVOKE_SQL = f"REVOKE INSERT ON TABLE {AUDIT_TABLE} FROM {RUNTIME_ROLE}"
 GRANT_SQL = f"GRANT INSERT ON TABLE {AUDIT_TABLE} TO {RUNTIME_ROLE}"
@@ -194,29 +214,136 @@ QUEUE_METRIC = "greengateway_audit_queue_depth"
 # Every reason the gateway exports, each at 0 from startup (gateway/src/audit/durable.rs, audit/mod.rs).
 REFUSAL_REASONS = ("admission", "store", "timeout")
 DROP_REASONS = ("closed", "full", "control_full", "disconnected", "sink_error", "sqlite", "postgres")
-DRAIN_SECONDS = 120
+QUEUE_DRAIN_SECONDS = 120
 # After a mode switch's rollout, until the live pods are the new ones; old pods may still be terminating.
 SETTLE_SECONDS = 60
 # One sample of a /metrics answer: its name, its labels if any, its value, and an optional timestamp. The load
 # drill's metric_totals() and the audit-outage drill's metric_counts() both read it.
 METRIC_LINE = re.compile(r"([A-Za-z_:][A-Za-z0-9_:]*)(\{[^}]*\})?\s+(\S+)(?:\s+\S+)?")
 
-# Reference targets of docs/deployment/qualification.md#reference-run. Provisional until the first passing
-# live run sets them from its measurements (reference_target); reference targets, not SLOs.
-REFERENCE_TARGETS = {"failover_rto_seconds": 300, "failover_rpo_seconds": 5,
-                     "restore_rto_seconds": 900, "restore_rpo_seconds": 5}
+# The reference targets, not SLOs, of docs/deployment/qualification.md#reference-run for the one hosted runner:
+# each is reference_target() of the larger value that the two passing baseline runs the section names for it
+# measured. The upgrade drill has none; its unavailable window is measured, not judged.
+REFERENCE_TARGETS = {"failover_rto_seconds": 30, "failover_rpo_seconds": 5,
+                     "restore_rto_seconds": 60, "restore_rpo_seconds": 5}
 
 # The reference PostgreSQL: the Service every client names selects the primary's pods by label.
 PRIMARY_SERVICE, POSTGRES_LABEL = "gg-ref-postgres", ("app.kubernetes.io/name", "gg-ref-postgres")
 FIRST_PRIMARY = "gg-ref-postgres-primary"
 DEPLOYMENT_ID = "qualification-reference"
-MIGRATION_ROLE = "greengateway_migrator"
 COUNTED_TABLES = ("audit_events", "connection_records", "discovery_signals", "policy_documents", "service_tokens")
 # After a failover these equal the snapshot taken before it; the others grow with the drill's own traffic.
 FAILOVER_EQUAL_TABLES = ("connection_records", "policy_documents", "service_tokens")
-# Overlay files a drill applies from its own subdirectory, each with its count of gateway image placeholders.
-DRILL_FILES = {"db-failover": {"40-migrate-check.yaml": 1}}
+# Overlay files a drill applies from its own subdirectory, each with its count of gateway image placeholders,
+# and the one that holds the runner CIDR placeholder, as 30-network-policies.yaml does for bootstrap.
+DRILL_FILES = {"db-failover": {"40-migrate-check.yaml": 1},
+               "pitr": {"50-namespace.yaml": 0, "51-postgres.yaml": 0, "52-checks.yaml": 1, "53-gateway.yaml": 1},
+               "upgrade": {"00-namespace.yaml": 0, "10-postgres.yaml": 0, "20-gateway-config.yaml": 0,
+                           "21-migrate.yaml": 1, "23-import.yaml": 1, "31-gateway.yaml": 1, "40-upgrade.yaml": 1,
+                           "41-migrate-check.yaml": 1}}
+DRILL_CIDR_FILES = {"pitr": "50-namespace.yaml", "upgrade": "00-namespace.yaml"}
+# The upgrade drill's files that run the predecessor; its other gateway files run the release under test.
+PREDECESSOR_FILES = ("21-migrate.yaml", "23-import.yaml", "31-gateway.yaml")
 CHECK_JOB, CHECK_CONTAINER = "greengateway-migrate-check", "migrate-check"
+
+# The pitr drill: the scratch namespace it restores into, its database, and where the files live.
+SCRATCH, SCRATCH_POSTGRES = "gg-ref-pitr", "gg-ref-pitr-postgres"
+SCRATCH_POD = f"{SCRATCH_POSTGRES}-0"
+SCRATCH_HOST = f"{SCRATCH_POSTGRES}.{SCRATCH}.svc.cluster.local"
+SCRATCH_PODS = f"app.kubernetes.io/name={SCRATCH_POSTGRES}"
+# The scratch gateway's /readyz, through its NodePort, which the kind configuration maps to loopback.
+RESTORE_URL = "http://127.0.0.1:30081/readyz"
+DATA_DIRECTORY, WAL_ARCHIVE = "/var/lib/postgresql/data", "/var/lib/postgresql/wal-archive"
+RESTORE_DIRECTORY = f"{DATA_DIRECTORY}/restore"
+# The marker window: a baseline, then markers only; the target lies between two of them.
+MARKER_BASELINE_SECONDS, MARKER_WINDOW_SECONDS = 30, 90
+# A target needs this much room between one marker's acknowledgement and the next marker's sending.
+TARGET_ROOM_SECONDS = 0.1
+ARCHIVE_SECONDS = 120
+COPY_SECONDS = 900
+# The scratch PostgreSQL: its restore init container running, then recovery to the target and promotion.
+STAGE_SECONDS, RECOVERY_SECONDS = 300, 600
+RESTORE_STABLE_SECONDS, RESTORE_OBSERVE_TIMEOUT_SECONDS = 30, 120
+# The whole restore observation, the restore command included.
+RESTORE_OBSERVE_SECONDS = 2400
+SWITCH_SQL = "SELECT pg_walfile_name(pg_switch_wal()), pg_size_bytes(current_setting('wal_segment_size'))"
+ARCHIVER_SQL = "SELECT coalesce(last_archived_wal, ''), failed_count FROM pg_stat_archiver"
+LOGIN_ROLES_SQL = "SELECT rolname FROM pg_authid WHERE rolcanlogin ORDER BY 1"
+# The login roles the scratch gateway and its check Job connect as, and which of their new passwords each gets.
+APP_ROLES = {"greengateway": "runtime", "greengateway_migrator": "migration"}
+ROLE_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+WAL_SEGMENT = re.compile(r"[0-9A-F]{24}")
+HISTORY_FILE = re.compile(r"[0-9A-F]{8}\.history")
+ARCHIVE_NAME = re.compile(r"[0-9A-F]{8}(?:[0-9A-F]{16}(?:\.partial|\.[0-9A-F]{8}\.backup)?|\.history)")
+SCRAM_ITERATIONS = 4096
+SCRATCH_GENERATED = (("Secret", "gg-ref-pitr-postgres-tls"), ("Secret", "gg-ref-pitr-database-url-runtime"),
+                     ("Secret", "gg-ref-pitr-database-url-migration"), ("Secret", "gg-ref-pitr-rate-limit-key"),
+                     ("Secret", "gg-ref-pitr-database-ca"), ("ConfigMap", "gg-ref-pitr-target"))
+# Fixed phrases the scratch PostgreSQL's and its restore container's logs may hold. On failure the drill names
+# which ones it found; it never prints the log lines themselves, where a failed statement could carry a password
+# verifier.
+LOG_PHRASES = (
+    ("restore: no copy arrived", "no copy arrived within 900 s"),
+    ("backup successfully verified", "pg_verifybackup verified the base backup"),
+    ("pg_verifybackup: error", "pg_verifybackup refused the base backup"),
+    ("restore: the base backup was verified", "the init container wrote the recovery settings"),
+    ("starting point-in-time recovery", "starting point-in-time recovery"),
+    ("restored log file", "WAL restored from the copied archive"),
+    ("consistent recovery state reached", "consistent recovery state reached"),
+    ("recovery stopping before commit", "recovery stopped before the first commit after the target"),
+    ("selected new timeline ID", "promoted onto a new timeline"),
+    ("database system is ready to accept connections", "ready to accept connections"),
+    ("recovery ended before configured recovery target was reached", "recovery ended before the target was reached"),
+    ("requested recovery stop point is before consistent recovery point",
+     "the target lies before the backup's consistent point"),
+    ("could not locate required checkpoint record", "the backup's checkpoint record was not found"),
+    ("invalid checkpoint record", "an invalid checkpoint record"),
+    ("unexpected timeline ID", "an unexpected timeline ID in the WAL"),
+    ("has invalid permissions", "the data directory has invalid permissions"),
+    ("insufficient parameter settings", "a setting below the source server's"),
+    ("No space left on device", "no space left on device"),
+)
+
+# The upgrade drill: its scratch namespace, database and logical deployment, the support matrix it reads, the
+# procedure it implements, and the Jobs of the predecessor's bootstrap and of the upgrade.
+UPGRADE, UPGRADE_POSTGRES = "gg-ref-upgrade", "gg-ref-upgrade-postgres"
+UPGRADE_POD = f"{UPGRADE_POSTGRES}-0"
+UPGRADE_HOST = f"{UPGRADE_POSTGRES}.{UPGRADE}.svc.cluster.local"
+UPGRADE_DEPLOYMENT_ID = "qualification-reference-upgrade"
+# The scratch gateway's audited probe route, through its NodePort, which the kind configuration maps to loopback.
+UPGRADE_URL = "http://127.0.0.1:30082/reference/probe"
+# The warm-up before the upgrade's observation. The observer's baseline needs every probe to succeed, and a NodePort
+# with externalTrafficPolicy Local can reach brand-new pods only some seconds after their rollout reports them ready
+# (kube-proxy's rules for their endpoints, Calico's policy for them). So the drill first asks the observer's own
+# address, NodePort 30082 on loopback, anonymously for /readyz, until it answers 200 WARM_UP_PASSES times in a row,
+# WARM_UP_INTERVAL_SECONDS apart, within WARM_UP_SECONDS; each request waits at most as long as the observer's do.
+UPGRADE_READY_URL = "http://127.0.0.1:30082/readyz"
+WARM_UP_PASSES, WARM_UP_INTERVAL_SECONDS, WARM_UP_SECONDS, WARM_UP_REQUEST_SECONDS = 5, 1.0, 120, 5.0
+MATRIX = ROOT / "docs/deployment/upgrade-support-matrix.json"
+UPGRADE_PROCEDURE = "coordinated"
+MIGRATE_JOB, IMPORT_JOB, UPGRADE_JOB = "greengateway-migrate", "greengateway-import", "greengateway-upgrade"
+UPGRADE_GENERATED = (("Secret", "gg-ref-upgrade-postgres-tls"), ("Secret", "gg-ref-upgrade-postgres-superuser"),
+                     ("Secret", "gg-ref-upgrade-database-url-runtime"),
+                     ("Secret", "gg-ref-upgrade-database-url-migration"), ("Secret", "gg-ref-upgrade-rate-limit-key"),
+                     ("Secret", "gg-ref-upgrade-database-ca"), ("ConfigMap", "gg-ref-upgrade-reference-policy"))
+UPGRADE_BASELINE_SECONDS = 30
+DRAIN_SECONDS = 120
+UPGRADE_JOB_SECONDS = 600
+# A container that cannot pull its image this long fails its wait at once, naming the image.
+PULL_SECONDS = 90
+PULL_FAILURES = ("ErrImagePull", "ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull")
+# The whole upgrade observation, the upgrade procedure included.
+UPGRADE_OBSERVE_SECONDS = 2400
+GATEWAY_IMAGE = re.compile(r"ghcr\.io/[a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*@sha256:[0-9a-f]{64}")
+RUNTIME_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE")
+# The tables of the gateway's schema, and how many of them the runtime role lacks one of its four privileges on.
+GRANTS_CHECK_SQL = ("SELECT 'grants', count(*), count(*) FILTER (WHERE NOT ("
+                    + " AND ".join(f"has_table_privilege('{RUNTIME_ROLE}', format('%I.%I', schemaname, tablename), "
+                                   f"'{privilege}')" for privilege in RUNTIME_PRIVILEGES)
+                    + ")) FROM pg_tables WHERE schemaname = 'greengateway'")
+APP_ROLES_SQL = (f"SELECT rolname FROM pg_roles WHERE rolcanlogin AND rolname IN ('{RUNTIME_ROLE}', "
+                 f"'{MIGRATION_ROLE}') ORDER BY 1;\n")
+PRE_UPGRADE_DUMP = "/var/lib/postgresql/data/pre-upgrade.dump"
 
 POLL_SECONDS = 2.0
 FENCE_SECONDS = 120
@@ -295,7 +422,7 @@ LOAD_SIGNAL_WORDS = {"inflight": "in-flight", "pool_waiting": "pool waiting", "a
                      "durability_refusals": "durability refusals"}
 # Every served request is audited, and on a hosted runner the disk under the database volume is the limit: the
 # database, its pg_wal and its WAL archive, as the superuser over the pod's socket, before and after the load.
-POSTGRES_DATA, WAL_ARCHIVE = "/var/lib/postgresql/data", "/var/lib/postgresql/wal-archive"
+POSTGRES_DATA = "/var/lib/postgresql/data"
 STORAGE_SQL = (f"SELECT pg_database_size('{DATABASE}'), (SELECT coalesce(sum(size), 0) FROM pg_ls_waldir()), "
                f"(SELECT coalesce(sum((pg_stat_file('{WAL_ARCHIVE}/' || name)).size), 0) "
                f"FROM pg_ls_dir('{WAL_ARCHIVE}') AS name)")
@@ -335,7 +462,32 @@ class Unrestored(StepFailed):
 
 
 class Runner:
-    """Runs one external command. Its stdin and environment never reach the terminal or a record."""
+    """Runs one external command, or sends the one anonymous HTTP request of the upgrade drill's warm-up. A command's
+    stdin and environment never reach the terminal or a record. It is also the clock every wait polls by, so that
+    the tests can give the driver one that does not sleep."""
+
+    @staticmethod
+    def monotonic():
+        return time.monotonic()
+
+    @staticmethod
+    def sleep(seconds):
+        time.sleep(seconds)
+
+    @staticmethod
+    def http_status(url, timeout):
+        """One anonymous GET of `url` through the kit's own opener, which follows no redirect, as the observer's probes
+        go: the status code, or `error:` and the kit's fixed class of the transport failure, never its text."""
+        request = urllib.request.Request(url, method="GET", headers={"user-agent": "greengateway-qualification/1"})
+        try:
+            with q.http_opener().open(request, timeout=timeout) as response:
+                response.read(q.MAX_RESPONSE_BYTES)
+                return response.status
+        except urllib.error.HTTPError as failure:
+            failure.close()
+            return failure.code
+        except (urllib.error.URLError, OSError, ValueError) as failure:
+            return f"error:{q.error_class(failure)}"
 
     def run(self, command, *, stdin=None, env=None, timeout=WAIT_SECONDS + 60, session=False, cwd=None):
         command = [str(part) for part in command]
@@ -452,11 +604,6 @@ def local_get(port, path):
     if len(body) > HTTP_LIMIT:
         raise StepFailed(f"GET {shown_path} answered more than {HTTP_LIMIT} bytes")
     return body.decode("utf-8", errors="replace")
-
-
-def hold(seconds):
-    """A fault's planned duration."""
-    time.sleep(seconds)
 
 
 def b64url(data):
@@ -618,10 +765,11 @@ def read_counts(path):
     return counts
 
 
-def restore_checks(output, before):
-    """Restore checks 2 to 5 of docs/deployment/backup-and-recovery.md from CHECKS_SQL's output, after a
-    failover: the control-plane counts must equal the snapshot taken before it. Returns the checks and
-    the counts; details hold counts and fixed words only."""
+def restore_checks(output, before, mode="failover"):
+    """Restore checks 2 to 5 of docs/deployment/backup-and-recovery.md from CHECKS_SQL's output. After a
+    failover the control-plane counts must equal the snapshot taken before it; after a restore to a target
+    (mode "restore") no count may exceed the source's, taken after the target, since a higher one means
+    another database. Returns the checks and the counts; details hold counts and fixed words only."""
     what = "the restore checks"
     shapes = {"binding": 3, "policy_active": 2, "audit_stream": 4, "projector": 3}
     values, counted = {}, []
@@ -646,6 +794,16 @@ def restore_checks(output, before):
 
     def check(index, name, ok, detail):
         return {"check": index, "name": name, "status": "passed" if ok else "failed", "detail": detail}
+    if mode == "restore":
+        counts = check(5, "counts", all(new[table] <= old[table] for table in COUNTED_TABLES),
+                       ", ".join(f"{table} {new[table]} (source {old[table]} after the target)"
+                                 for table in COUNTED_TABLES))
+    else:
+        counts = check(5, "counts", not changed,
+                       ", ".join(f"{table} {new[table]} (before {old[table]})" for table in FAILOVER_EQUAL_TABLES)
+                       + "; " + ", ".join(f"{table} {new[table]} (before {old[table]}, not judged: the drill's own "
+                                          "traffic adds to it)" for table in COUNTED_TABLES
+                                          if table not in FAILOVER_EQUAL_TABLES))
     checks = [
         check(2, "deployment binding", bound == 1 and named,
               f"{bound} row{'s' if bound != 1 else ''}, " + (f"naming {DEPLOYMENT_ID}" if named
@@ -653,11 +811,7 @@ def restore_checks(output, before):
         check(3, "active policy", active == 1, f"{active} row{'s' if active != 1 else ''}"),
         check(4, "audit stream and projector checkpoint", rows == span and checkpoint <= head,
               f"{rows} rows, span {span}, head {head}; checkpoint {checkpoint}"),
-        check(5, "counts", not changed,
-              ", ".join(f"{table} {new[table]} (before {old[table]})" for table in FAILOVER_EQUAL_TABLES)
-              + "; " + ", ".join(f"{table} {new[table]} (before {old[table]}, not judged: the drill's own "
-                                 "traffic adds to it)" for table in COUNTED_TABLES
-                                 if table not in FAILOVER_EQUAL_TABLES)),
+        counts,
     ]
     return checks, after
 
@@ -676,25 +830,361 @@ def marker_lines(output, run_id):
     return sorted(lines)
 
 
-def render_drill_files(drill, directory, image):
-    """A drill's own overlay files (deploy/qualification-reference/<drill>/) with the release under test."""
+def render_drill_files(drill, directory, image, cidr=None, predecessor=None):
+    """A drill's own overlay files (deploy/qualification-reference/<drill>/) with the release under test and,
+    in the file that holds its placeholder, the runner CIDR bootstrap read. The upgrade drill's
+    PREDECESSOR_FILES get the predecessor release instead."""
     expected = DRILL_FILES[drill]
     sources = sorted((OVERLAY / drill).glob("*.yaml"))
     if [source.name for source in sources] != sorted(expected):
         raise InputError(f"the overlay's {drill} files differ from the ones the drill applies")
+    if drill == "upgrade" and not predecessor:
+        raise InputError("the upgrade drill's files need the predecessor's image")
     directory.mkdir(parents=True, exist_ok=True)
     rendered = {}
     for source in sources:
         text = source.read_text(encoding="utf-8")
         if len(PLACEHOLDER_IMAGE.findall(text)) != expected[source.name]:
             raise InputError(f"{drill}/{source.name} does not hold the gateway image placeholder exactly as expected")
+        runs = predecessor if drill == "upgrade" and source.name in PREDECESSOR_FILES else image
+        text = PLACEHOLDER_IMAGE.sub(lambda _: runs, text)
+        holds_cidr = source.name == DRILL_CIDR_FILES.get(drill)
+        if text.count(PLACEHOLDER_CIDR) != (1 if holds_cidr else 0):
+            raise InputError(f"{drill}/{source.name} does not hold the runner CIDR placeholder exactly as expected")
+        if holds_cidr:
+            if not cidr:
+                raise InputError(f"{drill}/{source.name} needs the runner CIDR, which this run's bootstrap reads")
+            text = text.replace(PLACEHOLDER_CIDR, f"cidr: {cidr}")
         rendered[source.name] = directory / source.name
-        rendered[source.name].write_text(PLACEHOLDER_IMAGE.sub(image, text), encoding="utf-8")
+        rendered[source.name].write_text(text, encoding="utf-8")
     return rendered
+
+
+def overlay_value(file, configmap, key):
+    """One value of a ConfigMap at the reference overlay's top level, which the upgrade drill runs as it is."""
+    for item in q.manifest_objects([str(OVERLAY / file)]):
+        if item.get("kind") == "ConfigMap" and (item.get("metadata") or {}).get("name") == configmap:
+            value = (item.get("data") or {}).get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+    raise InputError(f"{file} holds no ConfigMap {configmap} with {key}")
+
+
+def bootstrap_grants():
+    """The GRANT statements of 11-bootstrap-roles.yaml, which the upgrade drill gives its scratch database's roles."""
+    lines = [line.strip() for line in overlay_value("11-bootstrap-roles.yaml", "gg-ref-bootstrap-roles-sql",
+                                                    "roles.sql").splitlines() if line.strip().startswith("GRANT ")]
+    if not lines:
+        raise InputError("11-bootstrap-roles.yaml grants the roles nothing")
+    return lines
+
+
+def read_matrix(path=None):
+    """The upgrade support matrix (docs/deployment/upgrade-support-matrix.json) of this checkout: this build's
+    schema, which the release under test must be at, and the schema steps it lists."""
+    try:
+        document = json.loads(Path(MATRIX if path is None else path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise InputError("docs/deployment/upgrade-support-matrix.json cannot be read") from error
+    build = document.get("this_build") if isinstance(document, dict) else None
+    steps = document.get("schema_steps") if isinstance(document, dict) else None
+    schema = build.get("manifest_versions") if isinstance(build, dict) else None
+    if type(schema) is not int or schema < 1 or not isinstance(steps, list):
+        raise InputError("docs/deployment/upgrade-support-matrix.json names no schema of this build or no schema steps")
+    return schema, [step for step in steps if isinstance(step, dict) and type(step.get("from")) is int
+                    and type(step.get("to")) is int]
+
+
+def upgrade_step(matrix, from_schema):
+    """The one step the upgrade drill runs: the matrix's step from the schema the predecessor's own migrate built
+    to the release's, by the coordinated procedure. Any other pair is refused before anything is drained."""
+    to, steps = matrix
+    if from_schema == to:
+        raise InputError(f"the predecessor already runs schema {to}, this build's: a pair without a schema change "
+                         "has no coordinated schema step, which is what the reference drill implements; nothing was "
+                         "drained")
+    found = [step for step in steps if step["from"] == from_schema and step["to"] == to]
+    if len(found) != 1:
+        raise InputError(f"docs/deployment/upgrade-support-matrix.json lists no step from schema {from_schema}, which "
+                         f"the predecessor's own migrate built, to schema {to}, this build's, so the pair has no "
+                         "supported procedure; nothing was drained")
+    procedure = found[0].get("procedure")
+    if procedure != UPGRADE_PROCEDURE:
+        shown_procedure = procedure if isinstance(procedure, str) and re.fullmatch(r"[a-z_]{1,32}", procedure) \
+            else "unnamed"
+        raise InputError(f"the matrix's step from schema {from_schema} to {to} is {shown_procedure}, and the reference "
+                         f"drill implements the {UPGRADE_PROCEDURE} procedure only; nothing was drained")
+    migration = found[0].get("migration")
+    return {"from": from_schema, "to": to, "procedure": procedure,
+            "migration": migration if isinstance(migration, str) and re.fullmatch(r"[a-z0-9_]{1,64}", migration)
+            else None}
+
+
+def pull_failures(pods):
+    """(container, reason) for every container of these pods that waits because its image cannot be pulled."""
+    found = set()
+    for pod in pods:
+        status = pod.get("status") or {}
+        for container in (status.get("initContainerStatuses") or []) + (status.get("containerStatuses") or []):
+            if not isinstance(container, dict):
+                continue
+            reason = safe_word(((container.get("state") or {}).get("waiting") or {}).get("reason"))
+            if reason in PULL_FAILURES:
+                name = container.get("name")
+                found.add((name if q.DNS_LABEL.fullmatch(str(name)) else "a container", reason))
+    return sorted(found)
+
+
+def upgrade_state_sql(to=None, head=None):
+    """The scratch database's state the upgrade drill compares across the upgrade, as the migration role: the
+    ledger, the deployment binding, the active policy and the audit stream; after it also who applied the release's
+    migration and how many audit stream positions from before the upgrade are still there."""
+    sql = (f"SET ROLE {MIGRATION_ROLE};\n"
+           "SELECT 'ledger', coalesce(max(version), 0) FROM greengateway.schema_migrations;\n"
+           "SELECT 'binding', count(*), coalesce(min(deployment_id), '') FROM greengateway.deployment_binding;\n"
+           "SELECT 'policy_active', count(*), coalesce(min(active_version), 0), coalesce(min(document_etag), '') "
+           "FROM greengateway.policy_active;\n"
+           "SELECT 'audit_stream', count(*), coalesce(max(position) - min(position) + 1, 0), "
+           "coalesce(max(position), 0) FROM greengateway.audit_stream;\n")
+    if to is not None:
+        sql += (f"SELECT 'applied_by', coalesce(min(applied_by), '') FROM greengateway.schema_migrations "
+                f"WHERE version = {int(to)};\n"
+                f"SELECT 'kept', count(*) FROM greengateway.audit_stream WHERE position <= {int(head)};\n")
+    return sql
+
+
+def parse_upgrade_state(output):
+    """upgrade_state_sql's answer. The active policy's ETag is kept for comparison only and never recorded."""
+    what = "the upgrade's state query"
+    shapes = {"ledger": 2, "binding": 3, "policy_active": 4, "audit_stream": 4, "applied_by": 2, "kept": 2}
+    values = {}
+    for row in psql_rows(output):
+        if row[0] not in shapes or len(row) != shapes[row[0]] or row[0] in values:
+            raise StepFailed(f"{what} printed an unexpected line")
+        values[row[0]] = row[1:]
+    if not {"ledger", "binding", "policy_active", "audit_stream"} <= set(values):
+        raise StepFailed(f"{what} did not print every value")
+    rows, span, head = (plain_count(value, what) for value in values["audit_stream"])
+    state = {"ledger": plain_count(values["ledger"][0], what),
+             "binding_rows": plain_count(values["binding"][0], what),
+             "binding_named": values["binding"][1] == UPGRADE_DEPLOYMENT_ID,
+             "policy_rows": plain_count(values["policy_active"][0], what),
+             "policy_version": plain_count(values["policy_active"][1], what),
+             "policy_etag": values["policy_active"][2],
+             "audit_rows": rows, "audit_span": span, "audit_head": head}
+    if "applied_by" in values:
+        state["applied_by"] = values["applied_by"][0] if ROLE_NAME.fullmatch(values["applied_by"][0]) else "unknown"
+    if "kept" in values:
+        state["kept"] = plain_count(values["kept"][0], what)
+    return state
+
+
+def recorded_state(state):
+    """A state for a record: counts and identifiers, never the policy's ETag."""
+    return {key: value for key, value in state.items() if key != "policy_etag"}
+
+
+def backup_start(label):
+    """(start segment, timeline) of a base backup, from its backup_label's text."""
+    start = re.search(r"^START WAL LOCATION: [0-9A-F]{1,8}/[0-9A-F]{1,8} \(file ([0-9A-F]{24})\)$", label, re.M)
+    timeline = re.search(r"^START TIMELINE: ([1-9][0-9]{0,9})$", label, re.M)
+    if not start or not timeline or int(start.group(1)[:8], 16) != int(timeline.group(1)):
+        raise StepFailed("the base backup's backup_label does not name its start segment and timeline")
+    return start.group(1), int(timeline.group(1))
+
+
+def segment_number(name, size):
+    """A WAL segment's number on its timeline, for segments of `size` bytes."""
+    return int(name[8:16], 16) * (0x100000000 // size) + int(name[16:], 16)
+
+
+def segment_name(timeline, number, size):
+    per_id = 0x100000000 // size
+    return f"{timeline:08X}{number // per_id:08X}{number % per_id:08X}"
+
+
+def wal_to_copy(names, start, last, size):
+    """What a restore to a target before the end of segment `last` needs from an archive listing: every
+    segment of the backup's timeline from its start segment to `last`, which must all be there, and every
+    timeline history file. Never a segment after `last` (it may still be being written), of another
+    timeline, a .partial or a backup history file."""
+    if start[:8] != last[:8]:
+        raise StepFailed(f"the closed segment {last} is not on the base backup's timeline")
+    first, final = segment_number(start, size), segment_number(last, size)
+    if final < first:
+        raise StepFailed(f"the closed segment {last} lies before the base backup's start {start}")
+    timeline, present = int(start[:8], 16), set(names)
+    segments = [segment_name(timeline, number, size) for number in range(first, final + 1)]
+    missing = [name for name in segments if name not in present]
+    if missing:
+        raise StepFailed(f"the archive lacks {len(missing)} of the {len(segments)} segments from {start} to {last}, "
+                         f"the first {missing[0]}")
+    return segments, sorted(name for name in names if HISTORY_FILE.fullmatch(name))
+
+
+def recovery_target(markers):
+    """The pitr drill's recovery target: midway between the acknowledgement of one served marker and the
+    sending of the next one, both served, the middle such pair of the window, truncated to milliseconds and
+    strictly between the two. With required audit durability the first one's decision record committed before
+    its response, and the second one's after it was sent. Returns (target, first, second)."""
+    pairs = []
+    for first, second in zip(markers, markers[1:]):
+        if not (first.get("ok") and second.get("ok") and second.get("seq") == first.get("seq", 0) + 1):
+            continue
+        acknowledged = q.parse_iso(first.get("acknowledged_at"), "a marker")
+        sent = q.parse_iso(second.get("sent_at"), "a marker")
+        if (sent - acknowledged).total_seconds() >= TARGET_ROOM_SECONDS:
+            pairs.append((acknowledged, sent, first, second))
+    if not pairs:
+        raise StepFailed("no two consecutive markers were both served with room for a recovery target between them")
+    acknowledged, sent, first, second = pairs[len(pairs) // 2]
+    target = acknowledged + (sent - acknowledged) / 2
+    target = target.replace(microsecond=target.microsecond // 1000 * 1000)
+    if not acknowledged < target < sent:
+        raise StepFailed("the recovery target does not lie strictly between the two markers")
+    return target, first, second
+
+
+def postgres_time(moment):
+    """A recovery_target_time PostgreSQL reads: UTC, to the millisecond."""
+    moment = moment.astimezone(timezone.utc)
+    return moment.strftime("%Y-%m-%d %H:%M:%S") + f".{moment.microsecond // 1000:03d}+00"
+
+
+def target_argument(value):
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", value):
+        raise argparse.ArgumentTypeError("expected a UTC time to the millisecond, YYYY-MM-DDTHH:MM:SS.mmmZ")
+    try:
+        return q.parse_iso(value, "--target")
+    except InputError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def scram_verifier(password, salt=None, iterations=SCRAM_ITERATIONS):
+    """PostgreSQL's SCRAM-SHA-256 verifier of a password (RFC 5802, RFC 7677), which PostgreSQL stores as it
+    is: the password itself never reaches the server, its log or psql's error text."""
+    salt = secrets.token_bytes(16) if salt is None else salt
+    salted = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    client_key = hmac.new(salted, b"Client Key", hashlib.sha256).digest()
+    server_key = hmac.new(salted, b"Server Key", hashlib.sha256).digest()
+    stored_key = hashlib.sha256(client_key).digest()
+    return f"SCRAM-SHA-256${iterations}:{b64(salt)}${b64(stored_key)}:{b64(server_key)}"
+
+
+def generated_item(namespace, kind, name, data, labels):
+    """A generated Secret or ConfigMap, for `kubectl create -f -` on stdin."""
+    body = {"apiVersion": "v1", "kind": kind, "metadata": {"name": name, "namespace": namespace, "labels": labels}}
+    if kind == "Secret":
+        body.update(type="Opaque", data={key: b64(value) for key, value in data.items()})
+    else:
+        body["data"] = data
+    return body
+
+
+def container_status(pod, name, init=False):
+    statuses = (pod.get("status") or {}).get("initContainerStatuses" if init else "containerStatuses") or []
+    return next((status for status in statuses if isinstance(status, dict) and status.get("name") == name), {})
+
+
+def safe_word(value):
+    """A Kubernetes reason as printed: a plain word, or nothing."""
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z]{1,64}", value) else None
+
+
+def exit_code(state):
+    code = (state or {}).get("exitCode")
+    return code if type(code) is int else None
+
+
+def restore_problem(pod):
+    """Why the scratch PostgreSQL pod can no longer reach the target, or None while it still may: its restore
+    init container stopped with an error or cannot start, or its server stopped (PostgreSQL stops with FATAL when
+    the WAL ends before the target) or cannot start."""
+    init = container_status(pod, "restore", init=True)
+    for terminated in (((init.get("state") or {}).get("terminated")), ((init.get("lastState") or {}).get("terminated"))):
+        if isinstance(terminated, dict) and exit_code(terminated) != 0:
+            return f"the restore init container exited {exit_code(terminated)}"
+    server = container_status(pod, "postgres")
+    terminated = (server.get("lastState") or {}).get("terminated") or (server.get("state") or {}).get("terminated")
+    restarts = server.get("restartCount") if type(server.get("restartCount")) is int else 0
+    if restarts or terminated:
+        return (f"the scratch PostgreSQL stopped during recovery (exit code {exit_code(terminated)}, restarts "
+                f"{restarts})")
+    for name, status in (("restore init container", init), ("scratch PostgreSQL", server)):
+        waiting = safe_word(((status.get("state") or {}).get("waiting") or {}).get("reason"))
+        if waiting in q.STARTUP_FAILURES:
+            return f"the {name} cannot start ({waiting})"
+    return None
+
+
+def container_lines(pod):
+    """One line per container of a pod: its state, reason, exit code and restarts; values are checked words
+    and numbers only."""
+    status = pod.get("status") or {}
+    lines = []
+    for container in (status.get("initContainerStatuses") or []) + (status.get("containerStatuses") or []):
+        if not isinstance(container, dict):
+            continue
+        state = container.get("state") or {}
+        kind = next(iter(state), "unknown")
+        detail = state.get(kind) if isinstance(state.get(kind), dict) else {}
+        reason, code = safe_word(detail.get("reason")), exit_code(detail)
+        name = container.get("name") if q.DNS_LABEL.fullmatch(str(container.get("name"))) else "a container"
+        restarts = container.get("restartCount") if type(container.get("restartCount")) is int else 0
+        lines.append(f"{name}: {safe_word(kind) or 'unknown'}" + (f", {reason}" if reason else "")
+                     + (f", exit code {code}" if code is not None else "") + f", restarts {restarts}")
+    return lines
+
+
+def log_phrases(text):
+    """Which LOG_PHRASES a log holds, and how many FATAL and PANIC lines: fixed words only."""
+    found = [said for phrase, said in LOG_PHRASES if phrase in text]
+    fatal = sum(1 for line in text.splitlines() if "FATAL:" in line or "PANIC:" in line)
+    return found + ([f"{fatal} FATAL or PANIC line{'s' if fatal != 1 else ''}"] if fatal else [])
 
 
 def number(value):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def shown_answer(status, error=None):
+    """What one probe got, safe for a public log: its HTTP status, `error:` and the kit's fixed class of a transport
+    failure, or "no answer"."""
+    if type(status) is int and 100 <= status <= 599:
+        return str(status)
+    if isinstance(status, str) and re.fullmatch(r"error:[a-z]{1,16}", status):
+        return status
+    if isinstance(error, str) and re.fullmatch(r"[a-z]{1,16}", error):
+        return f"error:{error}"
+    return "no answer"
+
+
+def answers_text(answers):
+    """{answer: count} as `200 (5), error:connection (2)`."""
+    return ", ".join(f"{answer} ({count})" for answer, count in sorted(answers.items()))
+
+
+def baseline_summary(observation):
+    """Why an observation aborted on its baseline, as far as the kit's record shows it, safe for a public log: how many
+    of its traffic samples failed, what they got (status codes or the kit's error classes, with counts) and where the
+    failing ones fell; or, when every traffic sample succeeded, that a cluster sample was the unhealthy one, which the
+    record does not keep."""
+    samples = [sample for sample in observation.get("markers") or [] if isinstance(sample, dict)]
+    if not samples:
+        return "its record holds no traffic sample"
+    failing = [sample for sample in samples if sample.get("ok") is not True]
+    if not failing:
+        replicas = (observation.get("parameters") or {}).get("expected_replicas")
+        expected = f"exactly {replicas} pods" if type(replicas) is int else "the expected pods"
+        return (f"all {len(samples)} traffic samples succeeded, so a cluster sample was the unhealthy one: it did not "
+                f"show {expected}, all ready, or its kubectl call failed (the kit's record keeps no cluster samples)")
+    answers = {}
+    for sample in failing:
+        answer = shown_answer(sample.get("status"), sample.get("error"))
+        answers[answer] = answers.get(answer, 0) + 1
+    numbers = sorted(sample["seq"] for sample in failing if type(sample.get("seq")) is int)
+    where = f"; the first failing one was sample {numbers[0]} and the last sample {numbers[-1]}" if numbers else ""
+    return f"{len(failing)} of its {len(samples)} traffic samples failed: {answers_text(answers)}{where}"
 
 
 def render_overlay(directory, image, cidr):
@@ -1156,18 +1646,18 @@ class MonitoringDrills:
 
     def prometheus_ready(self, groups, alerts):
         """Prometheus's own view, read every MONITORING_POLL_SECONDS until every shipped rule is loaded and
-        evaluated ok, an Alertmanager is found and both replicas are scraped, or PROMETHEUS_SECONDS pass. The
-        scraped replicas are recorded, never judged."""
-        deadline = time.monotonic() + PROMETHEUS_SECONDS
+        evaluated ok, an Alertmanager is found and both replicas are scraped, or PROMETHEUS_SECONDS pass by the
+        runner's clock. The scraped replicas are recorded, never judged."""
+        deadline = self.clock() + PROMETHEUS_SECONDS
         while True:
             try:
                 with self.forwarded("deployment/gg-ref-prometheus", MONITORING, PROMETHEUS_PORT) as port:
                     state = self.prometheus_state(port, groups, alerts)
             except StepFailed as error:
                 state = {"unreadable": str(error)}
-            if (not prometheus_problems(state) and state["targets_up"] >= REPLICAS) or time.monotonic() >= deadline:
+            if (not prometheus_problems(state) and state["targets_up"] >= REPLICAS) or self.clock() >= deadline:
                 break
-            time.sleep(MONITORING_POLL_SECONDS)
+            self.runner.sleep(MONITORING_POLL_SECONDS)
         problems = prometheus_problems(state)
         if problems:
             raise StepFailed("; ".join(problems) + f" (read for {PROMETHEUS_SECONDS} s)")
@@ -1212,7 +1702,7 @@ class MonitoringDrills:
                     except StepFailed:
                         if attempt == FORWARD_ATTEMPTS:
                             raise
-                        time.sleep(FORWARD_RETRY_SECONDS)
+                        self.runner.sleep(FORWARD_RETRY_SECONDS)
                 result = self.call(self.alert_command(port), env=env, timeout=ALERT_TIMEOUT_SECONDS + 120, check=False)
         finally:
             if (self.records / "alert/alert.json").is_file():
@@ -1228,10 +1718,10 @@ class MonitoringDrills:
 
     def webhook_delivery(self, sent):
         """Seconds from the alert to the stub's first `POST /alerts 204` at or after it (its log has whole
-        seconds), and how many it logged, read every MONITORING_POLL_SECONDS for at most WEBHOOK_SECONDS.
-        The log is read, never printed."""
+        seconds), and how many it logged, read every MONITORING_POLL_SECONDS for at most WEBHOOK_SECONDS by the
+        runner's clock. The log is read, never printed."""
         floor = sent.replace(microsecond=0)
-        deadline = time.monotonic() + WEBHOOK_SECONDS
+        deadline = self.clock() + WEBHOOK_SECONDS
         while True:
             output = self.call(self.kubectl(["logs", "deployment/gg-ref-alert-receiver", "--since=10m"], MONITORING),
                                show=False, check=False).stdout
@@ -1247,10 +1737,10 @@ class MonitoringDrills:
                         seen.append(at)
             if seen:
                 return round(max(0.0, (min(seen) - sent).total_seconds()), 1), len(seen)
-            if time.monotonic() >= deadline:
+            if self.clock() >= deadline:
                 raise StepFailed(f"the {RECEIVER} webhook stub logged no notification within {WEBHOOK_SECONDS} s of "
                                  "the alert")
-            time.sleep(MONITORING_POLL_SECONDS)
+            self.runner.sleep(MONITORING_POLL_SECONDS)
 
     def active_rules(self):
         """The shipped rules' alerts Prometheus holds pending or firing, or None when they cannot be read."""
@@ -1456,7 +1946,7 @@ class MonitoringDrills:
                 entry["replicas"], voided = replica_deltas(before, after)
                 waiting = [row["replica"] for row in after if row["queue_depth"]]
                 self.say("read the audit counters again, " + (
-                    f"with events still queued on {', '.join(waiting)} after {DRAIN_SECONDS} s" if waiting
+                    f"with events still queued on {', '.join(waiting)} after {QUEUE_DRAIN_SECONDS} s" if waiting
                     else "once every replica's audit queue was empty"))
                 for row in entry["replicas"]:
                     print(outage_replica_line(words, seconds, row), flush=True)
@@ -1585,13 +2075,14 @@ class MonitoringDrills:
                     raise StepFailed(f"a gateway replica's audit counters could not be read: {error}") from None
 
     def drained_counters(self):
-        """Each replica's counters once its audit queue is empty, read for at most DRAIN_SECONDS."""
-        deadline = time.monotonic() + DRAIN_SECONDS
+        """Each replica's counters once its audit queue is empty, read for at most QUEUE_DRAIN_SECONDS by the
+        runner's clock."""
+        deadline = self.clock() + QUEUE_DRAIN_SECONDS
         while True:
             counters = self.replica_counters()
-            if all(row["queue_depth"] == 0 for row in counters) or time.monotonic() >= deadline:
+            if all(row["queue_depth"] == 0 for row in counters) or self.clock() >= deadline:
                 return counters
-            time.sleep(MONITORING_POLL_SECONDS)
+            self.runner.sleep(MONITORING_POLL_SECONDS)
 
     def reconcile_outage(self, mode, fault):
         """The kit's reconcile with no recovery-point target: a measurement, verdict measured."""
@@ -1750,8 +2241,10 @@ class Kube:
             raise StepFailed(f"kubectl {' '.join(arguments[:2])} did not return a JSON object")
         return document
 
-    def psql(self, pod, *, sql=None, stdin=None, timeout=WAIT_SECONDS + 60, namespace=DEPS):
-        return self.call(self.kubectl(psql_arguments(pod, sql), namespace), stdin=stdin, timeout=timeout, show=False)
+    def psql(self, pod, *, sql=None, stdin=None, timeout=WAIT_SECONDS + 60, namespace=DEPS, check=True,
+             private=False):
+        return self.call(self.kubectl(psql_arguments(pod, sql), namespace), stdin=stdin, timeout=timeout, show=False,
+                         check=check, private=private)
 
     def postgres_state(self):
         """The primary Service's selector and the reference PostgreSQL StatefulSets."""
@@ -1771,24 +2264,107 @@ class Kube:
                              "1 replica, not one")
         return chosen[0], selector, statefulsets
 
-    @staticmethod
-    def poll(seconds, probe):
-        """probe() every POLL_SECONDS until it returns a true value, which is returned, or `seconds` pass."""
-        deadline = time.monotonic() + seconds
+    def clock(self):
+        """Seconds by the runner's clock, which every wait polls by."""
+        return self.runner.monotonic()
+
+    def poll(self, seconds, probe):
+        """probe() every POLL_SECONDS until it returns a true value, which is returned, or `seconds` pass by the
+        runner's clock."""
+        deadline = self.clock() + seconds
         while True:
             value = probe()
-            if value or time.monotonic() >= deadline:
+            if value or self.clock() >= deadline:
                 return value
-            time.sleep(POLL_SECONDS)
+            self.runner.sleep(POLL_SECONDS)
 
     def wait_gone(self, match_labels, seconds):
         """Seconds until no pod matches, or None. kubectl wait --for=delete errors when nothing matches."""
         if not match_labels:
             raise StepFailed("an empty pod selector would match every pod")
-        started = time.monotonic()
+        started = self.clock()
         gone = self.poll(seconds, lambda: not items_of(self.get_json(["get", "pods", "-l",
                                                                       label_selector(match_labels)], DEPS)))
-        return round(time.monotonic() - started, 1) if gone else None
+        return round(self.clock() - started, 1) if gone else None
+
+    def ready_endpoints(self, service=PRIMARY_SERVICE, namespace=DEPS):
+        """The pods a Service's EndpointSlices list as ready."""
+        names = []
+        for item in items_of(self.get_json(["get", "endpointslices", "-l", f"kubernetes.io/service-name={service}"],
+                                           namespace)):
+            for endpoint in item.get("endpoints") or []:
+                # An unset ready condition means ready, as the EndpointSlice API defines it.
+                if isinstance(endpoint, dict) and (endpoint.get("conditions") or {}).get("ready") is not False:
+                    names.append((endpoint.get("targetRef") or {}).get("name"))
+        return sorted(str(name) for name in names)
+
+    def check_job_state(self, namespace=NAMESPACE):
+        return self.job_state(CHECK_JOB, namespace)
+
+    def job_state(self, name, namespace):
+        """Complete or Failed once the Job has finished, else None."""
+        conditions = (self.get_json(["get", "job", name], namespace).get("status") or {}).get("conditions")
+        for condition in conditions or []:
+            if isinstance(condition, dict) and condition.get("status") == "True" \
+                    and condition.get("type") in ("Complete", "Failed"):
+                return condition["type"]
+        return None
+
+    def wait_job(self, name, namespace, seconds, images=None):
+        """The Job's end, Complete or Failed, polled for at most `seconds` (None at the bound). Its pods carry
+        app=<name>. A container of them that cannot pull its image for PULL_SECONDS fails the wait at once, naming
+        the image (`images`: what each container runs, as the failure says it)."""
+        since = []
+
+        def probe():
+            state = self.job_state(name, namespace)
+            if state:
+                return state
+            failing = pull_failures(items_of(self.get_json(["get", "pods", "-l", f"app={name}"], namespace)))
+            if not failing:
+                since.clear()
+                return None
+            since[:] = since or [self.clock()]
+            if self.clock() - since[0] >= PULL_SECONDS:
+                container, reason = failing[0]
+                raise StepFailed(f"{(images or {}).get(container, f'the image of the container {container}')} could "
+                                 f"not be pulled: the container {container} of the Job {name} was {reason} for "
+                                 f"{PULL_SECONDS} s")
+            return None
+        return self.poll(seconds, probe)
+
+    def show_job(self, name, namespace, containers):
+        """Why a Job failed: one line per container of its pods (state, reason, exit code, restarts), and the last
+        lines of the named gateway containers, the gateway binary, which redacts DSNs."""
+        try:
+            pods = items_of(self.get_json(["get", "pods", "-l", f"app={name}"], namespace))
+        except (StepFailed, InputError):
+            pods = []
+        for pod in pods:
+            for line in container_lines(pod):
+                print(f"  {name}/{line}", file=sys.stderr)
+        for container in containers:
+            self.call(self.kubectl(["logs", f"job/{name}", "-c", container, "--tail", "20"], namespace), check=False)
+
+    def show_check_job(self, namespace=NAMESPACE):
+        """Why the check Job failed: its containers' states, and the last lines of the gateway binary (which
+        redacts DSNs); never its init container's."""
+        try:
+            pods = items_of(self.get_json(["get", "pods", "-l", f"app={CHECK_JOB}"], namespace))
+        except (StepFailed, InputError):
+            pods = []
+        for pod in pods:
+            status = pod.get("status") or {}
+            for container in (status.get("initContainerStatuses") or []) + (status.get("containerStatuses") or []):
+                state = (container or {}).get("state") or {}
+                kind = next(iter(state), "unknown")
+                detail = state.get(kind) if isinstance(state.get(kind), dict) else {}
+                reason = detail.get("reason") if re.fullmatch(r"[A-Za-z]{1,64}", str(detail.get("reason"))) else None
+                code = detail.get("exitCode") if type(detail.get("exitCode")) is int else None
+                print(f"  {container.get('name')}: {kind}" + (f", {reason}" if reason else "")
+                      + (f", exit code {code}" if code is not None else ""), file=sys.stderr)
+        self.call(self.kubectl(["logs", f"job/{CHECK_JOB}", "-c", CHECK_CONTAINER, "--tail", "20"], namespace),
+                  check=False)
 
 
 class LoadSampler:
@@ -2091,6 +2667,9 @@ class Run(LoadDrill, MonitoringDrills, Kube):
         self.run_id = args.run_id
         self.image = f"ghcr.io/{args.repository.lower()}@{args.release_digest}" if args.repository else \
             f"ghcr.io/<repository>@{args.release_digest}"
+        # The upgrade drill's predecessor, by digest from the same repository.
+        self.predecessor = self.image.split("@")[0] + "@" + (getattr(args, "upgrade_from_digest", None)
+                                                             or "<predecessor-digest>")
         self.cidr = self.signing_key = self.kid = None
         self.results = {}
         self.inconclusive = False
@@ -2131,17 +2710,19 @@ class Run(LoadDrill, MonitoringDrills, Kube):
         return self.kit("netpol", "--context", a.context, "--kubectl", a.kubectl, "--cases", CASES,
                         "--run-id", self.run_id, "--output-dir", self.records / "netpol")
 
-    def observation(self, drill, run_id, output_dir, options, fault):
-        """The kit's observer on the gateway's audited probe route, with a fault command after --: one shape
-        for every drill, so --allow-plain-http reaches each of them."""
+    def observation(self, drill, run_id, output_dir, options, fault=None, *, namespace=NAMESPACE, url=None,
+                    replicas=REPLICAS, anonymous=False):
+        """The kit's observer, by default on the gateway's audited probe route, with a fault command after --
+        when one is given: one shape for every drill, so --allow-plain-http reaches each of them."""
         a = self.args
         command = self.kit("observe", "--drill", drill, "--context", a.context, "--kubectl", a.kubectl,
-                           "--namespace", NAMESPACE, "--selector", SELECTOR, "--container", CONTAINER,
-                           "--url", a.probe_url, "--replicas", str(REPLICAS), "--expect-digest", a.release_digest,
-                           *options, "--run-id", run_id, "--output-dir", output_dir)
+                           "--namespace", namespace, "--selector", SELECTOR, "--container", CONTAINER,
+                           "--url", url or a.probe_url, "--replicas", str(replicas), "--expect-digest",
+                           a.release_digest, *(["--anonymous"] if anonymous else []), *options, "--run-id", run_id,
+                           "--output-dir", output_dir)
         if a.allow_plain_http:
             command.append("--allow-plain-http")
-        return command + ["--"] + list(fault)
+        return command + (["--"] + list(fault) if fault else [])
 
     def observe_command(self, pod):
         return self.observation("replica-loss", self.run_id, self.records / "replica-loss",
@@ -2162,16 +2743,93 @@ class Run(LoadDrill, MonitoringDrills, Kube):
                                  "--timeout-seconds", str(OBSERVE_TIMEOUT_SECONDS)],
                                 self.failover_command(fence, promote))
 
-    def reconcile_command(self, drill, rpo_target):
+    def reconcile_command(self, drill, rpo_target, cutoff=None):
         folder = self.records / drill
         return self.kit("reconcile", "--observation", folder / f"observe-{drill}.json", "--recorded",
-                        folder / "recorded.txt", "--rpo-target-seconds", str(rpo_target), "--output-dir", folder)
+                        folder / "recorded.txt", *(["--cutoff", cutoff] if cutoff else []), "--rpo-target-seconds",
+                        str(rpo_target), "--output-dir", folder)
+
+    def markers_observe_command(self):
+        """pitr's marker window on the reference gateway's audited probe route: a baseline, then markers only."""
+        return self.observation("pitr-markers", self.run_id + MARKER_SUFFIXES["pitr-markers"],
+                                self.records / "pitr-markers",
+                                ["--baseline-seconds", str(MARKER_BASELINE_SECONDS),
+                                 "--duration-seconds", str(MARKER_WINDOW_SECONDS)])
+
+    def restore_command(self, target):
+        """The pitr fault command: this script's internal restore sub-command."""
+        a = self.args
+        return [sys.executable, SCRIPTS / "qualification_reference.py", "restore", "--context", a.context,
+                "--kubectl", a.kubectl, "--run-id", self.run_id, "--backup", self.work / "pitr",
+                "--manifests", self.work / "drills" / "pitr", "--tls", self.work / "pitr-tls", "--target", target,
+                "--counts", self.work / "pitr" / "counts.json", "--records-dir", self.records / "pitr-restore"]
+
+    def restore_observe_command(self, target):
+        """The restore under the kit's observer, timed until one scratch replica answers /readyz, anonymously:
+        the scratch serves no audited route and gets no drill token."""
+        return self.observation("pitr-restore", self.run_id + MARKER_SUFFIXES["pitr-restore"],
+                                self.records / "pitr-restore",
+                                ["--baseline-seconds", "0", "--stable-seconds", str(RESTORE_STABLE_SECONDS),
+                                 "--timeout-seconds", str(RESTORE_OBSERVE_TIMEOUT_SECONDS)],
+                                self.restore_command(target), namespace=SCRATCH, url=RESTORE_URL, replicas=1,
+                                anonymous=True)
+
+    def basebackup_arguments(self, pod, backup):
+        """pg_basebackup inside the primary's pod, over its socket as postgres (the hba's local replication
+        line), into a directory on its data volume beside the data directory."""
+        return ["exec", pod, "-c", "postgres", "--", "pg_basebackup", f"--pgdata={backup}", "--wal-method=stream",
+                "--checkpoint=fast", f"--label=gg-ref-pitr-{self.run_id}", "--no-password", "--username=postgres"]
 
     def check_job_commands(self, manifest="<rendered>/db-failover/40-migrate-check.yaml"):
         return {"apply": self.kubectl(["apply", "-f", manifest], NAMESPACE),
                 "state": self.kubectl(["get", "job", CHECK_JOB, "-o", "json"], NAMESPACE),
                 "delete": self.kubectl(["delete", "job", CHECK_JOB, "--ignore-not-found", "--cascade=foreground",
                                         "--wait=true", f"--timeout={WAIT_SECONDS}s"], NAMESPACE)}
+
+    def predecessor_command(self):
+        """The upgrade drill's predecessor, verified by the release's own path: image_evidence.py verify with the
+        predecessor's digest, commit, ref and image evidence."""
+        a = self.args
+        command = [sys.executable, SCRIPTS / "image_evidence.py", "verify", "--repository", a.repository,
+                   "--digest", a.upgrade_from_digest or "<predecessor-digest>",
+                   "--sha", a.upgrade_from_sha or "<predecessor-sha>",
+                   "--ref", a.upgrade_from_ref or "<predecessor-ref>",
+                   "--evidence", a.upgrade_from_evidence_dir or "<predecessor-evidence-dir>",
+                   "--output", self.work / "predecessor-verification"]
+        if a.gh:
+            command += ["--gh", a.gh]
+        if a.trusted_root:
+            command += ["--trusted-root", a.trusted_root]
+        return command
+
+    def upgrade_procedure_command(self):
+        """The upgrade drill's fault command: this script's internal upgrade-procedure sub-command."""
+        a = self.args
+        return [sys.executable, SCRIPTS / "qualification_reference.py", "upgrade-procedure", "--context", a.context,
+                "--kubectl", a.kubectl, "--from-image", self.predecessor, "--to-image", self.image,
+                "--manifests", self.work / "drills" / "upgrade", "--records-dir", self.records / "upgrade"]
+
+    def upgrade_observe_command(self):
+        """The coordinated upgrade under the kit's observer, on the scratch gateway's audited probe route: the
+        disruption is expected, and recovery needs both replicas on the release's digest."""
+        return self.observation("upgrade", self.run_id + MARKER_SUFFIXES["upgrade"], self.records / "upgrade",
+                                ["--baseline-seconds", str(UPGRADE_BASELINE_SECONDS), "--expect-disruption",
+                                 "--stable-seconds", str(STABLE_SECONDS),
+                                 "--timeout-seconds", str(OBSERVE_TIMEOUT_SECONDS)],
+                                self.upgrade_procedure_command(), namespace=UPGRADE, url=UPGRADE_URL)
+
+    def upgrade_deploy_command(self):
+        """Runbook section 7: the deploy verification against the new digest, after the upgrade."""
+        a = self.args
+        return self.kit("deploy", "--deployment", DEPLOYMENT, "--container", CONTAINER, "--service", DEPLOYMENT,
+                        "--expected-digest", a.release_digest, "--repository", self.image.split("@")[0],
+                        "--admin-exposure", "loopback", "--min-replicas", str(REPLICAS), "--run-id", self.run_id,
+                        "--output-dir", self.records / "upgrade", "--context", a.context, "--kubectl", a.kubectl,
+                        "--namespace", UPGRADE)
+
+    def delete_job_command(self, name, namespace):
+        return self.kubectl(["delete", "job", name, "--ignore-not-found", "--cascade=foreground", "--wait=true",
+                             f"--timeout={WAIT_SECONDS}s"], namespace)
 
     def evidence_command(self):
         return self.kit("evidence", self.records / "evidence.json", "--records-dir", self.records)
@@ -2200,6 +2858,10 @@ class Run(LoadDrill, MonitoringDrills, Kube):
             return [display(self.netpol_command())]
         if drill == "db-failover":
             return self.failover_plan_lines()
+        if drill == "pitr":
+            return self.pitr_plan_lines()
+        if drill == "upgrade":
+            return self.upgrade_plan_lines()
         if drill == "load":
             return self.load_plan_lines()
         if drill == "alert":
@@ -2239,6 +2901,118 @@ class Run(LoadDrill, MonitoringDrills, Kube):
                   display(check["delete"]) + "   # pass or fail",
                   f"  then rto_seconds is judged against the reference target "
                   f"{REFERENCE_TARGETS['failover_rto_seconds']} s"]
+        return lines
+
+    def pitr_plan_lines(self):
+        pod, backup, local = "<current primary>-0", f"{DATA_DIRECTORY}/pitr-{self.run_id}", self.work / "pitr"
+        markers_as = f"{self.run_id}{MARKER_SUFFIXES['pitr-markers']}"
+        fault = Restore(argparse.Namespace(kubectl=self.args.kubectl, context=self.args.context,
+                                           manifests="<rendered>/pitr", backup=local), None)
+        lines = [display(self.kubectl(["get", "service", PRIMARY_SERVICE, "-o", "json"], DEPS))
+                 + "   # and statefulsets: its selector names the current primary, with or without db-failover",
+                 display(self.kubectl(["get", "namespace", SCRATCH, "--ignore-not-found", "-o", "name"]))
+                 + "   # refuses a scratch namespace that exists",
+                 display(self.kubectl(self.basebackup_arguments(pod, backup), DEPS)),
+                 display(self.kubectl(["exec", pod, "-c", "postgres", "--", "rm", "-f",
+                                       f"{backup}/postgresql.auto.conf"], DEPS))
+                 + "   # after a failover it holds the clone's primary_conninfo",
+                 display(self.kubectl(["cp", f"{pod}:{backup}", local / "base", "-c", "postgres"], DEPS))
+                 + "   # through the runner; backup_label names the start segment and timeline",
+                 "GREENGATEWAY_BEARER_TOKEN=<minted for this run> " + display(self.markers_observe_command()),
+                 "  the recovery target: midway between the acknowledgement of one served marker and the sending of "
+                 "the next, the middle such pair",
+                 display(self.kubectl(psql_arguments(pod, SWITCH_SQL), DEPS)) + "   # after the marker window",
+                 display(self.kubectl(psql_arguments(pod, ARCHIVER_SQL), DEPS))
+                 + f"   # until it names that segment or a later one, at most {ARCHIVE_SECONDS} s",
+                 display(self.kubectl(psql_arguments(pod), DEPS))
+                 + "   # on stdin: the five counts of restore check 5, the source after the target",
+                 display(self.kubectl(["exec", pod, "-c", "postgres", "--", "ls", "-1", WAL_ARCHIVE], DEPS)),
+                 display(self.kubectl(["cp", f"{pod}:{WAL_ARCHIVE}/<file>", local / "wal" / "<file>", "-c",
+                                       "postgres"], DEPS))
+                 + "   # each segment of the backup's timeline from its start to that segment, each checked to be "
+                 "the server's whole wal_segment_size, and every timeline history file; never a later segment",
+                 f"openssl: a scratch CA and a server certificate for {SCRATCH_HOST} (private temporary directory)",
+                 display(self.restore_observe_command("<recovery target>")),
+                 "  which runs:"]
+        lines += [f"  restore: {line}" for line in fault.plan_lines()]
+        lines += [display(self.kubectl(psql_arguments(SCRATCH_POD), SCRATCH)) + f"   # on stdin: SET ROLE "
+                  f"{MIGRATION_ROLE} and the observer's audit-markers.sql (request IDs LIKE '{markers_as}-%'), "
+                  "into recorded.txt",
+                  display(self.reconcile_command("pitr-markers", REFERENCE_TARGETS["restore_rpo_seconds"],
+                                                 "<recovery target>")),
+                  f"  then restore_duration_seconds is judged against the reference target "
+                  f"{REFERENCE_TARGETS['restore_rto_seconds']} s",
+                  display(self.kubectl(["delete", "namespace", SCRATCH, "--ignore-not-found", "--wait=true",
+                                        f"--timeout={WAIT_SECONDS}s"])) + "   # pass or fail",
+                  display(self.kubectl(["exec", pod, "-c", "postgres", "--", "rm", "-rf", backup], DEPS))
+                  + "   # pass or fail"]
+        return lines
+
+    def upgrade_plan_lines(self):
+        rendered = Path("<rendered>/upgrade")
+        fault = UpgradeProcedure(argparse.Namespace(kubectl=self.args.kubectl, context=self.args.context,
+                                                    manifests=rendered, to_image=self.image), None)
+        observed_as = f"{self.run_id}{MARKER_SUFFIXES['upgrade']}"
+        lines = [display(self.predecessor_command()) + "   # the predecessor, by the release's own verification path, "
+                 "before anything deploys it",
+                 display(self.kubectl(["get", "namespace", UPGRADE, "--ignore-not-found", "-o", "name"]))
+                 + "   # refuses a scratch namespace that exists",
+                 f"openssl: a scratch CA and a server certificate for {UPGRADE_HOST} (private temporary directory)",
+                 display(self.kubectl(["apply", "-f", rendered / "00-namespace.yaml"]))
+                 + "   # Pod Security restricted, default-deny NetworkPolicies",
+                 display(self.kubectl(["create", "-f", "-"])) + "   # on stdin: "
+                 + ", ".join(f"{kind} {UPGRADE}/{name}" for kind, name in UPGRADE_GENERATED)
+                 + "; the new passwords exist in memory only",
+                 display(self.kubectl(["apply", "-f", rendered / "10-postgres.yaml"])),
+                 display(self.kubectl(["rollout", "status", f"statefulset/{UPGRADE_POSTGRES}",
+                                       f"--timeout={WAIT_SECONDS}s"], UPGRADE)),
+                 display(self.kubectl(psql_arguments(UPGRADE_POD), UPGRADE)) + "   # on stdin: CREATE ROLE greengateway "
+                 "and greengateway_migrator with SCRAM verifiers computed here, and 11-bootstrap-roles.yaml's grants",
+                 display(self.kubectl(["apply", "-f", rendered / "20-gateway-config.yaml"])),
+                 display(self.kubectl(["apply", "-f", rendered / "21-migrate.yaml"])) + "   # the predecessor's own "
+                 "migrate up",
+                 display(self.kubectl(["get", "job", MIGRATE_JOB, "-o", "json"], UPGRADE))
+                 + f"   # until Complete or Failed, at most {WAIT_SECONDS} s; a predecessor image that cannot be pulled "
+                 f"for {PULL_SECONDS} s fails it",
+                 display(self.kubectl(psql_arguments(UPGRADE_POD), UPGRADE)) + "   # on stdin: 22-grants.yaml's grants",
+                 display(self.kubectl(psql_arguments(UPGRADE_POD, GRANTS_CHECK_SQL), UPGRADE))
+                 + "   # no table without the runtime role's privileges",
+                 display(self.kubectl(["apply", "-f", rendered / "23-import.yaml"]))
+                 + "   # the predecessor imports the reference policy",
+                 display(self.kubectl(["get", "job", IMPORT_JOB, "-o", "json"], UPGRADE))
+                 + f"   # until Complete or Failed, at most {WAIT_SECONDS} s",
+                 display(self.kubectl(["apply", "-f", rendered / "31-gateway.yaml"])) + "   # two predecessor replicas",
+                 display(self.kubectl(["rollout", "status", f"deployment/{DEPLOYMENT}", f"--timeout={WAIT_SECONDS}s"],
+                                      UPGRADE)),
+                 display(self.kubectl(psql_arguments(UPGRADE_POD), UPGRADE)) + "   # on stdin: the ledger, the "
+                 "binding, the active policy and the audit stream; the matrix's step from the ledger's schema to this "
+                 "build's must be coordinated, or nothing is drained",
+                 display(self.kubectl(["exec", UPGRADE_POD, "-c", "postgres", "--", "pg_dump", "--format=custom",
+                                       f"--file={PRE_UPGRADE_DUMP}", "--no-password", "--username=postgres",
+                                       DATABASE], UPGRADE)) + "   # runbook step 1, the backup",
+                 display(self.kubectl(["exec", UPGRADE_POD, "-c", "postgres", "--", "pg_restore", "--list",
+                                       PRE_UPGRADE_DUMP], UPGRADE)),
+                 f"GET {UPGRADE_READY_URL}   # the warm-up, without the token: until it answers 200 {WARM_UP_PASSES} "
+                 f"times in a row {WARM_UP_INTERVAL_SECONDS:g} s apart, at most {WARM_UP_SECONDS} s, through the "
+                 "observer's own address",
+                 "GREENGATEWAY_BEARER_TOKEN=<minted for this run> " + display(self.upgrade_observe_command()),
+                 "  which, after the observer's baseline, runs:"]
+        lines += [f"  upgrade-procedure: {line}" for line in fault.plan_lines()]
+        lines += [display(self.kubectl(psql_arguments(UPGRADE_POD), UPGRADE)) + f"   # on stdin: SET ROLE "
+                  f"{MIGRATION_ROLE} and the observer's audit-markers.sql (request IDs LIKE '{observed_as}-%'), until "
+                  f"two reads {MARKER_READ_SECONDS} s apart agree, into recorded.txt",
+                  display(self.reconcile_command("upgrade", 0)) + "   # no marker acknowledged before the drain may be "
+                  "missing",
+                  display(self.kubectl(psql_arguments(UPGRADE_POD), UPGRADE)) + "   # on stdin: the state again, who "
+                  "applied the release's migration, and the audit stream positions from before the upgrade",
+                  display(self.kubectl(psql_arguments(UPGRADE_POD, GRANTS_CHECK_SQL), UPGRADE)),
+                  display(self.delete_job_command(CHECK_JOB, UPGRADE)) + "   # then the release's migrate check "
+                  "again, with the new replicas serving:",
+                  display(self.kubectl(["apply", "-f", rendered / "41-migrate-check.yaml"]))
+                  + f"   # until Complete or Failed, at most {WAIT_SECONDS} s",
+                  display(self.upgrade_deploy_command()) + "   # runbook section 7, against the release's digest",
+                  display(self.kubectl(["delete", "namespace", UPGRADE, "--ignore-not-found", "--wait=true",
+                                        f"--timeout={WAIT_SECONDS}s"])) + "   # pass or fail"]
         return lines
 
     # -- running ----------------------------------------------------------------------------------
@@ -2321,15 +3095,17 @@ class Run(LoadDrill, MonitoringDrills, Kube):
         except argparse.ArgumentTypeError as error:
             raise InputError(f"the kind Docker network's subnet is unusable: {error}") from error
 
-    def make_tls(self):
-        tls = self.work / "tls"
+    def make_tls(self, tls=None, hosts=DATABASE_HOSTS, name="GreenGateway reference run CA"):
+        """A CA of its own and a server certificate for `hosts`, in a new private directory: the reference
+        PostgreSQL's by default, the pitr scratch database's with its own CA."""
+        tls = self.work / "tls" if tls is None else tls
         tls.mkdir(mode=0o700)
         self.call(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-                   "-subj", "/CN=GreenGateway reference run CA", "-keyout", tls / "ca.key", "-out", tls / "ca.pem"],
+                   "-subj", f"/CN={name}", "-keyout", tls / "ca.key", "-out", tls / "ca.pem"],
                   show=False)
-        self.call(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={DATABASE_HOSTS[0]}",
+        self.call(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={hosts[0]}",
                    "-keyout", tls / "server.key", "-out", tls / "server.csr"], show=False)
-        (tls / "extensions").write_text("subjectAltName=" + ",".join(f"DNS:{host}" for host in DATABASE_HOSTS)
+        (tls / "extensions").write_text("subjectAltName=" + ",".join(f"DNS:{host}" for host in hosts)
                                         + "\nextendedKeyUsage=serverAuth\n", encoding="utf-8")
         self.call(["openssl", "x509", "-req", "-in", tls / "server.csr", "-CA", tls / "ca.pem", "-CAkey",
                    tls / "ca.key", "-CAcreateserial", "-days", "2", "-extfile", tls / "extensions",
@@ -2352,13 +3128,7 @@ class Run(LoadDrill, MonitoringDrills, Kube):
         labels = {q.MANAGED_BY[0]: q.MANAGED_BY[1], q.RUN_LABEL: self.run_id}
 
         def item(namespace, kind, name, data):
-            body = {"apiVersion": "v1", "kind": kind,
-                    "metadata": {"name": name, "namespace": namespace, "labels": labels}}
-            if kind == "Secret":
-                body.update(type="Opaque", data={key: b64(value) for key, value in data.items()})
-            else:
-                body["data"] = data
-            return body
+            return generated_item(namespace, kind, name, data, labels)
         passwords = {name: secrets.token_hex(24) for name in ("superuser", "runtime", "migration", "replication")}
         ca = (tls / "ca.pem").read_bytes()
 
@@ -2599,6 +3369,7 @@ class Run(LoadDrill, MonitoringDrills, Kube):
         self.measured["rto_seconds"] = number(observation.get("rto_seconds"))
         if result.returncode == 2 and not observation:
             raise InputError("qualification.py observe refused its input (exit 2)")
+        self.say_baseline(observation)
         if result.returncode or observation.get("verdict") != "passed":
             why = [f"the observation {observation.get('verdict') or 'wrote no record'}"
                    + (": " + "; ".join(str(r) for r in observation.get("reasons") or []) if observation.get("reasons")
@@ -2619,24 +3390,24 @@ class Run(LoadDrill, MonitoringDrills, Kube):
                  f"recovery {observation.get('rto_seconds')} s after it (rto_seconds); the failover command took "
                  f"{observation.get('fault_command_seconds')} s")
 
-    def read_markers(self, pod, observed_as):
-        """The promoted primary's audit markers of this observation, as the migration role, read again every
+    def read_markers(self, pod, observed_as, namespace=DEPS):
+        """A database's audit markers of this observation, as the migration role, read again every
         MARKER_READ_SECONDS until two reads agree: the post-decision records drain from the replicas'
         queues after the observer stops."""
         stdin = f"SET ROLE {MIGRATION_ROLE};\n" + q.audit_marker_sql(observed_as)
         previous = None
         for attempt in range(MARKER_READS):
             if attempt:
-                time.sleep(MARKER_READ_SECONDS)
-            lines = marker_lines(self.psql(pod, stdin=stdin).stdout, observed_as)
+                self.runner.sleep(MARKER_READ_SECONDS)
+            lines = marker_lines(self.psql(pod, stdin=stdin, namespace=namespace).stdout, observed_as)
             if lines == previous:
                 return lines
             previous = lines
         raise StepFailed(f"the audit markers did not settle: no two of {MARKER_READS} reads "
                          f"{MARKER_READ_SECONDS} s apart agreed")
 
-    def reconcile(self, drill, rpo_target):
-        result = self.call(self.reconcile_command(drill, rpo_target), check=False)
+    def reconcile(self, drill, rpo_target, cutoff=None):
+        result = self.call(self.reconcile_command(drill, rpo_target, cutoff), check=False)
         record = f"{drill}/reconcile-{drill}.json"
         if (self.records / record).is_file():
             self.sub_records.append(record)
@@ -2661,34 +3432,6 @@ class Run(LoadDrill, MonitoringDrills, Kube):
                              + ("failed" if state == "Failed" else f"did not finish within {WAIT_SECONDS} s"))
         self.say("check 1 passed: gateway migrate check, as the migration role, found the promoted primary's "
                  "schema current for this release")
-
-    def check_job_state(self):
-        conditions = (self.get_json(["get", "job", CHECK_JOB], NAMESPACE).get("status") or {}).get("conditions")
-        for condition in conditions or []:
-            if isinstance(condition, dict) and condition.get("status") == "True" \
-                    and condition.get("type") in ("Complete", "Failed"):
-                return condition["type"]
-        return None
-
-    def show_check_job(self):
-        """Why the check Job failed: its containers' states, and the last lines of the gateway binary (which
-        redacts DSNs); never its init container's."""
-        try:
-            pods = items_of(self.get_json(["get", "pods", "-l", f"app={CHECK_JOB}"], NAMESPACE))
-        except (StepFailed, InputError):
-            pods = []
-        for pod in pods:
-            status = pod.get("status") or {}
-            for container in (status.get("initContainerStatuses") or []) + (status.get("containerStatuses") or []):
-                state = (container or {}).get("state") or {}
-                kind = next(iter(state), "unknown")
-                detail = state.get(kind) if isinstance(state.get(kind), dict) else {}
-                reason = detail.get("reason") if re.fullmatch(r"[A-Za-z]{1,64}", str(detail.get("reason"))) else None
-                code = detail.get("exitCode") if type(detail.get("exitCode")) is int else None
-                print(f"  {container.get('name')}: {kind}" + (f", {reason}" if reason else "")
-                      + (f", exit code {code}" if code is not None else ""), file=sys.stderr)
-        self.call(self.kubectl(["logs", f"job/{CHECK_JOB}", "-c", CHECK_CONTAINER, "--tail", "20"], NAMESPACE),
-                  check=False)
 
     def failover_notes(self):
         """What this run's records show about the failover, and nothing they do not."""
@@ -2718,7 +3461,11 @@ class Run(LoadDrill, MonitoringDrills, Kube):
             notes.append("Restore checks 2 to 5 failed on the promoted primary, so the Service was not repointed.")
         if observation.get("verdict") == "passed" and number(observation.get("detection_seconds")) is not None:
             notes.append(f"The observer required a disruption and saw it {observation['detection_seconds']} s after "
-                         f"the fault; recovery after {observation.get('rto_seconds')} s.")
+                         f"the fault; recovery after {observation.get('rto_seconds')} s (rto_seconds), and the "
+                         f"failover command took {observation.get('fault_command_seconds')} s. The kit dates each probe "
+                         "by its sending, so a probe sent during the outage that the gateway answered once the "
+                         "database was back counts from when it was sent: rto_seconds can be shorter than the "
+                         "failover command.")
         elif observation:
             notes.append(f"The observation {observation.get('verdict')}"
                          + (": " + "; ".join(str(r) for r in observation.get("reasons") or []) + "."
@@ -2733,9 +3480,917 @@ class Run(LoadDrill, MonitoringDrills, Kube):
         if mine.get("migrate-check") == "passed":
             notes.append("Restore check 1 (gateway migrate check, migration role) passed after the gateways "
                          "reconnected: its DSN names the Service, so it cannot run before the repoint.")
-        notes.append("Reference targets, provisional and not SLOs (docs/deployment/qualification.md#reference-run): "
+        notes.append("Reference targets, set from the baseline runs and not SLOs "
+                     "(docs/deployment/qualification.md#reference-run): "
                      f"RTO {REFERENCE_TARGETS['failover_rto_seconds']} s, "
                      f"RPO {REFERENCE_TARGETS['failover_rpo_seconds']} s.")
+        return notes
+
+    def drill_pitr(self):
+        """A point-in-time restore of the reference PostgreSQL into the scratch namespace gg-ref-pitr.
+
+        A base backup of the primary the Service gg-ref-postgres selects (with or without db-failover before
+        it), a window of probe markers, pg_switch_wal() and the wait until the archiver has the segment that
+        closes the window, then the backup and the WAL from its start to that segment copied through the
+        runner. Under the kit's observer, the internal restore sub-command recovers the scratch server to a
+        target between two markers, rotates every login role's password, runs the five restore checks and
+        starts one scratch gateway replica. The restored markers are reconciled against the target. The
+        scratch namespace and the backup on the source's volume are deleted pass or fail."""
+        rto_target = REFERENCE_TARGETS["restore_rto_seconds"]
+        rpo_target = REFERENCE_TARGETS["restore_rpo_seconds"]
+        self.keep_measured = True
+        self.measured = {"restore_duration_seconds": None, "rto_target_seconds": rto_target,
+                         "recovery_point_gap_seconds": None, "rpo_target_seconds": rpo_target,
+                         "restore_checks_passed": None}
+        markers_as = self.run_id + MARKER_SUFFIXES["pitr-markers"]
+        self.facts.update(observation_run_id=markers_as,
+                          restore_observation_run_id=self.run_id + MARKER_SUFFIXES["pitr-restore"])
+        backup, local = f"{DATA_DIRECTORY}/pitr-{self.run_id}", self.work / "pitr"
+        self.pitr = {"source": None, "owned": False, "backed_up": False, "restoring": False, "cleanup": None}
+        finished = False
+        try:
+            with self.step("drill-token"):
+                token = self.mint_token()
+                self.say(f"minted the drill token, valid for at most {TOKEN_SECONDS} s; only the marker observer "
+                         "gets it, in its environment")
+            with self.step("current-primary"):
+                source = self.current_primary()[0]
+                pod = f"{source}-0"
+                after = self.results.get("db-failover", {}).get("status") == "passed"
+                self.pitr["source"] = source
+                self.facts.update(source_statefulset=source, after_db_failover=after)
+                self.say(f"the Service {PRIMARY_SERVICE} selects {source}"
+                         + (", which db-failover promoted earlier in this run" if after else "")
+                         + f"; the base backup is taken from {pod}")
+            with self.step("scratch-absent"):
+                found = self.call(self.kubectl(["get", "namespace", SCRATCH, "--ignore-not-found", "-o", "name"]),
+                                  show=False).stdout.strip()
+                if found:
+                    raise InputError(f"the scratch namespace {SCRATCH} already exists on this context; the pitr "
+                                     "drill never reuses it (delete it first)")
+                self.pitr["owned"] = True
+                self.say(f"the scratch namespace {SCRATCH} does not exist yet")
+            with self.step("base-backup"):
+                self.pitr["backed_up"] = True
+                self.call(self.kubectl(self.basebackup_arguments(pod, backup), DEPS), show=False,
+                          timeout=COPY_SECONDS)
+                self.call(self.kubectl(["exec", pod, "-c", "postgres", "--", "rm", "-f",
+                                        f"{backup}/postgresql.auto.conf"], DEPS), show=False)
+                self.say(f"pg_basebackup wrote a base backup of {pod} beside its data directory, with the WAL it "
+                         "needs streamed in, and its postgresql.auto.conf was removed from the backup")
+            with self.step("copy-base"):
+                local.mkdir(mode=0o700)
+                self.call(self.kubectl(["cp", f"{pod}:{backup}", local / "base", "-c", "postgres"], DEPS),
+                          show=False, timeout=COPY_SECONDS)
+                if (local / "base" / "postgresql.auto.conf").exists():
+                    raise StepFailed("the copied base backup still holds postgresql.auto.conf")
+                start, timeline = backup_start((local / "base" / "backup_label").read_text(encoding="utf-8"))
+                files = [path for path in (local / "base").rglob("*") if path.is_file()]
+                size = sum(path.stat().st_size for path in files) / 1048576
+                self.facts.update(backup_start_segment=start, backup_timeline=timeline)
+                self.say(f"copied the base backup to the runner's private work directory ({len(files)} files, "
+                         f"{size:.1f} MiB); it starts at WAL segment {start} on timeline {timeline}")
+            env = {key: value for key, value in os.environ.items() if key != "GREENGATEWAY_PROBE_URL"}
+            env["GREENGATEWAY_BEARER_TOKEN"] = token
+            with self.step("markers"):
+                markers = self.observe_markers(env)
+            with self.step("target"):
+                target, first, second = recovery_target(markers)
+                cutoff = q.iso(target)
+                self.facts["recovery_target"] = cutoff
+                self.say(f"recovery target {cutoff}, midway between the acknowledgement of marker {first['seq']} "
+                         f"and the sending of marker {second['seq']}")
+            with self.step("switch-wal"):
+                last, size = self.switch_wal(pod)
+            with self.step("counts"):
+                counts = parse_counts(psql_rows(self.psql(pod, stdin=COUNTS_SQL).stdout))
+                (local / "counts.json").write_text(json.dumps({"counts": counts}), encoding="utf-8")
+                self.facts["counts_source"] = counts
+                self.say(f"on {pod} after the target, as the migration role: {counts_text(counts)}")
+            with self.step("copy-wal"):
+                self.copy_wal(pod, local / "wal", start, last, size)
+            with self.step("render"):
+                render_drill_files("pitr", self.work / "drills" / "pitr", self.image, self.cidr)
+                self.make_tls(self.work / "pitr-tls", (SCRATCH_HOST,), "GreenGateway reference run scratch CA")
+                self.say(f"rendered the scratch manifests with the release and the runner CIDR {self.cidr}, and "
+                         f"generated a scratch CA of its own and a server certificate for {SCRATCH_HOST}")
+            with self.step("restore"):
+                self.pitr["restoring"] = True
+                self.observe_restore(cutoff)
+            with self.step("markers-restored"):
+                stdin = f"SET ROLE {MIGRATION_ROLE};\n" + q.audit_marker_sql(markers_as)
+                lines = marker_lines(self.psql(SCRATCH_POD, stdin=stdin, namespace=SCRATCH).stdout, markers_as)
+                (self.records / "pitr-markers" / "recorded.txt").write_text("".join(line + "\n" for line in lines),
+                                                                            encoding="utf-8")
+                self.facts["markers_restored"] = len(lines)
+                self.say(f"the restored database holds audit events for {len(lines)} of the {len(markers)} probe "
+                         "markers, read as the migration role")
+            with self.step("reconcile"):
+                reconciled = self.reconcile("pitr-markers", rpo_target, cutoff)
+                gap = self.measured["recovery_point_gap_seconds"] = number(
+                    reconciled.get("recovery_point_gap_seconds"))
+                self.say(f"recovery_point_gap_seconds {gap} against the reference target {rpo_target} s; "
+                         f"{reconciled.get('recorded_of_those')} of the {reconciled.get('acknowledged_before_cutoff')} "
+                         f"markers acknowledged before the target restored, {reconciled.get('restored_past_target')} "
+                         f"sent after it ({reconciled.get('verdict')})")
+            with self.step("targets"):
+                self.judge_pitr(reconciled, rto_target, rpo_target)
+            finished = True
+        finally:
+            self.pitr_cleanup(backup, finished)
+            if any(value is not None for key, value in self.measured.items() if not key.endswith("_target_seconds")):
+                self.summary = (f"restore_duration_seconds={self.measured['restore_duration_seconds']} (reference "
+                                f"target {rto_target}), recovery_point_gap_seconds="
+                                f"{self.measured['recovery_point_gap_seconds']} (reference target {rpo_target}), "
+                                f"restore checks passed {self.measured['restore_checks_passed']} of 5")
+            self.notes = self.pitr_notes()
+        if self.pitr["cleanup"]:
+            raise StepFailed(f"cleanup failed: {self.pitr['cleanup']}")
+
+    def observe_markers(self, env):
+        """The marker window: the kit's observer without a fault, the drill token in its environment."""
+        record = "pitr-markers/observe-pitr-markers.json"
+        try:
+            result = self.call(self.markers_observe_command(), env=env,
+                               timeout=MARKER_BASELINE_SECONDS + MARKER_WINDOW_SECONDS + 600, check=False)
+        finally:
+            if (self.records / record).is_file():
+                self.sub_records.append(record)
+        observation = self.read_record(record)
+        if result.returncode == 2 and not observation:
+            raise InputError("qualification.py observe refused its input (exit 2)")
+        self.say_baseline(observation)
+        if result.returncode or observation.get("verdict") != "observed":
+            raise StepFailed(f"the marker observation {observation.get('verdict') or 'wrote no record'}"
+                             + (": " + "; ".join(str(r) for r in observation.get("reasons") or [])
+                                if observation.get("reasons") else ""))
+        markers = [marker for marker in observation.get("markers") or [] if isinstance(marker, dict)]
+        served = sum(1 for marker in markers if marker.get("ok"))
+        self.facts.update(markers_sent=len(markers), markers_served=served)
+        self.say(f"the observer sent {len(markers)} probe markers over "
+                 f"{MARKER_BASELINE_SECONDS + MARKER_WINDOW_SECONDS} s, {served} of them served, the deployment "
+                 "healthy throughout")
+        return markers
+
+    def switch_wal(self, pod):
+        """pg_switch_wal() after the marker window, then the wait until the archiver reports that segment, or a
+        later one of its timeline, archived: pg_stat_archiver moves only once archive_command succeeded, where a
+        test for the file could see a copy still being written."""
+        rows = psql_rows(self.psql(pod, sql=SWITCH_SQL).stdout)
+        if len(rows) != 1 or len(rows[0]) != 2 or not WAL_SEGMENT.fullmatch(rows[0][0]) \
+                or not re.fullmatch(r"[1-9][0-9]{0,9}", rows[0][1]):
+            raise StepFailed("pg_switch_wal() did not name a WAL segment and the segment size")
+        last, size = rows[0][0], int(rows[0][1])
+        if size & (size - 1) or not (1 << 20) <= size <= (1 << 30):
+            raise StepFailed("the server reported a wal_segment_size PostgreSQL cannot have")
+        seen = {"last": "", "failed": ""}
+
+        def archived():
+            row = (psql_rows(self.psql(pod, sql=ARCHIVER_SQL).stdout) or [[""]])[0]
+            seen.update(last=row[0], failed=row[1] if len(row) > 1 else "")
+            return bool(WAL_SEGMENT.fullmatch(row[0])) and row[0][:8] == last[:8] and row[0][8:] >= last[8:]
+        began = self.clock()
+        if not self.poll(ARCHIVE_SECONDS, archived):
+            shown = seen["last"] if ARCHIVE_NAME.fullmatch(seen["last"]) else "none"
+            failed = seen["failed"] if re.fullmatch(r"[0-9]{1,10}", seen["failed"]) else "unknown"
+            raise StepFailed(f"the archiver did not archive {last} within {ARCHIVE_SECONDS} s (last archived "
+                             f"{shown}, {failed} failed attempts)")
+        self.facts.update(closed_segment=last, wal_segment_bytes=size)
+        self.say(f"pg_switch_wal() closed segment {last}; the archiver reported it archived after "
+                 f"{round(self.clock() - began, 1)} s")
+        return last, size
+
+    def copy_wal(self, pod, directory, start, last, size):
+        """The archive's segments from the backup's start to the closed one, and its timeline history files,
+        through the runner, each segment checked to be the server's full wal_segment_size."""
+        listing = self.call(self.kubectl(["exec", pod, "-c", "postgres", "--", "ls", "-1", WAL_ARCHIVE], DEPS),
+                            show=False).stdout
+        segments, histories = wal_to_copy([line.strip() for line in listing.splitlines() if line.strip()],
+                                          start, last, size)
+        directory.mkdir(mode=0o700)
+        for name in histories + segments:
+            copied = directory / name
+            self.call(self.kubectl(["cp", f"{pod}:{WAL_ARCHIVE}/{name}", copied, "-c", "postgres"], DEPS),
+                      show=False, timeout=COPY_SECONDS)
+            bytes_ = copied.stat().st_size if copied.is_file() else 0
+            if not bytes_ or (WAL_SEGMENT.fullmatch(name) and bytes_ != size):
+                raise StepFailed(f"{name} arrived on the runner with {bytes_} bytes"
+                                 + (f", not the server's wal_segment_size of {size}" if WAL_SEGMENT.fullmatch(name)
+                                    else ""))
+        self.facts.update(wal_segments=len(segments), timeline_histories=histories)
+        self.say(f"copied {len(segments)} WAL segments of timeline {int(start[:8], 16)} ({start} to {last}, "
+                 f"{size // 1048576} MiB each) and {len(histories)} timeline history file"
+                 f"{'s' if len(histories) != 1 else ''}{' ' + ', '.join(histories) if histories else ''} from "
+                 f"{pod}'s archive to the runner")
+
+    def observe_restore(self, cutoff):
+        """The restore sub-command under the kit's observer, in one process group stopped whole on a timeout.
+        Neither gets the drill token: the scratch gateway's /readyz is probed anonymously."""
+        env = {key: value for key, value in os.environ.items()
+               if key not in ("GREENGATEWAY_BEARER_TOKEN", "GREENGATEWAY_PROBE_URL")}
+        try:
+            result = self.call(self.restore_observe_command(cutoff), env=env, timeout=RESTORE_OBSERVE_SECONDS,
+                               check=False, session=True)
+        finally:
+            for record in ("pitr-restore/observe-pitr-restore.json", "pitr-restore/restore.json"):
+                if (self.records / record).is_file():
+                    self.sub_records.append(record)
+        observation = self.read_record("pitr-restore/observe-pitr-restore.json")
+        restore = self.read_record("pitr-restore/restore.json")
+        self.measured["restore_duration_seconds"] = number(observation.get("rto_seconds"))
+        checks = [check for check in restore.get("checks") or [] if isinstance(check, dict)]
+        if checks:
+            self.measured["restore_checks_passed"] = sum(1 for check in checks if check.get("status") == "passed")
+        if result.returncode == 2 and not observation:
+            raise InputError("qualification.py observe refused its input (exit 2)")
+        if result.returncode or observation.get("verdict") != "passed":
+            why = [f"the restore observation {observation.get('verdict') or 'wrote no record'}"
+                   + (": " + "; ".join(str(r) for r in observation.get("reasons") or []) if observation.get("reasons")
+                      else "")]
+            if restore and restore.get("verdict") != "passed":
+                failed = next((s.get("step") for s in restore.get("steps") or []
+                               if isinstance(s, dict) and s.get("status") == "failed"), None)
+                why.append(f"the restore command {restore.get('verdict')}" + (f" at step {failed}" if failed else "")
+                           + ": " + "; ".join(str(reason) for reason in restore.get("reasons") or []))
+            elif not restore:
+                why.append("the restore command wrote no record")
+            raise StepFailed("; ".join(why))
+        if restore.get("verdict") != "passed":
+            raise StepFailed("the observation passed, but the restore command did not record a restore")
+        if self.measured["restore_duration_seconds"] is None:
+            raise StepFailed("the observation passed without a restore duration")
+        self.say(f"one scratch replica served /readyz {observation.get('rto_seconds')} s after the restore began "
+                 f"(rto_seconds); the restore command took {observation.get('fault_command_seconds')} s; restore "
+                 f"checks passed {self.measured['restore_checks_passed']} of 5")
+
+    def judge_pitr(self, reconciled, rto_target, rpo_target):
+        """The restore's duration against its reference target; the recovery point, as reconcile judged it."""
+        problems = []
+        duration, gap = self.measured["restore_duration_seconds"], self.measured["recovery_point_gap_seconds"]
+        if duration is None or duration > rto_target:
+            problems.append(f"restore_duration_seconds {duration} exceeds the reference target {rto_target} s")
+        if reconciled.get("verdict") != "passed":
+            why = []
+            if gap is None or gap > rpo_target:
+                why.append(f"recovery_point_gap_seconds {gap} exceeds the reference target {rpo_target} s")
+            lost = number(reconciled.get("rpo_seconds"))
+            if lost is not None and lost > rpo_target:
+                why.append(f"{reconciled.get('missing_acknowledged')} markers acknowledged before the target are "
+                           f"missing, over {lost} s")
+            if reconciled.get("restored_past_target"):
+                why.append(f"{reconciled.get('restored_past_target')} markers sent after the target were restored")
+            problems += why or ["qualification.py reconcile did not pass the restored markers"]
+        if self.measured["restore_checks_passed"] != 5:
+            problems.append(f"{self.measured['restore_checks_passed']} of the 5 restore checks passed")
+        if problems:
+            raise StepFailed("; ".join(problems))
+        self.say(f"restore_duration_seconds {duration} and recovery_point_gap_seconds {gap} are within the reference "
+                 f"targets ({rto_target} s and {rpo_target} s), and the five restore checks passed")
+
+    def pitr_cleanup(self, backup, finished):
+        """Pass or fail: what the scratch shows before it goes (on failure), the scratch namespace, the base backup
+        on the source's volume and the runner's copies. A deletion that fails fails the drill."""
+        problems, done = [], []
+        try:
+            with self.step("cleanup"):
+                if not finished and self.pitr["restoring"]:
+                    self.scratch_diagnostics()
+                if self.pitr["owned"]:
+                    result = self.call(self.kubectl(["delete", "namespace", SCRATCH, "--ignore-not-found",
+                                                     "--wait=true", f"--timeout={WAIT_SECONDS}s"]),
+                                       show=False, check=False)
+                    if result.returncode:
+                        problems.append(f"the scratch namespace {SCRATCH} was not deleted")
+                    else:
+                        done.append(f"deleted the scratch namespace {SCRATCH}")
+                if self.pitr["backed_up"]:
+                    pod = f"{self.pitr['source']}-0"
+                    result = self.call(self.kubectl(["exec", pod, "-c", "postgres", "--", "rm", "-rf", backup], DEPS),
+                                       show=False, check=False)
+                    if result.returncode:
+                        problems.append(f"the base backup beside {pod}'s data directory was not removed")
+                    else:
+                        done.append(f"removed the base backup beside {pod}'s data directory")
+                for path in (self.work / "pitr", self.work / "pitr-tls"):
+                    shutil.rmtree(path, ignore_errors=True)
+                done.append("removed the runner's copies")
+                if problems:
+                    raise StepFailed("; ".join(problems))
+                self.say(", ".join(done))
+        except (StepFailed, InputError) as error:
+            self.pitr["cleanup"] = str(error)
+
+    def scratch_diagnostics(self):
+        """Why the restore failed, before the scratch namespace is deleted: pod status and events, one line per
+        container (state, reason, exit code, restarts), which fixed phrases the scratch PostgreSQL's and its
+        restore container's logs hold, and the last lines of the gateway binary, which redacts DSNs. The lines of
+        PostgreSQL and psql themselves are never printed."""
+        print(f"reference pitr: diagnostics of {SCRATCH} before it is deleted", file=sys.stderr, flush=True)
+        self.call(self.kubectl(["get", "pods", "-o", "wide"], SCRATCH), check=False)
+        self.call(self.kubectl(["get", "events", "--sort-by", ".lastTimestamp"], SCRATCH), check=False)
+        try:
+            pods = items_of(self.get_json(["get", "pods"], SCRATCH))
+        except (StepFailed, InputError):
+            pods = []
+        for pod in pods:
+            name = (pod.get("metadata") or {}).get("name")
+            name = name if q.DNS_LABEL.fullmatch(str(name)) else "a pod"
+            for line in container_lines(pod):
+                print(f"  {name}/{line}", file=sys.stderr)
+        for container in ("restore", "postgres"):
+            for previous in (False, True):
+                result = self.call(self.kubectl(["logs", SCRATCH_POD, "-c", container, "--tail", "500"]
+                                                + (["--previous"] if previous else []), SCRATCH),
+                                   show=False, check=False, private=True)
+                said = log_phrases(result.stdout) if result.returncode == 0 else []
+                if said:
+                    print(f"  {SCRATCH_POD}/{container}{' (previous run)' if previous else ''} log, fixed phrases "
+                          f"only: {'; '.join(said)}", file=sys.stderr)
+        for label, container, tail in (("app=greengateway", "gateway", "50"), (f"app={CHECK_JOB}", CHECK_CONTAINER,
+                                                                                 "20")):
+            self.call(self.kubectl(["logs", "-l", label, "-c", container, "--tail", tail, "--prefix"], SCRATCH),
+                      check=False)
+
+    def pitr_notes(self):
+        """What this run's records show about the restore, and nothing they do not."""
+        restore = self.read_record("pitr-restore/restore.json")
+        observation = self.read_record("pitr-restore/observe-pitr-restore.json")
+        reconciled = self.read_record("pitr-markers/reconcile-pitr-markers.json")
+        theirs = {s.get("step"): s.get("status") for s in restore.get("steps") or [] if isinstance(s, dict)}
+        mine = {s["step"]: s["status"] for s in self.steps}
+        facts, source = self.facts, self.pitr["source"]
+        notes = ["A point-in-time restore of the reference cluster's own PostgreSQL into a scratch namespace, not a "
+                 "managed database's restore."]
+        if mine.get("base-backup") == "passed":
+            notes.append(f"pg_basebackup took a base backup of {source}-0, the primary the Service {PRIMARY_SERVICE} "
+                         "selected" + (", which db-failover had promoted earlier in this run"
+                                       if facts.get("after_db_failover") else "") + ".")
+        else:
+            notes.append("No base backup was taken.")
+        if mine.get("copy-wal") == "passed":
+            histories = facts.get("timeline_histories") or []
+            notes.append(f"The archiver had archived the segment pg_switch_wal() closed after the marker window; the "
+                         f"backup and its WAL, {facts.get('wal_segments')} segments of timeline "
+                         f"{facts.get('backup_timeline')} from the backup's start to that segment"
+                         + (f" and the timeline history file{'s' if len(histories) != 1 else ''} "
+                            f"{', '.join(histories)}" if histories else "")
+                         + f", were copied through the runner into the scratch namespace {SCRATCH}.")
+        if theirs.get("recovery") == "passed":
+            notes.append(f"Recovery target {restore.get('target')}, between two probe markers: the scratch server "
+                         "replayed to it with recovery_target_time, recovery_target_action = 'promote' and "
+                         "recovery.signal and promoted, its last replayed commit at or before the target.")
+        elif theirs.get("recovery") == "failed":
+            notes.append("The scratch server did not reach the recovery target and promote.")
+        if theirs.get("rotate") == "passed":
+            notes.append("Before any gateway image ran in the scratch namespace, every login role's password was "
+                         "rotated: new SCRAM verifiers, computed by the driver so that no password reached "
+                         "PostgreSQL, for greengateway and greengateway_migrator, and none for the other login roles.")
+        checks = [check for check in restore.get("checks") or [] if isinstance(check, dict)]
+        if checks:
+            failed = [str(check.get("check")) for check in checks if check.get("status") != "passed"]
+            notes.append(f"Restore checks passed: {len(checks) - len(failed)} of 5"
+                         + (f" (failed: {', '.join(failed)})" if failed else "")
+                         + "; checks 2 to 5 ran inside the restored server before anything could reach it, check 1 "
+                         "(gateway migrate check, migration role) as a Job before the gateway started.")
+        if observation.get("verdict") == "passed":
+            notes.append(f"One scratch gateway replica, under the backup's DEPLOYMENT_ID {DEPLOYMENT_ID}, answered "
+                         f"/readyz without a token at {RESTORE_URL} {observation.get('rto_seconds')} s after the "
+                         "restore began: restore_duration_seconds is the observer's rto_seconds.")
+        elif observation:
+            notes.append(f"The restore observation {observation.get('verdict')}"
+                         + (": " + "; ".join(str(r) for r in observation.get("reasons") or []) + "."
+                            if observation.get("reasons") else "."))
+        elif mine.get("restore"):
+            notes.append("The restore observation wrote no record.")
+        if reconciled:
+            notes.append(f"The restored database held {reconciled.get('recorded_of_those')} of the "
+                         f"{reconciled.get('acknowledged_before_cutoff')} markers acknowledged before the target and "
+                         f"{reconciled.get('restored_past_target')} sent after it; recovery_point_gap_seconds "
+                         f"{reconciled.get('recovery_point_gap_seconds')}.")
+        if theirs.get("namespace") == "passed":
+            notes.append("The scratch namespace had default-deny NetworkPolicies admitting only its own database and "
+                         "the JWKS issuer (applied, not probed in this drill), and credentials of its own.")
+        if mine.get("cleanup") == "passed" and self.pitr["owned"]:
+            notes.append(f"The scratch namespace {SCRATCH} was deleted"
+                         + (", and the base backup removed from the source's volume and the runner"
+                            if self.pitr["backed_up"] else "") + ".")
+        elif self.pitr["cleanup"]:
+            notes.append(f"Cleanup failed: {self.pitr['cleanup']}.")
+        notes.append("Reference targets, set from the baseline runs and not SLOs "
+                     "(docs/deployment/qualification.md#reference-run): "
+                     f"RTO {REFERENCE_TARGETS['restore_rto_seconds']} s, "
+                     f"RPO {REFERENCE_TARGETS['restore_rpo_seconds']} s.")
+        return notes
+
+    def drill_upgrade(self):
+        """A coordinated upgrade of one promoted pair (docs/deployment/postgres.md, "Coordinated upgrade on
+        Kubernetes"), in the scratch namespace gg-ref-upgrade, which leaves the reference deployment untouched.
+
+        The predecessor is verified by the release's own provenance path before anything deploys it. It gets a
+        PostgreSQL of its own, the roles and grants of the reference bootstrap, its own migrate and the import of
+        the reference policy, and two replicas. The schema its migrate built must have a step to this build's, which
+        the release must reach, that docs/deployment/upgrade-support-matrix.json lists as coordinated, or nothing is
+        drained. After the backup, and once the scratch gateway answered through the observer's own address (the
+        warm-up), the internal upgrade-procedure sub-command drains every old replica, runs the release's migrate up and
+        migrate check, and only then starts the release's replicas, one and then two, under the kit's observer,
+        which expects the disruption: its rto_seconds is the unavailable window. Then the audit markers are
+        reconciled, the schema, the active policy, the audit stream and the grants are checked, migrate check runs
+        again, and the deploy verification runs against the release's digest. The scratch namespace is deleted
+        pass or fail."""
+        a = self.args
+        self.keep_measured = True
+        self.measured = {"from_image_digest": a.upgrade_from_digest, "to_image_digest": a.release_digest,
+                         "schema_change": None, "procedure": None, "unavailable_seconds": None}
+        observed_as = self.run_id + MARKER_SUFFIXES["upgrade"]
+        self.facts.update(observation_run_id=observed_as, namespace=UPGRADE, predecessor_image=self.predecessor,
+                          predecessor_source_sha=a.upgrade_from_sha, predecessor_source_ref=a.upgrade_from_ref)
+        self.upgrade = {"owned": False, "deployed": False, "cleanup": None, "step": None, "checks": []}
+        self.upgrade_passwords = {}
+        finished = False
+        try:
+            with self.step("predecessor-provenance"):
+                self.verify_predecessor()
+            with self.step("scratch-absent"):
+                found = self.call(self.kubectl(["get", "namespace", UPGRADE, "--ignore-not-found", "-o", "name"]),
+                                  show=False).stdout.strip()
+                if found:
+                    raise InputError(f"the scratch namespace {UPGRADE} already exists on this context; the upgrade "
+                                     "drill never reuses it (delete it first)")
+                self.upgrade["owned"] = True
+                self.say(f"the scratch namespace {UPGRADE} does not exist yet")
+            with self.step("render"):
+                rendered = render_drill_files("upgrade", self.work / "drills" / "upgrade", self.image, self.cidr,
+                                              self.predecessor)
+                self.make_tls(self.work / "upgrade-tls", (UPGRADE_HOST,), "GreenGateway reference run upgrade CA")
+                self.say(f"rendered the scratch manifests with the predecessor in {', '.join(PREDECESSOR_FILES)}, the "
+                         "release under test in 40-upgrade.yaml and 41-migrate-check.yaml and the runner CIDR "
+                         f"{self.cidr}, and generated a scratch CA of its own and a server certificate for "
+                         f"{UPGRADE_HOST}")
+            self.deploy_predecessor(rendered)
+            with self.step("from-schema"):
+                before = parse_upgrade_state(self.psql(UPGRADE_POD, stdin=upgrade_state_sql(),
+                                                       namespace=UPGRADE).stdout)
+                matrix = read_matrix()
+                self.facts.update(from_schema=before["ledger"], to_schema=matrix[0], state_before=recorded_state(before))
+                step = self.upgrade["step"] = upgrade_step(matrix, before["ledger"])
+                self.measured.update(schema_change=f"{step['from']} to {step['to']}", procedure=step["procedure"])
+                self.facts["schema_step_migration"] = step["migration"]
+                if before["policy_rows"] != 1 or before["binding_rows"] != 1 or not before["binding_named"]:
+                    raise StepFailed("the predecessor's deployment holds no single active policy and deployment "
+                                     "binding before the upgrade")
+                self.say(f"the predecessor's own migrate built schema {step['from']}; "
+                         "docs/deployment/upgrade-support-matrix.json lists the step from it to schema "
+                         f"{step['to']}" + (f" ({step['migration']})" if step["migration"] else "")
+                         + f", this build's, which the release must reach, as {step['procedure']}; active policy "
+                         f"version {before['policy_version']}, audit stream head {before['audit_head']}")
+            with self.step("backup"):
+                self.backup_predecessor()
+            env = {key: value for key, value in os.environ.items() if key != "GREENGATEWAY_PROBE_URL"}
+            with self.step("drill-token"):
+                env["GREENGATEWAY_BEARER_TOKEN"] = self.mint_token()
+                self.say(f"minted the drill token, valid for at most {TOKEN_SECONDS} s; only the observer gets it, "
+                         "in its environment")
+            with self.step("warm-up"):
+                self.warm_up(UPGRADE_READY_URL)
+            with self.step("observe"):
+                self.observe_upgrade(env)
+            with self.step("markers"):
+                lines = self.read_markers(UPGRADE_POD, observed_as, namespace=UPGRADE)
+                (self.records / "upgrade" / "recorded.txt").write_text("".join(line + "\n" for line in lines),
+                                                                       encoding="utf-8")
+                sent = len(self.read_record("upgrade/observe-upgrade.json").get("markers") or [])
+                self.facts.update(markers_sent=sent, markers_recorded=len(lines))
+                self.say(f"{UPGRADE_POD} holds audit events for {len(lines)} of the {sent} probe markers (read until "
+                         f"two reads {MARKER_READ_SECONDS} s apart agreed)")
+            with self.step("reconcile"):
+                reconciled = self.reconcile("upgrade", 0)
+                recovered = reconciled.get("after_recovery") or {}
+                self.say(f"{reconciled.get('recorded_of_those')} of the {reconciled.get('acknowledged_before_cutoff')} "
+                         "markers acknowledged before the upgrade began and "
+                         f"{number(recovered.get('recorded'))} of the {number(recovered.get('sent'))} sent after "
+                         f"recovery are in the database ({reconciled.get('verdict')} against a recovery point of 0 s)")
+            with self.step("checks"):
+                self.upgrade_checks(rendered, before, step, reconciled)
+            with self.step("deploy-check"):
+                self.sub_tool(self.upgrade_deploy_command(), "upgrade/deploy.json")
+                self.say("the deploy verification passed against the release's digest after the upgrade")
+            finished = True
+        finally:
+            self.upgrade_passwords = {}
+            self.upgrade_cleanup(finished)
+            measured = self.measured
+            if measured["schema_change"] is not None or measured["unavailable_seconds"] is not None:
+                self.summary = (f"from_image_digest={measured['from_image_digest']}, to_image_digest="
+                                f"{measured['to_image_digest']}, schema_change={measured['schema_change']}, "
+                                f"procedure={measured['procedure']}, unavailable_seconds="
+                                f"{measured['unavailable_seconds']}")
+            self.notes = self.upgrade_notes()
+        if self.upgrade["cleanup"]:
+            raise StepFailed(f"cleanup failed: {self.upgrade['cleanup']}")
+
+    def verify_predecessor(self):
+        """The predecessor's provenance, SBOM predicate and SBOM bytes, by the release's own path
+        (scripts/image_evidence.py verify) with its explicit identity: nothing deploys it otherwise."""
+        a = self.args
+        env = {key: value for key, value in os.environ.items() if key not in IDENTITY_DEFAULTS}
+        result = self.call(self.predecessor_command(), env=env, timeout=900, check=False)
+        try:
+            verdict = json.loads((self.work / "predecessor-verification/verification.json").read_text(
+                encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            verdict = {}
+        if not isinstance(verdict, dict):
+            verdict = {}
+        self.facts.update({f"predecessor_{key}": verdict.get(key)
+                           for key in ("candidate_digest", "signer_workflow", "sbom_sha256", "verifier")})
+        if result.returncode or verdict.get("status") != "passed" or (
+                verdict.get("candidate_digest"), verdict.get("source_sha"), verdict.get("source_ref")) != (
+                a.upgrade_from_digest, a.upgrade_from_sha, a.upgrade_from_ref):
+            raise StepFailed(f"the predecessor {a.upgrade_from_digest} could not be verified: its provenance, SBOM "
+                             "predicate and SBOM bytes were not verified for its digest, source revision and ref "
+                             f"(scripts/image_evidence.py verify exited {result.returncode}; its lines above say why, "
+                             "and a predecessor the registry no longer serves fails here), so nothing deployed it")
+        self.say(f"verified the predecessor {a.upgrade_from_digest}, built and promoted from {a.upgrade_from_sha} "
+                 f"({a.upgrade_from_ref}), by the release's own path: provenance, SBOM predicate and SBOM bytes")
+
+    def create_upgrade_credentials(self):
+        """The scratch's Secrets and its copy of the reference policy, created from stdin. Three new passwords, in
+        memory only: the superuser's serves the image's initialisation alone, and the two application roles get
+        theirs as SCRAM verifiers at the roles step."""
+        tls = self.work / "upgrade-tls"
+        labels = {q.MANAGED_BY[0]: q.MANAGED_BY[1], q.RUN_LABEL: self.run_id}
+        self.upgrade_passwords = {kind: secrets.token_hex(24) for kind in ("superuser", "runtime", "migration")}
+        roles = {kind: role for role, kind in APP_ROLES.items()}
+        ca = (tls / "ca.pem").read_bytes()
+
+        def dsn(kind):
+            return f"postgresql://{roles[kind]}:{self.upgrade_passwords[kind]}@{UPGRADE_HOST}:5432/{DATABASE}\n"
+        data = {
+            "gg-ref-upgrade-postgres-tls": {"server.crt": (tls / "server.crt").read_bytes(),
+                                            "server.key": (tls / "server.key").read_bytes(), "ca.pem": ca},
+            "gg-ref-upgrade-postgres-superuser": {"password": self.upgrade_passwords["superuser"]},
+            "gg-ref-upgrade-database-url-runtime": {"database-url": dsn("runtime")},
+            "gg-ref-upgrade-database-url-migration": {"database-url": dsn("migration")},
+            "gg-ref-upgrade-rate-limit-key": {"rate-limit.primary": secrets.token_bytes(32)},
+            "gg-ref-upgrade-database-ca": {"ca.pem": ca},
+            "gg-ref-upgrade-reference-policy": {"policy.json": POLICY.read_text(encoding="utf-8")},
+        }
+        document = {"apiVersion": "v1", "kind": "List",
+                    "items": [generated_item(UPGRADE, kind, name, data[name], labels)
+                              for kind, name in UPGRADE_GENERATED]}
+        # create, not apply: apply would keep a copy of every value in an annotation.
+        self.call(self.kubectl(["create", "-f", "-"]), stdin=json.dumps(document), private=True)
+
+    def upgrade_roles_sql(self):
+        """The two application roles with SCRAM verifiers of their new passwords, so that no password reaches
+        PostgreSQL, a log or psql's error text, and the grants of 11-bootstrap-roles.yaml; then which exist."""
+        creates = "".join(f"CREATE ROLE \"{role}\" LOGIN PASSWORD '{scram_verifier(self.upgrade_passwords[kind])}';\n"
+                          for role, kind in APP_ROLES.items())
+        grants = "".join(line + "\n" for line in bootstrap_grants())
+        return f"BEGIN;\n{creates}{grants}COMMIT;\n{APP_ROLES_SQL}"
+
+    def ungranted_tables(self):
+        rows = psql_rows(self.psql(UPGRADE_POD, sql=GRANTS_CHECK_SQL, namespace=UPGRADE).stdout)
+        if len(rows) != 1 or len(rows[0]) != 3 or rows[0][0] != "grants":
+            raise StepFailed("the grants query printed an unexpected answer")
+        return plain_count(rows[0][1], "the grants query"), plain_count(rows[0][2], "the grants query")
+
+    def apply_upgrade_file(self, path):
+        self.call(self.kubectl(["apply", "-f", path]), show=False)
+
+    def rollout_upgrade(self, target, what, image=None):
+        """kubectl rollout status in the scratch namespace. When it fails, a gateway pod that cannot pull `image`
+        is named as the reason."""
+        result = self.call(self.kubectl(["rollout", "status", target, f"--timeout={WAIT_SECONDS}s"], UPGRADE),
+                           show=False, check=False)
+        if not result.returncode:
+            return
+        failing = pull_failures(items_of(self.get_json(["get", "pods", "-l", SELECTOR], UPGRADE))) if image else []
+        if failing:
+            raise StepFailed(f"{image} could not be pulled: the container {failing[0][0]} was {failing[0][1]}")
+        raise StepFailed(f"{what} did not become ready within {WAIT_SECONDS} s")
+
+    def run_upgrade_job(self, path, name, images, containers, what, seconds=WAIT_SECONDS):
+        self.apply_upgrade_file(path)
+        state = self.wait_job(name, UPGRADE, seconds, images)
+        if state != "Complete":
+            self.show_job(name, UPGRADE, containers)
+            raise StepFailed(f"{what}: the Job {name} " + ("failed" if state == "Failed"
+                                                           else f"did not finish within {seconds} s"))
+
+    def deploy_predecessor(self, rendered):
+        """The predecessor's environment, as the reference bootstrap builds the reference deployment's: the
+        namespace, the generated objects, PostgreSQL, the roles, the configuration, its own migrate, the grants,
+        the import of the reference policy and two replicas."""
+        predecessor = f"the predecessor image {self.predecessor}"
+        with self.step("namespace"):
+            self.upgrade["deployed"] = True
+            self.apply_upgrade_file(rendered["00-namespace.yaml"])
+            self.say(f"created {UPGRADE} (Pod Security restricted) with its default-deny NetworkPolicies")
+        with self.step("credentials"):
+            self.create_upgrade_credentials()
+            self.say("created the scratch's TLS, superuser, DSN, rate-limit key and CA Secrets and its copy of the "
+                     "reference policy from stdin; the new passwords exist in memory only")
+        with self.step("postgres"):
+            self.apply_upgrade_file(rendered["10-postgres.yaml"])
+            self.rollout_upgrade(f"statefulset/{UPGRADE_POSTGRES}", "the scratch PostgreSQL")
+            self.say(f"{UPGRADE_POD} serves a new, empty database over verified TLS")
+        with self.step("roles"):
+            rows = psql_rows(self.psql(UPGRADE_POD, stdin=self.upgrade_roles_sql(), namespace=UPGRADE,
+                                       private=True).stdout)
+            if rows != [[role] for role in APP_ROLES]:
+                raise StepFailed("the scratch database does not hold the two application roles after their creation")
+            self.say(f"created {', '.join(APP_ROLES)} with SCRAM verifiers computed here, so no password reached "
+                     "PostgreSQL, and granted them what 11-bootstrap-roles.yaml grants")
+        with self.step("config"):
+            self.apply_upgrade_file(rendered["20-gateway-config.yaml"])
+            self.say(f"applied the scratch gateway configuration, DEPLOYMENT_ID {UPGRADE_DEPLOYMENT_ID}")
+        with self.step("migrate"):
+            self.run_upgrade_job(rendered["21-migrate.yaml"], MIGRATE_JOB, {"migrate": predecessor}, ("migrate",),
+                                 "the predecessor's migrate up failed")
+            self.say("the predecessor's own migrate up, as the migration role, completed")
+        with self.step("grants"):
+            self.psql(UPGRADE_POD, stdin=overlay_value("22-grants.yaml", "gg-ref-grants-sql", "grants.sql"),
+                      namespace=UPGRADE)
+            tables, ungranted = self.ungranted_tables()
+            if not tables or ungranted:
+                raise StepFailed(f"{ungranted} of the {tables} tables of the predecessor's schema lack the runtime "
+                                 "role's privileges after 22-grants.yaml's grants")
+            self.facts["predecessor_tables"] = tables
+            self.say(f"applied 22-grants.yaml's grants: the runtime role has {', '.join(RUNTIME_PRIVILEGES)} on all "
+                     f"{tables} tables of the predecessor's schema, and default privileges cover the migration "
+                     "role's later tables")
+        with self.step("import"):
+            self.run_upgrade_job(rendered["23-import.yaml"], IMPORT_JOB, {"import": predecessor}, ("import",),
+                                 "the predecessor did not accept the reference policy")
+            self.say("the predecessor imported the reference policy as the scratch deployment's first policy document")
+        with self.step("gateway"):
+            self.apply_upgrade_file(rendered["31-gateway.yaml"])
+            self.rollout_upgrade(f"deployment/{DEPLOYMENT}", "the predecessor's two replicas", predecessor)
+            self.say(f"two predecessor replicas are ready in {UPGRADE} (kubectl rollout status); the warm-up before the "
+                     "observation shows whether they serve through NodePort 30082")
+
+    def backup_predecessor(self):
+        """Runbook step 1: a pg_dump of the predecessor's database beside its data directory, read back with
+        pg_restore --list. Insurance, not a way back: there is no schema downgrade."""
+        dump = ["exec", UPGRADE_POD, "-c", "postgres", "--", "pg_dump", "--format=custom", f"--file={PRE_UPGRADE_DUMP}",
+                "--no-password", "--username=postgres", DATABASE]
+        self.call(self.kubectl(dump, UPGRADE), show=False, timeout=COPY_SECONDS)
+        listing = self.call(self.kubectl(["exec", UPGRADE_POD, "-c", "postgres", "--", "pg_restore", "--list",
+                                          PRE_UPGRADE_DUMP], UPGRADE), show=False).stdout
+        tables = sum(1 for line in listing.splitlines() if re.match(r"\d+; \d+ \d+ TABLE greengateway \S", line))
+        expected = self.facts.get("predecessor_tables")
+        if not tables or tables != expected:
+            raise StepFailed(f"the pre-upgrade dump holds {tables} tables of schema greengateway, not the {expected} "
+                             "the database holds")
+        self.facts["backup_tables"] = tables
+        self.say(f"runbook step 1: pg_dump wrote a custom-format dump of the predecessor's database beside its data "
+                 f"directory, and pg_restore --list reads all {tables} tables of schema greengateway in it")
+
+    def warm_up(self, url):
+        """Before the upgrade's observation: GET `url`, through the observer's own address and without the token, until
+        it answers 200 WARM_UP_PASSES times in a row, WARM_UP_INTERVAL_SECONDS apart, for at most WARM_UP_SECONDS by
+        the runner's clock. The observer aborts on any failed sample of its baseline, and the rollout's readiness does
+        not show that the NodePort reaches the new pods yet. Fails the step, before anything is drained, at the
+        bound."""
+        began, answers, streak = self.clock(), {}, 0
+        while True:
+            answer = shown_answer(self.runner.http_status(url, WARM_UP_REQUEST_SECONDS))
+            answers[answer] = answers.get(answer, 0) + 1
+            streak = streak + 1 if answer == "200" else 0
+            waited = round(self.clock() - began, 1)
+            if streak >= WARM_UP_PASSES:
+                break
+            if waited >= WARM_UP_SECONDS:
+                raise StepFailed(f"{url} did not answer 200 {WARM_UP_PASSES} times in a row within {WARM_UP_SECONDS} s "
+                                 f"({sum(answers.values())} requests: {answers_text(answers)}), so the observation was "
+                                 "not started and nothing was drained")
+            self.runner.sleep(WARM_UP_INTERVAL_SECONDS)
+        self.facts["warm_up"] = {"url": url, "seconds": waited, "requests": sum(answers.values()),
+                                 "answers": dict(sorted(answers.items()))}
+        self.say(f"{url}, the observer's address, answered 200 {WARM_UP_PASSES} times in a row "
+                 f"{WARM_UP_INTERVAL_SECONDS:g} s apart, without the token, after {waited} s and "
+                 f"{sum(answers.values())} requests ({answers_text(answers)}); the observation starts now")
+
+    def say_baseline(self, observation):
+        """One safe line on an observation that aborted on its unhealthy baseline (see baseline_summary)."""
+        if observation.get("verdict") == "aborted":
+            self.say("the observer's baseline: " + baseline_summary(observation))
+
+    def observe_upgrade(self, env):
+        """The upgrade-procedure sub-command under the kit's observer, in one process group stopped whole on a
+        timeout. Only the observer gets the drill token."""
+        try:
+            result = self.call(self.upgrade_observe_command(), env=env, timeout=UPGRADE_OBSERVE_SECONDS, check=False,
+                               session=True)
+        finally:
+            for record in ("upgrade/observe-upgrade.json", "upgrade/upgrade-procedure.json"):
+                if (self.records / record).is_file():
+                    self.sub_records.append(record)
+        observation = self.read_record("upgrade/observe-upgrade.json")
+        procedure = self.read_record("upgrade/upgrade-procedure.json")
+        self.measured["unavailable_seconds"] = number(observation.get("rto_seconds"))
+        if result.returncode == 2 and not observation:
+            raise InputError("qualification.py observe refused its input (exit 2)")
+        self.say_baseline(observation)
+        if result.returncode or observation.get("verdict") != "passed":
+            why = [f"the observation {observation.get('verdict') or 'wrote no record'}"
+                   + (": " + "; ".join(str(r) for r in observation.get("reasons") or []) if observation.get("reasons")
+                      else "")]
+            if procedure and procedure.get("verdict") != "passed":
+                failed = next((s.get("step") for s in procedure.get("steps") or []
+                               if isinstance(s, dict) and s.get("status") == "failed"), None)
+                why.append(f"the upgrade procedure {procedure.get('verdict')}" + (f" at step {failed}" if failed else "")
+                           + ": " + "; ".join(str(reason) for reason in procedure.get("reasons") or []))
+            elif not procedure:
+                why.append("the upgrade procedure wrote no record")
+            raise StepFailed("; ".join(why))
+        if procedure.get("verdict") != "passed":
+            raise StepFailed("the observation passed, but the upgrade procedure did not record an upgrade")
+        if self.measured["unavailable_seconds"] is None or number(observation.get("detection_seconds")) is None:
+            raise StepFailed("the observation passed without a disruption and a recovery time")
+        self.say(f"the observer saw the deployment unavailable {observation.get('detection_seconds')} s after the "
+                 f"procedure began and serving again on the release's digest after {observation.get('rto_seconds')} s "
+                 f"(unavailable_seconds); the procedure took {observation.get('fault_command_seconds')} s")
+
+    def upgrade_checks(self, rendered, before, step, reconciled):
+        """After the upgrade: the schema (the ledger, who applied the release's migration, and the release's migrate
+        check again with the new replicas serving), the binding, the active policy, the audit stream and its markers,
+        and the runtime role's grants. Every check runs; the step fails afterwards if any failed."""
+        after = parse_upgrade_state(self.psql(UPGRADE_POD, stdin=upgrade_state_sql(step["to"], before["audit_head"]),
+                                              namespace=UPGRADE).stdout)
+        tables, ungranted = self.ungranted_tables()
+        self.call(self.delete_job_command(CHECK_JOB, UPGRADE), show=False)
+        self.apply_upgrade_file(rendered["41-migrate-check.yaml"])
+        state = self.wait_job(CHECK_JOB, UPGRADE, WAIT_SECONDS)
+        if state != "Complete":
+            self.show_job(CHECK_JOB, UPGRADE, (CHECK_CONTAINER,))
+        self.facts["state_after"] = recorded_state(after)
+        recovered = reconciled.get("after_recovery") or {}
+        sent, missing = number(recovered.get("sent")), number(recovered.get("missing"))
+        held = sent - missing if sent is not None and missing is not None else None
+
+        def check(name, ok, detail):
+            return {"check": name, "status": "passed" if ok else "failed", "detail": detail}
+        checks = [
+            check("schema", after["ledger"] == step["to"] and after.get("applied_by") == MIGRATION_ROLE
+                  and state == "Complete",
+                  f"the ledger is at {after['ledger']}, migration {step['to']} applied by {after.get('applied_by')}; "
+                  "gateway migrate check, as the migration role, "
+                  + ("exited 0" if state == "Complete" else "failed" if state == "Failed"
+                     else f"did not finish within {WAIT_SECONDS} s") + " with the new replicas serving"),
+            check("deployment binding", after["binding_rows"] == 1 and after["binding_named"],
+                  f"{after['binding_rows']} row{'s' if after['binding_rows'] != 1 else ''}, "
+                  + (f"naming {UPGRADE_DEPLOYMENT_ID}" if after["binding_named"] else "not naming this deployment")),
+            check("active policy", after["policy_rows"] == 1 and after["policy_version"] == before["policy_version"]
+                  and after["policy_etag"] == before["policy_etag"],
+                  f"{after['policy_rows']} row{'s' if after['policy_rows'] != 1 else ''}, active version "
+                  f"{after['policy_version']} (before {before['policy_version']}), "
+                  + ("the document the predecessor imported" if after["policy_etag"] == before["policy_etag"]
+                     else "another document than the predecessor's")),
+            check("audit stream", after["audit_rows"] == after["audit_span"]
+                  and after["audit_head"] > before["audit_head"] and after.get("kept") == before["audit_rows"],
+                  f"{after['audit_rows']} rows, span {after['audit_span']}, head {before['audit_head']} before and "
+                  f"{after['audit_head']} after; {after.get('kept')} of the {before['audit_rows']} positions from "
+                  "before the upgrade kept"),
+            check("audit markers", reconciled.get("verdict") == "passed" and bool(sent) and missing == 0,
+                  f"{reconciled.get('recorded_of_those')} of the {reconciled.get('acknowledged_before_cutoff')} "
+                  f"markers acknowledged before the upgrade began, and {held} of the {sent} sent after recovery, are "
+                  "in the database"),
+            check("grants", bool(tables) and ungranted == 0,
+                  f"{ungranted} of the {tables} tables lack the runtime role's {', '.join(RUNTIME_PRIVILEGES)}"),
+        ]
+        self.upgrade["checks"] = self.facts["checks"] = checks
+        for entry in checks:
+            self.say(f"{entry['check']}: {entry['status']}; {entry['detail']}")
+        failed = [entry["check"] for entry in checks if entry["status"] != "passed"]
+        if failed:
+            raise StepFailed(f"after the upgrade the check{'s' if len(failed) != 1 else ''} {', '.join(failed)} "
+                             "failed")
+
+    def upgrade_cleanup(self, finished):
+        """Pass or fail: what the scratch shows before it goes (on failure), the scratch namespace and the runner's
+        copies of its certificates. A deletion that fails fails the drill."""
+        try:
+            with self.step("cleanup"):
+                if not finished and self.upgrade["deployed"]:
+                    self.upgrade_diagnostics()
+                done = []
+                if self.upgrade["owned"]:
+                    result = self.call(self.kubectl(["delete", "namespace", UPGRADE, "--ignore-not-found",
+                                                     "--wait=true", f"--timeout={WAIT_SECONDS}s"]),
+                                       show=False, check=False)
+                    if result.returncode:
+                        raise StepFailed(f"the scratch namespace {UPGRADE} was not deleted")
+                    done.append(f"deleted the scratch namespace {UPGRADE}")
+                if (self.work / "upgrade-tls").exists():
+                    shutil.rmtree(self.work / "upgrade-tls", ignore_errors=True)
+                    done.append("removed the runner's copies of its certificates")
+                self.say(", ".join(done) if done else "nothing was created, so nothing was deleted")
+        except (StepFailed, InputError) as error:
+            self.upgrade["cleanup"] = str(error)
+
+    def upgrade_diagnostics(self):
+        """Why the upgrade failed, before the scratch namespace is deleted: pod status and events, one line per
+        container, and the last lines of the gateway binary, which redacts DSNs, in the gateway and in each Job.
+        Never a line of PostgreSQL's or psql's log."""
+        print(f"reference upgrade: diagnostics of {UPGRADE} before it is deleted", file=sys.stderr, flush=True)
+        self.call(self.kubectl(["get", "pods", "-o", "wide"], UPGRADE), check=False)
+        self.call(self.kubectl(["get", "events", "--sort-by", ".lastTimestamp"], UPGRADE), check=False)
+        try:
+            pods = items_of(self.get_json(["get", "pods"], UPGRADE))
+        except (StepFailed, InputError):
+            pods = []
+        for pod in pods:
+            name = (pod.get("metadata") or {}).get("name")
+            name = name if q.DNS_LABEL.fullmatch(str(name)) else "a pod"
+            for line in container_lines(pod):
+                print(f"  {name}/{line}", file=sys.stderr)
+        for label, container, tail in ((SELECTOR, CONTAINER, "50"), (f"app={MIGRATE_JOB}", "migrate", "20"),
+                                       (f"app={IMPORT_JOB}", "import", "20"), (f"app={UPGRADE_JOB}", "migrate", "20"),
+                                       (f"app={CHECK_JOB}", CHECK_CONTAINER, "20")):
+            self.call(self.kubectl(["logs", "-l", label, "-c", container, "--tail", tail, "--prefix"], UPGRADE),
+                      check=False)
+
+    def upgrade_notes(self):
+        """What this run's records show about the upgrade, and nothing they do not."""
+        a = self.args
+        procedure = self.read_record("upgrade/upgrade-procedure.json")
+        observation = self.read_record("upgrade/observe-upgrade.json")
+        theirs = {s.get("step"): s.get("status") for s in procedure.get("steps") or [] if isinstance(s, dict)}
+        mine = {s["step"]: s["status"] for s in self.steps}
+        step, facts = self.upgrade["step"], self.facts
+        notes = [f"The upgrade drill rehearses one coordinated upgrade of one promoted pair on one node, in the scratch "
+                 f"namespace {UPGRADE}, which leaves the reference deployment untouched; other pairs, rolling, "
+                 "mixed-version and zero-downtime operation are not inferred."]
+        if mine.get("predecessor-provenance") == "passed":
+            notes.append(f"The predecessor {a.upgrade_from_digest}, built and promoted by main's CI from "
+                         f"{a.upgrade_from_sha} ({a.upgrade_from_ref}), passed the release's own verification of "
+                         "provenance, SBOM predicate and SBOM bytes before anything deployed it.")
+        else:
+            notes.append("The predecessor was not verified, so nothing deployed it.")
+        if mine.get("gateway") == "passed":
+            notes.append("It got a PostgreSQL of its own with verified TLS, the reference bootstrap's roles and grants, "
+                         "its own migrate up and the import of the reference policy, and two predecessor replicas, "
+                         "which became ready.")
+        elif self.upgrade["deployed"]:
+            failed = next((s["step"] for s in self.steps if s["status"] == "failed"), None)
+            notes.append(f"Its environment was not completed: step {failed} failed.")
+        if step:
+            notes.append(f"docs/deployment/upgrade-support-matrix.json lists the step from schema {step['from']}, which "
+                         f"the predecessor's own migrate built, to schema {step['to']}, this build's, which the release "
+                         f"must reach, as {step['procedure']}.")
+        elif mine.get("from-schema") == "failed" and facts.get("from_schema") is not None:
+            notes.append(f"The predecessor's own migrate built schema {facts['from_schema']}; "
+                         "docs/deployment/upgrade-support-matrix.json lists no coordinated step from it to schema "
+                         f"{facts.get('to_schema')}, this build's, so nothing was drained.")
+        if mine.get("backup") == "passed":
+            notes.append(f"Runbook step 1: a pg_dump of the predecessor's database held all {facts.get('backup_tables')} "
+                         "tables of its schema.")
+        if mine.get("warm-up") == "passed":
+            notes.append(f"Before the observation the predecessor's replicas served through NodePort 30082: "
+                         f"{UPGRADE_READY_URL}, the observer's address, answered 200 {WARM_UP_PASSES} times in a row "
+                         f"{WARM_UP_INTERVAL_SECONDS:g} s apart, without the token, after "
+                         f"{(facts.get('warm_up') or {}).get('seconds')} s.")
+        elif mine.get("warm-up") == "failed":
+            notes.append(f"Before the observation {UPGRADE_READY_URL}, the observer's address, did not answer 200 "
+                         f"{WARM_UP_PASSES} times in a row within {WARM_UP_SECONDS} s, so the observation was not "
+                         "started and nothing was drained.")
+        if theirs.get("drained") == "passed":
+            notes.append("Runbook step 2: every predecessor replica was gone before anything migrated.")
+        elif theirs.get("drained") == "failed":
+            notes.append("Runbook step 2 did not finish: a predecessor replica was still there, so nothing migrated.")
+        if theirs.get("migrate-check") == "passed":
+            notes.append("Runbook step 3: the release's migrate up and then its migrate check, as the migration role, "
+                         "completed before any new replica started.")
+        elif theirs.get("migrate") == "failed" or theirs.get("migrate-check") == "failed":
+            notes.append("Runbook step 3 failed, so no new replica started.")
+        if theirs.get("scale-out") == "passed":
+            notes.append("Runbook step 4: one release replica started and became ready, then two.")
+        if observation.get("verdict") == "passed" and number(observation.get("detection_seconds")) is not None:
+            notes.append(f"The observer required a disruption and saw it {observation['detection_seconds']} s after the "
+                         f"procedure began, on the audited probe route {UPGRADE_URL}; the deployment served again on "
+                         f"the release's digest {observation.get('rto_seconds')} s after it began "
+                         "(unavailable_seconds, measured and not judged against a reference target).")
+        elif observation:
+            notes.append(f"The observation {observation.get('verdict')}"
+                         + (": " + "; ".join(str(r) for r in observation.get("reasons") or []) + "."
+                            if observation.get("reasons") else "."))
+        elif mine.get("observe"):
+            notes.append("The observation wrote no record.")
+        checks = self.upgrade["checks"]
+        if checks:
+            failed = [entry["check"] for entry in checks if entry["status"] != "passed"]
+            notes.append(f"After the upgrade {len(checks) - len(failed)} of {len(checks)} checks passed"
+                         + (f", and {', '.join(failed)} failed" if failed else "") + ": "
+                         + "; ".join(f"{entry['check']} {entry['status']}, {entry['detail']}" for entry in checks)
+                         + ".")
+        if mine.get("deploy-check") == "passed":
+            notes.append("The deploy verification passed against the release's digest after the upgrade.")
+        if mine.get("cleanup") == "passed" and self.upgrade["owned"]:
+            notes.append(f"The scratch namespace {UPGRADE} was deleted.")
+        elif self.upgrade["cleanup"]:
+            notes.append(f"Cleanup failed: {self.upgrade['cleanup']}.")
         return notes
 
     def run_drill(self, drill):
@@ -2864,7 +4519,7 @@ class Run(LoadDrill, MonitoringDrills, Kube):
             if name == "network_policy" and self.cidr:
                 notes.append(f"Runner ipBlock {self.cidr}, which also covers the cluster nodes' own addresses; "
                              "the runner path is proved only when replica-loss passed in this run.")
-            if name == "replica_loss" or (name == "database_failover" and ran):
+            if name == "replica_loss" or (name in ("database_failover", "backup_pitr") and ran):
                 notes.append(f"Probe {self.args.probe_url}" + (", plain HTTP to a non-loopback host allowed by "
                              "--allow-plain-http" if self.args.allow_plain_http else "") + ".")
             for result in ran:
@@ -2875,6 +4530,11 @@ class Run(LoadDrill, MonitoringDrills, Kube):
                 status = "passed"
             else:
                 status = "not_run"
+            if name == "upgrade" and status == "not_run" and self.args.upgrade_from_digest is None:
+                notes.append("Not run: no promoted predecessor release was given (--upgrade-from-digest, "
+                             "--upgrade-from-sha, --upgrade-from-ref and --upgrade-from-evidence-dir; the workflow's "
+                             "upgrade-from-* inputs), and the drill upgrades from one; "
+                             "docs/deployment/qualification.md#reference-run names the pair the reference run uses.")
             drill.update(status=status, notes=" ".join(notes))
             if status != "not_run":
                 drill.update(completed_at=max(r["completed_at"] for r in ran),
@@ -2883,15 +4543,12 @@ class Run(LoadDrill, MonitoringDrills, Kube):
                 if "measured" in drill and (status == "passed" or ran[-1].get("keep_measured")):
                     drill["measured"].update(ran[-1]["measured"])
         for name, drill in document["drills"].items():
-            if name in BEING_BUILT_EVIDENCE:
-                drill["notes"] = (f"Not run: Part 2's {BEING_BUILT_EVIDENCE[name]} drill of the reference run is "
-                                  "being built, and the driver refuses it.")
-            elif name in LATER_EVIDENCE:
+            if name in LATER_EVIDENCE:
                 drill["notes"] = (f"Not run: Part 3's {LATER_EVIDENCE[name]} drill of the reference run is being "
                                   "built, and the driver refuses it.")
-        if self.results.get("db-failover", {}).get("status") in ("passed", "failed"):
-            document["slo_source"] = ("Reference targets of docs/deployment/qualification.md#reference-run, "
-                                      "provisional; reference targets, not SLOs.")
+        if any(self.results.get(drill, {}).get("status") in ("passed", "failed") for drill in ("db-failover", "pitr")):
+            document["slo_source"] = ("Reference targets of docs/deployment/qualification.md#reference-run, set "
+                                      "from its baseline runs; reference targets, not SLOs.")
         if self.results.get("load", {}).get("status") in ("passed", "failed"):
             document["slo_source"] = " ".join(part for part in (document["slo_source"], LOAD_SLO_SOURCE) if part)
         self.monitoring_evidence(document)
@@ -3031,11 +4688,11 @@ class Failover(Kube):
                 self.say(f"the Service {PRIMARY_SERVICE} now selects {label}={promote['labels'][label]}, the pods of "
                          f"{a.promote}")
             with self.step("endpoint"):
-                began = time.monotonic()
+                began = self.clock()
                 if not self.poll(ENDPOINT_SECONDS, lambda: self.ready_endpoints() == [f"{a.promote}-0"]):
                     raise StepFailed(f"the Service {PRIMARY_SERVICE} did not serve {a.promote}-0 alone within "
                                      f"{ENDPOINT_SECONDS} s")
-                self.say(f"{PRIMARY_SERVICE} serves {a.promote}-0 alone after {round(time.monotonic() - began, 1)} s")
+                self.say(f"{PRIMARY_SERVICE} serves {a.promote}-0 alone after {round(self.clock() - began, 1)} s")
         except (StepFailed, InputError) as error:
             verdict, reasons = "failed" if self.changed else "refused", [str(error)]
         except (OSError, subprocess.SubprocessError) as error:
@@ -3060,15 +4717,483 @@ class Failover(Kube):
         print(f"reference failover: {verdict} at step {failed}: {'; '.join(reasons)}", file=sys.stderr, flush=True)
         return 1 if verdict == "failed" else 2
 
-    def ready_endpoints(self):
-        names = []
-        for item in items_of(self.get_json(["get", "endpointslices", "-l",
-                                            f"kubernetes.io/service-name={PRIMARY_SERVICE}"], DEPS)):
-            for endpoint in item.get("endpoints") or []:
-                # An unset ready condition means ready, as the EndpointSlice API defines it.
-                if isinstance(endpoint, dict) and (endpoint.get("conditions") or {}).get("ready") is not False:
-                    names.append((endpoint.get("targetRef") or {}).get("name"))
-        return sorted(str(name) for name in names)
+
+def replay_sql(target):
+    """Whether the last transaction recovery replayed committed at or before `target` (a recovery_target_time),
+    and when, in UTC."""
+    return ("SELECT coalesce((pg_last_xact_replay_timestamp() <= timestamptz '" + target
+            + "')::text, 'none'), coalesce(to_char(pg_last_xact_replay_timestamp() AT TIME ZONE 'UTC', "
+            "'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')")
+
+
+class Restore(Kube):
+    """The fault command of the pitr drill (`restore`), run only as the command after
+    `qualification.py observe --drill pitr-restore ... --`.
+
+    It creates the scratch namespace gg-ref-pitr with its default-deny NetworkPolicies and credentials of its
+    own, starts the scratch PostgreSQL, copies the base backup and the WAL into its restore init container
+    through the runner, and waits until the server has recovered to the target and promoted. Then, before any
+    gateway image runs there, it rotates every login role's password (new SCRAM verifiers, computed here, for
+    the two application roles; none for the others), runs restore checks 2 to 5 inside the server, checks that
+    the Service the scratch DSNs name serves it alone, runs check 1 as a Job, and only then starts one gateway
+    replica. One line per step on stdout, its record in --records-dir/restore.json. Exit 0 restored and
+    serving, 1 failed after creating the namespace (the drill deletes it), 2 refused before changing anything.
+    """
+
+    def __init__(self, args, runner):
+        self.args, self.runner = args, runner
+        # observe hands its own environment to its fault command: nothing this command starts gets a drill
+        # token, because every call is given this environment explicitly.
+        self.env = {key: value for key, value in os.environ.items() if key != "GREENGATEWAY_BEARER_TOKEN"}
+        self.steps, self.checks, self.counts_source, self.counts_restored, self.rotated = [], [], [], [], []
+        self.passwords, self.facts, self.changed, self.not_ready = {}, {}, False, 0
+
+    step = Failover.step
+
+    def say(self, text):
+        print(f"reference restore: {self.steps[-1]['step']}: {text}", flush=True)
+
+    def manifest(self, name):
+        return Path(self.args.manifests) / name
+
+    def plan_lines(self):
+        backup = Path(self.args.backup)
+        return [display(self.kubectl(["get", "namespace", SCRATCH, "--ignore-not-found", "-o", "name"]))
+                + "   # refuses (exit 2, nothing changed) unless it is absent",
+                display(self.kubectl(["apply", "-f", self.manifest("50-namespace.yaml")]))
+                + "   # Pod Security restricted, default-deny NetworkPolicies",
+                display(self.kubectl(["create", "-f", "-"])) + "   # on stdin: "
+                + ", ".join(f"{kind} {SCRATCH}/{name}" for kind, name in SCRATCH_GENERATED)
+                + "; the two new passwords exist in memory only",
+                display(self.kubectl(["apply", "-f", self.manifest("51-postgres.yaml")])),
+                display(self.kubectl(["get", "pods", "-l", SCRATCH_PODS, "-o", "json"], SCRATCH))
+                + f"   # until its restore init container runs, at most {STAGE_SECONDS} s",
+                display(self.kubectl(["cp", backup / "base", f"{SCRATCH_POD}:{RESTORE_DIRECTORY}/base", "-c",
+                                      "restore"], SCRATCH)) + "   # and the same for wal",
+                display(self.kubectl(["exec", SCRATCH_POD, "-c", "restore", "--", "touch",
+                                      f"{RESTORE_DIRECTORY}/copied"], SCRATCH))
+                + "   # the init container runs pg_verifybackup, moves the backup into place and writes "
+                "restore_command, recovery_target_time, recovery_target_action = 'promote' and recovery.signal",
+                display(self.kubectl(psql_arguments(SCRATCH_POD, IN_RECOVERY_SQL), SCRATCH))
+                + f"   # until it prints f, at most {RECOVERY_SECONDS} s; a stopped server fails at once",
+                display(self.kubectl(psql_arguments(SCRATCH_POD, replay_sql("<recovery target>")), SCRATCH))
+                + "   # must print true: the last replayed commit is not after the target",
+                display(self.kubectl(psql_arguments(SCRATCH_POD, LOGIN_ROLES_SQL), SCRATCH)),
+                display(self.kubectl(psql_arguments(SCRATCH_POD), SCRATCH)) + "   # on stdin: ALTER ROLE ... PASSWORD "
+                "with a SCRAM verifier computed here for greengateway and greengateway_migrator, PASSWORD NULL for "
+                "every other login role, then which of them changed",
+                display(self.kubectl(psql_arguments(SCRATCH_POD), SCRATCH))
+                + "   # on stdin: restore checks 2 to 5, no count above the source's",
+                display(self.kubectl(["get", "endpointslices", "-l", f"kubernetes.io/service-name={SCRATCH_POSTGRES}",
+                                      "-o", "json"], SCRATCH)) + f"   # until {SCRATCH_POD} alone is ready",
+                display(self.kubectl(["apply", "-f", self.manifest("52-checks.yaml")]))
+                + "   # restore check 1: gateway migrate check as the migration role",
+                display(self.kubectl(["get", "job", CHECK_JOB, "-o", "json"], SCRATCH))
+                + f"   # until Complete or Failed, at most {WAIT_SECONDS} s",
+                display(self.kubectl(["apply", "-f", self.manifest("53-gateway.yaml")])) + "   # one replica",
+                display(self.kubectl(["rollout", "status", f"deployment/{DEPLOYMENT}", f"--timeout={WAIT_SECONDS}s"],
+                                     SCRATCH))]
+
+    def preconditions(self):
+        a = self.args
+        base, wal = Path(a.backup) / "base", Path(a.backup) / "wal"
+        if not (base / "backup_label").is_file() or not (base / "backup_manifest").is_file():
+            raise InputError("--backup holds no base backup with its backup_label and backup_manifest")
+        if (base / "postgresql.auto.conf").exists():
+            raise InputError("the base backup still holds postgresql.auto.conf")
+        names = sorted(path.name for path in wal.iterdir()) if wal.is_dir() else []
+        if not any(WAL_SEGMENT.fullmatch(name) for name in names) \
+                or not all(WAL_SEGMENT.fullmatch(name) or HISTORY_FILE.fullmatch(name) for name in names):
+            raise InputError("--backup holds no WAL segments, or files that are neither segments nor timeline "
+                             "history files")
+        manifests = sorted(Path(a.manifests).glob("*.yaml"))
+        if [path.name for path in manifests] != sorted(DRILL_FILES["pitr"]):
+            raise InputError("--manifests does not hold the rendered pitr files")
+        if any(PLACEHOLDER_IMAGE.search(path.read_text(encoding="utf-8")) for path in manifests):
+            raise InputError("a pitr file still names the gateway image placeholder; the drill renders it first")
+        if not all((Path(a.tls) / name).is_file() for name in ("ca.pem", "server.crt", "server.key")):
+            raise InputError("--tls does not hold the scratch CA and server certificate")
+        self.counts_source = read_counts(a.counts)
+        if self.call(self.kubectl(["get", "namespace", SCRATCH, "--ignore-not-found", "-o", "name"]),
+                     show=False).stdout.strip():
+            raise InputError(f"the scratch namespace {SCRATCH} already exists")
+        self.facts.update(wal_files=sum(1 for name in names if WAL_SEGMENT.fullmatch(name)),
+                          timeline_histories=[name for name in names if HISTORY_FILE.fullmatch(name)])
+
+    def create_credentials(self):
+        """The scratch's Secrets and the target ConfigMap, created from stdin. Two new passwords, in memory
+        only, go into the DSNs; the server gets only their SCRAM verifiers, at the rotation."""
+        tls = Path(self.args.tls)
+        labels = {q.MANAGED_BY[0]: q.MANAGED_BY[1], q.RUN_LABEL: self.args.run_id}
+        self.passwords = {kind: secrets.token_hex(24) for kind in APP_ROLES.values()}
+        roles = {kind: role for role, kind in APP_ROLES.items()}
+        ca = (tls / "ca.pem").read_bytes()
+
+        def dsn(kind):
+            return f"postgresql://{roles[kind]}:{self.passwords[kind]}@{SCRATCH_HOST}:5432/{DATABASE}\n"
+        data = {
+            "gg-ref-pitr-postgres-tls": {"server.crt": (tls / "server.crt").read_bytes(),
+                                         "server.key": (tls / "server.key").read_bytes(), "ca.pem": ca},
+            "gg-ref-pitr-database-url-runtime": {"database-url": dsn("runtime")},
+            "gg-ref-pitr-database-url-migration": {"database-url": dsn("migration")},
+            "gg-ref-pitr-rate-limit-key": {"rate-limit.primary": secrets.token_bytes(32)},
+            "gg-ref-pitr-database-ca": {"ca.pem": ca},
+            "gg-ref-pitr-target": {"recovery-target-time": postgres_time(self.args.target)},
+        }
+        document = {"apiVersion": "v1", "kind": "List",
+                    "items": [generated_item(SCRATCH, kind, name, data[name], labels)
+                              for kind, name in SCRATCH_GENERATED]}
+        # create, not apply: apply would keep a copy of every value in an annotation.
+        self.call(self.kubectl(["create", "-f", "-"]), stdin=json.dumps(document), private=True)
+
+    def scratch_pod(self):
+        pods = items_of(self.get_json(["get", "pods", "-l", SCRATCH_PODS], SCRATCH))
+        return pods[0] if len(pods) == 1 else None
+
+    def restore_running(self):
+        pod = self.scratch_pod()
+        if pod is None:
+            return False
+        problem = restore_problem(pod)
+        if problem:
+            raise StepFailed(problem)
+        return "running" in ((container_status(pod, "restore", init=True).get("state")) or {})
+
+    def recovered(self):
+        """True once the server answers that it is out of recovery. Until it is consistent every connection is
+        refused, so a failing psql only means not yet; a stopped server or init container fails at once."""
+        pod = self.scratch_pod()
+        problem = restore_problem(pod) if pod is not None else None
+        if problem:
+            raise StepFailed(problem)
+        result = self.psql(SCRATCH_POD, sql=IN_RECOVERY_SQL, namespace=SCRATCH, check=False, private=True)
+        if result.returncode == 0 and result.stdout.strip() == "f":
+            return True
+        self.not_ready += 1
+        return False
+
+    def last_replayed(self):
+        rows = psql_rows(self.psql(SCRATCH_POD, sql=replay_sql(postgres_time(self.args.target)),
+                                   namespace=SCRATCH).stdout)
+        if len(rows) != 1 or len(rows[0]) != 2 or rows[0][0] not in ("true", "false", "none"):
+            raise StepFailed("pg_last_xact_replay_timestamp() gave no answer the drill can read")
+        if rows[0][0] == "none":
+            raise StepFailed("the scratch server replayed no transaction before it promoted")
+        if rows[0][0] != "true":
+            raise StepFailed("the scratch server replayed a commit after the recovery target")
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", rows[0][1]):
+            raise StepFailed("pg_last_xact_replay_timestamp() printed a time the drill cannot read")
+        return rows[0][1]
+
+    def rotate(self):
+        """Every login role's password, before any gateway image starts here: the two application roles get
+        SCRAM verifiers of the new passwords, computed here, so no password reaches PostgreSQL or a log; every
+        other login role is left without one. Then each must read back as changed."""
+        names = [row[0] for row in psql_rows(self.psql(SCRATCH_POD, sql=LOGIN_ROLES_SQL, namespace=SCRATCH).stdout)]
+        if not names or len(set(names)) != len(names) or not all(ROLE_NAME.fullmatch(name) for name in names):
+            raise StepFailed("the restored database's login roles are not plain identifiers")
+        missing = [role for role in APP_ROLES if role not in names]
+        if missing:
+            raise StepFailed(f"the restored database has no login role {', '.join(missing)}")
+        verifiers = {role: scram_verifier(self.passwords[kind]) for role, kind in APP_ROLES.items()}
+        statements = "".join(f"ALTER ROLE \"{name}\" PASSWORD '{verifiers[name]}';\n" if name in verifiers
+                             else f"ALTER ROLE \"{name}\" PASSWORD NULL;\n" for name in names)
+        cases = " ".join(f"WHEN rolname = '{role}' AND rolpassword = '{verifier}' THEN 'new'"
+                         for role, verifier in verifiers.items())
+        stdin = (f"BEGIN;\n{statements}COMMIT;\nSELECT rolname, CASE {cases} WHEN rolpassword IS NULL THEN 'none' "
+                 "ELSE 'old' END FROM pg_authid WHERE rolcanlogin ORDER BY 1;\n")
+        rows = psql_rows(self.psql(SCRATCH_POD, stdin=stdin, namespace=SCRATCH, private=True).stdout)
+        expected = [[name, "new" if name in verifiers else "none"] for name in names]
+        if rows != expected:
+            raise StepFailed("the rotation did not leave new verifiers for the application roles and no password "
+                             "for the other login roles")
+        self.rotated = [{"role": name, "action": "replaced" if name in verifiers else "removed"} for name in names]
+
+    def migrate_check(self):
+        """Restore check 1: `gateway migrate check` as the migration role, with its new password."""
+        self.call(self.kubectl(["apply", "-f", self.manifest("52-checks.yaml")]), show=False)
+        state = self.poll(WAIT_SECONDS, lambda: self.check_job_state(SCRATCH))
+        passed = state == "Complete"
+        self.checks.insert(0, {"check": 1, "name": "schema", "status": "passed" if passed else "failed",
+                               "detail": "gateway migrate check as the migration role "
+                               + ("exited 0" if passed else "failed" if state == "Failed"
+                                  else f"did not finish within {WAIT_SECONDS} s")})
+        if not passed:
+            self.show_check_job(SCRATCH)
+            raise StepFailed(f"restore check 1 failed: the Job {CHECK_JOB} "
+                             + ("failed" if state == "Failed" else f"did not finish within {WAIT_SECONDS} s"))
+        self.say("check 1 passed: gateway migrate check, as the migration role with its new password, found the "
+                 "restored schema current for this release")
+
+    def run(self):
+        a = self.args
+        started, verdict, reasons = q.utc_now(), "passed", []
+        try:
+            with self.step("preconditions"):
+                self.preconditions()
+                self.say(f"the base backup, {self.facts['wal_files']} WAL segments, "
+                         f"{len(self.facts['timeline_histories'])} timeline history files, the rendered scratch "
+                         f"manifests and the count snapshot are in place, and {SCRATCH} does not exist")
+            self.changed = True
+            with self.step("namespace"):
+                self.call(self.kubectl(["apply", "-f", self.manifest("50-namespace.yaml")]), show=False)
+                self.say(f"created {SCRATCH} (Pod Security restricted) with its default-deny NetworkPolicies")
+            with self.step("credentials"):
+                self.create_credentials()
+                self.say("created the scratch's TLS, DSN, rate-limit key and CA Secrets and the recovery target "
+                         "ConfigMap from stdin; the two new passwords exist in memory only")
+            with self.step("postgres"):
+                self.call(self.kubectl(["apply", "-f", self.manifest("51-postgres.yaml")]), show=False)
+                began = self.clock()
+                if not self.poll(STAGE_SECONDS, self.restore_running):
+                    raise StepFailed(f"the restore init container of {SCRATCH_POD} was not running within "
+                                     f"{STAGE_SECONDS} s")
+                self.call(self.kubectl(["exec", SCRATCH_POD, "-c", "restore", "--", "mkdir", "-p",
+                                        RESTORE_DIRECTORY], SCRATCH), show=False)
+                self.say(f"the restore init container of {SCRATCH_POD} was waiting for the copy after "
+                         f"{round(self.clock() - began, 1)} s")
+            with self.step("copy"):
+                for part in ("base", "wal"):
+                    self.call(self.kubectl(["cp", Path(a.backup) / part, f"{SCRATCH_POD}:{RESTORE_DIRECTORY}/{part}",
+                                            "-c", "restore"], SCRATCH), show=False, timeout=COPY_SECONDS)
+                self.call(self.kubectl(["exec", SCRATCH_POD, "-c", "restore", "--", "touch",
+                                        f"{RESTORE_DIRECTORY}/copied"], SCRATCH), show=False)
+                self.say(f"copied the base backup and the WAL into {SCRATCH_POD} through the runner")
+            with self.step("recovery"):
+                began = self.clock()
+                if not self.poll(RECOVERY_SECONDS, self.recovered):
+                    raise StepFailed(f"{SCRATCH_POD} did not recover to the target and promote within "
+                                     f"{RECOVERY_SECONDS} s")
+                self.facts["last_replayed_commit"] = self.last_replayed()
+                self.say(f"{SCRATCH_POD} recovered to the target {q.iso(a.target)} and promoted after "
+                         f"{round(self.clock() - began, 1)} s; its last replayed commit, at "
+                         f"{self.facts['last_replayed_commit']}, is not after the target")
+            with self.step("rotate"):
+                self.rotate()
+                replaced = [entry["role"] for entry in self.rotated if entry["action"] == "replaced"]
+                removed = [entry["role"] for entry in self.rotated if entry["action"] == "removed"]
+                self.say(f"rotated {len(self.rotated)} login roles before any gateway image runs here: "
+                         f"{', '.join(replaced)} have new SCRAM verifiers, "
+                         f"{', '.join(removed) or 'no other role'} no password")
+            with self.step("checks"):
+                self.checks, self.counts_restored = restore_checks(
+                    self.psql(SCRATCH_POD, stdin=CHECKS_SQL, namespace=SCRATCH).stdout, self.counts_source,
+                    mode="restore")
+                for check in self.checks:
+                    self.say(f"restore check {check['check']}, {check['name']}: {check['status']}; {check['detail']}")
+                failed = [str(check["check"]) for check in self.checks if check["status"] != "passed"]
+                if failed:
+                    raise StepFailed(f"restore check {', '.join(failed)} failed on the restored database, so no "
+                                     "gateway started")
+            with self.step("endpoint"):
+                began = self.clock()
+                if not self.poll(ENDPOINT_SECONDS,
+                                 lambda: self.ready_endpoints(SCRATCH_POSTGRES, SCRATCH) == [SCRATCH_POD]):
+                    raise StepFailed(f"the Service {SCRATCH_POSTGRES}, which the scratch DSNs name, did not serve "
+                                     f"{SCRATCH_POD} alone within {ENDPOINT_SECONDS} s")
+                self.facts["endpoint"] = SCRATCH_POD
+                self.say(f"the Service {SCRATCH_POSTGRES}, which the scratch DSNs name, serves {SCRATCH_POD} alone "
+                         f"after {round(self.clock() - began, 1)} s")
+            with self.step("migrate-check"):
+                self.migrate_check()
+            with self.step("gateway"):
+                self.call(self.kubectl(["apply", "-f", self.manifest("53-gateway.yaml")]), show=False)
+                result = self.call(self.kubectl(["rollout", "status", f"deployment/{DEPLOYMENT}",
+                                                 f"--timeout={WAIT_SECONDS}s"], SCRATCH), show=False, check=False)
+                if result.returncode:
+                    raise StepFailed(f"the scratch gateway did not roll out within {WAIT_SECONDS} s")
+                self.say("one scratch gateway replica rolled out against the restored database")
+        except (StepFailed, InputError) as error:
+            verdict, reasons = "failed" if self.changed else "refused", [str(error)]
+        except (OSError, subprocess.SubprocessError) as error:
+            detail = getattr(error, "strerror", None) or type(error).__name__
+            verdict = "failed" if self.changed else "refused"
+            reasons = [f"a local file or process operation failed: {detail}"]
+        record = {"schema_version": q.SCHEMA_VERSION, "kind": "greengateway-qualification-reference-restore",
+                  "started_at": q.iso(started), "completed_at": q.iso(q.utc_now()), "verdict": verdict,
+                  "namespace": SCRATCH, "target": q.iso(a.target),
+                  "wal_files": self.facts.get("wal_files"), "timeline_histories": self.facts.get("timeline_histories"),
+                  "last_replayed_commit": self.facts.get("last_replayed_commit"),
+                  "rotated_login_roles": self.rotated, "endpoint": self.facts.get("endpoint"),
+                  "steps": self.steps, "checks": sorted(self.checks, key=lambda check: check["check"]),
+                  "counts_source": self.counts_source, "counts_restored": self.counts_restored,
+                  "reasons": reasons}
+        try:
+            q.write_record(Path(a.records_dir), "restore.json", record)
+        except (InputError, OSError):
+            print("reference restore: its record could not be written", file=sys.stderr)
+            verdict = "failed" if self.changed else "refused"
+        if verdict == "passed":
+            print(f"reference restore: passed; {SCRATCH_POD} recovered to {q.iso(a.target)} and promoted, "
+                  f"{len(self.rotated)} login roles rotated, restore checks 1 to 5 passed, one scratch gateway "
+                  "replica rolled out", flush=True)
+            return 0
+        failed = next((s["step"] for s in self.steps if s["status"] == "failed"), "record")
+        print(f"reference restore: {verdict} at step {failed}: {'; '.join(reasons)}", file=sys.stderr, flush=True)
+        return 1 if verdict == "failed" else 2
+
+
+class UpgradeProcedure(Kube):
+    """The fault command of the upgrade drill (`upgrade-procedure`), run only as the command after
+    `qualification.py observe --drill upgrade ... --`.
+
+    Steps 2 to 4 of the coordinated upgrade of docs/deployment/postgres.md ("Coordinated upgrade on Kubernetes"),
+    in the scratch namespace gg-ref-upgrade; the drill took step 1, the backup, before the observation. It scales the
+    predecessor's Deployment to 0 and waits until no pod of it is left, runs the release's migrate up as a Job and
+    then its migrate check, and only once both are complete sets the release's image, starts one replica, waits for
+    it to be ready and scales to two. A failure after the drain leaves the scratch deployment down, since there is
+    no way back to the predecessor against a migrated database; the drill deletes the namespace. One line per step
+    on stdout, its record in --records-dir/upgrade-procedure.json. Exit 0 upgraded, 1 failed after the drain, 2
+    refused before changing anything.
+    """
+
+    def __init__(self, args, runner):
+        self.args, self.runner = args, runner
+        # observe hands its own environment, the drill token included, to its fault command: nothing this
+        # command starts gets the token, because every call is given this environment explicitly.
+        self.env = {key: value for key, value in os.environ.items() if key != "GREENGATEWAY_BEARER_TOKEN"}
+        self.steps, self.facts, self.changed = [], {}, False
+
+    step = Failover.step
+
+    def say(self, text):
+        print(f"reference upgrade-procedure: {self.steps[-1]['step']}: {text}", flush=True)
+
+    def manifest(self, name):
+        return Path(self.args.manifests) / name
+
+    def scale_command(self, replicas):
+        return self.kubectl(["scale", f"deployment/{DEPLOYMENT}", f"--replicas={replicas}"], UPGRADE)
+
+    def rollout_command(self):
+        return self.kubectl(["rollout", "status", f"deployment/{DEPLOYMENT}", f"--timeout={WAIT_SECONDS}s"], UPGRADE)
+
+    def set_image_command(self):
+        return self.kubectl(["set", "image", f"deployment/{DEPLOYMENT}", f"{CONTAINER}={self.args.to_image}"], UPGRADE)
+
+    def plan_lines(self):
+        return [display(self.kubectl(["get", "deployment", DEPLOYMENT, "-o", "json"], UPGRADE))
+                + f"   # refuses (exit 2, nothing changed) unless {REPLICAS} ready replicas run the predecessor and "
+                "neither Job of the upgrade exists",
+                display(self.scale_command(0)) + "   # runbook step 2: drain the old fleet",
+                display(self.kubectl(["get", "pods", "-l", SELECTOR, "-o", "json"], UPGRADE))
+                + f"   # until no old replica is left, at most {DRAIN_SECONDS} s",
+                display(self.kubectl(["apply", "-f", self.manifest("40-upgrade.yaml")]))
+                + "   # runbook step 3: the release's migrate up, as the migration role",
+                display(self.kubectl(["get", "job", UPGRADE_JOB, "-o", "json"], UPGRADE))
+                + f"   # until Complete, at most {UPGRADE_JOB_SECONDS} s",
+                display(self.kubectl(["apply", "-f", self.manifest("41-migrate-check.yaml")]))
+                + "   # then its migrate check, which must exit 0",
+                display(self.kubectl(["get", "job", CHECK_JOB, "-o", "json"], UPGRADE))
+                + f"   # until Complete, at most {WAIT_SECONDS} s",
+                display(self.set_image_command()) + "   # runbook step 4, only now: the new fleet",
+                display(self.scale_command(1)),
+                display(self.rollout_command()) + "   # one replica ready first",
+                display(self.scale_command(REPLICAS)),
+                display(self.rollout_command())]
+
+    def preconditions(self):
+        a = self.args
+        for name in ("40-upgrade.yaml", "41-migrate-check.yaml"):
+            path = self.manifest(name)
+            text = path.read_text(encoding="utf-8") if path.is_file() else ""
+            if PLACEHOLDER_IMAGE.search(text) or text.count(a.to_image) != 1:
+                raise InputError(f"--manifests does not hold {name} rendered with the release under test")
+        if a.from_image == a.to_image or a.from_image.split("@")[0] != a.to_image.split("@")[0]:
+            raise InputError("--from-image and --to-image must name two releases of one repository")
+        deployment = self.get_json(["get", "deployment", DEPLOYMENT], UPGRADE)
+        spec, status = deployment.get("spec") or {}, deployment.get("status") or {}
+        containers = ((spec.get("template") or {}).get("spec") or {}).get("containers") or []
+        images = [container.get("image") for container in containers
+                  if isinstance(container, dict) and container.get("name") == CONTAINER]
+        if images != [a.from_image] or spec.get("replicas") != REPLICAS or status.get("readyReplicas") != REPLICAS:
+            raise InputError(f"the Deployment {DEPLOYMENT} of {UPGRADE} does not run {REPLICAS} ready replicas of the "
+                             "predecessor")
+        for job in (UPGRADE_JOB, CHECK_JOB):
+            if self.call(self.kubectl(["get", "job", job, "--ignore-not-found", "-o", "name"], UPGRADE),
+                         show=False).stdout.strip():
+                raise InputError(f"the Job {job} already exists in {UPGRADE}")
+
+    def run_job(self, file, name, containers, seconds, what):
+        self.call(self.kubectl(["apply", "-f", self.manifest(file)]), show=False)
+        state = self.wait_job(name, UPGRADE, seconds,
+                              {container: f"the release image {self.args.to_image}" for container in containers})
+        if state != "Complete":
+            self.show_job(name, UPGRADE, containers)
+            raise StepFailed(f"{what}: the Job {name} " + ("failed" if state == "Failed"
+                                                           else f"did not finish within {seconds} s")
+                             + ", so no new replica started")
+
+    def rollout(self, what):
+        result = self.call(self.rollout_command(), show=False, check=False)
+        if result.returncode:
+            failing = pull_failures(items_of(self.get_json(["get", "pods", "-l", SELECTOR], UPGRADE)))
+            if failing:
+                raise StepFailed(f"the release image {self.args.to_image} could not be pulled: the container "
+                                 f"{failing[0][0]} was {failing[0][1]}")
+            raise StepFailed(f"{what} did not become ready within {WAIT_SECONDS} s")
+
+    def run(self):
+        a = self.args
+        started, verdict, reasons = q.utc_now(), "passed", []
+        try:
+            with self.step("preconditions"):
+                self.preconditions()
+                self.say(f"the Deployment {DEPLOYMENT} of {UPGRADE} runs {REPLICAS} ready replicas of the predecessor, "
+                         "and the release's migrate and check Jobs are rendered and not there yet")
+            self.changed = True
+            with self.step("drain"):
+                self.call(self.scale_command(0), show=False)
+                self.say(f"runbook step 2: scaled deployment/{DEPLOYMENT} to 0 replicas")
+            with self.step("drained"):
+                began = self.clock()
+                if not self.poll(DRAIN_SECONDS,
+                                 lambda: not items_of(self.get_json(["get", "pods", "-l", SELECTOR], UPGRADE))):
+                    raise StepFailed(f"a predecessor replica was still there after {DRAIN_SECONDS} s, so nothing was "
+                                     "migrated")
+                self.facts["drain_seconds"] = round(self.clock() - began, 1)
+                self.say(f"no predecessor replica is left after {self.facts['drain_seconds']} s; nothing has migrated "
+                         "yet")
+            with self.step("migrate"):
+                self.run_job("40-upgrade.yaml", UPGRADE_JOB, ("migrate",), UPGRADE_JOB_SECONDS,
+                             "the release's migrate up failed")
+                self.say("runbook step 3: the release's migrate up, as the migration role, completed")
+            with self.step("migrate-check"):
+                self.run_job("41-migrate-check.yaml", CHECK_JOB, (CHECK_CONTAINER,), WAIT_SECONDS,
+                             "the release's migrate check failed")
+                self.say("the release's migrate check, as the migration role, exited 0: the schema is the release's")
+            with self.step("new-replica"):
+                self.call(self.set_image_command(), show=False)
+                self.call(self.scale_command(1), show=False)
+                self.rollout("one release replica")
+                self.say("runbook step 4: set the release's image and started one replica, which became ready")
+            with self.step("scale-out"):
+                self.call(self.scale_command(REPLICAS), show=False)
+                self.rollout(f"{REPLICAS} release replicas")
+                self.say(f"scaled out to {REPLICAS} release replicas, all ready")
+        except (StepFailed, InputError) as error:
+            verdict, reasons = "failed" if self.changed else "refused", [str(error)]
+        except (OSError, subprocess.SubprocessError) as error:
+            detail = getattr(error, "strerror", None) or type(error).__name__
+            verdict = "failed" if self.changed else "refused"
+            reasons = [f"a local file or process operation failed: {detail}"]
+        record = {"schema_version": q.SCHEMA_VERSION, "kind": "greengateway-qualification-reference-upgrade-procedure",
+                  "started_at": q.iso(started), "completed_at": q.iso(q.utc_now()), "verdict": verdict,
+                  "namespace": UPGRADE, "procedure": UPGRADE_PROCEDURE, "from_image": a.from_image,
+                  "to_image": a.to_image, "steps": self.steps, **self.facts, "reasons": reasons}
+        try:
+            q.write_record(Path(a.records_dir), "upgrade-procedure.json", record)
+        except (InputError, OSError):
+            print("reference upgrade-procedure: its record could not be written", file=sys.stderr)
+            verdict = "failed" if self.changed else "refused"
+        if verdict == "passed":
+            print(f"reference upgrade-procedure: passed; every predecessor replica stopped, the release's migrate up "
+                  f"and migrate check completed, {REPLICAS} release replicas ready", flush=True)
+            return 0
+        failed = next((s["step"] for s in self.steps if s["status"] == "failed"), "record")
+        print(f"reference upgrade-procedure: {verdict} at step {failed}: {'; '.join(reasons)}", file=sys.stderr,
+              flush=True)
+        return 1 if verdict == "failed" else 2
 
 
 class Interrupted(BaseException):
@@ -3137,6 +5262,10 @@ class Fault(Kube):
     def say(self, text):
         print(f"reference fault: {self.steps[-1]['step']}: {text}", flush=True)
 
+    def hold(self, seconds):
+        """The fault's planned duration, by the runner's clock."""
+        self.runner.sleep(seconds)
+
     def restoring(self, name, action):
         """Undo the fault; a failure is kept, never raised, so the fault command still reports it."""
         try:
@@ -3180,7 +5309,7 @@ class Fault(Kube):
                     raise StepFailed(f"a pod of {a.statefulset} was still there after {FENCE_SECONDS} s")
                 self.say(f"no pod of {a.statefulset} is left after {seconds} s; the primary is down")
             with self.step("hold"):
-                hold(a.seconds)
+                self.hold(a.seconds)
                 self.say(f"held the outage for {a.seconds} s")
         finally:
             self.restoring("scale-up", lambda: self.scale_back(a.statefulset))
@@ -3215,7 +5344,7 @@ class Fault(Kube):
                     raise StepFailed(f"the runtime role still held INSERT on {AUDIT_TABLE} after REVOKE")
                 self.say(f"revoked INSERT on {AUDIT_TABLE} from the runtime role {RUNTIME_ROLE}")
             with self.step("hold"):
-                hold(a.seconds)
+                self.hold(a.seconds)
                 self.say(f"the runtime role could not insert audit events for {a.seconds} s")
         finally:
             self.restoring("grant", lambda: self.grant_back(a.pod))
@@ -3259,15 +5388,16 @@ class Fault(Kube):
 
 
 def default_drills(args):
-    """Every Part 1 and Part 2 drill that is built; upgrade only with a predecessor."""
+    """Every Part 1 and Part 2 drill; upgrade only with a predecessor."""
     given = getattr(args, "upgrade_from_digest", None) is not None
-    return [drill for drill in PART1 + PART2 if drill not in BEING_BUILT and (drill != "upgrade" or given)]
+    return [drill for drill in PART1 + PART2 if drill != "upgrade" or given]
 
 
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
                                      epilog="See docs/deployment/qualification.md.")
-    # The failover sub-command is internal (the db-failover fault command) and stays out of the usage line.
+    # The failover, restore and upgrade-procedure sub-commands are internal (the db-failover, pitr and upgrade
+    # fault commands) and stay out of the usage line.
     commands = parser.add_subparsers(dest="command", required=True, metavar="{plan,run}")
     failover = commands.add_parser("failover")
     failover.add_argument("--context", required=True, type=pattern_argument(CONTEXT, "expected a kubectl context"))
@@ -3276,6 +5406,24 @@ def build_parser():
         failover.add_argument(option, required=True, type=pattern_argument(q.DNS_LABEL, "expected a StatefulSet name"))
     failover.add_argument("--counts", required=True, help="the count snapshot taken before the drill")
     failover.add_argument("--records-dir", required=True)
+    restore = commands.add_parser("restore")
+    restore.add_argument("--context", required=True, type=pattern_argument(CONTEXT, "expected a kubectl context"))
+    restore.add_argument("--kubectl", default="kubectl")
+    restore.add_argument("--run-id", required=True, type=q.run_id_argument)
+    restore.add_argument("--backup", required=True, help="the base backup (base/) and its WAL (wal/)")
+    restore.add_argument("--manifests", required=True, help="the rendered pitr files")
+    restore.add_argument("--tls", required=True, help="the scratch CA and server certificate")
+    restore.add_argument("--target", required=True, type=target_argument, help="the recovery target time")
+    restore.add_argument("--counts", required=True, help="the source's count snapshot, after the target")
+    restore.add_argument("--records-dir", required=True)
+    upgrade = commands.add_parser("upgrade-procedure")
+    upgrade.add_argument("--context", required=True, type=pattern_argument(CONTEXT, "expected a kubectl context"))
+    upgrade.add_argument("--kubectl", default="kubectl")
+    for option in ("--from-image", "--to-image"):
+        upgrade.add_argument(option, required=True, type=pattern_argument(GATEWAY_IMAGE, "expected ghcr.io/<owner>/"
+                                                                          "<repository>@sha256:<64 hex>"))
+    upgrade.add_argument("--manifests", required=True, help="the rendered upgrade files")
+    upgrade.add_argument("--records-dir", required=True)
     # The fault sub-command is internal too: the audit-outage drill's fault commands.
     fault = commands.add_parser("fault")
     fault.add_argument("--context", required=True, type=pattern_argument(CONTEXT, "expected a kubectl context"))
@@ -3311,8 +5459,8 @@ def build_parser():
         command.add_argument("--allow-plain-http", action="store_true",
                              help="send the drill token over http to a non-loopback probe URL (recorded)")
         command.add_argument("--drills", nargs="+", type=drill_name, metavar="DRILL",
-                             help="drills to run, in the plan's order (default: every Part 1 and Part 2 drill "
-                             "that is built, upgrade only with a predecessor; Part 3's run only when named)")
+                             help="drills to run, in the plan's order (default: every Part 1 and Part 2 drill; "
+                             "upgrade only with a predecessor; Part 3's run only when named)")
         command.add_argument("--run-id", type=q.run_id_argument, help="reuse a run ID (default: generated)")
         command.add_argument("--output-dir", help="record directory (default: artifacts/qualification/<run-id>)")
         command.add_argument("--upgrade-from-digest", type=q.digest_argument,
@@ -3333,10 +5481,6 @@ def checked(args):
     if later:
         raise InputError("; ".join(f"{d} belongs to Part {LATER[d]} of the reference run, which is not built in "
                                    f"full: {d} is being built, so run refuses it" for d in later) + "; nothing was run")
-    building = [drill for drill in args.drills if drill in BEING_BUILT]
-    if building:
-        raise InputError("; ".join(f"{d} belongs to Part 2 of the reference run and is being built, so run "
-                                   "refuses it" for d in building) + "; nothing was run")
     selected = [drill for drill in DRILLS if drill in args.drills]
     for drill, (needed, why) in SAME_RUN.items():
         if drill in selected and needed not in selected:
@@ -3360,6 +5504,12 @@ def checked(args):
             raise InputError("the predecessor's digest is the release's own; an upgrade needs two releases")
         if not Path(args.upgrade_from_evidence_dir).is_dir():
             raise InputError("--upgrade-from-evidence-dir must be the predecessor's image evidence directory")
+    if "upgrade" in selected:
+        if args.upgrade_from_digest is None:
+            raise InputError("upgrade upgrades from a promoted predecessor release: give --upgrade-from-digest, "
+                             "--upgrade-from-sha, --upgrade-from-ref and --upgrade-from-evidence-dir (the workflow's "
+                             "upgrade-from-* inputs); nothing was run")
+        read_matrix()
     if args.trusted_root and not args.gh:
         raise InputError("offline verification with --trusted-root needs an installed verifier via --gh")
     if not Path(args.evidence_dir).is_dir():
@@ -3380,6 +5530,10 @@ def main(argv=None, runner=None):
         return exit_.code if isinstance(exit_.code, int) else 2
     if args.command == "failover":
         return Failover(args, runner or Runner()).run()
+    if args.command == "restore":
+        return Restore(args, runner or Runner()).run()
+    if args.command == "upgrade-procedure":
+        return UpgradeProcedure(args, runner or Runner()).run()
     if args.command == "fault":
         return Fault(args, runner or Runner()).run()
     if args.drills is None:
@@ -3399,10 +5553,10 @@ def main(argv=None, runner=None):
             if drill in LATER:
                 print(f"{index:2}. {drill}: Part {LATER[drill]}, being built; run refuses it (exit 2)")
                 continue
-            if drill in BEING_BUILT:
-                print(f"{index:2}. {drill}: Part 2, being built; run refuses it (exit 2)")
-                continue
-            print(f"{index:2}. {drill}" + ("" if drill in args.drills else " (not selected)"))
+            selected = "" if drill in args.drills else (
+                " (not selected: it runs only with a promoted predecessor, --upgrade-from-*)"
+                if drill == "upgrade" and args.upgrade_from_digest is None else " (not selected)")
+            print(f"{index:2}. {drill}{selected}")
             for line in plan.plan_lines(drill):
                 print(f"      {line}")
         print(f"then  {display(plan.evidence_command())}")

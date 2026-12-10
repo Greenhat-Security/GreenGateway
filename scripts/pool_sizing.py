@@ -85,6 +85,31 @@ EXAMPLE_BUDGETS = {
         "uncounted": [],
         "server": {"max_connections": 100, "superuser_reserved_connections": 3, "reserved_connections": 0},
     } for name in ("21-migrate.yaml", "23-import.yaml", "31-gateway.yaml", "db-failover/40-migrate-check.yaml")},
+    # The pitr drill's scratch namespace: its check Job and its one gateway
+    # replica use the scratch PostgreSQL of
+    # deploy/qualification-reference/pitr/51-postgres.yaml, restored from the
+    # reference primary, whose command line keeps max_connections=100 and the
+    # reserved slots at PostgreSQL's defaults.
+    **{f"deploy/qualification-reference/pitr/{name}": {
+        "pooler": "none",
+        "headroom": {"backup": 1, "monitoring": 1, "operator": 2, "other": 0},
+        "uncounted": [],
+        "server": {"max_connections": 100, "superuser_reserved_connections": 3, "reserved_connections": 0},
+    } for name in ("52-checks.yaml", "53-gateway.yaml")},
+    # The upgrade drill's scratch namespace: the predecessor's migrate and
+    # import Jobs and its two gateway replicas, and the release's migrate and
+    # check Jobs (one file each, as they run one after the other), use the
+    # scratch PostgreSQL of
+    # deploy/qualification-reference/upgrade/10-postgres.yaml, whose command
+    # line sets max_connections=100 and leaves the reserved slots at
+    # PostgreSQL's defaults.
+    **{f"deploy/qualification-reference/upgrade/{name}": {
+        "pooler": "none",
+        "headroom": {"backup": 1, "monitoring": 1, "operator": 2, "other": 0},
+        "uncounted": [],
+        "server": {"max_connections": 100, "superuser_reserved_connections": 3, "reserved_connections": 0},
+    } for name in ("21-migrate.yaml", "23-import.yaml", "31-gateway.yaml", "40-upgrade.yaml",
+                     "41-migrate-check.yaml")},
 }
 KUSTOMIZATION_KEYS = {"apiVersion", "kind", "resources", "patches", "namespace", "commonLabels",
                       "labels", "commonAnnotations", "images"}
