@@ -1430,6 +1430,8 @@ LATER_DRILLS = PART2_DRILLS + PART3_DRILLS
 REFUSED_DRILLS = PART3_DRILLS
 # The coordinator's first live selection for the failover drill.
 FAILOVER_SELECTION = ("release", "bootstrap", "deploy-static", "deploy-live", "db-failover")
+# The failover command's steps, in order.
+FAILOVER_STEPS = ("preconditions", "fence", "fenced", "hold", "promote", "checks", "repoint", "endpoint")
 # pitr on its own, from the first primary, and after db-failover, from the promoted standby.
 PITR_SELECTION = ("release", "bootstrap", "deploy-static", "deploy-live", "pitr")
 FAILOVER_PITR_SELECTION = FAILOVER_SELECTION + ("pitr",)
@@ -1467,13 +1469,19 @@ class FakePostgres:
     `observe` (its verdict, or None to follow the fault command; "aborted" never runs it), `check_job` (the check
     Job's end) and `after` (what changes once the fault command has passed, before the drill checks the fence:
     "scaled-up", the old primary back at 1 replica before its pod exists; "stray-pod", a pod of it still listed;
-    "third-primary", the Service on a third StatefulSet).
+    "third-primary", the Service on a third StatefulSet), `reappear` (a pod of the fenced StatefulSet is listed again
+    once it was seen gone, as during the failover command's hold) and `startup` (the primary's first start, as
+    bootstrap's wait for its real server meets it: the phase each of those reads meets in turn, "temp" for the image's
+    temporary server, on the pod's socket only, "down" for its restart, then the real server).
     """
+
+    # pg_postmaster_start_time() of the primary's temporary first-start server and of its real one.
+    STARTED = {"temp": "2026-12-10 15:00:00.512037+00", "real": "2026-12-10 15:00:02.250915+00"}
 
     def __init__(self, *, streaming="true streaming", promote="t", lingering=1, counts_after=None, lost=(),
                  rto=5.5, observe=None, check_job="Complete", binding="qualification-reference", endpoint_lag=1,
                  serving="primary", repoint=True, archived=True, short_segment=None, unarchived=None,
-                 markers="observed", after=None):
+                 markers="observed", after=None, reappear=False, startup=()):
         # serving="standby": an earlier promotion left the standby serving and the primary following it.
         self.selector = {"app.kubernetes.io/name": "gg-ref-postgres", "postgres-instance": serving}
         self.replicas = {"gg-ref-postgres-primary": 1, "gg-ref-postgres-standby": 1}
@@ -1496,6 +1504,11 @@ class FakePostgres:
         self.archiver_polls, self.basebackups, self.removed, self.auto_conf_removed = 0, [], [], set()
         self.pitr_markers, self.pitr_run_id, self.markers_verdict = [], None, markers
         self.after, self.unscheduled = after, set()
+        self.reappear, self.seen_gone, self.startup, self.pings = reappear, set(), list(startup), []
+
+    def started_phase(self):
+        """The phase of the primary's first start that the next of bootstrap's readiness reads meets."""
+        return self.startup.pop(0) if self.startup else "real"
 
     def after_fault(self):
         """The `after` knob, applied when the fault command has passed: the old primary is the fenced one."""
@@ -1535,6 +1548,9 @@ class FakePostgres:
         if self.lingering.get(name, 0) > 0:
             self.lingering[name] -= 1
             return {"items": [{"metadata": {"name": f"{name}-0", "deletionTimestamp": "2026-12-09T10:00:00Z"}}]}
+        if self.reappear and name in self.seen_gone:
+            return {"items": [{"metadata": {"name": f"{name}-0"}, "status": {"phase": "Pending"}}]}
+        self.seen_gone.add(name)
         return {"items": []}
 
     def scale(self, name, replicas):
@@ -1608,6 +1624,10 @@ class FakePostgres:
         """Anything but psql inside `pod`: (exit code, output)."""
         if self.replicas.get(pod.rsplit("-", 1)[0]) != 1:
             return 1, ""
+        if program[0] == "pg_isready":
+            # Over TCP: only the real server listens there; the temporary one and the restart give no answer (2).
+            self.pings.append((pod, program))
+            return (0 if self.started_phase() == "real" else 2), ""
         if program[0] == "pg_basebackup":
             self.basebackups.append(pod)
             return 0, ""
@@ -1652,6 +1672,9 @@ class FakePostgres:
         name = pod.rsplit("-", 1)[0]
         if self.replicas.get(name) != 1:
             return 1, ""
+        if sql == qr.STARTED_SQL:
+            phase = self.started_phase()
+            return (2, "") if phase == "down" else (0, self.STARTED[phase] + "\n")
         if sql == qr.STANDBY_SQL:
             return 0, (self.streaming if self.in_recovery[name] else "false none") + "\n"
         if sql == qr.IN_RECOVERY_SQL:
@@ -1852,13 +1875,22 @@ class FakeUpgrade:
     predecessor's replicas are up, in order, and 200 after them; `serving` False: never anything), `ready` (the
     predecessor Deployment's ready replicas, when not its replicas), `kept` (the audit stream positions from before
     the upgrade still there after it), `gap` (rows missing from the stream's span after it), `settled` (markers
-    the observer sent after recovery) and `drain_polls` (how many pod listings show an old replica after the
-    drain)."""
+    the observer sent after recovery), `drain_polls` (how many pod listings show an old replica after the
+    drain), `startup` and `server` (the scratch PostgreSQL's first start: the phase each command run in its pod meets
+    in turn, then `server` for good; "temp", the image's temporary server, which answers on the pod's socket only;
+    "down", a restart, when every connection fails with psql's exit 2; "real", the real server; "again", the real
+    server started a second time) and `roles_exits` (psql's exit codes for the first tries of the roles transaction,
+    once the server answers, 0 when used up). The roles transaction on the temporary server fails the test: the
+    drill must wait for the real one."""
+
+    # pg_postmaster_start_time() of each server the scratch PostgreSQL's first start runs.
+    STARTED = {"temp": "2026-12-10 15:11:58.120513+00", "real": "2026-12-10 15:12:00.402771+00",
+               "again": "2026-12-10 15:12:09.861207+00"}
 
     def __init__(self, *, pull=None, jobs=None, ledger=37, release_schema=38, lost=(), policy_changed=False,
                  ungranted=0, check_again="Complete", rollout=0, exists=False, deletable=True, observe=None, rto=50.5,
                  warm_up=("error:connection", 503), serving=True, ready=None, kept=40, gap=0, settled=40,
-                 baseline=None, drain_polls=1):
+                 baseline=None, drain_polls=1, startup=(), server="real", roles_exits=()):
         self.pull, self.jobs, self.ledger, self.release_schema = pull, dict(jobs or {}), ledger, release_schema
         self.warm_up, self.serving, self.ready, self.kept, self.gap = list(warm_up), serving, ready, kept, gap
         self.settled, self.baseline, self.readyz, self.drain_polls = settled, baseline, [], drain_polls
@@ -1868,6 +1900,33 @@ class FakeUpgrade:
         self.replicas, self.image, self.predecessor_image, self.lingering, self.migrated = 0, None, None, 0, False
         self.present, self.runs, self.ended, self.roles_stdin = set(), {}, {}, None
         self.markers, self.marker_run_id = [], None
+        self.startup, self.server, self.roles_exits = list(startup), server, list(roles_exits)
+        self.pings, self.roles_tries = [], []
+
+    def exec(self, program, stdin, qr):
+        """(exit code, output) of one command in the scratch PostgreSQL's pod, in the phase of its first start that
+        the command meets."""
+        phase = self.startup.pop(0) if self.startup else self.server
+        if program[0] == "pg_isready":
+            # Over TCP with verified TLS: only a real server listens there.
+            self.pings.append(program)
+            return (0 if phase in ("real", "again") else 2), ""
+        sql = program[program.index("-c") + 1] if program[0] == "psql" and "-c" in program else None
+        if stdin is not None and stdin.startswith("BEGIN;\nCREATE ROLE"):
+            self.roles_tries.append((phase, stdin))
+            if phase == "temp":
+                raise AssertionError("the roles transaction ran on the image's temporary first-start server")
+        if phase == "down":
+            return 2, ""
+        if sql == qr.STARTED_SQL:
+            return 0, self.STARTED[phase] + "\n"
+        if stdin is not None and stdin.startswith("BEGIN;\nCREATE ROLE") and self.roles_exits:
+            code = self.roles_exits.pop(0)
+            if code:
+                return code, ""
+        if program[0] != "psql":
+            return 0, self.command(program)
+        return 0, self.psql(sql, stdin if sql is None else None, qr)
 
     def apply(self, name, text):
         self.applied.append(name)
@@ -2066,6 +2125,8 @@ class FakeTools:
         self.upgrade = upgrade or FakeUpgrade()
         self.in_fault, self.tokens, self.fault_output, self.restore_output = False, {}, "", ""
         self.upgrade_output = ""
+        # Every sleep, as (how many calls were made before it, seconds): where a wait or hold fell among the calls.
+        self.sleeps = []
 
     def run(self, command, *, stdin=None, env=None, timeout=None, session=False):
         command = [str(part) for part in command]
@@ -2087,6 +2148,7 @@ class FakeTools:
         return self.now
 
     def sleep(self, seconds):
+        self.sleeps.append((len(self.calls), seconds))
         self.now += seconds
 
     def http_status(self, url, timeout):
@@ -2308,10 +2370,8 @@ class FakeTools:
             pod, program = rest[0], rest[rest.index("--") + 1:]
             if (pod, option(rest, "-c")) != ("gg-ref-upgrade-postgres-0", "postgres"):
                 raise AssertionError(f"exec in {pod} of gg-ref-upgrade")
-            if program[0] != "psql":
-                return self.done(upgrade.command(program))
-            sql = program[program.index("-c") + 1] if "-c" in program else None
-            return self.done(upgrade.psql(sql, stdin if sql is None else None, qr))
+            code, output = upgrade.exec(program, stdin, qr)
+            return self.done(output, code, f"command terminated with exit code {code}\n" if code else "")
         raise AssertionError(f"unexpected kubectl call in gg-ref-upgrade {arguments[:3]}")
 
     @staticmethod
@@ -2619,6 +2679,14 @@ class ReferenceDriverTests(DriverHarness):
                          "qualification.py observe --drill db-failover", "--expect-disruption",
                          "--run-id '<run-id>-failover'", "qualification_reference.py failover",
                          "scale 'statefulset/<current primary>' --replicas=0", "pg_promote(true, 60)",
+                         # The failover's hold and the observer's values it is derived from; the wait for the real
+                         # server of a PostgreSQL the image initialises; the roles step's retry.
+                         "--interval 1.0 --request-timeout 5.0", "sleep 7   # the hold",
+                         "exec gg-ref-postgres-primary-0 -c postgres -- pg_isready --quiet --timeout=5",
+                         "exec gg-ref-upgrade-postgres-0 -c postgres -- pg_isready --quiet --timeout=5",
+                         "-c 'SELECT pg_postmaster_start_time()'",
+                         "a connection failure (psql exit 2) is tried again, at most 5 attempts 2 s apart, an SQL "
+                         "error never",
                          "patch service gg-ref-postgres --type=json", "get endpointslices",
                          "qualification.py reconcile", "--rpo-target-seconds 5",
                          "db-failover/40-migrate-check.yaml", "delete job greengateway-migrate-check",
@@ -2791,6 +2859,46 @@ class ReferenceDriverTests(DriverHarness):
             code, output = captured(self.qr.main, self.arguments(extra=("--runner-cidr", cidr)), runner=tools)
             self.assertEqual((code, tools.calls), (2, []), cidr)
             self.assertIn("overlaps the reference cluster's", output)
+
+    def test_bootstrap_uses_the_primary_only_once_its_real_server_is_up(self):
+        # The image initialises the reference primary too: its first start runs a temporary server on the pod's socket
+        # only, then restarts into the real one, so the pod can be Ready before the real server is up (reference run
+        # 48577060297 met that restart in the upgrade drill's scratch PostgreSQL). After the rollout, bootstrap waits
+        # until the primary accepts a TLS connection over TCP, verified for the Service name the clients dial, and
+        # shows one postmaster start time in two reads 3 s apart; only then does the roles Job connect.
+        tools = FakeTools(postgres=FakePostgres(startup=("temp", "temp", "down", "down")))
+        code, output = self.run_driver(tools, "release", "bootstrap")
+        self.assertEqual(code, 0, output)
+        commands = [" ".join(call.command) for call in tools.calls]
+        rollout = next(i for i, command in enumerate(commands) if "rollout status statefulset/gg-ref-postgres-primary"
+                       in command)
+        roles = next(i for i, command in enumerate(commands) if "11-bootstrap-roles" in command)
+        checks = [i for i, command in enumerate(commands) if "gg-ref-postgres-primary-0" in command]
+        self.assertEqual([("pg_isready" in commands[i], "pg_postmaster_start_time()" in commands[i]) for i in checks],
+                         [(False, True), (True, False), (False, True), (False, True), (False, True), (True, False),
+                          (False, True)])
+        self.assertTrue(rollout < checks[0] and checks[-1] < roles)
+        self.assertEqual(tools.postgres.startup, [])
+        for pod, ping in tools.postgres.pings:
+            self.assertEqual((pod, ping[:3]), ("gg-ref-postgres-primary-0", ["pg_isready", "--quiet", "--timeout=5"]))
+            self.assertEqual(ping[3], "--dbname=host=gg-ref-postgres.gg-ref-deps.svc.cluster.local hostaddr=127.0.0.1 "
+                                      "port=5432 dbname=greengateway user=postgres sslmode=verify-full "
+                                      "sslrootcert=/etc/postgresql/tls/ca.pem gssencmode=disable")
+        self.assertIn("reference bootstrap: primary: gg-ref-postgres-primary-0 runs the image's real server, not its "
+                      "temporary first-start one: it accepted a TLS connection over TCP verified for "
+                      "gg-ref-postgres.gg-ref-deps.svc.cluster.local against the run's CA, and its postmaster start "
+                      "time was the same in two reads 3 s apart, after 9.0 s", output)
+        # A primary that never answers fails bootstrap at that step, at its 120 s bound, and no roles Job runs.
+        tools = FakeTools(postgres=FakePostgres(startup=("down",) * 100))
+        records = self.directory / "never"
+        code, output = self.run_driver(tools, "release", "bootstrap", records=records)
+        self.assertEqual(code, 1, output)
+        bootstrap = self.record("bootstrap.json", records)
+        self.assertEqual(([s["step"] for s in bootstrap["steps"] if s["status"] == "failed"], bootstrap["reasons"]),
+                         (["primary"], ["gg-ref-postgres-primary-0 was not the image's real, stable server within "
+                                        "120 s: psql could not read its postmaster start time over the pod's socket"]))
+        self.assertFalse(any("11-bootstrap-roles" in " ".join(call.command) for call in tools.calls))
+        self.assertEqual(tools.now, 120.0)
 
     def test_bootstrap_never_reuses_existing_namespaces(self):
         tools = FakeTools(existing="namespace/gg-ref\n")
@@ -3105,8 +3213,9 @@ class ReferenceFailoverTests(DriverHarness):
                  self.last(tools, lambda c: "get endpointslices" in joined(c))]
         self.assertEqual(order, sorted(order))
         self.assertEqual(self.qr.PROMOTE_SQL, "SELECT pg_promote(true, 60)")
-        # The fenced pod was listed while it terminated and was gone before the promotion.
-        self.assertEqual(sum(primary_pods in joined(call) for call in tools.calls), 2)
+        # The fenced pod was listed while it terminated and was gone before the promotion, and again at the end of
+        # the hold (ReferenceFailoverTests.test_the_failover_command_holds_the_fenced_state_before_the_promotion).
+        self.assertEqual(sum(primary_pods in joined(call) for call in tools.calls), 3)
         self.assertEqual(postgres.pods("app.kubernetes.io/name=gg-ref-postgres,postgres-instance=primary"),
                          {"items": []})
         patch = next(call for call in tools.calls if "patch" in call.command)
@@ -3118,13 +3227,12 @@ class ReferenceFailoverTests(DriverHarness):
         self.assertFalse(any("--replicas=1" in joined(call) for call in tools.calls))
         self.assertEqual(record["verdict"], "passed")
         self.assertEqual([(step["step"], step["status"]) for step in record["steps"]],
-                         [(step, "passed") for step in ("preconditions", "fence", "fenced", "promote", "checks",
-                                                        "repoint", "endpoint")])
+                         [(step, "passed") for step in FAILOVER_STEPS])
         self.assertEqual([(check["check"], check["status"]) for check in record["checks"]],
                          [(2, "passed"), (3, "passed"), (4, "passed"), (5, "passed")])
         self.assertEqual([entry["table"] for entry in record["counts_after"]], list(self.qr.COUNTED_TABLES))
         self.assertEqual(q.secret_findings(record), [])
-        for step in ("preconditions", "fence", "fenced", "promote", "checks", "repoint", "endpoint"):
+        for step in FAILOVER_STEPS:
             self.assertIn(f"reference failover: {step}: ", output)
         self.assertIn("reference failover: passed", output)
         # With the Service on the standby (an earlier promotion), the roles swap: nothing is named by role.
@@ -3184,6 +3292,75 @@ class ReferenceFailoverTests(DriverHarness):
         self.assertFalse(any(self.qr.PROMOTE_SQL in call.command for call in tools.calls))
         self.assertEqual(tools.now, 120.0)
 
+    def test_the_failover_command_holds_the_fenced_state_before_the_promotion(self):
+        # Reference run 48577060297: the outage was shorter than the gateway's own wait for a database connection, so
+        # every probe sent into it waited and was answered once the database was back, and the observer, which
+        # requires a disruption, saw none. The failover command now holds the fenced state, once the old primary's
+        # pod is gone and before pg_promote(), for the observer's request timeout plus two probe intervals.
+        qr = self.qr
+        interval, timeout, hold = (qr.FAILOVER_PROBE_INTERVAL_SECONDS, qr.FAILOVER_REQUEST_TIMEOUT_SECONDS,
+                                   qr.FAILOVER_HOLD_SECONDS)
+        self.assertEqual((interval, timeout, hold), (1.0, 5.0, 7.0))
+        # Long enough: a probe sent within an interval of the hold's start ends, at the latest at its request timeout,
+        # inside the hold, with an interval to spare; and the hold outlasts the gateway's own database waits, which
+        # the request timeout covers, plus two intervals.
+        self.assertGreaterEqual(hold, timeout + 2 * interval)
+        gateway = next(item["data"] for item in reference_documents() if item.get("kind") == "ConfigMap"
+                       and (item["metadata"].get("name"), item["metadata"].get("namespace")) == ("greengateway",
+                                                                                                 "gg-ref"))
+        for setting in ("DATABASE_CONNECT_TIMEOUT_MS", "DATABASE_ACQUIRE_TIMEOUT_MS"):
+            wait = int(gateway[setting]) / 1000
+            self.assertLessEqual(wait, timeout, setting)
+            self.assertGreaterEqual(hold, wait + 2 * interval, setting)
+        # Bounded: at most half the failover's reference recovery time, which includes it, and shorter than the
+        # gateways' membership lease less one heartbeat, which a longer outage would let lapse on top of it.
+        self.assertLessEqual(hold, qr.REFERENCE_TARGETS["failover_rto_seconds"] / 2)
+        self.assertLess(hold, (int(gateway["CLUSTER_MEMBER_STALE_MS"]) - int(gateway["CLUSTER_HEARTBEAT_MS"])) / 1000)
+        # Applied once: right after the listing that found the fenced pod gone, then one more listing, which finds
+        # none, and then pg_promote(); nothing else waits in between.
+        code, output, tools, record = self.run_failover(FakePostgres())
+        self.assertEqual(code, 0, output)
+        primary_pods = "get pods -l app.kubernetes.io/name=gg-ref-postgres,postgres-instance=primary"
+        listings = [i for i, call in enumerate(tools.calls) if primary_pods in joined(call)]
+        promote = self.first(tools, lambda c: qr.PROMOTE_SQL in c.command)
+        self.assertEqual(len(listings), 3)
+        self.assertEqual((listings[2], promote), (listings[1] + 1, listings[1] + 2))
+        self.assertEqual([(at, seconds) for at, seconds in tools.sleeps if listings[1] < at <= promote],
+                         [(listings[1] + 1, hold)])
+        self.assertEqual([seconds for _, seconds in tools.sleeps].count(hold), 1)
+        self.assertEqual([(step["step"], step["status"]) for step in record["steps"]][2:5],
+                         [("fenced", "passed"), ("hold", "passed"), ("promote", "passed")])
+        self.assertEqual(record["hold_seconds"], 7.0)
+        self.assertIn("reference failover: hold: held the fenced state for 7 s, no pod of gg-ref-postgres-primary at "
+                      "its end either, before pg_promote(): the observer's 5 s request timeout plus two 1 s probe "
+                      "intervals, so that a probe sent into the outage ends inside it", output)
+        # A pod of the old primary listed again after the hold: nothing is promoted or repointed, exit 1.
+        code, output, tools, record = self.run_failover(FakePostgres(reappear=True))
+        self.assertEqual((code, [s["step"] for s in record["steps"] if s["status"] == "failed"]), (1, ["hold"]))
+        self.assertEqual(record["reasons"], ["a pod of gg-ref-postgres-primary was there again after the 7 s hold, so "
+                                             "nothing was promoted"])
+        self.assertFalse(any(qr.PROMOTE_SQL in call.command or "patch" in call.command for call in tools.calls))
+        # The drill passes the observer the interval and the request timeout the hold is derived from, and the plan
+        # shows the hold between the fence and the promotion.
+        code, plan = captured(qr.main, ["plan"], runner=FakeTools())
+        self.assertEqual(code, 0)
+        self.assertIn("--expect-disruption --interval 1.0 --request-timeout 5.0", plan)
+        failover = [line for line in plan.splitlines() if line.lstrip().startswith("failover: ")]
+        positions = [next(i for i, line in enumerate(failover) if said in line)
+                     for said in ("scale 'statefulset/<current primary>' --replicas=0", "until no pod is left",
+                                  "sleep 7   # the hold", "still no pod", "pg_promote(true, 60)")]
+        self.assertEqual(positions, sorted(positions))
+        # Through the driver, the evidence notes say the hold happened when it did, and what rto_seconds includes.
+        tools = FakeTools(postgres=FakePostgres(reappear=True))
+        records = self.directory / "reappeared"
+        code, output = self.run_driver(tools, *FAILOVER_SELECTION, records=records)
+        self.assertEqual(code, 1, output)
+        notes = self.evidence(records)["drills"]["database_failover"]["notes"]
+        self.assertIn("A pod of gg-ref-postgres-primary was there again after the hold, so nothing was promoted.",
+                      notes)
+        for unclaimed in ("held that fenced state", "pg_promote() promoted", "rto_seconds runs from"):
+            self.assertNotIn(unclaimed, notes)
+
     def test_db_failover_observes_reconciles_and_records_the_promotion(self):
         tools = FakeTools()
         code, output = self.run_driver(tools, *FAILOVER_SELECTION)
@@ -3196,7 +3373,9 @@ class ReferenceFailoverTests(DriverHarness):
         for flag, value in (("--drill", "db-failover"), ("--run-id", observed_as), ("--namespace", "gg-ref"),
                             ("--selector", "app=greengateway"), ("--url", "http://127.0.0.1:30080/reference/probe"),
                             ("--replicas", "2"), ("--expect-digest", RELEASE), ("--stable-seconds", "60"),
-                            ("--timeout-seconds", "600"), ("--output-dir", str(self.records / "db-failover"))):
+                            ("--timeout-seconds", "600"), ("--output-dir", str(self.records / "db-failover")),
+                            # The probe interval and request timeout the failover command's hold is derived from.
+                            ("--interval", "1.0"), ("--request-timeout", "5.0")):
             self.assertEqual(option(command, flag), value, flag)
         self.assertIn("--expect-disruption", command)
         self.assertIs(observe.session, True)
@@ -3246,12 +3425,23 @@ class ReferenceFailoverTests(DriverHarness):
                      "A scripted promotion on one node, not automatic high availability.",
                      "gg-ref-postgres-primary was scaled to 0 replicas and its pod was gone before the promotion.",
                      "pg_promote() promoted gg-ref-postgres-standby-0.", "Restore checks 2 to 5 passed",
+                     # Changed on purpose: the hold, and what rto_seconds includes.
+                     "The failover command then held that fenced state for 7 s before pg_promote(), with no pod of "
+                     "gg-ref-postgres-primary at the hold's end either, so no PostgreSQL served the Service "
+                     "gg-ref-postgres: the observer's 5 s request timeout plus two 1 s probe intervals.",
+                     "so a shorter outage can pass without a failed probe; the hold makes a probe sent into the "
+                     "outage end inside it.",
                      "The observer required a disruption and saw it",
+                     "recovery after 5.5 s (rto_seconds), and the failover command took 9.2 s. rto_seconds runs from "
+                     "the start of the failover command until the probes and the gateway pods were first healthy "
+                     "again after their last unhealthy sample, so it includes the command's preconditions, the fence "
+                     "and the wait for the pod to go, the 7 s hold, the promotion, restore checks 2 to 5, the repoint "
+                     "and the gateways' reconnection: it times this scripted procedure with its deliberate hold, not "
+                     "how fast a promotion can be.",
                      # rto_seconds 5.5 against a 9.2 s failover command: the kit dates probes by their sending.
-                     "recovery after 5.5 s (rto_seconds), and the failover command took 9.2 s. The kit dates each "
-                     "probe by its sending, so a probe sent during the outage that the gateway answered once the "
-                     "database was back counts from when it was sent: rto_seconds can be shorter than the failover "
-                     "command.", "not once the queue-depth metric was zero",
+                     "The kit dates each probe by its sending, so a probe sent during the outage that the gateway "
+                     "answered once the database was back counts from when it was sent: rto_seconds can be shorter "
+                     "than the failover command.", "not once the queue-depth metric was zero",
                      "Restore check 1 (gateway migrate check, migration role) passed after the gateways reconnected",
                      "Reference targets, set from the baseline runs and not SLOs", "RTO 30 s, RPO 5 s."):
             self.assertIn(said, failover["notes"])
@@ -3391,10 +3581,18 @@ class ReferenceFailoverTests(DriverHarness):
         with self.assertRaisesRegex(self.qr.StepFailed, "selects 2 PostgreSQL StatefulSets at 1 replica"):
             run.current_primary()
         # pitr backs up whichever primary the Service selects (after db-failover, the promoted standby: see
-        # ReferencePitrTests), and fails, naming the count, while it selects none, taking no backup.
+        # ReferencePitrTests), and fails, naming the count, while it selects none, taking no backup. Changed on
+        # purpose: bootstrap now reads the primary's real server, so the primary goes to 0 replicas after it, at the
+        # live deploy check, as a db-failover that failed could leave it.
         postgres = FakePostgres()
-        postgres.scale("gg-ref-postgres-primary", 0)
         tools = FakeTools(postgres=postgres)
+        script = tools.script
+
+        def fenced_after_bootstrap(name, arguments, env):
+            if arguments[:1] == ["deploy"] and "--manifest" not in arguments:
+                postgres.scale("gg-ref-postgres-primary", 0)
+            return script(name, arguments, env)
+        tools.script = fenced_after_bootstrap
         code, output = self.run_driver(tools, *PITR_SELECTION)
         self.assertEqual(code, 1, output)
         drill = self.record("pitr.json")
@@ -4812,6 +5010,116 @@ class ReferenceUpgradeTests(DriverHarness):
                         tools.upgrade.events.index("grants"))
         self.assertIn("reference upgrade: grants: applied 22-grants.yaml's grants: the runtime role has SELECT, INSERT, "
                       "UPDATE, DELETE on all 60 tables of the predecessor's schema", output)
+
+    def test_the_scratch_postgresql_is_used_only_once_its_real_server_is_up(self):
+        # Reference run 48577060297: the scratch PostgreSQL's pod was Ready while the image's temporary first-start
+        # server, which answers on the pod's socket only, ran, and the roles step's psql then met the restart into the
+        # real server (exit 2). After the rollout the drill now waits until the server accepts a TLS connection over
+        # TCP, verified for the name the scratch DSNs dial, and shows one postmaster start time in two reads 3 s
+        # apart. In each case the roles transaction then runs once, on the server that stays.
+        cases = {
+            # The temporary server answers on the socket but not over TCP; then the restart; then the real server.
+            "temporary server, restart, real server": (("temp", "temp", "down", "down"), "real", 9.0),
+            # A real server that restarts after its TLS connection: the second read fails; the one that came back is
+            # read twice.
+            "a restart after the TLS connection": (("real", "real", "down", "again"), "again", 8.0),
+            # A restart between the two reads, which then differ.
+            "another start time in the second read": (("real", "real", "again"), "again", 8.0),
+        }
+        for case, (startup, server, seconds) in cases.items():
+            with self.subTest(case=case):
+                tools = FakeTools(upgrade=FakeUpgrade(startup=startup, server=server))
+                records = self.directory / f"first-start-{len(startup)}-{server}"
+                code, output = self.run_upgrade(tools, records=records)
+                self.assertEqual(code, 0, output)
+                upgrade = tools.upgrade
+                self.assertEqual(([phase for phase, _ in upgrade.roles_tries], upgrade.startup), ([server], []))
+                self.assertEqual(self.record("upgrade.json", records)["postgres_ready_seconds"], seconds)
+                self.assertNotIn("attempt 2 of", output)
+                self.assertIn(f"reference upgrade: postgres: gg-ref-upgrade-postgres-0 serves a new, empty database: "
+                              "its pod is Ready, it accepted a TLS connection over TCP verified for "
+                              "gg-ref-upgrade-postgres.gg-ref-upgrade.svc.cluster.local against the scratch CA, and "
+                              f"its postmaster start time was the same in two reads 3 s apart, after {seconds} s, so it "
+                              "is the image's real server, not its temporary first-start one", output)
+                # Every check runs after the rollout and before the roles, in the scratch PostgreSQL's own pod.
+                rollout = self.first(tools, lambda c: "rollout status statefulset/gg-ref-upgrade-postgres" in joined(c))
+                roles = self.first(tools, lambda c: (c.stdin or "").startswith("BEGIN;\nCREATE ROLE"))
+                checks = [i for i, call in enumerate(tools.calls) if "gg-ref-upgrade-postgres-0" in call.command
+                          and ("pg_isready" in call.command or self.qr.STARTED_SQL in call.command)]
+                self.assertTrue(rollout < checks[0] and checks[-1] < roles)
+                for ping in upgrade.pings:
+                    self.assertEqual(ping, ["pg_isready", "--quiet", "--timeout=5",
+                                            "--dbname=host=gg-ref-upgrade-postgres.gg-ref-upgrade.svc.cluster.local "
+                                            "hostaddr=127.0.0.1 port=5432 dbname=greengateway user=postgres "
+                                            "sslmode=verify-full sslrootcert=/etc/postgresql/tls/ca.pem "
+                                            "gssencmode=disable"])
+                notes = self.evidence(records)["drills"]["upgrade"]["notes"]
+                self.assertIn("Its PostgreSQL was used only once it accepted a TLS connection over TCP, verified for "
+                              "gg-ref-upgrade-postgres.gg-ref-upgrade.svc.cluster.local, and showed one postmaster "
+                              f"start time in two reads 3 s apart, {seconds} s after its rollout reported the pod "
+                              "Ready", notes)
+                self.assertNotIn("Its environment was not completed", notes)
+                self.assertNotIn("The roles transaction ran on attempt", notes)
+        # A server that never accepts a TLS connection over TCP fails the step at its 120 s bound: no role is created,
+        # and the namespace is deleted after its diagnostics.
+        tools = FakeTools(upgrade=FakeUpgrade(server="temp"))
+        records = self.directory / "never-real"
+        code, output = self.run_upgrade(tools, records=records)
+        self.assertEqual(code, 1, output)
+        drill = self.record("upgrade.json", records)
+        self.assertEqual((self.failed_steps(drill), drill["reasons"]),
+                         (["postgres"], ["gg-ref-upgrade-postgres-0 was not the image's real, stable server within "
+                                         "120 s: it accepted no verified TLS connection over TCP for "
+                                         "gg-ref-upgrade-postgres.gg-ref-upgrade.svc.cluster.local (kubectl exec "
+                                         "pg_isready exited 2)"]))
+        self.assertEqual((tools.upgrade.roles_tries, tools.upgrade.deleted, tools.upgrade.exists), ([], 1, False))
+        self.assertIn("diagnostics of gg-ref-upgrade", output)
+        notes = self.evidence(records)["drills"]["upgrade"]["notes"]
+        self.assertIn("Its environment was not completed: step postgres failed.", notes)
+        self.assertNotIn("Its PostgreSQL was used only once", notes)
+
+    def test_the_roles_step_retries_a_connection_failure_and_never_an_sql_error(self):
+        # psql's exit 2, a connection that failed or broke, is tried again, at most 5 attempts 2 s apart, with a line
+        # each time; an SQL error (exit 3 under ON_ERROR_STOP) or kubectl's own failure (1) never is.
+        tools = FakeTools(upgrade=FakeUpgrade(roles_exits=(2,)))
+        code, output = self.run_upgrade(tools)
+        self.assertEqual(code, 0, output)
+        tries = tools.upgrade.roles_tries
+        self.assertEqual(([phase for phase, _ in tries], tries[0][1] == tries[1][1]), (["real", "real"], True))
+        self.assertIn("reference upgrade: roles: psql's connection to gg-ref-upgrade-postgres-0 failed (exit 2, a "
+                      "connection failure, not an SQL error); attempt 2 of 5 in 2 s", output)
+        self.assertIn("granted them what 11-bootstrap-roles.yaml grants, on attempt 2 of 5", output)
+        calls = [i for i, call in enumerate(tools.calls) if (call.stdin or "").startswith("BEGIN;\nCREATE ROLE")]
+        self.assertEqual([(at, seconds) for at, seconds in tools.sleeps if calls[0] < at <= calls[1]],
+                         [(calls[0] + 1, 2.0)])
+        self.assertEqual(self.record("upgrade.json")["roles_attempts"], 2)
+        self.assertIn("The roles transaction ran on attempt 2 of 5, after 1 connection failure (psql exit 2); an SQL "
+                      "error is never retried.", self.evidence()["drills"]["upgrade"]["notes"])
+        for verifier in re.findall(r"SCRAM-SHA-256\$[^']+", tries[0][1]):
+            self.assertNotIn(verifier, output)
+        # Five connection failures, an SQL error, kubectl's own failure: the step fails, nothing after it runs, and
+        # the namespace is deleted.
+        cases = {(2, 2, 2, 2, 2): (5, "psql's connection to gg-ref-upgrade-postgres-0 failed in each of 5 attempts 2 s "
+                                      "apart (kubectl exec gg-ref-upgrade-postgres-0 exited 2)"),
+                 (3,): (1, "kubectl exec gg-ref-upgrade-postgres-0 exited 3: the roles transaction failed, and only a "
+                           "connection failure (exit 2) is retried"),
+                 (1,): (1, "kubectl exec gg-ref-upgrade-postgres-0 exited 1: the roles transaction failed, and only a "
+                           "connection failure (exit 2) is retried")}
+        for exits, (attempts, reason) in cases.items():
+            with self.subTest(exits=exits):
+                tools = FakeTools(upgrade=FakeUpgrade(roles_exits=exits))
+                records = self.directory / f"roles-{'-'.join(map(str, exits))}"
+                code, output = self.run_upgrade(tools, records=records)
+                self.assertEqual(code, 1, output)
+                drill = self.record("upgrade.json", records)
+                self.assertEqual((self.failed_steps(drill), drill["reasons"]), (["roles"], [reason]))
+                self.assertEqual((len(tools.upgrade.roles_tries), drill["roles_attempts"]), (attempts, attempts))
+                self.assertEqual(output.count("a connection failure, not an SQL error"), attempts - 1)
+                self.assertNotIn("apply 20-gateway-config.yaml", tools.upgrade.events)
+                self.assertEqual((tools.upgrade.deleted, tools.upgrade.exists), (1, False))
+                notes = self.evidence(records)["drills"]["upgrade"]["notes"]
+                self.assertIn("Its environment was not completed: step roles failed.", notes)
+                self.assertNotIn("The roles transaction ran on attempt", notes)
 
     def test_the_predecessor_is_verified_before_anything_deploys_it(self):
         tools = FakeTools()

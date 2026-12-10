@@ -17,7 +17,8 @@ runs the kit on their own platform.
 Part 1's drills are release (provenance of the promoted image), bootstrap
 (the overlay in deploy/qualification-reference/ with generated credentials),
 deploy-static, deploy-live, netpol and replica-loss. Part 2's db-failover
-fences the PostgreSQL primary, promotes the streaming standby and repoints the
+fences the PostgreSQL primary, holds that fenced state for a fixed time so that
+the observer sees the outage, promotes the streaming standby and repoints the
 primary Service, under the kit's observer, and reconciles the audit markers
 against the promoted primary. Part 2's pitr takes a base backup of the
 current primary (whichever the primary Service selects, so it runs with or
@@ -282,6 +283,35 @@ MARKER_READ_SECONDS, MARKER_READS = 10, 6
 STABLE_SECONDS = 60
 # The whole db-failover observation, the fault command included: baseline, fault, recovery window.
 FAILOVER_OBSERVE_SECONDS = 1800
+# The db-failover observer's probe interval and request timeout: the kit's defaults, passed explicitly because the hold
+# below is derived from them. The request timeout equals the gateway's own wait for a database connection,
+# DATABASE_CONNECT_TIMEOUT_MS and DATABASE_ACQUIRE_TIMEOUT_MS (5000 each in 20-gateway-config.yaml).
+FAILOVER_PROBE_INTERVAL_SECONDS, FAILOVER_REQUEST_TIMEOUT_SECONDS = 1.0, 5.0
+# The hold: once the old primary's pod is gone, the failover command keeps the fenced state, no PostgreSQL behind the
+# Service gg-ref-postgres, this long before pg_promote(). A probe the gateway gets while the database is away waits
+# for a database connection and is answered once the database is back, if that is within the gateway's wait, so an
+# outage shorter than that wait can pass without one failed probe: reference run 48577060297's did, and the observer,
+# which requires a disruption, failed the drill. The observer sends a probe every interval, or as soon as the one
+# before ends, and every probe ends within the request timeout, as a failure while the database is away, so the
+# request timeout plus two intervals lets it see a probe fail inside the outage, with one interval to spare.
+# rto_seconds includes the hold.
+FAILOVER_HOLD_SECONDS = FAILOVER_REQUEST_TIMEOUT_SECONDS + 2 * FAILOVER_PROBE_INTERVAL_SECONDS
+# A PostgreSQL the image initialises itself (the reference primary at bootstrap, the upgrade drill's scratch server)
+# runs a temporary server on the pod's socket only (listen_addresses '') on its first start, then restarts into the
+# real one: the pod can be Ready, and a check over the socket pass, against the temporary server, and the next command
+# meet the restart, as the upgrade drill's roles step did in reference run 48577060297 (psql exit 2). Such a server
+# counts as up only when it also accepts a TLS connection over TCP, verified against the run's CA for the name clients
+# dial, which the temporary server never does, and reports the same postmaster start time in two reads
+# STABLE_POSTGRES_SECONDS apart; polled every POLL_SECONDS, for at most POSTGRES_READY_SECONDS. The pitr drill's scratch
+# server and the reference standby start from a copied data directory, so the image never initialises them.
+POSTGRES_READY_SECONDS, STABLE_POSTGRES_SECONDS = 120, 3.0
+POSTGRES_CA = "/etc/postgresql/tls/ca.pem"
+STARTED_SQL = "SELECT pg_postmaster_start_time()"
+STARTED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?"
+                     r"[+-][0-9]{2}(?::[0-9]{2})?")
+# psql's exit status when its connection failed or broke; an SQL error under ON_ERROR_STOP is 3. The upgrade drill's
+# roles step retries that status alone, at most ROLES_ATTEMPTS times in all, POLL_SECONDS apart.
+PSQL_CONNECTION_FAILED, ROLES_ATTEMPTS = 2, 5
 
 STANDBY_SQL = ("SELECT pg_is_in_recovery()::text || ' ' || "
                "coalesce((SELECT status FROM pg_stat_wal_receiver), 'none')")
@@ -527,6 +557,16 @@ def psql_arguments(pod, sql=None):
                                                             "-qAt", "-v", "ON_ERROR_STOP=1", "-U", "postgres",
                                                             "-d", DATABASE]
     return command + (["-c", sql] if sql is not None else ["-f", "-"])
+
+
+def tls_ping_arguments(pod, host):
+    """pg_isready inside a PostgreSQL pod, over TCP to the pod's own loopback address, with TLS verified (verify-full)
+    against the run's CA for `host`, the name clients dial (`hostaddr` only chooses the address). It exits 0 only when
+    the server answers on TCP after a verified handshake; an authentication request or refusal counts, and no password
+    exists to send. The image's temporary first-start server listens on the socket only, so it never passes."""
+    conninfo = (f"host={host} hostaddr=127.0.0.1 port=5432 dbname={DATABASE} user=postgres sslmode=verify-full "
+                f"sslrootcert={POSTGRES_CA} gssencmode=disable")
+    return ["exec", pod, "-c", "postgres", "--", "pg_isready", "--quiet", "--timeout=5", f"--dbname={conninfo}"]
 
 
 def psql_rows(output):
@@ -1101,6 +1141,46 @@ class Kube:
         return self.call(self.kubectl(psql_arguments(pod, sql), namespace), stdin=stdin, timeout=timeout, show=False,
                          check=check, private=private)
 
+    def started_at(self, pod, namespace):
+        """The server's postmaster start time, read with psql over the pod's socket, or None while it cannot be read.
+        Private: while a server starts a refused connection only means not yet, and its lines would fill the log."""
+        result = self.psql(pod, sql=STARTED_SQL, namespace=namespace, check=False, private=True)
+        answer = result.stdout.strip()
+        return answer if result.returncode == 0 and STARTED.fullmatch(answer) else None
+
+    def tls_ping(self, pod, namespace, host):
+        """The exit status of pg_isready over TCP with TLS verified for `host`, inside `pod` (tls_ping_arguments)."""
+        return self.call(self.kubectl(tls_ping_arguments(pod, host), namespace), show=False, check=False,
+                         private=True).returncode
+
+    def wait_postgres_ready(self, pod, namespace, host):
+        """Seconds until the PostgreSQL in `pod`, whose pod is Ready, is the image's real server and stable: it accepts
+        a TLS connection over TCP verified for `host`, and its postmaster start time is the same in two reads
+        STABLE_POSTGRES_SECONDS apart, the second after that connection. The image's temporary first-start server
+        never passes, and a restart between the reads shows as another start time. Polled by the runner's clock; at
+        POSTGRES_READY_SECONDS the step fails, naming the condition last unmet."""
+        began = self.clock()
+        while True:
+            first = self.started_at(pod, namespace)
+            code = None if first is None else self.tls_ping(pod, namespace, host)
+            if first is None:
+                unmet = "psql could not read its postmaster start time over the pod's socket"
+            elif code:
+                unmet = (f"it accepted no verified TLS connection over TCP for {host} (kubectl exec pg_isready "
+                         f"exited {code})")
+            else:
+                self.runner.sleep(STABLE_POSTGRES_SECONDS)
+                second = self.started_at(pod, namespace)
+                if second == first:
+                    return round(self.clock() - began, 1)
+                unmet = (f"its postmaster start time changed within {STABLE_POSTGRES_SECONDS:g} s, so it restarted"
+                         if second else f"psql could not read its postmaster start time again "
+                         f"{STABLE_POSTGRES_SECONDS:g} s later")
+            if self.clock() - began >= POSTGRES_READY_SECONDS:
+                raise StepFailed(f"{pod} was not the image's real, stable server within {POSTGRES_READY_SECONDS} s: "
+                                 f"{unmet}")
+            self.runner.sleep(POLL_SECONDS)
+
     def postgres_state(self):
         """The primary Service's selector and the reference PostgreSQL StatefulSets."""
         selector = (self.get_json(["get", "service", PRIMARY_SERVICE], DEPS).get("spec") or {}).get("selector")
@@ -1298,9 +1378,13 @@ class Run(Kube):
                 "--counts", self.work / "failover" / "counts.json", "--records-dir", self.records / "db-failover"]
 
     def failover_observe_command(self, fence, promote):
+        """The failover under the kit's observer, which requires the disruption. Its probe interval and request timeout
+        are the kit's defaults, given explicitly because the failover command's hold is derived from them."""
         return self.observation("db-failover", self.run_id + MARKER_SUFFIXES["db-failover"],
                                 self.records / "db-failover",
-                                ["--expect-disruption", "--stable-seconds", str(STABLE_SECONDS),
+                                ["--expect-disruption", "--interval", str(FAILOVER_PROBE_INTERVAL_SECONDS),
+                                 "--request-timeout", str(FAILOVER_REQUEST_TIMEOUT_SECONDS),
+                                 "--stable-seconds", str(STABLE_SECONDS),
                                  "--timeout-seconds", str(OBSERVE_TIMEOUT_SECONDS)],
                                 self.failover_command(fence, promote))
 
@@ -1410,6 +1494,8 @@ class Run(Kube):
                                  + ", ".join(f"{kind} {namespace}/{name}" for namespace, kind, name in GENERATED))
                 lines += [display(self.kubectl(["apply", "-f", f"<rendered>/{name}"])) for name in files]
                 lines += [display(self.wait_command(*wait)) for wait in waits]
+                if step == "primary":
+                    lines += self.ready_plan_lines(f"{FIRST_PRIMARY}-0", DEPS, DATABASE_HOSTS[0])
             return lines
         if drill == "deploy-static":
             return [display(self.deploy_command(False, ["<rendered>/*.yaml"]))]
@@ -1426,6 +1512,15 @@ class Run(Kube):
         return [display(self.kubectl(["get", "pods", "-l", SELECTOR, "-o", "json"], NAMESPACE))
                 + "   # chooses one running gateway pod",
                 "GREENGATEWAY_BEARER_TOKEN=<minted for this run> " + display(self.observe_command("<pod>"))]
+
+    def ready_plan_lines(self, pod, namespace, host):
+        """The wait for the real, stable server of a PostgreSQL the image initialises (wait_postgres_ready)."""
+        return [display(self.kubectl(psql_arguments(pod, STARTED_SQL), namespace))
+                + "   # the postmaster start time, over the pod's socket",
+                display(self.kubectl(tls_ping_arguments(pod, host), namespace))
+                + "   # must exit 0: the image's temporary first-start server listens on the socket only",
+                f"  then the start time again {STABLE_POSTGRES_SECONDS:g} s later, which must be the same; all three "
+                f"every {POLL_SECONDS:g} s until they pass, at most {POSTGRES_READY_SECONDS} s"]
 
     def failover_plan_lines(self):
         primary, standby = "<current primary>", "<standby>"
@@ -1454,8 +1549,8 @@ class Run(Kube):
                   display(check["apply"]) + "   # restore check 1: gateway migrate check as the migration role",
                   display(check["state"]) + f"   # until Complete or Failed, at most {WAIT_SECONDS} s",
                   display(check["delete"]) + "   # pass or fail",
-                  f"  then rto_seconds is judged against the reference target "
-                  f"{REFERENCE_TARGETS['failover_rto_seconds']} s"]
+                  f"  then rto_seconds, the {FAILOVER_HOLD_SECONDS:g} s hold included, is judged against the reference "
+                  f"target {REFERENCE_TARGETS['failover_rto_seconds']} s"]
         return lines
 
     def pitr_plan_lines(self):
@@ -1521,8 +1616,11 @@ class Run(Kube):
                  display(self.kubectl(["apply", "-f", rendered / "10-postgres.yaml"])),
                  display(self.kubectl(["rollout", "status", f"statefulset/{UPGRADE_POSTGRES}",
                                        f"--timeout={WAIT_SECONDS}s"], UPGRADE)),
+                 *self.ready_plan_lines(UPGRADE_POD, UPGRADE, UPGRADE_HOST),
                  display(self.kubectl(psql_arguments(UPGRADE_POD), UPGRADE)) + "   # on stdin: CREATE ROLE greengateway "
-                 "and greengateway_migrator with SCRAM verifiers computed here, and 11-bootstrap-roles.yaml's grants",
+                 "and greengateway_migrator with SCRAM verifiers computed here, and 11-bootstrap-roles.yaml's grants; "
+                 f"a connection failure (psql exit {PSQL_CONNECTION_FAILED}) is tried again, at most {ROLES_ATTEMPTS} "
+                 f"attempts {POLL_SECONDS:g} s apart, an SQL error never",
                  display(self.kubectl(["apply", "-f", rendered / "20-gateway-config.yaml"])),
                  display(self.kubectl(["apply", "-f", rendered / "21-migrate.yaml"])) + "   # the predecessor's own "
                  "migrate up",
@@ -1736,6 +1834,13 @@ class Run(Kube):
                     result = self.call(self.wait_command(namespace, how, target), check=False)
                     if result.returncode:
                         raise StepFailed(f"{target} in {namespace} was not ready within {WAIT_SECONDS} s")
+                if name == "primary":
+                    pod = f"{FIRST_PRIMARY}-0"
+                    seconds = self.wait_postgres_ready(pod, DEPS, DATABASE_HOSTS[0])
+                    self.say(f"{pod} runs the image's real server, not its temporary first-start one: it accepted a "
+                             f"TLS connection over TCP verified for {DATABASE_HOSTS[0]} against the run's CA, and its "
+                             f"postmaster start time was the same in two reads {STABLE_POSTGRES_SECONDS:g} s apart, "
+                             f"after {seconds} s")
 
     def drill_deploy_static(self):
         with self.step("render"):
@@ -1805,8 +1910,9 @@ class Run(Kube):
 
     def drill_db_failover(self):
         """A scripted promotion on one node, not automatic HA: fence the primary the Service selects (0
-        replicas, pod gone), pg_promote() the streaming standby, check it, repoint the Service, all as the
-        fault command of the kit's observer; then reconcile the audit markers on the promoted primary and
+        replicas, pod gone), hold that fenced state for FAILOVER_HOLD_SECONDS, pg_promote() the streaming
+        standby, check it, repoint the Service, all as the fault command of the kit's observer, whose
+        rto_seconds therefore includes the hold; then reconcile the audit markers on the promoted primary and
         run restore check 1. A failure never scales the old primary up again: after pg_promote() reports
         nothing, the promotion may still complete, and a restarted old primary would be a second writable
         one. The check Job is deleted pass or fail."""
@@ -1941,7 +2047,8 @@ class Run(Kube):
         if self.measured["rto_seconds"] is None:
             raise StepFailed("the observation passed without a recovery time")
         self.say(f"the observer saw the outage {observation.get('detection_seconds')} s after the fault and "
-                 f"recovery {observation.get('rto_seconds')} s after it (rto_seconds); the failover command took "
+                 f"recovery {observation.get('rto_seconds')} s after it (rto_seconds, which includes the failover "
+                 f"command's {FAILOVER_HOLD_SECONDS:g} s hold); the failover command took "
                  f"{observation.get('fault_command_seconds')} s")
 
     def read_markers(self, pod, observed_as, namespace=DEPS):
@@ -2003,6 +2110,17 @@ class Run(Kube):
             notes.append(f"{old} was scaled down, but its pod was not seen gone, so nothing was promoted.")
         else:
             notes.append(f"{old} was not fenced.")
+        if theirs.get("hold") == "passed":
+            notes.append(f"The failover command then held that fenced state for {FAILOVER_HOLD_SECONDS:g} s before "
+                         f"pg_promote(), with no pod of {old} at the hold's end either, so no PostgreSQL served the "
+                         f"Service {PRIMARY_SERVICE}: the observer's {FAILOVER_REQUEST_TIMEOUT_SECONDS:g} s request "
+                         f"timeout plus two {FAILOVER_PROBE_INTERVAL_SECONDS:g} s probe intervals. The gateway answers "
+                         "a probe once the database is back if that is within its own wait for a database connection "
+                         "(DATABASE_CONNECT_TIMEOUT_MS and DATABASE_ACQUIRE_TIMEOUT_MS, 5 s in the reference "
+                         "configuration), so a shorter outage can pass without a failed probe; the hold makes a probe "
+                         "sent into the outage end inside it.")
+        elif theirs.get("hold") == "failed":
+            notes.append(f"A pod of {old} was there again after the hold, so nothing was promoted.")
         if theirs.get("promote") == "passed":
             notes.append(f"pg_promote() promoted {new}-0.")
         if theirs.get("checks") == "passed" and theirs.get("endpoint") == "passed":
@@ -2016,8 +2134,13 @@ class Run(Kube):
         if observation.get("verdict") == "passed" and number(observation.get("detection_seconds")) is not None:
             notes.append(f"The observer required a disruption and saw it {observation['detection_seconds']} s after "
                          f"the fault; recovery after {observation.get('rto_seconds')} s (rto_seconds), and the "
-                         f"failover command took {observation.get('fault_command_seconds')} s. The kit dates each probe "
-                         "by its sending, so a probe sent during the outage that the gateway answered once the "
+                         f"failover command took {observation.get('fault_command_seconds')} s. rto_seconds runs from "
+                         "the start of the failover command until the probes and the gateway pods were first healthy "
+                         "again after their last unhealthy sample, so it includes the command's preconditions, the "
+                         f"fence and the wait for the pod to go, the {FAILOVER_HOLD_SECONDS:g} s hold, the promotion, "
+                         "restore checks 2 to 5, the repoint and the gateways' reconnection: it times this scripted "
+                         "procedure with its deliberate hold, not how fast a promotion can be. The kit dates each "
+                         "probe by its sending, so a probe sent during the outage that the gateway answered once the "
                          "database was back counts from when it was sent: rto_seconds can be shorter than the "
                          "failover command.")
         elif observation:
@@ -2603,6 +2726,28 @@ class Run(Kube):
         grants = "".join(line + "\n" for line in bootstrap_grants())
         return f"BEGIN;\n{creates}{grants}COMMIT;\n{APP_ROLES_SQL}"
 
+    def create_upgrade_roles(self):
+        """The roles transaction (upgrade_roles_sql) with psql over the scratch pod's socket, its output private. A
+        connection that failed or broke (psql exit 2) is retried, at most ROLES_ATTEMPTS times in all, POLL_SECONDS
+        apart, with a line each time; any other failure, an SQL error among them, never is. A retry after a connection
+        that broke only once the transaction had committed meets the roles already there, an SQL error, and fails."""
+        stdin = self.upgrade_roles_sql()
+        for attempt in range(1, ROLES_ATTEMPTS + 1):
+            result = self.psql(UPGRADE_POD, stdin=stdin, namespace=UPGRADE, check=False, private=True)
+            self.facts["roles_attempts"] = attempt
+            if result.returncode != PSQL_CONNECTION_FAILED or attempt == ROLES_ATTEMPTS:
+                break
+            self.say(f"psql's connection to {UPGRADE_POD} failed (exit {PSQL_CONNECTION_FAILED}, a connection failure, "
+                     f"not an SQL error); attempt {attempt + 1} of {ROLES_ATTEMPTS} in {POLL_SECONDS:g} s")
+            self.runner.sleep(POLL_SECONDS)
+        if result.returncode == PSQL_CONNECTION_FAILED:
+            raise StepFailed(f"psql's connection to {UPGRADE_POD} failed in each of {ROLES_ATTEMPTS} attempts "
+                             f"{POLL_SECONDS:g} s apart (kubectl exec {UPGRADE_POD} exited {PSQL_CONNECTION_FAILED})")
+        if result.returncode:
+            raise StepFailed(f"kubectl exec {UPGRADE_POD} exited {result.returncode}: the roles transaction failed, "
+                             f"and only a connection failure (exit {PSQL_CONNECTION_FAILED}) is retried")
+        return result
+
     def ungranted_tables(self):
         rows = psql_rows(self.psql(UPGRADE_POD, sql=GRANTS_CHECK_SQL, namespace=UPGRADE).stdout)
         if len(rows) != 1 or len(rows[0]) != 3 or rows[0][0] != "grants":
@@ -2648,14 +2793,20 @@ class Run(Kube):
         with self.step("postgres"):
             self.apply_upgrade_file(rendered["10-postgres.yaml"])
             self.rollout_upgrade(f"statefulset/{UPGRADE_POSTGRES}", "the scratch PostgreSQL")
-            self.say(f"{UPGRADE_POD} serves a new, empty database over verified TLS")
+            seconds = self.facts["postgres_ready_seconds"] = self.wait_postgres_ready(UPGRADE_POD, UPGRADE,
+                                                                                      UPGRADE_HOST)
+            self.say(f"{UPGRADE_POD} serves a new, empty database: its pod is Ready, it accepted a TLS connection over "
+                     f"TCP verified for {UPGRADE_HOST} against the scratch CA, and its postmaster start time was the "
+                     f"same in two reads {STABLE_POSTGRES_SECONDS:g} s apart, after {seconds} s, so it is the image's "
+                     "real server, not its temporary first-start one")
         with self.step("roles"):
-            rows = psql_rows(self.psql(UPGRADE_POD, stdin=self.upgrade_roles_sql(), namespace=UPGRADE,
-                                       private=True).stdout)
+            rows = psql_rows(self.create_upgrade_roles().stdout)
             if rows != [[role] for role in APP_ROLES]:
                 raise StepFailed("the scratch database does not hold the two application roles after their creation")
+            attempts = self.facts["roles_attempts"]
             self.say(f"created {', '.join(APP_ROLES)} with SCRAM verifiers computed here, so no password reached "
-                     "PostgreSQL, and granted them what 11-bootstrap-roles.yaml grants")
+                     "PostgreSQL, and granted them what 11-bootstrap-roles.yaml grants"
+                     + (f", on attempt {attempts} of {ROLES_ATTEMPTS}" if attempts > 1 else ""))
         with self.step("config"):
             self.apply_upgrade_file(rendered["20-gateway-config.yaml"])
             self.say(f"applied the scratch gateway configuration, DEPLOYMENT_ID {UPGRADE_DEPLOYMENT_ID}")
@@ -2890,6 +3041,17 @@ class Run(Kube):
         elif self.upgrade["deployed"]:
             failed = next((s["step"] for s in self.steps if s["status"] == "failed"), None)
             notes.append(f"Its environment was not completed: step {failed} failed.")
+        if mine.get("postgres") == "passed":
+            notes.append(f"Its PostgreSQL was used only once it accepted a TLS connection over TCP, verified for "
+                         f"{UPGRADE_HOST}, and showed one postmaster start time in two reads "
+                         f"{STABLE_POSTGRES_SECONDS:g} s apart, {facts.get('postgres_ready_seconds')} s after its "
+                         "rollout reported the pod Ready: the image's temporary first-start server, which listens on "
+                         "the pod's socket only, had given way to the real one.")
+        attempts = facts.get("roles_attempts")
+        if mine.get("roles") == "passed" and type(attempts) is int and attempts > 1:
+            notes.append(f"The roles transaction ran on attempt {attempts} of {ROLES_ATTEMPTS}, after "
+                         f"{attempts - 1} connection failure{'s' if attempts > 2 else ''} (psql exit "
+                         f"{PSQL_CONNECTION_FAILED}); an SQL error is never retried.")
         if step:
             notes.append(f"docs/deployment/upgrade-support-matrix.json lists the step from schema {step['from']}, which "
                          f"the predecessor's own migrate built, to schema {step['to']}, this build's, which the release "
@@ -3113,12 +3275,12 @@ class Failover(Kube):
     """The fault command of the db-failover drill (`failover`), run only as the command after
     `qualification.py observe ... --`.
 
-    It fences the StatefulSet the Service gg-ref-postgres selects (0 replicas, and its pod gone), promotes
-    the other with pg_promote(), runs restore checks 2 to 5 on it before anything can reach it, and only
-    then repoints the Service, which it watches serve the promoted pod alone. It never scales a StatefulSet
-    up. One line per step on stdout, its record in --records-dir/failover.json. Exit 0 promoted and
-    repointed, 1 failed after the fence (the deployment stays down, the old primary at 0 replicas), 2
-    refused before changing anything.
+    It fences the StatefulSet the Service gg-ref-postgres selects (0 replicas, and its pod gone), holds that
+    fenced state for FAILOVER_HOLD_SECONDS so that the observer sees the outage, promotes the other with
+    pg_promote(), runs restore checks 2 to 5 on it before anything can reach it, and only then repoints the
+    Service, which it watches serve the promoted pod alone. It never scales a StatefulSet up. One line per
+    step on stdout, its record in --records-dir/failover.json. Exit 0 promoted and repointed, 1 failed after
+    the fence (the deployment stays down, the old primary at 0 replicas), 2 refused before changing anything.
     """
 
     def __init__(self, args, runner):
@@ -3151,6 +3313,12 @@ class Failover(Kube):
                 display(self.kubectl(["get", "pods", "-l", "<pod selector of the fenced StatefulSet>", "-o", "json"],
                                      DEPS))
                 + f"   # until no pod is left, at most {FENCE_SECONDS} s; never scaled up again",
+                f"sleep {FAILOVER_HOLD_SECONDS:g}   # the hold: the fenced state, no PostgreSQL behind "
+                f"{PRIMARY_SERVICE}, for the observer's {FAILOVER_REQUEST_TIMEOUT_SECONDS:g} s request timeout plus two "
+                f"{FAILOVER_PROBE_INTERVAL_SECONDS:g} s probe intervals, so that a probe sent into the outage ends "
+                "inside it",
+                display(self.kubectl(["get", "pods", "-l", "<pod selector of the fenced StatefulSet>", "-o", "json"],
+                                     DEPS)) + "   # still no pod, or nothing is promoted",
                 display(self.kubectl(psql_arguments(f"{promote}-0", PROMOTE_SQL), DEPS)) + "   # must print t",
                 display(self.kubectl(psql_arguments(f"{promote}-0"), DEPS))
                 + "   # on stdin: restore checks 2 to 5, before anything can reach the promoted primary",
@@ -3216,6 +3384,15 @@ class Failover(Kube):
                     raise StepFailed(f"a pod of {a.fence} was still there after {FENCE_SECONDS} s, so nothing was "
                                      "promoted")
                 self.say(f"no pod of {a.fence} is left after {seconds} s; nothing here scales it up again")
+            with self.step("hold"):
+                self.runner.sleep(FAILOVER_HOLD_SECONDS)
+                if self.wait_gone(fence["match"], 0) is None:
+                    raise StepFailed(f"a pod of {a.fence} was there again after the {FAILOVER_HOLD_SECONDS:g} s hold, "
+                                     "so nothing was promoted")
+                self.say(f"held the fenced state for {FAILOVER_HOLD_SECONDS:g} s, no pod of {a.fence} at its end "
+                         f"either, before pg_promote(): the observer's {FAILOVER_REQUEST_TIMEOUT_SECONDS:g} s request "
+                         f"timeout plus two {FAILOVER_PROBE_INTERVAL_SECONDS:g} s probe intervals, so that a probe "
+                         "sent into the outage ends inside it")
             with self.step("promote"):
                 answer = self.psql(f"{a.promote}-0", sql=PROMOTE_SQL, timeout=PROMOTE_SECONDS + 60).stdout.strip()
                 if answer != "t":
@@ -3252,6 +3429,7 @@ class Failover(Kube):
         record = {"schema_version": q.SCHEMA_VERSION, "kind": "greengateway-qualification-reference-failover",
                   "started_at": q.iso(started), "completed_at": q.iso(q.utc_now()), "verdict": verdict,
                   "service": PRIMARY_SERVICE, "fenced_statefulset": a.fence, "promoted_statefulset": a.promote,
+                  "hold_seconds": FAILOVER_HOLD_SECONDS,
                   "steps": self.steps, "checks": self.checks, "counts_before": self.counts_before,
                   "counts_after": self.counts_after, "reasons": reasons}
         try:
@@ -3411,7 +3589,9 @@ class Restore(Kube):
 
     def recovered(self):
         """True once the server answers that it is out of recovery. Until it is consistent every connection is
-        refused, so a failing psql only means not yet; a stopped server or init container fails at once."""
+        refused, so a failing psql only means not yet; a stopped server or init container fails at once. It starts
+        from the restored data directory, so the image's temporary first-start server, and the restart after it
+        (POSTGRES_READY_SECONDS), never run here, and the promotion ends recovery without a restart."""
         pod = self.scratch_pod()
         problem = restore_problem(pod) if pod is not None else None
         if problem:
