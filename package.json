@@ -46,8 +46,8 @@
     }
   },
   "engines": {
-    "node": "26.13.1",
-    "npm": "11.20.0"
+    "node": "26.14.0",
+    "npm": "11.21.3"
   },
   "overrides": {
     "miniflare@5.20261201.0-beta": {
