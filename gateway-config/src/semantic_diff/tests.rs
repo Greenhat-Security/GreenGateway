@@ -811,6 +811,31 @@ fn bundle_settings_and_resource_sources_are_compared() {
         ["risk.admin_access_path_removed", "risk.unknown_impact"]
     );
 
+    // Nothing maps a bundle onto the compiler yet to say that declaring no
+    // policy means having none, so an undeclared policy counts as one the
+    // diff cannot see, as the server's does, and declaring one is no
+    // addition.
+    let undeclared = bundle(ResourceView::Undeclared);
+    for (before, after) in [
+        (&undeclared, &base),
+        (&base, &undeclared),
+        (&undeclared, &server),
+    ] {
+        assert_eq!(
+            risks(&bundle_diff(before, after)),
+            ["risk.admin_access_path_removed", "risk.unknown_impact"]
+        );
+    }
+    // The tools document binds no role.
+    let tools_from_server = BundleView {
+        tools: ResourceView::Server,
+        ..base
+    };
+    assert_eq!(
+        risks(&bundle_diff(&base, &tools_from_server)),
+        ["risk.unknown_impact"]
+    );
+
     let other_member = BundleView {
         deployment_sha256: "cc",
         deployment_canonical_json: br#"{"apiVersion":"greengateway.dev/v1alpha1","kind":"GatewayDeployment","spec":{"later":1,"profile":"production"}}"#,

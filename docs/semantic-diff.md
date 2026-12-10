@@ -180,15 +180,24 @@ provider, identity provider or admin role binding therefore carries
   or alone, or changed; and a change to a policy the diff cannot read:
   `POLICY_FILE` removed (no admin API is served without a policy) or pointed
   at another file, a bundle's policy moved to another source, or a policy pin
-  that changed with no document to compare.
+  that changed with no document to compare. A bundle that declares no policy
+  counts as one the diff cannot read, as `server` does: nothing maps a bundle
+  onto the compiler yet to say that it means no policy, so declaring one
+  carries the code, although setting `POLICY_FILE` where it was unset does
+  not.
 
 A change that carries the code is `loosened`, whatever else it does: a
 removed provider trusts fewer issuers, but it can take away the access
-administrators manage the gateway with. Adding a login provider, a provider,
-an admin role or a mapping where there was none changes no existing path and
-does not carry the code. Other inputs that decide whether the admin API can
-be reached (the admin prefix and listener, its TLS and client certificates,
-sessions and cookies, exemptions, readiness, the service-token store, and
+administrators manage the gateway with. Adding a login provider where none
+was set, a provider, an admin role, or a mapping to existing
+`identity_mappings` changes no existing path and does not carry the code.
+Switching mapped roles on while an admin role exists does carry it, because
+claimed roles then stop counting. The service-token store is a way in too
+(above), but this definition names only providers, the admin login and role
+bindings, so a change to `SERVICE_TOKEN_SQLITE_PATH` carries
+`risk.auth_trust_changed` and not this code. Other inputs that decide
+whether the admin API can be reached (the admin prefix and listener, its TLS
+and client certificates, sessions and cookies, exemptions, readiness, and
 policy rules or routes that deny admin paths) are not admin authentication
 paths under this definition and do not carry it.
 

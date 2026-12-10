@@ -420,9 +420,12 @@ fn compare_resource(
     compare: fn(&mut Comparison, &Value, &Value),
 ) {
     // A resource that moves between the bundle and the server changes its
-    // writer, and the server's content is not known here. Whatever the diff
-    // cannot see of the policy can change the roles that grant admin
-    // permissions.
+    // writer, and the server's content is not known here. Nothing maps a
+    // bundle onto the compiler yet to say that an undeclared policy means
+    // none, so it counts as the server's, and declaring one is not taken as
+    // an added policy the way setting `POLICY_FILE` where it was unset is.
+    // Whatever the diff cannot see of the policy can change the roles that
+    // grant admin permissions.
     let unseen = |impacts: &mut Vec<Impact>| {
         if fields.admin_bindings {
             impacts.push(ADMIN_ACCESS_PATH);
