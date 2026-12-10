@@ -224,7 +224,13 @@ force flag and no blanket acknowledgement. `risk.admin_access_path_removed`
 cannot be acknowledged online (`plan.risk_not_acknowledgeable`): the
 deployment channel is the remedy, and in ledger mode that is the offline
 `ggctl ledger rollback` ([below](#offline-rollback)), where every code is
-acknowledgeable by name.
+acknowledgeable by name. A plan carries it for any change to or removal of
+an existing admin login provider, identity provider or policy role binding
+that grants admin permissions, such as a policy that drops a role granting
+an `admin:` permission; adding a provider, a login provider or an admin role
+carries none. [Admin authentication paths](semantic-diff.md#admin-authentication-paths)
+lists every case, including mapped roles switched on while an admin role
+exists and a policy the diff cannot read.
 
 ### Apply
 

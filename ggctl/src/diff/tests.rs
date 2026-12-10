@@ -166,7 +166,8 @@ fn diff_compares_two_bundles_by_what_they_configure() {
     assert_no_canary(&captured);
     assert_paths_not_echoed(&captured, &[&base, &candidate]);
 
-    // The reverse is a tightening: the same fields, no risk.
+    // The reverse tightens the policy, but it removes the role that grants
+    // an admin permission: an admin authentication path, and nothing else.
     let (_, captured) = run(&[
         "diff",
         base.path(),
@@ -176,8 +177,12 @@ fn diff_compares_two_bundles_by_what_they_configure() {
         "json",
     ]);
     let reverse = report(&captured);
-    assert_eq!(reverse["result"]["diff"]["riskCodes"], json!([]));
+    assert_eq!(
+        reverse["result"]["diff"]["riskCodes"],
+        json!(["risk.admin_access_path_removed"])
+    );
     assert_eq!(reverse["result"]["diff"]["changed"], true);
+    assert_no_canary(&captured);
 }
 
 #[test]

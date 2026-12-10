@@ -17,9 +17,17 @@
 //! Every environment setting is read at startup, so every change is a
 //! `restart` change, except a change of state backend or deployment, which is
 //! a #241 `cluster_operation` (`gateway import-standalone` and its
-//! procedure). In cluster mode, a restart change to a setting in ADR-0007's
-//! static-configuration fingerprint also needs ADR-0007's coordinated
-//! procedure; this diff does not single those out yet.
+//! procedure). When both configurations are in cluster mode, a restart change
+//! to a setting in ADR-0007's static-configuration fingerprint
+//! ([`FINGERPRINTED`]) is `coordinated_cutover`: a replica with the new
+//! fingerprint is never admitted beside one with the old, so the change
+//! needs ADR-0007's coordinated procedure rather than a rolling restart.
+//!
+//! A change that removes or changes an existing admin authentication path
+//! carries `risk.admin_access_path_removed` (ADR-0008: the server cannot
+//! show the applying actor keeps one, so no online request may acknowledge
+//! it): the admin login provider, an identity provider, or the policy file
+//! that holds the roles granting admin permissions.
 //!
 //! Nothing here reads a file, the environment or the network; values are
 //! compared in memory and only the closed-vocabulary ones are shown.
@@ -46,7 +54,7 @@ use crate::{
     inbound_tls::ClientCertRequirement,
     semantic_diff::{
         ChangeClass, ChangeKind, Comparison, Display, Field, Impact, Redaction, RiskCode, Rule,
-        Section, SemanticDiff,
+        Section, SemanticDiff, ADMIN_ACCESS_PATH,
     },
 };
 
@@ -73,12 +81,16 @@ pub(crate) fn compare_profile_settings(
         remove_compared_setting(base, path);
         remove_compared_setting(candidate, path);
     }
+    // The state backend, like the deployment below, is a #241 cluster
+    // operation, as in an environment diff, and decides whether a change is
+    // a coordinated cutover.
     for field in [
         &AUTH_ENABLED,
         &AUTH_MODE,
         &CSRF_ENABLED,
         &EGRESS_DENY_PRIVATE_IPS,
         &AUDIT_DURABILITY,
+        &STATE_BACKEND,
     ] {
         let Some(setting) = catalog::field(field.id) else {
             continue;
@@ -116,6 +128,157 @@ pub(crate) fn compare_profile_settings(
         }
         remove_compared_setting(base, path);
         remove_compared_setting(candidate, path);
+    }
+    if let Some(path) = catalog::field(DEPLOYMENT_ID.id).and_then(catalog::Field::document_path) {
+        comparison.value(&DEPLOYMENT_ID, base.pointer(path), candidate.pointer(path));
+        remove_compared_setting(base, path);
+        remove_compared_setting(candidate, path);
+    }
+    // Read after the exemptions, whose defaults follow the admin login.
+    compare_document_admin_login(comparison, base, candidate);
+    compare_document_providers(comparison, base, candidate);
+}
+
+/// The members of a deployment document's `admin_login` that hold the OAuth
+/// client admin sign-in uses, which the environment form keeps in the
+/// selected provider's `AUTH_PROVIDERS` entry.
+const ADMIN_LOGIN_CLIENT: [&str; 3] = [
+    "/spec/admin_login/client_id",
+    "/spec/admin_login/client_secret",
+    "/spec/admin_login/redirect_uri",
+];
+
+/// A deployment document's admin login, compared as `ADMIN_LOGIN_PROVIDER`:
+/// the provider and the client it signs in with. The client secret is a
+/// secret reference, so a change to it is reported only as a reference.
+fn compare_document_admin_login(
+    comparison: &mut Comparison,
+    base: &mut serde_json::Value,
+    candidate: &mut serde_json::Value,
+) {
+    let Some(provider) =
+        catalog::field(ADMIN_LOGIN_PROVIDER.id).and_then(catalog::Field::document_path)
+    else {
+        return;
+    };
+    let [client_id, client_secret, redirect_uri] = ADMIN_LOGIN_CLIENT;
+    let members = [provider, client_id, client_secret, redirect_uri];
+    let read = |document: &serde_json::Value| members.map(|path| document.pointer(path).cloned());
+    let (before, after) = (read(base), read(candidate));
+    if before != after {
+        let secret = before[2] != after[2];
+        admin_login(
+            comparison,
+            ChangeKind::of(before[0].as_ref(), after[0].as_ref()),
+            before[0].is_some(),
+            if secret {
+                Display::Reference
+            } else {
+                Display::Withheld
+            },
+        );
+    }
+    for path in members {
+        remove_compared_setting(base, path);
+        remove_compared_setting(candidate, path);
+    }
+}
+
+/// A deployment document's `authentication.providers`, compared as
+/// `AUTH_PROVIDERS` in the form the compiler reads them: validated, with
+/// every default filled in and issuers canonicalized, so spelling a default
+/// out is not a change. Providers the compiler would refuse are compared
+/// whole.
+fn compare_document_providers(
+    comparison: &mut Comparison,
+    base: &mut serde_json::Value,
+    candidate: &mut serde_json::Value,
+) {
+    let Some(path) = catalog::field(AUTH_PROVIDERS.id).and_then(catalog::Field::document_path)
+    else {
+        return;
+    };
+    let (before, after) = (
+        base.pointer(path).cloned(),
+        candidate.pointer(path).cloned(),
+    );
+    if before != after {
+        let providers = |value: &Option<serde_json::Value>| match value {
+            None => Some(Vec::new()),
+            Some(value) => super::document_auth_providers(value),
+        };
+        match (providers(&before), providers(&after)) {
+            (Some(before), Some(after)) => compare_auth_providers(comparison, &before, &after),
+            _ => {
+                let mut impacts = vec![Impact::Loosened(RiskCode::AuthTrustChanged)];
+                if before.is_some() {
+                    impacts.push(ADMIN_ACCESS_PATH);
+                }
+                comparison.record(
+                    &AUTH_PROVIDERS,
+                    ChangeKind::of(before.as_ref(), after.as_ref()),
+                    &impacts,
+                    Display::Reference,
+                    None,
+                );
+            }
+        }
+    }
+    remove_compared_setting(base, path);
+    remove_compared_setting(candidate, path);
+}
+
+/// Whether two deployment documents' members that no detector compared,
+/// what [`compare_profile_settings`] left of them, differ in anything the
+/// static-configuration fingerprint can cover: they are compared without
+/// the members of every setting outside it ([`FINGERPRINTED`]) and of the
+/// document's own members outside it (whether a listener terminates TLS,
+/// whose certificate and key the fingerprint leaves out; the standalone
+/// stores; the behaviors a migration document acknowledges). A member
+/// neither list names counts as covered.
+pub(crate) fn residual_fingerprinted(
+    base: &serde_json::Value,
+    candidate: &serde_json::Value,
+) -> bool {
+    let outside = SETTINGS
+        .iter()
+        .filter(|field| !fingerprinted(field))
+        .filter_map(|field| catalog::field(field.id).and_then(catalog::Field::document_path))
+        .chain([
+            "/spec/listeners/public/tls",
+            "/spec/listeners/admin/tls",
+            crate::bundle::settings::STORES_PATH,
+            crate::bundle::settings::ACKNOWLEDGED_PATH,
+        ]);
+    let (mut base, mut candidate) = (base.clone(), candidate.clone());
+    for path in outside {
+        remove_member(&mut base, path);
+        remove_member(&mut candidate, path);
+    }
+    prune_empty_objects(&mut base);
+    prune_empty_objects(&mut candidate);
+    base != candidate
+}
+
+/// Removes the member at `path`, a JSON Pointer of plain member names.
+fn remove_member(document: &mut serde_json::Value, path: &str) {
+    if let Some((parent, member)) = path.rsplit_once('/') {
+        if let Some(object) = document
+            .pointer_mut(parent)
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            object.remove(member);
+        }
+    }
+}
+
+/// Removes every object member whose value is an object left empty.
+fn prune_empty_objects(value: &mut serde_json::Value) {
+    if let Some(object) = value.as_object_mut() {
+        for member in object.values_mut() {
+            prune_empty_objects(member);
+        }
+        object.retain(|_, member| member.as_object().is_none_or(|members| !members.is_empty()));
     }
 }
 
@@ -274,6 +437,13 @@ pub fn plans(base: &ConfigPlan, candidate: &ConfigPlan) -> SemanticDiff {
     compare_connections(&mut comparison, connections, &candidate.connections);
     compare_egress(&mut comparison, egress, &candidate.egress);
     compare_runtime(&mut comparison, runtime, &candidate.runtime);
+    // Only a deployment that is and stays in cluster mode runs replicas of
+    // both fingerprints side by side. A change of mode is #241's import (or
+    // the restore of a standalone snapshot), which starts a new fleet.
+    let cluster = |backend: &StateBackend| *backend == StateBackend::Postgres;
+    if cluster(&storage.state_backend) && cluster(&candidate.storage.state_backend) {
+        comparison.coordinate_fingerprinted(fingerprinted);
+    }
     comparison.finish()
 }
 
@@ -1046,6 +1216,123 @@ pub static SETTINGS: &[&Field] = &[
     &AUTHORITY_EVENT_RETENTION_HOURS,
 ];
 
+/// The settings ADR-0007's static-configuration fingerprint covers
+/// (`static_config_fingerprint` in `gateway/src/ha.rs`, which a gateway test
+/// holds this list to). In cluster mode a `restart` change to one is
+/// `coordinated_cutover`. Some enter the fingerprint only in part: a
+/// route's traffic-shaping members are left out, an MCP server enters by
+/// its name and URL, a provider's client secret by its presence, keyrings
+/// by their generation IDs and roles, and secret providers and aliases by
+/// their IDs. The diff does not split those settings, so any change to one
+/// is classed a cutover, which also completes a change a rolling restart
+/// could have made.
+static FINGERPRINTED: &[&Field] = &[
+    // The mode and the deployment.
+    &STATE_BACKEND,
+    &DEPLOYMENT_ID,
+    // The public origin, the admin surface, cookies and request validation.
+    &GATEWAY_PUBLIC_URL,
+    &ADMIN_PREFIX,
+    &ADMIN_LOGIN_PROVIDER,
+    &ADMIN_LOGIN_PENDING_TTL_SECS,
+    &ADMIN_LOGIN_PENDING_MAX_ENTRIES,
+    &ADMIN_LOGIN_PENDING_MAX_PER_IP,
+    &ADMIN_SESSION_MODE,
+    &ADMIN_SESSION_TTL_SECS,
+    &ADMIN_SESSION_IDLE_TIMEOUT_SECS,
+    &ADMIN_SESSION_MAX_ENTRIES,
+    &AUTH_COOKIE_NAME,
+    &CSRF_ENABLED,
+    &CSRF_COOKIE_NAME,
+    &CSRF_HEADER_NAME,
+    &CSRF_COOKIE_DOMAIN,
+    &CORS_ALLOW_ORIGINS,
+    &VALIDATION_ALLOWED_CONTENT_TYPES,
+    // Authentication.
+    &AUTH_ENABLED,
+    &AUTH_MODE,
+    &ROLES_CLAIM,
+    &JWT_JWKS_URL,
+    &JWT_ISSUER,
+    &JWT_AUDIENCE,
+    &JWT_JWKS_TIMEOUT_MS,
+    &JWT_JWKS_MAX_KEY_AGE_SECS,
+    &JWT_REQUIRE_JTI,
+    &SERVICE_TOKEN_CACHE_TTL_MS,
+    &AUTH_PROVIDERS,
+    &CLIENT_CERT_MODE,
+    &CLIENT_CERT_CA_FILE,
+    &CLIENT_CERT_CRL_FILE,
+    &CLIENT_CERT_IDENTITY_SOURCE,
+    &ADMIN_CLIENT_CERT_MODE,
+    &ADMIN_CLIENT_CERT_CA_FILE,
+    &ADMIN_CLIENT_CERT_CRL_FILE,
+    // Trusted proxies and exemptions.
+    &TRUST_PROXY_HEADERS,
+    &TRUSTED_PROXY_CIDRS,
+    &AUTH_EXEMPT_PATHS,
+    &RBAC_EXEMPT_PATHS,
+    &CSRF_EXEMPT_PATHS,
+    // Routing.
+    &UPSTREAM_URL,
+    &MCP_UPSTREAM_SERVERS,
+    &UPSTREAM_ROUTES,
+    // Egress.
+    &EGRESS_ALLOWED_HOSTS,
+    &EGRESS_TIMEOUT_MS,
+    &EGRESS_RESPONSE_IDLE_TIMEOUT_MS,
+    &EGRESS_CONNECT_TIMEOUT_MS,
+    &EGRESS_MAX_RESPONSE_BYTES,
+    &EGRESS_MAX_REQUEST_BODY_BYTES,
+    &EGRESS_NAT64_PREFIXES,
+    &EGRESS_DENY_PRIVATE_IPS,
+    // Rate limits.
+    &RATE_LIMIT_READ_RPS,
+    &RATE_LIMIT_READ_BURST,
+    &RATE_LIMIT_WRITE_RPS,
+    &RATE_LIMIT_WRITE_BURST,
+    &RATE_LIMIT_MAX_BUCKETS,
+    &RATE_LIMIT_BUCKET_TTL_MS,
+    &RATE_LIMIT_KEYRING,
+    // Secret and key generations.
+    &ADMIN_LOGIN_KEYRING,
+    &CONNECTION_LOCAL_SECRET_KEYRING,
+    &CONNECTION_SECRET_ALIASES,
+    &CONNECTION_VAULT_PROVIDER,
+    &CONNECTION_GCP_PROVIDER,
+    &CONNECTION_AZURE_PROVIDER,
+    &CONNECTION_AWS_PROVIDER,
+    &CONNECTION_KUBERNETES_PROVIDER,
+    // `CONNECTION_SECRETS_ROOT` enters by its presence alone, and cluster
+    // mode always has one (its rate-limit keyring's files are beneath it),
+    // so no change made in cluster mode moves the fingerprint.
+    // Authority events and policy publication.
+    &AUTHORITY_EVENT_SINK,
+    &AUTHORITY_PSEUDONYM_KEY_ALIAS,
+    &AUTHORITY_PSEUDONYM_PREVIOUS_KEY_ALIAS,
+    &AUTHORITY_EVENT_JOURNAL_CAPACITY,
+    &AUTHORITY_EVENT_RETENTION_HOURS,
+    &AUTHORITY_EVIDENCE_DURABILITY,
+    &AUTHORITY_EVENT_FORMAT,
+    &POLICY_TESTS_REQUIRED,
+];
+
+/// Whether the static-configuration fingerprint covers `field`, a setting
+/// named by its environment variable.
+pub(crate) fn fingerprinted(field: &Field) -> bool {
+    FINGERPRINTED.iter().any(|setting| setting.id == field.id)
+}
+
+/// Whether a deployment document selects cluster mode; leaving the state
+/// backend out selects standalone mode.
+pub(crate) fn cluster_mode(document: &serde_json::Value) -> bool {
+    catalog::field(STATE_BACKEND.id)
+        .and_then(catalog::Field::document_path)
+        .and_then(|path| document.pointer(path))
+        .and_then(serde_json::Value::as_str)
+        == Some(state_backend_word(&StateBackend::Postgres))
+}
+
 // --- Domains ----------------------------------------------------------------
 //
 // Each function binds every field of the base plan by name and compares it
@@ -1328,11 +1615,17 @@ fn compare_identity(c: &mut Comparison, base: &IdentityPlan, candidate: &Identit
         Some(admin_prefix),
         Some(&candidate.admin_prefix),
     );
-    c.value(
-        &ADMIN_LOGIN_PROVIDER,
-        admin_login_provider.as_ref(),
-        candidate.admin_login_provider.as_ref(),
-    );
+    if admin_login_provider != &candidate.admin_login_provider {
+        admin_login(
+            c,
+            ChangeKind::of(
+                admin_login_provider.as_ref(),
+                candidate.admin_login_provider.as_ref(),
+            ),
+            admin_login_provider.is_some(),
+            Display::Withheld,
+        );
+    }
     // Turning admin sessions on adds a cookie-authenticated admin path;
     // moving them to another store is `unknown`. Their lifetimes are
     // compared only while both sides have them.
@@ -1407,31 +1700,8 @@ fn compare_identity(c: &mut Comparison, base: &IdentityPlan, candidate: &Identit
         auth_exempt_paths,
         &candidate.auth_exempt_paths,
     );
-    // Providers are keyed by their unique names. A provider carries its
-    // client secret, so the collection is reported as a reference. Removing
-    // one trusts fewer issuers; adding or changing one is a trust change.
-    let (before, after) = (
-        providers_by_name(auth_providers),
-        providers_by_name(&candidate.auth_providers),
-    );
-    if before.len() == auth_providers.len() && after.len() == candidate.auth_providers.len() {
-        c.entries(
-            &AUTH_PROVIDERS,
-            Redaction::Reference,
-            &before,
-            &after,
-            |before, after| match (before, after) {
-                (Some(_), None) => vec![Impact::Tightened],
-                _ => vec![Impact::Loosened(RiskCode::AuthTrustChanged)],
-            },
-        );
-    } else {
-        c.secret(
-            &AUTH_PROVIDERS,
-            Some(auth_providers),
-            Some(&candidate.auth_providers),
-        );
-    }
+    // The providers that apply, the legacy `JWT_*` provider included.
+    compare_auth_providers(c, auth_providers, &candidate.auth_providers);
     c.value(
         &JWT_JWKS_URL,
         jwt_jwks_url.as_ref(),
@@ -1499,6 +1769,63 @@ fn compare_identity(c: &mut Comparison, base: &IdentityPlan, candidate: &Identit
         csrf_exempt_paths,
         &candidate.csrf_exempt_paths,
     );
+}
+
+/// A change to the admin login provider, in either form. Any change is a
+/// trust change. Changing or removing the one the base signs administrators
+/// in with can take that path from them; naming one where none was set adds
+/// a path and leaves the bearer-token flow as it was.
+fn admin_login(c: &mut Comparison, kind: ChangeKind, base_set: bool, display: Display) {
+    let mut impacts = vec![ADMIN_LOGIN_PROVIDER
+        .rule
+        .presence(ADMIN_LOGIN_PROVIDER.risk, kind)];
+    if base_set {
+        impacts.push(ADMIN_ACCESS_PATH);
+    }
+    c.record(&ADMIN_LOGIN_PROVIDER, kind, &impacts, display, None);
+}
+
+/// The identity providers, keyed by their unique names. A provider carries
+/// its client secret, so the collection is reported as a reference. A new
+/// provider trusts another issuer, and one removed trusts fewer. Changing or
+/// removing one the base has can take the path its administrators sign in
+/// with; adding one cannot, because effective issuers are unique, so a new
+/// provider accepts no credential an existing one accepts.
+fn compare_auth_providers(
+    c: &mut Comparison,
+    base: &[AuthProviderConfig],
+    candidate: &[AuthProviderConfig],
+) {
+    let (before, after) = (providers_by_name(base), providers_by_name(candidate));
+    if before.len() == base.len() && after.len() == candidate.len() {
+        c.entries(
+            &AUTH_PROVIDERS,
+            Redaction::Reference,
+            &before,
+            &after,
+            |before, after| match (before, after) {
+                (None, Some(_)) => vec![Impact::Loosened(RiskCode::AuthTrustChanged)],
+                (Some(_), None) => vec![Impact::Tightened, ADMIN_ACCESS_PATH],
+                _ => vec![
+                    Impact::Loosened(RiskCode::AuthTrustChanged),
+                    ADMIN_ACCESS_PATH,
+                ],
+            },
+        );
+    } else if base != candidate {
+        // A repeated name, which the compiler refuses: compared whole.
+        let mut impacts = vec![Impact::Loosened(RiskCode::AuthTrustChanged)];
+        if !base.is_empty() {
+            impacts.push(ADMIN_ACCESS_PATH);
+        }
+        c.record(
+            &AUTH_PROVIDERS,
+            ChangeKind::Modified,
+            &impacts,
+            Display::Reference,
+            None,
+        );
+    }
 }
 
 fn providers_by_name(providers: &[AuthProviderConfig]) -> BTreeMap<&str, &AuthProviderConfig> {
@@ -1803,11 +2130,26 @@ fn compare_storage(c: &mut Comparison, base: &StoragePlan, candidate: &StoragePl
         candidate.openapi_spec_path.as_ref(),
     );
     // Another policy file is another policy, which this diff cannot see.
+    // Both it and no policy at all, under which no admin API is served, take
+    // the roles the base grants admin permissions to. A policy where there
+    // was none takes nothing: no admin API was served without one.
     match (policy_file, &candidate.policy_file) {
         (Some(before), Some(after)) if before != after => c.record(
             &POLICY_FILE,
             ChangeKind::Modified,
-            &[Impact::Unknown],
+            &[Impact::Unknown, ADMIN_ACCESS_PATH],
+            Display::Withheld,
+            None,
+        ),
+        (Some(_), None) => c.record(
+            &POLICY_FILE,
+            ChangeKind::Removed,
+            &[
+                POLICY_FILE
+                    .rule
+                    .presence(POLICY_FILE.risk, ChangeKind::Removed),
+                ADMIN_ACCESS_PATH,
+            ],
             Display::Withheld,
             None,
         ),
