@@ -1118,16 +1118,24 @@ mod cluster_document_keys {
         assert_eq!(refused, json!({"error": "forbidden"}));
         assert_token_answer(&document, REGISTER, "post", status, &refused, None);
 
-        let (status, _, refused) = call(
-            &router,
-            Method::POST,
-            REGISTER,
-            &admin,
-            Some(body(&["createWidget"])),
-            &[("if-match", "\"\u{e9}\"")],
-            Some("not-a-uuid"),
-        )
-        .await;
+        // The request `call` would send, but with an `If-Match` of
+        // non-ASCII octets: http 1.6 accepts those only in a header value
+        // built from bytes, not from a string.
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(REGISTER)
+            .header(header::AUTHORIZATION, format!("Bearer {admin}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(
+                header::IF_MATCH,
+                HeaderValue::from_bytes("\"\u{e9}\"".as_bytes()).unwrap(),
+            )
+            .header("idempotency-key", "not-a-uuid")
+            .body(Body::from(body(&["createWidget"])))
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let refused = json_body(response).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", refused["error"]);
         assert_eq!(refused, json!({"error": "invalid precondition header"}));
         assert_token_answer(

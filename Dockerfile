@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
 
-FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS node
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS node
 
-FROM rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS builder
+FROM rust:1.100.1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS builder
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
@@ -16,7 +16,7 @@ COPY .node-version .npm-version build-tools.json npm-script-policy.json ./
 COPY scripts/npm-script-policy.mjs scripts/npm-script-policy.mjs
 RUN test "$(node --version)" = "v$(cat .node-version)" \
     && test "$(npm --version)" = "$(cat .npm-version)" \
-    && rustc --version | grep -E '^rustc 1\.100\.0 '
+    && rustc --version | grep -E '^rustc 1\.100\.1 '
 COPY gateway/Cargo.toml gateway/Cargo.toml
 # Cargo loads the whole workspace, so every member's manifest must be here.
 # The image ships only the gateway: `ggctl`, the operator CLI, keeps a stub
