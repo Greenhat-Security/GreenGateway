@@ -570,11 +570,11 @@ scratch namespace was created, the driver prints that namespace's pods and
 events, one line per container and the last lines of the gateway binary's log
 in its gateway and Jobs, never a line of PostgreSQL's or psql's log, before it
 deletes the namespace. When an observation with a baseline (`db-failover`,
-`pitr`'s marker window, `upgrade`) aborts because its baseline was not healthy,
-the driver prints one line from the kit's record: how many of the baseline's
-traffic samples failed, with which status codes or error classes and where, or,
-when every one succeeded, that a cluster sample was the unhealthy one, which the
-record does not keep.
+`pitr`'s marker window, `upgrade`, each of `audit-outage`'s four) aborts
+because its baseline was not healthy, the driver prints one line from the kit's
+record: how many of the baseline's traffic samples failed, with which status
+codes or error classes and where, or, when every one succeeded, that a cluster
+sample was the unhealthy one, which the record does not keep.
 
 Before the drills, the workflow waits, each with a 300-second limit, for the
 `calico-node` DaemonSet, the node, `calico-kube-controllers` and CoreDNS, and
@@ -1187,6 +1187,24 @@ setting), it runs two faults, each as the command after `--` of
 2. an audit-only fault: `REVOKE INSERT ON TABLE greengateway.audit_events FROM
    greengateway` on the primary, held for 300 s, then `GRANT` back.
 
+Before each of the four observations, ahead of its first read of the counts
+below, the driver waits until `http://127.0.0.1:30080/readyz`, the observer's
+own address through NodePort 30080 (the probe URL's origin), answers 200 five
+times in a row, one second apart, asked without the token, for at most 120 s,
+and prints how long that took. An observation can start right after a rollout
+(the switch to `best_effort`, or bootstrap's when `audit-outage` follows it
+directly) or a primary scale-back (the fault before it, or the driver's repair
+of it). The rollout's readiness does not show that the NodePort, whose
+`externalTrafficPolicy` is `Local`, already reaches the new replicas, and the
+observer's baseline aborts on any failed sample: in reference run 48851428510
+the `best_effort` primary outage's baseline, begun as soon as the switch had
+rolled out, was not healthy, and no fault was injected. A gateway that does not
+answer in time stops the drill there, before that observation's counts and
+fault, and the default is restored as after any stop. Removing
+`AUDIT_DURABILITY` at the end needs no warm-up: no observation follows it. As
+for `upgrade`, the five answers can all come from one replica, so the warm-up
+shows only that the observer's address answered.
+
 The observer expects a disruption from both primary outages and from the
 audit-only fault under `required`, which refuses what it cannot record;
 `best_effort` serves through its audit-only fault. Each fault is undone in a
@@ -1221,7 +1239,8 @@ in which the fault command ran it counts the markers sent, served, not served
 (by status or error) and served without an audit row; the kit's own
 `during_outage` window ends at recovery, which comes at once when nothing was
 disrupted, so it cannot show the last. `audit-outage.json` holds every figure,
-and the evidence notes give each fault's totals.
+and the evidence notes give each fault's totals and how long each warm-up took,
+or, for a warm-up that did not pass, that its observation was not started.
 
 - **The reference drill proves:** how one release's two replicas answered and
   counted a 300 s primary outage and a 300 s audit-only fault under each mode,

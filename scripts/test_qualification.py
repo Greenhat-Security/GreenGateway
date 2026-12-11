@@ -6983,12 +6983,21 @@ class FakeEndpoint:
 class FakeGateway:
     """The gateway Deployment as the audit-outage drill sees it: the AUDIT_DURABILITY its container or a
     ConfigMap sets, its two live pods, and each pod's audit counters, which the fake observer moves.
-    `rolled_digests` maps a `kubectl set env` assignment to another digest that the first pod of its rollout runs."""
+    `rolled_digests` maps a `kubectl set env` assignment to another digest that the first pod of its rollout runs.
+    `readyz` maps such an assignment to what GET /readyz through NodePort 30080, the warm-up's request, answers after
+    its rollout: those answers in order and then 200, or, for None, no connection ever again. Every answer given is
+    kept in `readyz_answers`."""
 
-    def __init__(self, env_durability=None, configmap_durability=None, rolled_digests=None):
+    # More warm-up requests after one rollout than any test needs (one warm-up's 120 s bound, one request a second,
+    # allows 121, and two observations follow a rollout): a warm-up that lost its bound fails here at once instead of
+    # asking forever.
+    WARM_UP_REQUEST_CAP = 300
+
+    def __init__(self, env_durability=None, configmap_durability=None, rolled_digests=None, readyz=None):
         self.durability, self.configmap_durability = env_durability, configmap_durability
         self.generation, self.pods, self.settings = 0, {}, []
         self.rolled_digests = dict(rolled_digests or {})
+        self.readyz_after, self.readyz_answers, self.pending, self.serving = dict(readyz or {}), [], [], True
         self.roll()
 
     @staticmethod
@@ -7002,6 +7011,7 @@ class FakeGateway:
         """A rollout: two new pods, whose counters start at 0."""
         self.generation += 1
         self.pods = {f"greengateway-{self.generation}c9d7-{suffix}": self.new_pod() for suffix in ("ab3cd", "qw4rt")}
+        self.asked = 0
 
     def replace_first(self):
         """The first pod in name order is replaced by a new one, whose name sorts after the other's."""
@@ -7015,6 +7025,19 @@ class FakeGateway:
         self.roll()
         if assignment in self.rolled_digests:
             self.pods[sorted(self.pods)[0]]["digest"] = self.rolled_digests[assignment]
+        after = self.readyz_after.get(assignment, ())
+        self.serving, self.pending = after is not None, list(after or ())
+
+    def answer(self):
+        """What one GET of /readyz through NodePort 30080 gets: no connection while the gateway does not serve, else
+        the answers pending after the last rollout or fault, in order, then 200. Raises after WARM_UP_REQUEST_CAP
+        requests since the last rollout."""
+        if self.asked >= self.WARM_UP_REQUEST_CAP:
+            raise AssertionError(f"the warm-up sent more than {self.WARM_UP_REQUEST_CAP} requests: it lost its bound")
+        self.asked += 1
+        answer = "error:connection" if not self.serving else self.pending.pop(0) if self.pending else 200
+        self.readyz_answers.append(answer)
+        return answer
 
     def env(self):
         return [{"name": "ADMIN_LISTEN_ADDR", "value": "0.0.0.0:9090"}] + (
@@ -7090,14 +7113,17 @@ PROMETHEUS_STATE = {"health": {}, "missing_groups": (), "targets_up": 2, "alertm
 class MonitoringFakeTools(FakeTools):
     """FakeTools with Part 3's cluster: the gateway's durability setting and audit counters; Prometheus's and
     Alertmanager's HTTP APIs and every gateway pod's /metrics behind port-forwards (loopback servers); the
-    webhook stub's log; and the audit-outage observer, which runs the driver's own fault command in process,
-    with the drill token in its environment as observe would hand it over.
+    webhook stub's log; the reference gateway's /readyz through NodePort 30080, which the audit-outage drill's
+    warm-ups ask (kept as calls, ["GET", url]); and the audit-outage observer, which runs the driver's own fault
+    command in process, with the drill token in its environment as observe would hand it over.
 
     Knobs: `prometheus` (rule health, missing groups, scraped targets, Alertmanagers), `route` (the receiver
     Alertmanager gives the synthetic alert), `alertmanager_unready` (its first /-/ready answers that are
     503), `webhook` (whether the stub logs it), `stale_webhook` (the stub's log also holds a notification from
     two minutes before), `outage` ({observation: {"restart": True, "replace": True, "verdict": "failed",
-    "queue": [n, ...]}}) and `scale_up_failures` (scale --replicas=1 calls that fail).
+    "queue": [n, ...], "readyz": [answer, ...]}}: "verdict" "aborted" aborts on the baseline, running no fault
+    command; "readyz" is what /readyz answers first after that observation's fault, as after a primary scale-back)
+    and `scale_up_failures` (scale --replicas=1 calls that fail).
     """
 
     def __init__(self, *, gateway=None, postgres=None, prometheus=None, route="qualification-reference", webhook=True,
@@ -7115,6 +7141,17 @@ class MonitoringFakeTools(FakeTools):
     def close(self):
         for endpoint in self.endpoints.values():
             endpoint.close()
+
+    def http_status(self, url, timeout):
+        """The audit-outage drill's warm-up: one anonymous GET of the reference gateway's /readyz through NodePort
+        30080. Any other GET is FakeTools' (the upgrade drill's)."""
+        if url != "http://127.0.0.1:30080/readyz":
+            return super().http_status(url, timeout)
+        self.calls.append(types.SimpleNamespace(command=["GET", url], stdin=None, env=None, session=False,
+                                                fault=self.in_fault))
+        if timeout != 5.0:
+            raise AssertionError(f"unexpected GET {url} with a {timeout} s timeout")
+        return self.gateway.answer()
 
     # -- port-forwards ---------------------------------------------------------------------------------
 
@@ -7247,6 +7284,8 @@ class MonitoringFakeTools(FakeTools):
         fault = arguments[arguments.index("--") + 1:]
         if fault[:3] != [sys.executable, str(ROOT / "scripts" / "qualification_reference.py"), "fault"]:
             raise AssertionError("the fault command is the driver's own fault sub-command")
+        if knobs.get("verdict") == "aborted":
+            return self.aborted(directory, run_id, drill, "command", int(option(arguments, "--replicas")), None)
         self.in_fault = True
         try:
             with mock.patch.dict(os.environ, {"GREENGATEWAY_BEARER_TOKEN": self.tokens[drill]}):
@@ -7281,6 +7320,9 @@ class MonitoringFakeTools(FakeTools):
                          dropped=dict.fromkeys(first["dropped"], 0))
         if knobs.get("replace"):
             self.gateway.replace_first()
+        # What /readyz answers first once the fault is undone, as while the replicas reconnect after a primary
+        # scale-back; the observer, which saw the recovery, has ended by then.
+        self.gateway.pending = list(knobs.get("readyz", ()))
         disrupted = primary or required
         passed = code == 0 and knobs.get("verdict", "passed") == "passed"
         record = {"schema_version": 1, "kind": "greengateway-qualification-observation", "run_id": run_id,
@@ -7848,6 +7890,155 @@ class ReferenceAuditOutageTests(MonitoringHarness):
                          list(OUTAGE_OBSERVATIONS[:2]))
         self.assertEqual(tools.gateway.settings, ["AUDIT_DURABILITY=best_effort", "AUDIT_DURABILITY-"])
         self.assertIs(drill["durability_restored"], True)
+
+    def test_each_observation_starts_only_after_the_observers_address_answers_its_warm_up(self):
+        # In reference run 48851428510 the best_effort primary outage's observation began as soon as the switch to
+        # best_effort had rolled out, before NodePort 30080 (externalTrafficPolicy Local) reached the new pods, and its
+        # baseline, which aborts on any failed sample, was not healthy. Each observation now waits until the observer's
+        # own address answers /readyz, asked without the token, 200 five times in a row one second apart. Here the
+        # new pods are not reached at first after the switch, and the replicas answer 503 twice after the required
+        # primary outage, which scales the primary back.
+        gateway = FakeGateway(readyz={"AUDIT_DURABILITY=best_effort": ("error:connection", 503)})
+        tools = self.tools(gateway=gateway, outage={"audit-outage-required-primary": {"readyz": [503, 503]}})
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 0, output)
+        calls = tools.calls
+        gets = [i for i, call in enumerate(calls) if call.command[0] == "GET"]
+        self.assertEqual({tuple(calls[i].command) for i in gets}, {("GET", "http://127.0.0.1:30080/readyz")})
+        observes = [calls.index(call) for call in self.observations(tools)]
+        # Each observation's warm-up: the GETs after the observation before it.
+        warm_ups = [[i for i in gets if start < i < end] for start, end in zip([-1] + observes[:-1], observes)]
+        self.assertEqual([len(warm_up) for warm_up in warm_ups], [5, 7, 7, 5])
+        self.assertEqual(gateway.readyz_answers, [200] * 5 + [503, 503] + [200] * 5 + ["error:connection", 503]
+                         + [200] * 10)
+        # After the switch: its rollout, then the warm-up, then the counts before the observation, then the observer.
+        switch = next(i for i, call in enumerate(calls) if call.command[-1] == "AUDIT_DURABILITY=best_effort")
+        rollout = max(i for i, call in enumerate(calls[:observes[2]])
+                      if call.command[-2:] == ["deployment/greengateway", "--timeout=300s"])
+        self.assertLess(observes[1], switch)
+        self.assertLess(switch, rollout)
+        self.assertLess(rollout, warm_ups[2][0])
+        self.assertEqual(len([i for i, call in enumerate(calls) if warm_ups[2][-1] < i < observes[2]
+                              and "port-forward" in call.command]), 2)
+        self.assertFalse([i for i, call in enumerate(calls) if rollout < i < warm_ups[2][0]
+                          and "port-forward" in call.command])
+        drill = self.record("audit-outage.json")
+        url = "http://127.0.0.1:30080/readyz"
+        self.assertEqual([entry["warm_up"] for entry in drill["observations"]], [
+            {"url": url, "seconds": 4.0, "requests": 5, "answers": {"200": 5}},
+            {"url": url, "seconds": 6.0, "requests": 7, "answers": {"200": 5, "503": 2}},
+            {"url": url, "seconds": 6.0, "requests": 7, "answers": {"200": 5, "503": 1, "error:connection": 1}},
+            {"url": url, "seconds": 4.0, "requests": 5, "answers": {"200": 5}}])
+        steps = [step["step"] for step in drill["steps"]]
+        for label in ("required primary", "required audit-only", "best-effort primary", "best-effort audit-only"):
+            at = steps.index(f"{label}: warm-up")
+            self.assertEqual(steps[at - 1:at + 3], [f"{label}: {step}" for step in ("primary", "warm-up",
+                                                                                    "counts-before", "observe")])
+        self.assertLess(steps.index("set-best-effort"), steps.index("best-effort primary: warm-up"))
+        self.assertIn("reference audit-outage: best-effort primary: warm-up: http://127.0.0.1:30080/readyz, the "
+                      "observer's address, answered 200 5 times in a row 1 s apart, without the token, after 6.0 s and "
+                      "7 requests (200 (5), 503 (1), error:connection (1)); the audit counters are read next, and then "
+                      "the observation starts\n", output)
+        notes = self.evidence()["drills"]["audit_outage_decision"]["notes"]
+        self.assertIn("The warm-up before an observation's counts and baseline: http://127.0.0.1:30080/readyz, the "
+                      "observer's address, answered 200 5 times in a row 1 s apart, without the token, after 4.0 s "
+                      "(AUDIT_DURABILITY=required, primary outage), 6.0 s (AUDIT_DURABILITY=required, audit-only fault), "
+                      "6.0 s (AUDIT_DURABILITY=best_effort, primary outage), 4.0 s (AUDIT_DURABILITY=best_effort, "
+                      "audit-only fault).", notes)
+        # Five answers through an externalTrafficPolicy Local NodePort can all come from one replica: the notes claim
+        # only that the observer's address answered.
+        for unclaimed in ("replicas served", "both replicas", "served through"):
+            self.assertNotIn(unclaimed, notes)
+        # The plan lists the warm-up before each observation's counts, after the switch for the best_effort ones.
+        code, plan = captured(self.qr.main, ["plan", "--drills", "audit-outage"], runner=self.tools())
+        self.assertEqual(code, 0, plan)
+        lines = plan.splitlines()
+        planned = [i for i, line in enumerate(lines) if line.strip() == "GET http://127.0.0.1:30080/readyz   # the "
+                   "warm-up, without the token: until it answers 200 5 times in a row 1 s apart, at most 120 s, through "
+                   "the observer's own address"]
+        self.assertEqual(len(planned), 4)
+        for i in planned:
+            self.assertIn("get service gg-ref-postgres", lines[i - 1])
+            self.assertIn("port-forward 'pod/<gateway-pod>'", lines[i + 1])
+        switched = next(i for i, line in enumerate(lines) if line.endswith("AUDIT_DURABILITY=best_effort"))
+        self.assertLess(planned[1], switched)
+        self.assertLess(switched, planned[2])
+
+    def test_a_gateway_that_never_answers_the_warm_up_stops_the_drill_at_120_s_with_the_default_restored(self):
+        # After the switch to best_effort the observer's address never answers: the warm-up gives up at its bound, 120 s
+        # by the driver's clock, the observation is never started and no fault is injected, the drill stops, and the
+        # committed default is restored.
+        gateway = FakeGateway(readyz={"AUDIT_DURABILITY=best_effort": None})
+        tools = self.tools(gateway=gateway)
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json")
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"],
+                         ["best-effort primary: warm-up"])
+        reason = ("best_effort primary outage: http://127.0.0.1:30080/readyz did not answer 200 5 times in a row "
+                  "within 120 s (121 requests: error:connection (121)), so the observation was not started and no fault "
+                  "was injected")
+        self.assertEqual(drill["reasons"], [reason])
+        self.assertIn(f"reference audit-outage: failed at step best-effort primary: warm-up: {reason}\n", output)
+        calls = tools.calls
+        switch = next(i for i, call in enumerate(calls) if call.command[-1] == "AUDIT_DURABILITY=best_effort")
+        removal = next(i for i, call in enumerate(calls) if call.command[-1] == "AUDIT_DURABILITY-")
+        gets = [i for i, call in enumerate(calls) if call.command[0] == "GET" and switch < i]
+        self.assertEqual(len(gets), 121)
+        self.assertEqual(gateway.readyz_answers[-121:], ["error:connection"] * 121)
+        self.assertEqual([seconds for at, seconds in tools.sleeps if gets[0] < at <= gets[-1]], [1.0] * 120)
+        # Nothing ran between the warm-up and the removal: no counts, no observer, no fault.
+        self.assertLess(gets[-1], removal)
+        self.assertEqual([option(call.command, "--drill") for call in self.kit_calls(tools, "observe")],
+                         list(OUTAGE_OBSERVATIONS[:2]))
+        self.assertFalse([call for call in calls[gets[-1]:removal] if "port-forward" in call.command
+                          or call.command[0] == sys.executable])
+        self.assertEqual(sum("--replicas=0" in call.command for call in calls), 1)
+        self.assertEqual([sql for _, sql in tools.postgres.privilege_calls].count(self.qr.REVOKE_SQL), 1)
+        # The default is restored: removed after the failed warm-up, and the pods back on it.
+        self.assertEqual(gateway.settings, ["AUDIT_DURABILITY=best_effort", "AUDIT_DURABILITY-"])
+        self.assertIsNone(gateway.durability)
+        self.assertEqual((drill["durability_restored"], drill["durability_removed"]), (True, True))
+        self.assertEqual((drill["steps"][-1]["step"], drill["steps"][-1]["status"]), ("restore-default", "passed"))
+        # The record and the evidence say why the third observation has no counts, and the first two keep theirs.
+        observations = drill["observations"]
+        self.assertEqual(len(observations), 3)
+        self.assertIsNone(observations[2]["warm_up"])
+        self.assertNotIn("replicas", observations[2])
+        self.assertIn("reference audit-outage: measured counts of 2 of 4 observations recorded for the owner's box-5 "
+                      "decision; nothing decided", output)
+        evidence = self.evidence()
+        notes = evidence["drills"]["audit_outage_decision"]["notes"]
+        self.assertIn("AUDIT_DURABILITY=best_effort, primary outage of 300 s: no marker counts (before the observation "
+                      "http://127.0.0.1:30080/readyz, the observer's address, did not answer 200 5 times in a row "
+                      "within 120 s, so the observation was not started and no fault was injected).", notes)
+        self.assertIn("after 4.0 s (AUDIT_DURABILITY=required, primary outage), 4.0 s (AUDIT_DURABILITY=required, "
+                      "audit-only fault).", notes)
+        self.assertEqual(q.evidence_problems(evidence), [])
+
+    def test_an_aborted_outage_baseline_is_named_in_one_safe_line(self):
+        # As Part 2's observations do: when the observer aborts on its baseline, the observe step says what the
+        # baseline's traffic samples got, from the kit's record, and no line speaks of a fault command that never ran.
+        tools = self.tools(outage={"audit-outage-best-effort-primary": {"verdict": "aborted"}})
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json")
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"],
+                         ["best-effort primary: observe"])
+        self.assertEqual(drill["reasons"], ["best_effort primary outage: the observation aborted: the baseline was not "
+                                            "healthy, so no fault was injected"])
+        self.assertIn("reference audit-outage: best-effort primary: observe: the observer's baseline: 3 of its 31 "
+                      "traffic samples failed: 503 (1), error:timeout (2); the first failing one was sample 1 and the "
+                      "last sample 3\n", output)
+        self.assertNotIn("reference audit-outage: best-effort primary: observe: the observer saw", output)
+        self.assertNotIn("the fault command took None s", output)
+        # No fault ran for it; the drill went on to the next fault and restored the default.
+        self.assertNotIn("audit-outage-best-effort-primary", tools.fault_outputs)
+        self.assertEqual(sum("--replicas=0" in call.command for call in tools.calls), 1)
+        self.assertEqual(len(self.observations(tools)), 4)
+        self.assertIs(drill["durability_restored"], True)
+        self.assertIn("AUDIT_DURABILITY=best_effort, primary outage of 300 s: no marker counts (observation aborted).",
+                      self.evidence()["drills"]["audit_outage_decision"]["notes"])
 
     def test_served_without_an_audit_row_uses_the_fault_window(self):
         start = q.parse_iso("2026-12-09T10:00:00.000Z", "start")

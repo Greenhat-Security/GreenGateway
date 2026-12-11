@@ -313,12 +313,15 @@ UPGRADE_HOST = f"{UPGRADE_POSTGRES}.{UPGRADE}.svc.cluster.local"
 UPGRADE_DEPLOYMENT_ID = "qualification-reference-upgrade"
 # The scratch gateway's audited probe route, through its NodePort, which the kind configuration maps to loopback.
 UPGRADE_URL = "http://127.0.0.1:30082/reference/probe"
-# The warm-up before the upgrade's observation. The observer's baseline needs every probe to succeed, and a NodePort
-# with externalTrafficPolicy Local can reach brand-new pods only some seconds after their rollout reports them ready
+# The warm-up before an observation that can start right after a rollout or a primary scale-back: the upgrade's, and
+# each of audit-outage's four. The observer's baseline needs every probe to succeed, and a NodePort with
+# externalTrafficPolicy Local can reach brand-new pods only some seconds after their rollout reports them ready
 # (kube-proxy's rules for their endpoints, Calico's policy for them). So the drill first asks the observer's own
-# address, NodePort 30082 on loopback, anonymously for /readyz, until it answers 200 WARM_UP_PASSES times in a row,
-# WARM_UP_INTERVAL_SECONDS apart, within WARM_UP_SECONDS; each request waits at most as long as the observer's do.
-UPGRADE_READY_URL = "http://127.0.0.1:30082/readyz"
+# address anonymously for /readyz (the upgrade: NodePort 30082 on loopback; audit-outage: the probe URL's origin,
+# NodePort 30080 on loopback), until it answers 200 WARM_UP_PASSES times in a row, WARM_UP_INTERVAL_SECONDS apart,
+# within WARM_UP_SECONDS; each request waits at most as long as the observer's do.
+READY_PATH = "/readyz"
+UPGRADE_READY_URL = "http://127.0.0.1:30082" + READY_PATH
 WARM_UP_PASSES, WARM_UP_INTERVAL_SECONDS, WARM_UP_SECONDS, WARM_UP_REQUEST_SECONDS = 5, 1.0, 120, 5.0
 MATRIX = ROOT / "docs/deployment/upgrade-support-matrix.json"
 UPGRADE_PROCEDURE = "coordinated"
@@ -1227,6 +1230,18 @@ def baseline_summary(observation):
     return f"{len(failing)} of its {len(samples)} traffic samples failed: {answers_text(answers)}{where}"
 
 
+def url_origin(url):
+    """A URL's scheme and authority, as `http://127.0.0.1:30080`."""
+    parsed = urllib.parse.urlsplit(url)
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def warm_up_plan_line(url):
+    """The plan's line for a warm-up (see WARM_UP_PASSES and Run.warm_up)."""
+    return (f"GET {url}   # the warm-up, without the token: until it answers 200 {WARM_UP_PASSES} times in a row "
+            f"{WARM_UP_INTERVAL_SECONDS:g} s apart, at most {WARM_UP_SECONDS} s, through the observer's own address")
+
+
 def render_overlay(directory, image, cidr):
     """The overlay with the release under test (by digest) and, when known, the runner CIDR written in."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -1583,7 +1598,7 @@ def outage_figures(observation, recorded):
 
 class MonitoringDrills:
     """Part 3's alert and audit-outage drills (#389 boxes 3 and 5), part of Run: they use its kubectl, call,
-    step, say, kit, observation, mint_token, current_primary, psql and read_markers."""
+    step, say, kit, observation, mint_token, current_primary, psql, read_markers, warm_up and say_baseline."""
 
     # -- shared ----------------------------------------------------------------------------------------
 
@@ -1887,6 +1902,11 @@ class MonitoringDrills:
         return self.kubectl(["set", "env", f"deployment/{DEPLOYMENT}", f"--containers={CONTAINER}",
                              f"AUDIT_DURABILITY={value}" if value else "AUDIT_DURABILITY-"], NAMESPACE)
 
+    def outage_ready_url(self):
+        """What each audit-outage warm-up asks: /readyz at the origin of the probe URL the observer probes, on the
+        reference cluster NodePort 30080 on loopback."""
+        return url_origin(self.args.probe_url) + READY_PATH
+
     def outage_plan_lines(self):
         lines = [display(self.kubectl(["get", "deployment", DEPLOYMENT, "-o", "json"], NAMESPACE))
                  + "   # and its envFrom ConfigMaps: AUDIT_DURABILITY must be unset (the default, required)"]
@@ -1903,6 +1923,7 @@ class MonitoringDrills:
                           "  " + display(self.kubectl(["get", "service", PRIMARY_SERVICE, "-o", "json"], DEPS))
                           + "   # and statefulsets: the primary through the Service's selector; psql "
                           f"{IN_RECOVERY_SQL} must print f",
+                          "  " + warm_up_plan_line(self.outage_ready_url()),
                           "  " + display(self.forward_command("pod/<gateway-pod>", NAMESPACE, METRICS_PORT))
                           + "   # each replica, before and after: GET /metrics, its audit refusals, drops and queue",
                           "  GREENGATEWAY_BEARER_TOKEN=<minted for this observation> "
@@ -1922,8 +1943,9 @@ class MonitoringDrills:
     def drill_audit_outage(self):
         """The counts for the owner's box-5 decision. Once per durability mode, required (the committed
         default) then best_effort, a primary outage and an audit-only fault, each the fault command of the
-        kit's observer, with each replica's audit refusals and drops read through a port-forward to its pod
-        before and after, the probe markers the primary holds, and the kit's reconcile. AUDIT_DURABILITY is
+        kit's observer, which starts only once the observer's address answered the warm-up, with each replica's
+        audit refusals and drops read through a port-forward to its pod before and after, the probe markers the
+        primary holds, and the kit's reconcile. A warm-up that fails stops the drill. AUDIT_DURABILITY is
         removed again in a finally; when that fails, its problem joins the drill's reasons, also when an error
         stopped the drill early, as do the problems of the faults before it. It decides nothing:
         audit_outage_decision stays not_run (D9)."""
@@ -2009,6 +2031,20 @@ class MonitoringDrills:
             entry.update(primary_statefulset=statefulset, primary_pod=pod)
             self.say(f"the primary Service {PRIMARY_SERVICE} selects {statefulset} (pod {pod}), at 1 ready replica "
                      "and not in recovery")
+        # The observation can start right after a rollout (bootstrap's, or a mode switch's) or a primary scale-back
+        # (the previous fault's, or the drill's repair of it), and its baseline aborts on any failed sample: in
+        # reference run 48851428510 the best_effort primary outage's did, right after the switch to best_effort. So
+        # the observer's own address must answer first. None until it has; before the counts, so that they still start
+        # just before the baseline. Past its bound the drill stops: nothing was changed for this fault, and the
+        # default is restored.
+        entry["warm_up"] = None
+        try:
+            with self.step(f"{label}: warm-up"):
+                entry["warm_up"] = self.warm_up(
+                    self.outage_ready_url(), unstarted="no fault was injected",
+                    then="the audit counters are read next, and then the observation starts")
+        except StepFailed as error:
+            raise StepFailed(f"{words}: {error}") from None
         with self.step(f"{label}: counts-before"):
             before = self.replica_counters()
             self.say(f"read the audit counters of {len(before)} replicas, each through a port-forward to its pod")
@@ -2104,13 +2140,17 @@ class MonitoringDrills:
                                                                 "rto_seconds", "longest_traffic_outage_seconds")})
         if result.returncode == 2 and not observation:
             raise InputError("qualification.py observe refused its input (exit 2)")
-        detection = observation.get("detection_seconds")
-        self.say("the observer " + (f"saw the first unhealthy sample {detection} s after the fault and recovery "
-                                    f"{observation.get('rto_seconds')} s after it" if detection is not None
-                                    else "saw no unhealthy sample after the fault")
-                 + f"; the fault command took {observation.get('fault_command_seconds')} s (exit "
-                 f"{observation.get('fault_command_exit')}); the observation had a drill token of its own, valid for "
-                 f"at most {TOKEN_SECONDS} s")
+        if observation.get("verdict") == "aborted":
+            # No fault command ran, so there is no fault to speak of: the line says what the baseline got instead.
+            self.say_baseline(observation)
+        else:
+            detection = observation.get("detection_seconds")
+            self.say("the observer " + (f"saw the first unhealthy sample {detection} s after the fault and recovery "
+                                        f"{observation.get('rto_seconds')} s after it" if detection is not None
+                                        else "saw no unhealthy sample after the fault")
+                     + f"; the fault command took {observation.get('fault_command_seconds')} s (exit "
+                     f"{observation.get('fault_command_exit')}); the observation had a drill token of its own, valid "
+                     f"for at most {TOKEN_SECONDS} s")
         if result.returncode or observation.get("verdict") != "passed":
             raise StepFailed(f"the observation {observation.get('verdict') or 'wrote no record'}" + (
                 ": " + "; ".join(str(reason) for reason in observation.get("reasons") or [])
@@ -2234,7 +2274,12 @@ class MonitoringDrills:
             words = f"AUDIT_DURABILITY={entry['mode']}, {FAULT_WORDS[entry['fault']]} of {entry['seconds']} s"
             window, kit = entry.get("fault_window"), entry.get("kit_reconcile") or {}
             if window is None:
-                notes.append(f"{words}: no marker counts (observation {entry.get('verdict') or 'not reached'}).")
+                # A warm-up that began and did not pass left its None (see outage_observation).
+                notes.append(f"{words}: no marker counts (" + (
+                    f"before the observation {self.outage_ready_url()}, the observer's address, did not answer 200 "
+                    f"{WARM_UP_PASSES} times in a row within {WARM_UP_SECONDS} s, so the observation was not started "
+                    "and no fault was injected" if "warm_up" in entry and entry["warm_up"] is None
+                    else f"observation {entry.get('verdict') or 'not reached'}") + ").")
                 continue
             classes = ", ".join(f"{key} {count}" for key, count in window["not_served"].items())
             counted = [row for row in entry.get("replicas") or [] if row["refusals"] is not None]
@@ -2257,6 +2302,15 @@ class MonitoringDrills:
                          f"during_outage window: {during.get('missing')} of {during.get('sent')} missing. Durability "
                          f"refusals ({totals['refusals']}) and dropped audit events ({totals['dropped']}) over the "
                          f"replicas ({per_replica}).")
+        warmed = [entry for entry in self.outage if entry.get("warm_up")]
+        if warmed:
+            # Five answers through a NodePort with externalTrafficPolicy Local can all come from one replica: the note
+            # says only that the observer's address answered.
+            notes.append(f"The warm-up before an observation's counts and baseline: {self.outage_ready_url()}, the "
+                         f"observer's address, answered 200 {WARM_UP_PASSES} times in a row "
+                         f"{WARM_UP_INTERVAL_SECONDS:g} s apart, without the token, after "
+                         + ", ".join(f"{entry['warm_up']['seconds']} s (AUDIT_DURABILITY={entry['mode']}, "
+                                     f"{FAULT_WORDS[entry['fault']]})" for entry in warmed) + ".")
         notes.append("Counts of one reference run on one shared hosted VM, not a production result. Each replica's "
                      "counts are the increase between a read just before its observation's 60 s baseline and a read "
                      "after the recovery, 60 s of stability and the wait for its audit queue to drain: they span the "
@@ -2560,8 +2614,7 @@ class LoadDrill:
 
     def load_origin(self):
         """The probe URL's origin: on the reference cluster the NodePort on loopback, never a port-forward."""
-        parsed = urllib.parse.urlsplit(self.args.probe_url)
-        return f"{parsed.scheme}://{parsed.netloc}"
+        return url_origin(self.args.probe_url)
 
     def load_suite_command(self, validate=False):
         command = ["node", LOAD_SUITE, "--profile", PROFILE]
@@ -3152,9 +3205,7 @@ class Run(LoadDrill, MonitoringDrills, Kube):
                                        DATABASE], UPGRADE)) + "   # runbook step 1, the backup",
                  display(self.kubectl(["exec", UPGRADE_POD, "-c", "postgres", "--", "pg_restore", "--list",
                                        PRE_UPGRADE_DUMP], UPGRADE)),
-                 f"GET {UPGRADE_READY_URL}   # the warm-up, without the token: until it answers 200 {WARM_UP_PASSES} "
-                 f"times in a row {WARM_UP_INTERVAL_SECONDS:g} s apart, at most {WARM_UP_SECONDS} s, through the "
-                 "observer's own address",
+                 warm_up_plan_line(UPGRADE_READY_URL),
                  "GREENGATEWAY_BEARER_TOKEN=<minted for this run> " + display(self.upgrade_observe_command()),
                  "  which, after the observer's baseline, runs:"]
         lines += [f"  upgrade-procedure: {line}" for line in fault.plan_lines()]
@@ -4136,7 +4187,7 @@ class Run(LoadDrill, MonitoringDrills, Kube):
                 self.say(f"minted the drill token, valid for at most {TOKEN_SECONDS} s; only the observer gets it, "
                          "in its environment")
             with self.step("warm-up"):
-                self.warm_up(UPGRADE_READY_URL)
+                self.facts["warm_up"] = self.warm_up(UPGRADE_READY_URL)
             with self.step("observe"):
                 self.observe_upgrade(env)
             with self.step("markers"):
@@ -4360,12 +4411,14 @@ class Run(LoadDrill, MonitoringDrills, Kube):
         self.say(f"runbook step 1: pg_dump wrote a custom-format dump of the predecessor's database beside its data "
                  f"directory, and pg_restore --list reads all {tables} tables of schema greengateway in it")
 
-    def warm_up(self, url):
-        """Before the upgrade's observation: GET `url`, through the observer's own address and without the token, until
-        it answers 200 WARM_UP_PASSES times in a row, WARM_UP_INTERVAL_SECONDS apart, for at most WARM_UP_SECONDS by
-        the runner's clock. The observer aborts on any failed sample of its baseline, and the rollout's readiness does
-        not show that the NodePort reaches the new pods yet. Fails the step, before anything is drained, at the
-        bound."""
+    def warm_up(self, url, *, unstarted="nothing was drained", then="the observation starts now"):
+        """Before an observation that can start right after a rollout or a primary scale-back (the upgrade's, and each
+        of audit-outage's): GET `url`, through the observer's own address and without the token, until it answers 200
+        WARM_UP_PASSES times in a row, WARM_UP_INTERVAL_SECONDS apart, for at most WARM_UP_SECONDS by the runner's
+        clock. The observer aborts on any failed sample of its baseline, and a rollout's readiness does not show that
+        the NodePort reaches the new pods yet. Says in one line how long that took, ending with `then`, and returns
+        what it saw: the URL, the seconds, the requests and their answers. At the bound it fails the step, saying that
+        the observation was not started and `unstarted` (the upgrade: nothing was drained)."""
         began, answers, streak = self.clock(), {}, 0
         while True:
             answer = shown_answer(self.runner.http_status(url, WARM_UP_REQUEST_SECONDS))
@@ -4377,13 +4430,13 @@ class Run(LoadDrill, MonitoringDrills, Kube):
             if waited >= WARM_UP_SECONDS:
                 raise StepFailed(f"{url} did not answer 200 {WARM_UP_PASSES} times in a row within {WARM_UP_SECONDS} s "
                                  f"({sum(answers.values())} requests: {answers_text(answers)}), so the observation was "
-                                 "not started and nothing was drained")
+                                 f"not started and {unstarted}")
             self.runner.sleep(WARM_UP_INTERVAL_SECONDS)
-        self.facts["warm_up"] = {"url": url, "seconds": waited, "requests": sum(answers.values()),
-                                 "answers": dict(sorted(answers.items()))}
         self.say(f"{url}, the observer's address, answered 200 {WARM_UP_PASSES} times in a row "
                  f"{WARM_UP_INTERVAL_SECONDS:g} s apart, without the token, after {waited} s and "
-                 f"{sum(answers.values())} requests ({answers_text(answers)}); the observation starts now")
+                 f"{sum(answers.values())} requests ({answers_text(answers)}); {then}")
+        return {"url": url, "seconds": waited, "requests": sum(answers.values()),
+                "answers": dict(sorted(answers.items()))}
 
     def say_baseline(self, observation):
         """One safe line on an observation that aborted on its unhealthy baseline (see baseline_summary)."""
