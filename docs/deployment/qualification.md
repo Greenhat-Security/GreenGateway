@@ -390,18 +390,62 @@ notification and acknowledgement times into the record's `notified_at` and
 `acknowledged_at` and the evidence's `alert_delivery.measured`. See
 [operational alerts](operational-alerts.md) for the rules and their owners.
 
+**The real-rule drill needs targets with stable names.** The example above
+relies on a reviewed target inventory like
+`docs/deployment/alerts/targets.example.rules.yml`: one
+`greengateway_monitoring:target_expected` record per replica, under an opaque
+`instance` that stays when its target leaves service discovery. A Deployment
+cannot keep such names. Its pods get new names and addresses on every start, so
+`instance` cannot be relabelled to a value that survives a restart, an inventory
+written from today's pods is wrong after the next rollout, and a scaled-away pod
+simply leaves discovery, so `up` never reads 0 for it. Drill
+`GreenGatewayMetricsTargetDown` only where each replica keeps its identity:
+StatefulSet ordinals, one Deployment per replica, or static targets. The
+[reference run](#reference-run) runs a Deployment, so it routes only a
+synthetic alert.
+
 ## 9. Audit delivery during a sustained database outage
 
-Audit delivery is bounded and best-effort while the database is unavailable:
-events wait in a queue of fixed capacity (`greengateway_audit_queue_capacity`),
-and admission or delivery failures are counted in `audit_events_dropped_total`
-rather than blocking traffic. Whether that meets your requirements is a
-decision for the audit or security owner, not a test result. Supply it with evidence: the failover
-drill's `during_outage` counts, the increase of `audit_events_dropped_total`
-over the drill window, and, if your requirements concern longer outages, a
-separate observer run (`--manual-fault`) while the qualification database stays
-unavailable for the duration you must tolerate. Record the decision and the
-deciding role in `audit_outage_decision`.
+What the gateway does with its audit records while their store fails depends on
+[`AUDIT_DURABILITY`](../configuration.md#audit_durability):
+
+- **`required`, the default.** An authentication or authorization decision is
+  acted on only once its audit record has committed. When the record cannot
+  commit (the store refuses or fails the write, the audit writer's queue is full
+  or closed, or the commit does not finish within `AUDIT_DURABILITY_TIMEOUT_MS`),
+  the request is answered `503 audit_unavailable` before any upstream, tool or
+  handler work, and `greengateway_audit_durability_refusals_total{reason}`
+  counts it by `admission`, `store` or `timeout`. Recovery needs no restart.
+- **`best_effort`, the explicit opt-out.** Decisions are queued and acted on at
+  once; a record the store later loses is only counted.
+- **In both modes,** the records written after a decision is acted on (the
+  request's observation, upstream and egress events, tool, lifecycle,
+  admin-plane and discovery events) and the decisions the MCP tool runtime and
+  the admin handlers take later keep bounded asynchronous delivery: they wait in
+  a queue of fixed capacity (`greengateway_audit_queue_capacity`) and are
+  counted on `audit_events_dropped_total{reason}` when they are lost.
+
+So the modes differ when the audit store alone fails while the rest of the
+database works: `required` refuses what it cannot record, and `best_effort`
+serves it unrecorded. During an outage of a cluster-mode primary, in both
+modes, readiness fails with `storage_unavailable`, so the Service stops sending
+requests to the replicas, and the few that still reach one are refused; what
+is lost then are the records written after a decision. In reference runs
+48406599713 and 48581084317 ([audit outage counts](#audit-outage-counts-audit-outage)),
+of the 303 or 304 probe markers sent during each 300-second primary outage,
+301 to 303 failed to connect and 1 or 2 were answered `503`.
+
+Whether that meets your requirements is a decision for the audit or security
+owner, not a test result. Supply it with counts per replica, under the mode you
+will run: the increase of `greengateway_audit_durability_refusals_total` and
+`audit_events_dropped_total` over each fault, read from each replica's
+`/metrics`, and how many probe markers were served without an audit row. The
+failover drill's `during_outage` counts are one input; the
+[reference run](#reference-run)'s `audit-outage` drill shows how to gather the
+rest. If your requirements concern longer outages, observe a separate run
+(`--manual-fault`) while the qualification database stays unavailable for the
+duration you must tolerate. Record the decision and the deciding role in
+`audit_outage_decision`.
 
 ## 10. Check and sign off
 
@@ -457,9 +501,12 @@ Part 1 runs the drills `release` (section 0), `bootstrap`, `deploy-static` and
 `db-failover` (section 5, `database_failover`), `pitr` (section 6,
 `backup_pitr`) and `upgrade` (section 7, `upgrade`), described
 [below](#database-failover-db-failover), [after it](#point-in-time-restore-pitr)
-and [last](#upgrade-upgrade). `upgrade` runs only when a promoted predecessor
-release is given; without one, its evidence entry stays `not_run` and says why.
-Load, alerts and the audit-outage runs belong to Part 3 and stay `not_run`.
+and [after that](#upgrade-upgrade). `upgrade` runs only when a promoted
+predecessor release is given; without one, its evidence entry stays `not_run`
+and says why. Part 3 adds `load` (section 3, `load_slo`), described
+[below](#load-load), and `alert` (section 8, `alert_delivery`) and
+`audit-outage` (section 9, `audit_outage_decision`), described
+[below](#alert-routing-alert); each Part 3 drill runs only when it is named.
 
 - **A reference run proves:** that these drills run end to end on one
   conformant cluster, that one promoted, provenance-verified release deploys in
@@ -486,29 +533,32 @@ gh workflow run qualification-reference.yml --repo Greenhat-Security/GreenGatewa
   -f release-digest=sha256:<index-digest> -f source-sha=<source-sha> -f source-ref=refs/heads/main
 ```
 
-The optional `drills` input takes Part 1 and Part 2 drill names separated by
-spaces, and the workflow refuses Part 3's; empty runs the six of Part 1,
-`db-failover` and `pitr`, and `upgrade` too when a predecessor is given. The
-optional `upgrade-from-digest`, `upgrade-from-sha` and `upgrade-from-ref` inputs
-name a promoted predecessor release for the upgrade drill: a digest and a
-commit together or neither, validated like the release's, and the workflow then
-finds and downloads that predecessor's image evidence the same way, and the
-drill verifies the predecessor against its signed attestations before it
-deploys it ([the pair](#upgrade-upgrade) the reference run uses). Naming
-`upgrade` without them is refused. The workflow validates every input before
-using it, finds that CI run, downloads its `image-evidence-<source-sha>`
-artifact and verifies the release against its signed attestations with the
-job's own read-only token. It
+The optional `drills` input takes reference drill names separated by spaces;
+empty runs the six of Part 1, `db-failover` and `pitr`, and `upgrade` too when
+a predecessor is given; Part 3's run only when named. The optional
+`upgrade-from-digest`, `upgrade-from-sha` and `upgrade-from-ref` inputs name a
+promoted predecessor release for the upgrade drill: a digest and a commit
+together or neither, validated like the release's, and the workflow then finds
+and downloads that predecessor's image evidence the same way, and the drill
+verifies the predecessor against its signed attestations before it deploys it
+([the pair](#upgrade-upgrade) the reference run uses). Naming `upgrade` without
+them is refused. The workflow validates every input before using it, finds that
+CI run, downloads its `image-evidence-<source-sha>` artifact and verifies the
+release against its signed attestations with the job's own read-only token. It
 uploads one artifact, `qualification-reference-evidence-<run-id>`, holding only
-`evidence.json`, kept for 7 days, and only after
-`qualification.py evidence --records-dir` accepts it. The raw drill records,
-the generated credentials and the drill token never leave the runner. On
-failure the job log shows pod status and events, and the container logs of an
-allowlist of workloads chosen by label: the gateway, its `greengateway-migrate`
-and `greengateway-import` Jobs (the gateway binary, which redacts DSNs), the
-JWKS issuer, the upstream and the deny target. The PostgreSQL servers and the
-role and grant Jobs are never in it, because a failed statement can carry a
-generated password into their logs. When the `db-failover` drill's check Job
+`evidence.json` and, when the `load` drill ran, its `slo-summary.json`, kept for
+7 days, and only after `qualification.py evidence --records-dir` has accepted
+the evidence and scanned the summary as one of its records. The raw drill
+records, the generated credentials and the drill tokens never leave the runner.
+The Node.js of `.node-version`, set up by the shared build-tools action, runs
+the load suite. On failure the job log shows pod status and events, and the
+container logs of an allowlist of workloads chosen by label: the gateway, its
+`greengateway-migrate` and `greengateway-import` Jobs (the gateway binary,
+which redacts DSNs), the JWKS issuer, the upstream and the deny target, and in
+`gg-ref-monitoring` Prometheus, Alertmanager and the alert receiver stub. The
+PostgreSQL servers and the role and grant Jobs are never in it, because a
+failed statement can carry a generated password into their logs.
+When the `db-failover` drill's check Job
 fails, the driver prints its containers' states and the last lines of the
 gateway binary's log itself, before it deletes the Job. When the `pitr` drill
 fails after its restore began, the driver prints the scratch namespace's pods
@@ -520,11 +570,11 @@ scratch namespace was created, the driver prints that namespace's pods and
 events, one line per container and the last lines of the gateway binary's log
 in its gateway and Jobs, never a line of PostgreSQL's or psql's log, before it
 deletes the namespace. When an observation with a baseline (`db-failover`,
-`pitr`'s marker window, `upgrade`) aborts because its baseline was not healthy,
-the driver prints one line from the kit's record: how many of the baseline's
-traffic samples failed, with which status codes or error classes and where, or,
-when every one succeeded, that a cluster sample was the unhealthy one, which the
-record does not keep.
+`pitr`'s marker window, `upgrade`, each of `audit-outage`'s four) aborts
+because its baseline was not healthy, the driver prints one line from the kit's
+record: how many of the baseline's traffic samples failed, with which status
+codes or error classes and where, or, when every one succeeded, that a cluster
+sample was the unhealthy one, which the record does not keep.
 
 Before the drills, the workflow waits, each with a 300-second limit, for the
 `calico-node` DaemonSet, the node, `calico-kube-controllers` and CoreDNS, and
@@ -930,6 +980,293 @@ gateways' return to readiness after a longer outage, in `rto_seconds`, and must
 still meet the 30 s target or the drill fails; the target changes only by the
 rule above, from baseline runs that include the hold.
 
+### Load (`load`)
+
+Part 3's `load` drill runs section 3's load suite with the reference profile
+`docs/deployment/qualification/reference/load-profile.json` against the
+NodePort the probes use, `http://127.0.0.1:30080`, never through a
+port-forward. The profile sends `GET /reference/load` through the gateway to
+the reference upstream: a 60 s warm-up at concurrency 10, `steady-c25` and
+`peak-c100` for 600 s each with reference targets, and `saturation-c400` for
+300 s, observe only, which records where latency bends; 26 minutes of traffic
+from one generator process on the runner. The drill:
+
+1. validates the profile with `run-load-suite.mjs --validate-only`, which sends
+   nothing, and records its sha256;
+2. reads, on the current primary found through the Service `gg-ref-postgres`,
+   the size of the database, of its `pg_wal` and of its WAL archive, and the
+   free space under its data volume, with psql and df inside the pod as the
+   image's `postgres` user: every served request writes audit records
+   (`auth.success`, `authz.allowed` and `http.request_observed` at least), and
+   on the hosted runner its disk is the limit;
+3. mints a token for the reference-only `qualification-load` role, valid for at
+   most an hour, which reaches the load suite only in
+   `GREENGATEWAY_BEARER_TOKEN`;
+4. reads each replica's `/metrics` through the API server's pod proxy, not a
+   port-forward, before the load, every 15 s during it and after it;
+5. runs `node scripts/run-load-suite.mjs --profile ...` from the repository
+   root with `GREENGATEWAY_BASE_URL` set to the NodePort, in its own process
+   group so that a timeout stops its generators too, and copies its
+   `slo-summary.json` beside `evidence.json`;
+6. prints one line per scenario with its p95 and p99 latency, error rate and
+   throughput against its reference targets; one line per replica with the
+   maxima of `greengateway_inflight_requests`,
+   `greengateway_database_pool_waiting` and `greengateway_audit_queue_depth`,
+   the increases of `greengateway_database_pool_timeouts_total`,
+   `audit_events_dropped_total` and
+   `greengateway_audit_durability_refusals_total`, and its restarts; and the
+   storage again, with its growth.
+
+Every step prints one line saying what it did. The storage and metric reads
+never fail the drill; a missed reference target, a suite that could not finish
+and a summary that does not match the validated profile do. A suite that stops
+after its traffic began fails `load` alone, so the drills after it still run.
+The `load_slo` evidence records the reference profile's sha256 and how many
+scenarios with reference targets met them, its notes carry the same figures,
+and its `slo_source` names the reference profile.
+
+The caller's limits are lifted for this drill, on the throwaway reference
+cluster only. The load generator is one client address, and the global read
+lane, enforced for every request before authentication and keyed by client
+address, defaults to 50 requests a second with a burst of 100, at which almost
+every request would be answered `429`. The reference configuration
+(`deploy/qualification-reference/20-gateway-config.yaml`) therefore sets
+`RATE_LIMIT_READ_RPS` to 10000 and `RATE_LIMIT_READ_BURST` to 20000, and the
+reference policy gives the `qualification-load` role its own rate-limit rule on
+`/reference/load` at the same values, high enough never to bind on one VM. The
+drill role keeps its 50 requests a second with a burst of 100, and the shipped
+defaults, examples and gateway code are unchanged; a test keeps the raised
+values inside the reference overlay. The reference drill measures the gateway's
+request path with the caller's limits lifted, and proves nothing about rate
+limiting under load. Section 3's advice for your own run stands: give the drill
+identity the limits a representative caller has.
+
+- **The reference drill proves:** that the kit's load mode runs end to end
+  against a cluster-mode deployment, and what the gateway's request path
+  (authentication, authorization with its audit commits, the shared rate
+  limiter and the proxy to the reference upstream) delivered at these
+  concurrencies on that one hosted VM: tail latency, error rate and throughput
+  against the reference targets below, where latency bends at concurrency 400,
+  and each replica's saturation signals meanwhile.
+- **It does not prove:** capacity, since one shared hosted VM runs the cluster,
+  PostgreSQL and the load generator; production SLOs, since these reference
+  targets are reference targets and not SLOs; anything about rate limiting under
+  load, since the caller's limits are lifted; the behaviour of many client
+  addresses, of an ingress controller or of TLS on the data path; any route but
+  `/reference/load`.
+
+#### Load reference targets
+
+The load reference targets come from one baseline run: the reference run's
+`load` drill in workflow run 48406570871 (9 December 2026), which ran end to
+end and missed only the earlier provisional targets (the #389 specification's
+suggested numbers). They are reference targets for that one hosted runner only,
+not SLOs and not production targets. One hosted 4-vCPU VM runs the gateway,
+PostgreSQL, Calico and the load generator together, so these numbers say
+nothing about the gateway's capacity: they only let a later reference run on
+the same kind of runner show a regression. The reference profile holds them,
+and a test keeps the profile, the driver and this table equal.
+
+The baseline run measured, from its `slo-summary.json`:
+
+| Scenario | Measured p95 | Measured p99 | Measured error rate | Measured throughput |
+| --- | --- | --- | --- | --- |
+| steady-c25 | 398.0 ms | 611.7 ms | 0.000000 | 137.0 requests a second |
+| peak-c100 | 1122.3 ms | 1589.3 ms | 0.000000 | 156.1 requests a second |
+| saturation-c400 (observe only) | 3947.5 ms | 4776.6 ms | 0.006325 | 152.5 requests a second |
+
+The rule that turned those measurements into the reference targets: each
+latency target becomes twice the baseline's measured value, rounded up to the
+next 50 ms and never below 50 ms; each error rate stays the specification's
+suggested one, 0.001 steady and 0.005 peak; the throughput floor becomes half
+the baseline's measured rate, rounded down to the next 10 requests a second;
+and `saturation-c400` stays observe only, as in the example profile. If the
+baseline's error rate in a scenario exceeds half its suggested target (0.0005
+steady, 0.0025 peak), or half its rate rounds down below 10, no target is
+chosen from it and the run is reported instead. Both baseline error rates were
+0, so the suggested error rates stand.
+
+| Scenario | Reference target | Reference value |
+| --- | --- | --- |
+| steady-c25 | p95 | 800 ms |
+| steady-c25 | p99 | 1250 ms |
+| steady-c25 | error rate | 0.001 |
+| peak-c100 | p99 | 3200 ms |
+| peak-c100 | error rate | 0.005 |
+| peak-c100 | throughput | 70 requests a second at least |
+| saturation-c400 | none, observe only | none |
+
+### Alert routing (`alert`)
+
+The drill deploys `deploy/qualification-reference/40-monitoring.yaml` into the
+namespace `gg-ref-monitoring`, which bootstrap creates with the others:
+Prometheus v3.14.0, the version of the pinned `promtool`, loading the shipped
+rules `docs/deployment/alerts/greengateway.rules.yml` byte for byte from a
+ConfigMap the driver creates from that file; Alertmanager v0.35.1; and a webhook
+stub on the overlay's pinned nginx, which answers `204` and logs only the time,
+method, path and status of each request. Both images are pinned by digest (see
+[dependency controls](dependency-controls.md#reference-run-tools)). Prometheus
+finds the two gateway replicas through the headless Service
+`greengateway-metrics` and scrapes each one's `/metrics` on port 8080. The
+NetworkPolicy `greengateway-metrics-scrape` admits only the Prometheus pods of
+`gg-ref-monitoring` to that port. `gg-ref-monitoring` itself denies every
+connection in both directions by default, as the `pitr` and `upgrade` scratch
+namespaces do, and its policies admit only the drill's paths: Prometheus out to
+the gateway replicas' port 8080 and to Alertmanager on 9093, Alertmanager out
+to the stub on 8080, and every pod of the namespace out to the cluster DNS, so
+that a NetworkPolicy probe placed there is refused at its connection, never at
+its name lookup. They are in `30-network-policies.yaml`, which bootstrap
+applies, so they hold before the `netpol` drill places its probes in the
+namespace. No rule admits the runner: the drill reaches the Prometheus and
+Alertmanager APIs only through `kubectl port-forward`, which the API server and
+the kubelet carry into the pod's own network namespace and no NetworkPolicy
+governs. Four NetworkPolicy cases cover these rules: an allow
+(`metrics-from-prometheus`, which needs both the monitoring namespace's egress
+rule and the scrape rule) and three denials, each with an allow to the same
+target as its control: the Prometheus label in `gg-ref-deps`
+(`metrics-label-wrong-namespace`), an unlabelled pod beside Prometheus
+(`metrics-from-unlabelled-pod`, which the namespace's default deny and the
+scrape rule both refuse, so it cannot tell which), and a Prometheus-labelled
+pod that cannot reach PostgreSQL, which no policy guards
+(`prometheus-to-postgres`, with the gateway's own connection there as its
+control). Which pods may reach Alertmanager and the stub is not probed: both
+start only with this drill, after the `netpol` drill. The stub's log shows that
+Alertmanager reached it.
+
+Alertmanager's root route goes to the receiver `discard`, which has no
+integration; one child route sends `GreenGatewayQualificationDrill` alone to
+`qualification-reference`, whose webhook is the stub. The driver waits at most
+180 s until Prometheus has loaded every shipped rule group, has evaluated every
+alert rule `ok` and has found the Alertmanager; how many gateway replicas it
+scrapes is printed and recorded, never judged, because the synthetic alert's
+routing does not depend on it. Then
+`qualification.py alert --synthetic --expect-receiver qualification-reference`
+posts one alert through a port-forward to the Alertmanager Service and requires
+that Alertmanager routes it to `qualification-reference`, and the driver reads
+the stub's log, at most 60 s, for the notification. The shipped rules' own
+alerts, routed to `discard`, are listed as facts: with no target inventory,
+`GreenGatewayExpectedTargetsMissing` and
+`GreenGatewayMonitoringConfigurationInvalid` are expected among them (section 8
+says why a Deployment gives none). The monitoring stack is left running on the
+throwaway cluster.
+
+- **The reference drill proves:** that Prometheus at the pinned version loads
+  and evaluates the shipped rules, that an Alertmanager with this routing sends
+  the synthetic alert to the intended receiver, and that the receiver's webhook
+  was called. That the alert reaches no other receiver holds only as far as the
+  routing configuration sends it nowhere else, which a test reads in the file;
+  the drill requires the intended receiver among those Alertmanager names and
+  does not check that it is the only one.
+- **It does not prove:** delivery to a person or to a paging system (the stub is
+  not a page); a real rule firing on a real condition, since a Deployment gives
+  no stable target inventory (section 8); any operator's Alertmanager routing,
+  silences or inhibitions.
+
+`alert_delivery` is recorded `waived`, with notes naming the repository owner's
+Part 3 approval of 9 December 2026 of a synthetic-alert-only drill (default (a)
+of D13 in the #389 specification); the routing result is still recorded, in
+`alert/alert.json`, and printed. When the routing fails, `alert_delivery` is
+`failed`.
+
+### Audit outage counts (`audit-outage`)
+
+Counts for the owner's decision of section 9; the drill decides nothing, and
+`audit_outage_decision` stays `not_run`. It first requires that the gateway
+container sets no `AUDIT_DURABILITY`, in its env or its envFrom ConfigMaps, so
+that the gateways run the default, `required`, and removing the setting later
+restores it. Then, once per mode, `required` and then `best_effort` (set with
+`kubectl set env` on the gateway Deployment: a rolling update, which the
+static configuration fingerprint allows because it does not compare the
+setting), it runs two faults, each as the command after `--` of
+`qualification.py observe` with a 60 s baseline, through the driver's internal
+`fault` sub-command:
+
+1. a primary outage: the StatefulSet that the Service `gg-ref-postgres` selects
+   (after `db-failover`, the promoted standby; never a fixed name) is scaled to
+   0, held at 0 for 300 s once its pod is gone, and scaled back to 1;
+2. an audit-only fault: `REVOKE INSERT ON TABLE greengateway.audit_events FROM
+   greengateway` on the primary, held for 300 s, then `GRANT` back.
+
+Before each of the four observations, ahead of its first read of the counts
+below, the driver waits until `http://127.0.0.1:30080/readyz`, the observer's
+own address through NodePort 30080 (the probe URL's origin), answers 200 five
+times in a row, one second apart, asked without the token, for at most 120 s,
+and prints how long that took. An observation can start right after a rollout
+(the switch to `best_effort`, or bootstrap's when `audit-outage` follows it
+directly) or a primary scale-back (the fault before it, or the driver's repair
+of it). The rollout's readiness does not show that the NodePort, whose
+`externalTrafficPolicy` is `Local`, already reaches the new replicas, and the
+observer's baseline aborts on any failed sample: in reference run 48851428510
+the `best_effort` primary outage's baseline, begun as soon as the switch had
+rolled out, was not healthy, and no fault was injected. A gateway that does not
+answer in time stops the drill there, before that observation's counts and
+fault, and the default is restored as after any stop. Removing
+`AUDIT_DURABILITY` at the end needs no warm-up: no observation follows it. As
+for `upgrade`, the five answers can all come from one replica, so the warm-up
+shows only that the observer's address answered.
+
+The observer expects a disruption from both primary outages and from the
+audit-only fault under `required`, which refuses what it cannot record;
+`best_effort` serves through its audit-only fault. Each fault is undone in a
+`finally`, also when its command is interrupted. A primary scaled back to 1
+restarts from the data directory its volume kept, so the image does not
+initialise it again: unlike the reference primary's first start at bootstrap
+([above](#reference-run)), no temporary first-start server runs, and once its
+pod is Ready it is the real server. Afterwards the driver checks that the
+primary is back at one ready replica, selected by the Service and out of
+recovery, and that the runtime role holds `INSERT` again; it repairs what is
+not, says so and fails the drill, or stops the drill when it cannot. It removes
+`AUDIT_DURABILITY` again at the end, also after a failure or a stop. If that
+fails, the drill's reasons and the evidence say so, and whether the removal
+itself failed or the pods were not shown back on the default after it.
+
+Before and after each fault the driver reads every replica's `/metrics`
+through a port-forward to its pod, which readiness does not gate:
+`greengateway_audit_durability_refusals_total` and
+`audit_events_dropped_total` by reason, and `greengateway_audit_queue_depth`,
+read again for up to 120 s until the queue is empty. It prints one line per
+replica, without pod names, such as
+`required primary outage of 300 s, replica-1, counts over the whole observation: refusals admission 0 store 0 timeout 0; dropped closed 0 full 0 control_full 0 disconnected 0 sink_error 0 sqlite 0 postgres 14; restarts 0; queue 0`.
+The counts are the increase from a read just before the observation's 60 s
+baseline to a read after the recovery, 60 s of stability and the queue's
+drain, not over the fault alone. The two reads are paired by pod name, and the
+replicas numbered in the order of the read before. A replica whose pod was
+replaced or restarted during the observation has no counts, nor has a new pod
+that only the read after holds, and the drill fails. It then reads the probe
+markers the primary holds, as `db-failover`
+does, and runs `qualification.py reconcile` without a target. Over the window
+in which the fault command ran it counts the markers sent, served, not served
+(by status or error) and served without an audit row; the kit's own
+`during_outage` window ends at recovery, which comes at once when nothing was
+disrupted, so it cannot show the last. `audit-outage.json` holds every figure,
+and the evidence notes give each fault's totals and how long each warm-up took,
+or, for a warm-up that did not pass, that its observation was not started.
+
+- **The reference drill proves:** how one release's two replicas answered and
+  counted a 300 s primary outage and a 300 s audit-only fault under each mode,
+  on the reference cluster.
+- **It does not prove:** behaviour under longer outages, under other faults (a
+  stalled rather than a refusing store, a partition) or under load; that the
+  counts hold elsewhere: they are one run on one shared hosted VM, and the
+  drops include the observation events of kubelet probes, of the driver's own
+  `/metrics` reads and, when `alert` ran first, of Prometheus's scrapes
+  (`AUDIT_SUCCESSFUL_PROBES_METRICS_ONLY` is false).
+
+Each of its four observations runs under its own run ID, the run's ID plus
+`-rq-pri`, `-rq-aud`, `-be-pri` or `-be-aud`, so a run that selects
+`audit-outage` needs a run ID of at most 41 characters (35 with a Part 2
+drill). It needs `bootstrap`, with `release`, in the same run, because its
+drill tokens are signed with the key that run's bootstrap published, and a
+selected `deploy-live` or `db-failover` that did not pass skips it. `alert`
+needs `bootstrap` in the same run too. Both run only when named: the driver's
+default selection stays the built Part 1 and Part 2 drills. On a cluster you
+supply, they need, beyond what the earlier drills need, the rights to create
+and read the monitoring stack's objects (and the Service `greengateway-metrics`
+in `gg-ref`), to read the webhook stub's log, to `port-forward` to the gateway
+pods and the monitoring workloads, to `exec` into the PostgreSQL pods, to patch
+the gateway Deployment (`kubectl set env`) and to scale the PostgreSQL
+StatefulSets.
+
 ## What CI checks
 
 The required `dev-traffic-smoke` job runs `scripts/test_qualification.py`,
@@ -940,8 +1277,9 @@ regressions, the probe-Job shape and outcome rules, recovery and
 recovery-point arithmetic, the observer and alert commands against loopback
 servers, the load profile mode end to end against a loopback target, and the
 secret scan. The same tests check the reference overlay against the deploy
-checks, run the reference driver against fake tools, and read the reference
-workflow for its triggers, permissions, input handling, pins and upload. None
+checks, validate the reference load profile, run the reference driver against
+fake tools, and read the reference workflow for its triggers, permissions,
+input handling, pins and upload. None
 of it contacts a cluster, so none of it is qualification evidence. The
 [reference run](#reference-run) is the only workflow that does, and only when
 someone dispatches it; it is not a required check.

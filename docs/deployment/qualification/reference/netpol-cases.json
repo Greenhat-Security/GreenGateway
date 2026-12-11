@@ -194,6 +194,55 @@
       "expect": "deny",
       "control": "admin-from-admin-client",
       "purpose": "Admin-client labels outside a management namespace are not enough."
+    },
+    {
+      "name": "metrics-from-prometheus",
+      "namespace": "gg-ref-monitoring",
+      "labels": {
+        "app.kubernetes.io/name": "gg-ref-prometheus"
+      },
+      "kind": "tcp",
+      "host": "greengateway.gg-ref.svc.cluster.local",
+      "port": 8080,
+      "expect": "allow",
+      "purpose": "The reference Prometheus's pods reach the data listener, where each replica serves /metrics: the monitoring namespace lets them out to it, and the scrape rule admits them."
+    },
+    {
+      "name": "metrics-from-unlabelled-pod",
+      "namespace": "gg-ref-monitoring",
+      "labels": {},
+      "kind": "tcp",
+      "host": "greengateway.gg-ref.svc.cluster.local",
+      "port": 8080,
+      "expect": "deny",
+      "control": "metrics-from-prometheus",
+      "purpose": "Another pod of the monitoring namespace cannot reach the data listener. Its namespace's default deny and the scrape rule, which admits only the Prometheus pods, both refuse it; this probe cannot tell which."
+    },
+    {
+      "name": "metrics-label-wrong-namespace",
+      "namespace": "gg-ref-deps",
+      "labels": {
+        "app.kubernetes.io/name": "gg-ref-prometheus"
+      },
+      "kind": "tcp",
+      "host": "greengateway.gg-ref.svc.cluster.local",
+      "port": 8080,
+      "expect": "deny",
+      "control": "metrics-from-prometheus",
+      "purpose": "The Prometheus label outside the monitoring namespace is not enough."
+    },
+    {
+      "name": "prometheus-to-postgres",
+      "namespace": "gg-ref-monitoring",
+      "labels": {
+        "app.kubernetes.io/name": "gg-ref-prometheus"
+      },
+      "kind": "tcp",
+      "host": "gg-ref-postgres.gg-ref-deps.svc.cluster.local",
+      "port": 5432,
+      "expect": "deny",
+      "control": "egress-to-postgres",
+      "purpose": "The reference Prometheus's pods cannot reach PostgreSQL, which no policy guards: the monitoring namespace denies by default and lets them out only to the data listener, Alertmanager and DNS."
     }
   ]
 }

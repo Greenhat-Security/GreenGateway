@@ -920,7 +920,7 @@ REFERENCE = ROOT / "deploy/qualification-reference"
 REFERENCE_KIT = KIT / "reference"
 REFERENCE_KIND_CONFIG = REFERENCE_KIT / "kind-config.yaml"
 REFERENCE_BANNER = "# REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION"
-REFERENCE_NAMESPACES = {"gg-ref": "restricted", "gg-ref-deps": "baseline"}
+REFERENCE_NAMESPACES = {"gg-ref": "restricted", "gg-ref-deps": "baseline", "gg-ref-monitoring": "restricted"}
 GATEWAY_REPOSITORY = "ghcr.io/greenhat-security/greengateway"
 API_SERVER = "kubernetes.default.svc.cluster.local"
 POD_TEMPLATE_KINDS = ("Deployment", "StatefulSet", "Job")
@@ -1127,6 +1127,8 @@ class ReferenceOverlayTests(unittest.TestCase):
             "postgres": "postgres:16@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94",
             "nginx": "nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10",
             "busybox": json.loads((KIT / "netpol-cases.example.json").read_text(encoding="utf-8"))["probe_image"],
+            # Part 3's monitoring stack (40-monitoring.yaml), recorded in dependency-controls.md.
+            **MONITORING_IMAGES,
         }
         gateway_images = set()
         for item, pod in pod_templates(reference_documents()):
@@ -1276,17 +1278,29 @@ class ReferenceOverlayTests(unittest.TestCase):
         for route in policy["routes"]:
             self.assertLessEqual(set(route), set(schema["$defs"]["route_rule"]["properties"]))
         self.assertEqual(set(routes), {"/reference/probe", "/reference/load"})
-        self.assertEqual(policy["roles"], {"qualification-drill": {
-            "permissions": sorted(route["permission"] for route in policy["routes"])}})
+        # Changed on purpose for Part 3 (the owner's decision of 9 December 2026): a reference-only role,
+        # qualification-load, may call the load route alone.
+        self.assertEqual(policy["roles"], {
+            "qualification-drill": {"permissions": sorted(route["permission"] for route in policy["routes"])},
+            "qualification-load": {"permissions": [routes["/reference/load"]["permission"]]}})
         # D11(a): only the kind Service range, on the reference ports, passes the private-address guard.
         kind = q.load_documents(str(REFERENCE_KIND_CONFIG), "kind config")[0]
         self.assertEqual(policy["egress"], {"cidrs": [kind["networking"]["serviceSubnet"]], "ports": [8080]})
-        # A rate-limit rule only narrows; the global lanes stay at their defaults.
+        # Changed on purpose for Part 3: the drill role keeps its 50 a second; the load role has its own rule on
+        # /reference/load, and the reference configuration lifts the global read lane, both high enough never to
+        # bind on one VM, so that the load drill measures the request path with the caller's limits lifted. The
+        # write lane stays at its default, and no shipped default changes
+        # (test_the_raised_read_limits_exist_only_in_the_reference_overlay).
         for rule in policy["rate_limits"]:
             self.assertLessEqual(set(rule), set(schema["$defs"]["rate_limit_rule"]["properties"]))
-            self.assertEqual(rule["principal"], {"roles": ["qualification-drill"]})
-        self.assertFalse([name for name in self.named["ConfigMap"]["greengateway"]["data"]
-                          if name.startswith("RATE_LIMIT_") and name != "RATE_LIMIT_KEYRING"])
+        self.assertEqual(policy["rate_limits"], [
+            {"principal": {"roles": ["qualification-drill"]}, "path": "/reference/**", "requests_per_second": 50,
+             "burst": 100},
+            {"principal": {"roles": ["qualification-load"]}, "methods": ["GET"], "path": "/reference/load",
+             "requests_per_second": 10000, "burst": 20000}])
+        self.assertEqual({name: str(value) for name, value in self.named["ConfigMap"]["greengateway"]["data"].items()
+                          if name.startswith("RATE_LIMIT_") and name != "RATE_LIMIT_KEYRING"},
+                         {"RATE_LIMIT_READ_RPS": "10000", "RATE_LIMIT_READ_BURST": "20000"})
         upstreams = json.loads(self.named["ConfigMap"]["greengateway"]["data"]["UPSTREAM_ROUTES"])
         services = {f"http://{service_host(item)}:{item['spec']['ports'][0]['port']}"
                     for item in self.named["Service"].values()}
@@ -1382,9 +1396,12 @@ class ReferenceOverlayTests(unittest.TestCase):
                          ("set", "verify"))
         # The pod holds the migration DSN. No NetworkPolicy of the overlay's own files selects it, as none selects
         # the migrate Job's; its own policy, which selects it alone, lets it reach DNS and the reference PostgreSQL
-        # on 5432, the primary's and, after the promotion, the standby's, and nothing else.
+        # on 5432, the primary's and, after the promotion, the standby's, and nothing else. Changed on purpose for the
+        # review of Part 3: only a policy of the Job's own namespace can select it, and the monitoring namespace's
+        # two namespace-wide policies select every pod of that namespace and none of another.
         self.assertFalse([name for name, policy in self.named["NetworkPolicy"].items()
-                          if q.selector_matches(policy["spec"]["podSelector"], {"app": "greengateway-migrate-check"})])
+                          if policy["metadata"]["namespace"] == "gg-ref"
+                          and q.selector_matches(policy["spec"]["podSelector"], {"app": "greengateway-migrate-check"})])
         policy = check[0]["spec"]
         self.assertEqual((policy["podSelector"], policy["policyTypes"], "ingress" in policy),
                          ({"matchLabels": {"app": "greengateway-migrate-check"}}, ["Egress"], False))
@@ -1425,9 +1442,12 @@ KIND_CIDR = "172.19.0.0/16"
 PART1_DRILLS = ("release", "bootstrap", "deploy-static", "deploy-live", "netpol", "replica-loss")
 PART2_DRILLS = ("db-failover", "pitr", "upgrade")
 PART3_DRILLS = ("load", "alert", "audit-outage")
+# Changed on purpose for Part 3: every Part 3 drill is built, load and the monitoring half's alert and
+# audit-outage.
+PART3_BUILT = ("load", "alert", "audit-outage")
 LATER_DRILLS = PART2_DRILLS + PART3_DRILLS
-# The drills run refuses: Part 3's, which are not built.
-REFUSED_DRILLS = PART3_DRILLS
+# The drills run refuses: every Part 2 drill is built, and so is every Part 3 drill, so none.
+REFUSED_DRILLS = tuple(drill for drill in PART3_DRILLS if drill not in PART3_BUILT)
 # The coordinator's first live selection for the failover drill.
 FAILOVER_SELECTION = ("release", "bootstrap", "deploy-static", "deploy-live", "db-failover")
 # The failover command's steps, in order.
@@ -2653,9 +2673,12 @@ class ReferenceDriverTests(DriverHarness):
 
     def test_plan_lists_the_drills_in_order_without_contacting_anything(self):
         # Changed on purpose for Part 2: every Part 2 drill is built, so only Part 3's drills say that run refuses
-        # them, and upgrade, which runs only with a promoted predecessor, says so when none is given.
+        # them, and upgrade, which runs only with a promoted predecessor, says so when none is given. Changed on
+        # purpose for Part 3: load, alert and audit-outage are built, so no drill is refused, and they run only when
+        # named, so the plan of the default selection lists them as not selected.
         self.assertEqual(self.qr.DRILLS, PART1_DRILLS + LATER_DRILLS)
-        self.assertEqual((self.qr.PART2, tuple(self.qr.LATER)), (PART2_DRILLS, PART3_DRILLS))
+        self.assertEqual((self.qr.PART2, self.qr.PART3, tuple(self.qr.LATER)),
+                         (PART2_DRILLS, PART3_DRILLS, tuple(d for d in PART3_DRILLS if d not in PART3_BUILT)))
         self.assertFalse(hasattr(self.qr, "BEING_BUILT"))
         tools = FakeTools()
         code, output = captured(self.qr.main, ["plan"], runner=tools)
@@ -2666,7 +2689,7 @@ class ReferenceDriverTests(DriverHarness):
         for drill in REFUSED_DRILLS:
             line = next(line for line in output.splitlines() if f". {drill}" in line)
             self.assertIn("run refuses it", line)
-            self.assertIn("Part 3, not built", line)
+            self.assertIn("Part 3, being built", line)
         self.assertEqual(next(line for line in output.splitlines() if ". db-failover" in line), " 7. db-failover")
         self.assertEqual(next(line for line in output.splitlines() if ". pitr" in line), " 8. pitr")
         self.assertEqual(next(line for line in output.splitlines() if ". upgrade" in line),
@@ -2713,10 +2736,19 @@ class ReferenceDriverTests(DriverHarness):
             self.assertIn(expected, output)
         deploy = next(line for line in output.splitlines() if "qualification.py deploy" in line and "loopback" in line)
         self.assertIn("--kubectl kubectl --namespace gg-ref-upgrade   # runbook section 7", deploy)
-        # db-failover never scales a StatefulSet up; only the upgrade procedure scales its Deployment up.
-        self.assertEqual([line.split("upgrade-procedure: ", 1)[0].strip() for line in output.splitlines()
+        # Changed on purpose for Part 3: the audit-outage drill's primary outage scales its StatefulSet back up, so
+        # these read the sections before Part 3's alone. db-failover never scales a StatefulSet up; only the upgrade
+        # procedure scales its Deployment up.
+        before_part3 = output.split("\n10. load", 1)[0]
+        self.assertEqual([line.split("upgrade-procedure: ", 1)[0].strip() for line in before_part3.splitlines()
                           if "--replicas=1" in line or "--replicas=2" in line], ["", ""])
-        self.assertFalse([line for line in output.splitlines() if "statefulset" in line and "--replicas=1" in line])
+        self.assertFalse([line for line in before_part3.splitlines()
+                          if "statefulset" in line and "--replicas=1" in line])
+        self.assertNotIn("--replicas=1", output.split(" 7. db-failover", 1)[1].split(" 8. ", 1)[0])
+        # Part 3's drills run only when named: the default selection leaves them out.
+        for index, drill in enumerate(PART3_DRILLS, 10):
+            self.assertEqual(next(line for line in output.splitlines() if f". {drill}" in line),
+                             f"{index}. {drill} (not selected)")
         # The restore's own steps are listed under it, in order: nothing starts a gateway before the rotation.
         restore = [line for line in output.splitlines() if line.lstrip().startswith("restore: ")]
         positions = [next(i for i, line in enumerate(restore) if said in line)
@@ -2780,7 +2812,9 @@ class ReferenceDriverTests(DriverHarness):
         self.assertEqual(order, sorted(order))
         self.assertLess(first("image_evidence.py", "verify"), order[0])
         # Every overlay file is applied once, in name order, with the release and the runner CIDR written in.
-        self.assertEqual([name for name, _ in tools.applied], sorted(path.name for path in reference_files()))
+        # Changed on purpose for Part 3: the alert drill, not bootstrap, applies the monitoring stack.
+        self.assertEqual([name for name, _ in tools.applied],
+                         sorted(path.name for path in reference_files() if path.name != "40-monitoring.yaml"))
         image = f"{GATEWAY_REPOSITORY}@{RELEASE}"
         for name, text in tools.applied:
             with self.subTest(name=name):
@@ -3108,8 +3142,15 @@ class ReferenceDriverTests(DriverHarness):
         self.assertIn("upgrade not selected", drills["upgrade"]["notes"])
         self.assertIn("Not run: no promoted predecessor release was given", drills["upgrade"]["notes"])
         self.assertEqual(set(drills["upgrade"]["measured"].values()), {None})
-        for name in ("load_slo", "alert_delivery", "audit_outage_decision"):
-            self.assertEqual(drills[name]["notes"], "Not part of Parts 1 and 2 of the reference run.")
+        # Changed on purpose for Part 3: every Part 3 drill is built but runs only when named, and the evidence
+        # of each one that was not selected says so.
+        self.assertTrue(drills["load_slo"]["notes"].startswith(
+            "Reference run (Part 3), not a production qualification: load not selected."))
+        self.assertEqual(set(drills["load_slo"]["measured"].values()), {None})
+        for name, drill in (("alert_delivery", "alert"), ("audit_outage_decision", "audit-outage")):
+            self.assertEqual(drills[name]["notes"], f"Reference run (Part 3), not a production qualification: {drill} "
+                                                    f"not selected. Kit revision {'f' * 40} (refs/heads/other).")
+            self.assertEqual(set(drills[name]["measured"].values()), {None})
         self.assertIn(KIND_CIDR, drills["network_policy"]["notes"])
         self.assertIn("also covers the cluster nodes' own addresses", drills["network_policy"]["notes"])
         self.assertIn("proved only when replica-loss passed in this run", drills["network_policy"]["notes"])
@@ -3759,7 +3800,9 @@ class ReferenceFailoverTests(DriverHarness):
                                       ("rpo", 0.491): 5, ("rpo", 2.5): 5, ("rpo", 2.6): 10, ("rpo", 7): 15}.items():
             with self.subTest(kind=kind, measured=value):
                 self.assertEqual(self.qr.reference_target(value, kind), target)
-        section = " ".join(runbook.split("### Reference targets", 1)[1].split("\n## ", 1)[0].split())
+        # Changed on purpose for Part 3: the load drill's subsections, with their own reference targets, follow this
+        # one, so the section ends at the next heading.
+        section = " ".join(re.split(r"\n#{2,4} ", runbook.split("### Reference targets", 1)[1], maxsplit=1)[0].split())
         for said in ("twice the larger value its two baseline runs measured, rounded up to the next 30 s for a "
                      "recovery time and to the next 5 s for a recovery point",
                      "reference targets, not SLOs and not production targets",
@@ -4553,10 +4596,13 @@ class ReferencePitrOverlayTests(unittest.TestCase):
                     if carries_secret(volume):
                         with self.subTest(workload=document["metadata"]["name"], volume=volume["name"]):
                             self.assertEqual((volume.get("secret") or volume.get("projected"))["defaultMode"], "0400")
-        # The scratch runs the reference configuration value for value, under the backup's DEPLOYMENT_ID.
+        # The scratch runs the reference configuration value for value, under the backup's DEPLOYMENT_ID. Changed on
+        # purpose for Part 3: but for the load drill's raised read lane, which only the reference deployment carries.
         configmaps = self.named["ConfigMap"]
         for name in ("greengateway-cluster", "greengateway"):
-            self.assertEqual(configmaps[name]["data"], self.reference["ConfigMap"][name]["data"], name)
+            expected = {key: value for key, value in self.reference["ConfigMap"][name]["data"].items()
+                        if key not in self.qr.LOAD_READ_LANE}
+            self.assertEqual(configmaps[name]["data"], expected, name)
         self.assertEqual(configmaps["greengateway-cluster"]["data"]["DEPLOYMENT_ID"], self.qr.DEPLOYMENT_ID)
 
         def secrets_of(pod):
@@ -5799,10 +5845,13 @@ class ReferenceUpgradeOverlayTests(unittest.TestCase):
                     if carries_secret(volume):
                         with self.subTest(workload=document["metadata"]["name"], volume=volume["name"]):
                             self.assertEqual((volume.get("secret") or volume.get("projected"))["defaultMode"], "0400")
-        # The scratch runs the reference configuration value for value, as a logical deployment of its own.
+        # The scratch runs the reference configuration value for value, as a logical deployment of its own. Changed
+        # on purpose for Part 3: but for the load drill's raised read lane, which only the reference deployment
+        # carries.
         configmaps = self.named["ConfigMap"]
         for name in ("greengateway-cluster", "greengateway", "greengateway-standalone"):
-            expected = dict(self.reference["ConfigMap"][name]["data"])
+            expected = {key: value for key, value in self.reference["ConfigMap"][name]["data"].items()
+                        if key not in self.qr.LOAD_READ_LANE}
             if name == "greengateway-cluster":
                 expected["DEPLOYMENT_ID"] = self.qr.UPGRADE_DEPLOYMENT_ID
             self.assertEqual(configmaps[name]["data"], expected, name)
@@ -5965,7 +6014,2356 @@ class ReferenceUpgradeOverlayTests(unittest.TestCase):
                               "reserved_connections": 0})
 
 
+LOAD_SELECTION = ("release", "bootstrap", "deploy-static", "deploy-live", "load")
+LOAD_STEPS = ["profile", "storage-before", "load-token", "replicas", "suite", "summary", "saturation", "storage-after"]
+GATEWAY_PODS = ("greengateway-5c9d7-ab3cd", "greengateway-5c9d7-qw4rt")
+# Each replica's in-flight requests, pool waiters, audit queue depth, pool timeouts, dropped audit events and
+# durability refusals, before the load suite ran and after it.
+METRICS_BEFORE = {GATEWAY_PODS[0]: (2, 0, 1, 0, 0, 0), GATEWAY_PODS[1]: (1, 0, 0, 2, 0, 0)}
+METRICS_AFTER = {GATEWAY_PODS[0]: (5, 3, 7, 1, 4, 0), GATEWAY_PODS[1]: (0, 1, 2, 2, 0, 0)}
+# The current primary's database, pg_wal and WAL archive bytes, then df's 1024-blocks and available blocks.
+STORAGE_BEFORE = (100 * 2 ** 20, 48 * 2 ** 20, 32 * 2 ** 20, 80 * 2 ** 20, 50 * 2 ** 20)
+STORAGE_AFTER = (1200 * 2 ** 20, 1024 * 2 ** 20, 2100 * 2 ** 20, 80 * 2 ** 20, 46 * 2 ** 20)
+READ_LANE = re.compile(r"\b(RATE_LIMIT_READ_(?:RPS|BURST))\b[\"']?\s*[:=]\s*[\"']?([0-9][0-9.]*)")
+
+
+def gateway_metrics(values):
+    """A gateway's /metrics answer: the families the load drill reads, with label sets, and one it ignores."""
+    inflight, waiting, queue, timeouts, dropped, refusals = values
+    return "\n".join(["# HELP greengateway_inflight_requests Requests in flight.",
+                      "# TYPE greengateway_inflight_requests gauge",
+                      f"greengateway_inflight_requests {inflight}",
+                      f"greengateway_database_pool_waiting {waiting}",
+                      f'greengateway_audit_queue_depth{{sink="writer"}} {queue}',
+                      f"greengateway_database_pool_timeouts_total {timeouts}",
+                      f'audit_events_dropped_total{{reason="postgres"}} {dropped}',
+                      'audit_events_dropped_total{reason="full"} 0',
+                      f'greengateway_audit_durability_refusals_total{{reason="store"}} {refusals}',
+                      'greengateway_audit_durability_refusals_total{reason="timeout"} 0',
+                      "gateway_http_requests_total 123456", ""])
+
+
+def load_summary(mode="passed"):
+    """The slo-summary.json run-load-suite.mjs writes for the reference profile: `missed` misses peak-c100's p99
+    target, `other-profile` names another profile, `secret` carries a secret-shaped value."""
+    def scenario(name, concurrency, rps, p95, p99, error_rate, slo, verdict, failures=()):
+        completed = int(rps * 600)
+        return {"name": name, "configuration": {"concurrency": concurrency, "requests": None, "duration_seconds": 600},
+                "measured": {"completed": completed, "duration_ms": 600000.0, "requests_per_second": rps,
+                             "latency_ms": {"p50": round(p95 / 2, 3), "p95": p95, "p99": p99, "max": p99 * 2},
+                             "error_rate": error_rate, "status_counts": {"200": completed}, "error_counts": {}},
+                "gateway_metric_delta": {"upstream_attempts": None, "retries": None, "cache_requests": None,
+                                         "retry_amplification": None},
+                "slo": slo, "verdict": verdict, "failures": list(failures)}
+    missed = mode == "missed"
+    scenarios = [scenario("steady-c25", 25, 812.4, 41.0, 88.0, 0.0,
+                          {"p95_ms": 250, "p99_ms": 500, "max_error_rate": 0.001}, "passed"),
+                 scenario("peak-c100", 100, 1234.5, 120.0, 1203.5 if missed else 230.2, 0.0004,
+                          {"p99_ms": 1000, "max_error_rate": 0.005, "min_requests_per_second": 200},
+                          "failed" if missed else "passed", ["p99 1203.5 ms exceeds 1000 ms"] if missed else []),
+                 scenario("saturation-c400", 400, 1301.2, 610.0, 1500.0, 0.0, None, "observed")]
+    summary = {"schema_version": 1, "kind": "greengateway-qualification-load",
+               "recorded_at": "2026-12-09T20:30:00.000Z", "started_at": "2026-12-09T20:04:00.000Z",
+               "profile_label": "reference-load",
+               "profile_sha256": "0" * 64 if mode == "other-profile" else
+               hashlib.sha256((REFERENCE_KIT / "load-profile.json").read_bytes()).hexdigest(),
+               "target": {"transport": "http"},
+               "request": {"path": "/reference/load", "has_query": False, "method": "GET", "body_bytes": 0,
+                           "expected_statuses": ["200"], "timeout_ms": 5000},
+               "warmup": True, "scenarios": scenarios, "slo_scenarios_passed": 1 if missed else 2,
+               "slo_scenarios_total": 2, "verdict": "failed" if missed else "passed"}
+    if mode == "secret":
+        summary["scenarios"][0]["note"] = fake_secret("bearer")
+    return summary
+
+
+class FakeLoadTools(FakeTools):
+    """FakeTools and what the load drill runs besides: node for run-load-suite.mjs (the validation, and the
+    profile run, which writes the summary the real suite writes), each replica's /metrics through the API
+    server's pod proxy, the gateway pods with their restarts, and psql's storage query and df inside the current
+    primary's pod. A reading taken after the suite ran differs from one taken before it.
+
+    The knobs: `validate` and `suite` (exit codes), `summary` (its mode, or None for none written), `node`
+    (False: not installed), `restarts` (each replica's restarts during the load), `failed_reads` (replicas whose
+    metric reads fail) and `storage` (False: df fails)."""
+
+    def __init__(self, *, validate=0, suite=0, summary="passed", node=True, restarts=(0, 0), failed_reads=(),
+                 storage=True, **options):
+        super().__init__(**options)
+        self.validate, self.suite, self.summary, self.node = validate, suite, summary, node
+        self.restarts, self.failed_reads = dict(zip(GATEWAY_PODS, restarts)), set(failed_reads)
+        self.storage, self.loaded = storage, False
+
+    def run(self, command, *, stdin=None, env=None, timeout=None, session=False, cwd=None):
+        command = [str(part) for part in command]
+        if Path(command[0]).name == "node":
+            self.calls.append(types.SimpleNamespace(command=command, stdin=stdin, env=env, session=session,
+                                                    fault=False, cwd=cwd))
+            if not self.node:
+                raise q.InputError("node was not found")
+            return self.load_suite(command)
+        if Path(command[0]).name == "kubectl":
+            self.assert_context(command)
+            arguments = command[3:]
+            if arguments[:1] == ["--namespace"]:
+                arguments = arguments[2:]
+            answer = self.load_kubectl(arguments)
+            if answer is not None:
+                self.calls.append(types.SimpleNamespace(command=command, stdin=stdin, env=env, session=session,
+                                                        fault=self.in_fault, cwd=cwd))
+                return answer
+        return super().run(command, stdin=stdin, env=env, timeout=timeout, session=session)
+
+    def load_suite(self, command):
+        if "--validate-only" in command:
+            if self.validate:
+                return self.done(code=self.validate, stderr="run-load-suite: scenarios[0].slo needs a tail-latency "
+                                                            "target: p95_ms or p99_ms\n")
+            return self.done('{\n  "label": "reference-load"\n}\nprofile valid; no traffic sent\n')
+        self.loaded = True
+        output = Path(option(command, "--output-dir"))
+        output.mkdir(parents=True, exist_ok=True)
+        if self.summary is not None:
+            (output / "slo-summary.json").write_text(json.dumps(load_summary(self.summary), indent=2) + "\n",
+                                                     encoding="utf-8")
+        verdict = "failed" if self.suite else "passed"
+        kit_line = f"SLO profile {verdict}: 2/2 scenarios met their targets\n"  # the kit's; the reference line follows
+        return self.done("\n=== warmup ===\n\n=== steady-c25 ===\n\n=== peak-c100 ===\n\n=== saturation-c400 ===\n\n"
+                         + kit_line, code=self.suite)
+
+    def load_kubectl(self, arguments):
+        proxied = re.fullmatch(r"/api/v1/namespaces/gg-ref/pods/([a-z0-9-]+):8080/proxy/metrics", arguments[2]) \
+            if arguments[:2] == ["get", "--raw"] else None
+        if proxied:
+            pod = proxied.group(1)
+            if pod in self.failed_reads:
+                return self.done(code=1, stderr="Error from server (ServiceUnavailable)\n")
+            return self.done(gateway_metrics((METRICS_AFTER if self.loaded else METRICS_BEFORE)[pod]))
+        if arguments[:4] == ["get", "pods", "-l", "app=greengateway"]:
+            return self.done(json.dumps({"items": [
+                {"metadata": {"name": pod}, "status": {"phase": "Running", "containerStatuses": [
+                    {"name": "gateway", "restartCount": self.restarts[pod] if self.loaded else 0}]}}
+                for pod in GATEWAY_PODS]}))
+        if arguments[:1] == ["exec"] and "df" in arguments:
+            if not self.storage:
+                return self.done(code=1, stderr="error: unable to upgrade connection\n")
+            *_, blocks, available = STORAGE_AFTER if self.loaded else STORAGE_BEFORE
+            return self.done("Filesystem     1024-blocks      Used Available Capacity Mounted on\n"
+                             f"overlay        {blocks} {blocks - available} {available} 40% /var/lib/postgresql/data\n")
+        if arguments[:1] == ["exec"] and importlib.import_module("qualification_reference").STORAGE_SQL in arguments:
+            database, wal, archive, *_ = STORAGE_AFTER if self.loaded else STORAGE_BEFORE
+            return self.done(f"{database}|{wal}|{archive}\n")
+        return None
+
+
+class ReferenceLoadOverlayTests(unittest.TestCase):
+    """Part 3's load drill (#389) as files: the reference profile, its reference targets, the raised limits."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.qr = importlib.import_module("qualification_reference")
+
+    @unittest.skipIf(NODE is None and not os.environ.get("CI"), "Node is not installed")
+    def test_the_reference_profile_validates(self):
+        if NODE is None:
+            self.fail("Node is required in CI")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GREENGATEWAY_")}
+        result = subprocess.run([NODE, "scripts/run-load-suite.mjs", "--profile", str(self.qr.PROFILE),
+                                 "--validate-only"], cwd=ROOT, capture_output=True, text=True, timeout=120, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("profile valid; no traffic sent", result.stdout)
+        profile = json.loads(self.qr.PROFILE.read_text(encoding="utf-8"))
+        self.assertEqual(self.qr.PROFILE, REFERENCE_KIT / "load-profile.json")
+        # The load route of the reference policy, which the reference-only load role may call alone.
+        policy = json.loads((REFERENCE_KIT / "policy.json").read_text(encoding="utf-8"))
+        route = next(route for route in policy["routes"] if route["path_prefix"] == profile["path"])
+        self.assertEqual((profile["path"], profile["method"]), ("/reference/load", "GET"))
+        self.assertIn(profile["method"], route["methods"])
+        self.assertEqual(policy["roles"][self.qr.LOAD_ROLE], {"permissions": [route["permission"]]})
+        # Through the NodePort the replicas' metric deltas would mix, so the suite reads none.
+        self.assertIs(profile["gateway_metrics"], False)
+        self.assertEqual((profile["label"], profile["timeout_ms"], profile["expected_statuses"]),
+                         ("reference-load", 5000, ["200"]))
+        # The example profile's shape: a warm-up, two scenarios with reference targets, the same observe-only ramp.
+        example = json.loads((KIT / "load-profile.example.json").read_text(encoding="utf-8"))
+
+        def shape(document):
+            return [(document["warmup"]["concurrency"], document["warmup"]["duration_seconds"])] + [
+                (entry["name"], entry["concurrency"], entry["duration_seconds"], "slo" in entry)
+                for entry in document["scenarios"]]
+        self.assertEqual(shape(profile), shape(example))
+        self.assertEqual(profile["scenarios"][-1], example["scenarios"][-1])
+        self.assertEqual({entry["name"]: entry["slo"] for entry in profile["scenarios"] if "slo" in entry},
+                         self.qr.LOAD_TARGETS)
+        # 26 minutes of traffic, bounded by the driver well inside the load token's hour.
+        planned = profile["warmup"]["duration_seconds"] + sum(entry["duration_seconds"]
+                                                               for entry in profile["scenarios"])
+        self.assertEqual(planned, 1560)
+        self.assertLess(planned + self.qr.LOAD_SUITE_MARGIN_SECONDS, self.qr.TOKEN_SECONDS)
+
+    def test_the_load_targets_follow_the_baseline_rule_and_match_the_runbook(self):
+        # Changed on purpose: the rule applied to the baseline run 48406570871 (9 December 2026), whose measured
+        # values the runbook names; reference targets, not SLOs.
+        measured = {"steady-c25": {"p95_ms": 398.0, "p99_ms": 611.7, "error_rate": 0.0, "requests_per_second": 137.0},
+                    "peak-c100": {"p95_ms": 1122.3, "p99_ms": 1589.3, "error_rate": 0.0,
+                                  "requests_per_second": 156.1}}
+        self.assertEqual(self.qr.LOAD_TARGETS, {
+            "steady-c25": {"p95_ms": 800, "p99_ms": 1250, "max_error_rate": 0.001},
+            "peak-c100": {"p99_ms": 3200, "max_error_rate": 0.005, "min_requests_per_second": 70}})
+        self.assertEqual(self.qr.load_reference_targets(measured), self.qr.LOAD_TARGETS)
+        runbook = (ROOT / "docs/deployment/qualification.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+        keys = {"p95": "p95_ms", "p99": "p99_ms", "error rate": "max_error_rate",
+                "throughput": "min_requests_per_second"}
+        table = {}
+        for scenario, target, value in re.findall(r"^\| (steady-c25|peak-c100) \| (p95|p99|error rate|throughput) \| "
+                                                  r"([0-9.]+)(?: ms| requests a second at least)? \|$", runbook, re.M):
+            table.setdefault(scenario, {})[keys[target]] = float(value)
+        self.assertEqual(table, {scenario: {key: float(value) for key, value in slo.items()}
+                                 for scenario, slo in self.qr.LOAD_TARGETS.items()})
+        self.assertIn("| saturation-c400 | none, observe only | none |", runbook)
+        prose = " ".join(runbook.split())
+        for said in ("each latency target becomes twice the baseline's measured value, rounded up to the next 50 ms",
+                     "the throughput floor becomes half the baseline's measured rate, rounded down to the next 10 "
+                     "requests a second", "exceeds half its suggested target (0.0005 steady, 0.0025 peak)",
+                     "reference targets for that one hosted runner only, not SLOs and not production targets",
+                     "workflow run 48406570871 (9 December 2026)",
+                     "One hosted 4-vCPU VM runs the gateway, PostgreSQL, Calico and the load generator together, so "
+                     "these numbers say nothing about the gateway's capacity",
+                     "| steady-c25 | 398.0 ms | 611.7 ms | 0.000000 | 137.0 requests a second |",
+                     "| peak-c100 | 1122.3 ms | 1589.3 ms | 0.000000 | 156.1 requests a second |",
+                     "| saturation-c400 (observe only) | 3947.5 ms | 4776.6 ms | 0.006325 | 152.5 requests a second |"):
+            self.assertIn(said, prose)
+        # The rule a baseline run applies.
+        baseline = {"steady-c25": {"p95_ms": 41.0, "p99_ms": 88.0, "error_rate": 0.0, "requests_per_second": 812.4},
+                    "peak-c100": {"p95_ms": 120.0, "p99_ms": 230.2, "error_rate": 0.0024,
+                                  "requests_per_second": 1234.5}}
+        self.assertEqual(self.qr.load_reference_targets(baseline), {
+            "steady-c25": {"p95_ms": 100, "p99_ms": 200, "max_error_rate": 0.001},
+            "peak-c100": {"p99_ms": 500, "max_error_rate": 0.005, "min_requests_per_second": 610}})
+        edges = copy.deepcopy(baseline)
+        edges["steady-c25"].update(p95_ms=125, p99_ms=0, error_rate=0.0005)
+        edges["peak-c100"].update(requests_per_second=20)
+        self.assertEqual(self.qr.load_reference_targets(edges), {
+            "steady-c25": {"p95_ms": 250, "p99_ms": 50, "max_error_rate": 0.001},
+            "peak-c100": {"p99_ms": 500, "max_error_rate": 0.005, "min_requests_per_second": 10}})
+        for scenario, change, message in (("steady-c25", {"error_rate": 0.0006}, "exceeds half of the suggested 0.001"),
+                                          ("peak-c100", {"error_rate": 0.0026}, "exceeds half of the suggested 0.005"),
+                                          ("peak-c100", {"requests_per_second": 19.9}, "below 10 requests a second")):
+            broken = copy.deepcopy(baseline)
+            broken[scenario].update(change)
+            with self.subTest(scenario=scenario, change=change), \
+                    self.assertRaisesRegex(ValueError, "^" + re.escape(scenario) + ": .*" + re.escape(message)):
+                self.qr.load_reference_targets(broken)
+
+    def test_the_raised_read_limits_exist_only_in_the_reference_overlay(self):
+        # Part 3 (#389, the owner's decision of 9 December 2026): the load caller's limits are lifted on the
+        # throwaway reference cluster only. In the overlay the raised read lane is in the serving replicas'
+        # ConfigMap alone, which no Job reads.
+        self.assertEqual(self.qr.LOAD_READ_LANE, {"RATE_LIMIT_READ_RPS": "10000", "RATE_LIMIT_READ_BURST": "20000"})
+        found = {path.relative_to(REFERENCE).as_posix(): READ_LANE.findall(path.read_text(encoding="utf-8"))
+                 for path in sorted(REFERENCE.rglob("*")) if path.is_file()}
+        self.assertEqual({name: hits for name, hits in found.items() if hits},
+                         {"20-gateway-config.yaml": list(self.qr.LOAD_READ_LANE.items())})
+        named = objects(reference_files())
+        self.assertEqual({key: str(value) for key, value in named["ConfigMap"]["greengateway"]["data"].items()
+                          if key in self.qr.LOAD_READ_LANE}, self.qr.LOAD_READ_LANE)
+        readers = {f"{item['kind']}/{item['metadata']['name']}" for item, pod in pod_templates(reference_documents())
+                   for container in all_containers(pod) for source in container.get("envFrom") or []
+                   if (source.get("configMapRef") or {}).get("name") == "greengateway"}
+        self.assertEqual(readers, {"Deployment/greengateway"})
+        # No shipped Kubernetes example names the read lane at all.
+        shipped = sorted(path for path in (ROOT / "deploy").rglob("*")
+                         if path.is_file() and REFERENCE not in path.parents)
+        self.assertTrue(any(path.parent.name == "kubernetes" for path in shipped))
+        for path in shipped:
+            with self.subTest(path=path.relative_to(ROOT).as_posix()):
+                self.assertEqual(READ_LANE.findall(path.read_text(encoding="utf-8")), [])
+        # No Compose file carries the reference values. Only the development proxy benchmark's own overlay,
+        # docker-compose.load.yml, names the read lane at all, as it did before Part 3.
+        compose = sorted(ROOT.glob("docker-compose*.y*ml")) + sorted(
+            (ROOT / "docs/deployment").glob("docker-compose*.y*ml"))
+        self.assertGreaterEqual(len(compose), 4)
+        for path in compose:
+            values = READ_LANE.findall(path.read_text(encoding="utf-8"))
+            with self.subTest(path=path.relative_to(ROOT).as_posix()):
+                self.assertFalse(set(values) & set(self.qr.LOAD_READ_LANE.items()))
+                if path.name != "docker-compose.load.yml":
+                    self.assertEqual(values, [])
+        # The example environment and the gateway's own defaults stay at 50 a second with a burst of 100.
+        self.assertEqual(dict(READ_LANE.findall((ROOT / ".env.example").read_text(encoding="utf-8"))),
+                         {"RATE_LIMIT_READ_RPS": "50.0", "RATE_LIMIT_READ_BURST": "100"})
+        compiler = (ROOT / "gateway-config/src/compiler.rs").read_text(encoding="utf-8")
+        self.assertIn("pub const DEFAULT_RATE_LIMIT_READ_RPS: f64 = 50.0;", compiler)
+        self.assertIn("pub const DEFAULT_RATE_LIMIT_READ_BURST: u32 = 100;", compiler)
+        catalog = json.loads((ROOT / "docs/configuration-catalog.json").read_text(encoding="utf-8"))
+        self.assertEqual({field["environment"]: field["default"]["value"] for field in catalog["fields"]
+                          if field["environment"] in self.qr.LOAD_READ_LANE},
+                         {"RATE_LIMIT_READ_RPS": "50.0", "RATE_LIMIT_READ_BURST": "100"})
+
+
+class ReferenceLoadDriverTests(DriverHarness):
+    """Part 3's load drill (#389) against FakeLoadTools: nothing contacts a cluster or sends traffic."""
+
+    @staticmethod
+    def node_calls(tools):
+        return [call for call in tools.calls if Path(call.command[0]).name == "node"]
+
+    def test_the_load_drill_uses_the_loopback_nodeport_and_keeps_the_token_in_the_environment(self):
+        tools = FakeLoadTools()
+        with mock.patch.dict(os.environ, {"GREENGATEWAY_PROBE_URL": "http://192.0.2.10/reference/probe"}):
+            code, output = self.run_driver(tools, *LOAD_SELECTION)
+        self.assertEqual(code, 0, output)
+        validate, suite = self.node_calls(tools)
+        profile, script = str(REFERENCE_KIT / "load-profile.json"), str(ROOT / "scripts" / "run-load-suite.mjs")
+        self.assertEqual(validate.command, ["node", script, "--profile", profile, "--validate-only"])
+        self.assertEqual(suite.command, ["node", script, "--profile", profile, "--output-dir",
+                                         str(self.records / "load")])
+        # From the repository root, since the suite starts scripts/proxy-load.mjs by a relative path, and the suite
+        # in its own process group, so that a timeout stops its generators too.
+        self.assertEqual((validate.cwd, suite.cwd, validate.session, suite.session), (ROOT, ROOT, False, True))
+        self.assertIsNone(validate.env)
+        # The NodePort the probes use, on loopback: never a port-forward.
+        self.assertEqual(sorted(key for key in suite.env if key.startswith("GREENGATEWAY_")),
+                         ["GREENGATEWAY_BASE_URL", "GREENGATEWAY_BEARER_TOKEN"])
+        self.assertEqual(suite.env["GREENGATEWAY_BASE_URL"], "http://127.0.0.1:30080")
+        self.assertFalse(any("port-forward" in call.command for call in tools.calls))
+        # A token of the reference-only load role, signed with this run's key, only in the suite's environment.
+        token = suite.env["GREENGATEWAY_BEARER_TOKEN"]
+        header, claims = (decode_segment(part) for part in token.split(".")[:2])
+        self.assertEqual((header["alg"], header["kid"], claims["iss"], claims["aud"], claims["sub"], claims["roles"]),
+                         ("RS256", f"reference-{self.record('load.json')['run_id']}",
+                          "greengateway-qualification-reference", "greengateway-qualification-reference",
+                          "qualification-reference-load", ["qualification-load"]))
+        self.assertLessEqual(claims["exp"] - claims["iat"], 3600)
+        for call in tools.calls:
+            self.assertFalse(any(token in part for part in call.command))
+            if call is not suite and call.env is not None:
+                self.assertNotIn(token, json.dumps(call.env))
+        self.assertNotIn(token, output)
+        for path in self.records.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(token.split(".")[2], path.read_text(encoding="utf-8"))
+        # The summary, copied byte for byte beside evidence.json and listed with the drill's records.
+        record = self.record("load.json")
+        self.assertEqual((record["verdict"], [step["step"] for step in record["steps"]]), ("passed", LOAD_STEPS))
+        self.assertEqual({step["status"] for step in record["steps"]}, {"passed"})
+        self.assertEqual(record["records"], ["slo-summary.json"])
+        copied = (self.records / "slo-summary.json").read_bytes()
+        self.assertEqual(copied, (self.records / "load" / "slo-summary.json").read_bytes())
+        self.assertEqual((record["profile_sha256"], record["summary_sha256"], record["planned_seconds"]),
+                         (hashlib.sha256((REFERENCE_KIT / "load-profile.json").read_bytes()).hexdigest(),
+                          hashlib.sha256(copied).hexdigest(), 1560))
+        self.assertEqual((record["target"], record["load_role"], record["suite_exit"]),
+                         ("http://127.0.0.1:30080/reference/load", "qualification-load", 0))
+        self.assertEqual(q.secret_findings(record), [])
+        # One line per step, one per scenario, and the kit's own SLO wording followed by the reference one.
+        for step in LOAD_STEPS:
+            self.assertIn(f"reference load: {step}: ", output)
+        for line in ("  steady-c25 passed: p95 41.0 ms, p99 88.0 ms, error rate 0.000000, 812.4 rps (reference targets "
+                     "p95 250 ms, p99 500 ms, error rate 0.001)",
+                     "  peak-c100 passed: p95 120.0 ms, p99 230.2 ms, error rate 0.000400, 1234.5 rps (reference "
+                     "targets p99 1000 ms, error rate 0.005, at least 200 rps)",
+                     "  saturation-c400 observed: p95 610.0 ms, p99 1500.0 ms, error rate 0.000000, 1301.2 rps "
+                     "(observe only, no target)"):
+            self.assertIn(line + "\n", output)
+        kit_line = output.index("SLO profile passed")  # the kit's own line; the driver's reference line follows
+        self.assertLess(kit_line, output.index(
+            "reference load: summary: 2 of 2 scenarios with reference targets met them (reference targets, not SLOs)"))
+        self.assertIn("reference load: load-token: minted a token for the reference-only qualification-load role, "
+                      "valid for at most 3600 s; only the load suite gets it, in its environment", output)
+        self.assertIn("reference load: suite: run-load-suite.mjs sent the reference profile to "
+                      "http://127.0.0.1:30080/reference/load, where the probes go (no port-forward), and exited 0",
+                      output)
+        self.assertIn("reference load: passed; 2 of 2 scenarios met their reference targets "
+                      "(reference targets, not SLOs)", output)
+
+    def test_load_suite_exit_codes_map_to_passed_failed_and_inconclusive(self):
+        # A profile the suite refuses, or no node: nothing is sent, the drill is inconclusive and the run exits 2.
+        for case, tools, reason in (
+                ("refused", FakeLoadTools(validate=2),
+                 "run-load-suite.mjs refused the reference load profile (exit 2)"),
+                ("no node", FakeLoadTools(node=False), "node was not found")):
+            records = self.directory / case.replace(" ", "-")
+            code, output = self.run_driver(tools, *LOAD_SELECTION, records=records)
+            with self.subTest(case=case):
+                self.assertEqual(code, 2, output)
+                record = self.record("load.json", records)
+                self.assertEqual((record["verdict"], record["reasons"]), ("inconclusive", [reason]))
+                self.assertEqual([step["step"] for step in record["steps"]], ["profile"])
+                self.assertFalse(tools.loaded)
+                self.assertEqual(len(self.node_calls(tools)), 1)
+                self.assertFalse((records / "slo-summary.json").exists())
+        # A missed reference target: the drill fails, and the summary and the measurements stay.
+        tools = FakeLoadTools(suite=1, summary="missed")
+        records = self.directory / "missed"
+        code, output = self.run_driver(tools, *LOAD_SELECTION, records=records)
+        self.assertEqual(code, 1, output)
+        record = self.record("load.json", records)
+        self.assertEqual((record["verdict"], [s["step"] for s in record["steps"] if s["status"] == "failed"],
+                          record["reasons"]),
+                         ("failed", ["summary"],
+                          ["the load suite missed a reference target: peak-c100 (p99 1203.5 ms exceeds 1000 ms)"]))
+        self.assertTrue((records / "slo-summary.json").is_file())
+        load = self.evidence(records)["drills"]["load_slo"]
+        self.assertEqual((load["status"], load["records"], load["measured"]["slo_scenarios_passed"],
+                          load["measured"]["slo_scenarios_total"]), ("failed", ["load.json", "slo-summary.json"], 1, 2))
+        self.assertEqual(quietly(q.main, ["evidence", str(records / "evidence.json"), "--records-dir",
+                                          str(records)]), 0)
+        self.assertIn("reference load: measured 1 of 2 scenarios met their reference targets "
+                      "(reference targets, not SLOs)", output)
+        self.assertIn("  peak-c100 failed: p95 120.0 ms, p99 1203.5 ms", output)
+        # The suite stopped after its traffic began (exit 2): load fails alone, the run is not inconclusive, and
+        # the readings after the load are still taken.
+        tools = FakeLoadTools(suite=2, summary=None)
+        records = self.directory / "stopped"
+        code, output = self.run_driver(tools, *LOAD_SELECTION, records=records)
+        self.assertEqual(code, 1, output)
+        record = self.record("load.json", records)
+        self.assertEqual((record["verdict"], [s["step"] for s in record["steps"] if s["status"] == "failed"],
+                          record["reasons"]),
+                         ("failed", ["suite"], ["run-load-suite.mjs stopped before it wrote its summary (exit 2); its "
+                                                "lines above say why"]))
+        self.assertEqual([step["step"] for step in record["steps"]][-2:], ["saturation", "storage-after"])
+        self.assertFalse((records / "slo-summary.json").exists())
+        load = self.evidence(records)["drills"]["load_slo"]
+        self.assertEqual((load["status"], load["measured"]["slo_scenarios_total"]), ("failed", None))
+        self.assertIn("The load suite stopped before it wrote its summary (exit 2).", load["notes"])
+        self.assertNotIn("inconclusive", output)
+        # So a drill after it still runs: the driver's own loop, with netpol placed after load.
+        work = self.directory / "work-after-load"
+        work.mkdir()
+        tools = FakeLoadTools(suite=2, summary=None)
+        arguments = self.qr.build_parser().parse_args(self.arguments(extra=("--run-id", "reference-after-load")))
+        run = self.qr.Run(arguments, tools, self.directory / "after-load", work)
+        code, output = captured(run.run, list(LOAD_SELECTION) + ["netpol"])
+        self.assertEqual((code, run.inconclusive, run.results["load"]["status"], run.results["netpol"]["status"]),
+                         (1, False, "failed", "passed"), output)
+        # Exit 0 without a summary, with another profile's, or with a secret-shaped one: the drill fails and copies
+        # nothing beside evidence.json.
+        for summary, reason in ((None, "run-load-suite.mjs wrote no readable slo-summary.json"),
+                                ("other-profile", "slo-summary.json names another profile than the one this drill "
+                                                  "validated"),
+                                ("secret", "slo-summary.json holds secret-shaped content, so it was not copied")):
+            records = self.directory / f"summary-{summary}"
+            code, output = self.run_driver(FakeLoadTools(summary=summary), *LOAD_SELECTION, records=records)
+            with self.subTest(summary=summary):
+                self.assertEqual(code, 1, output)
+                self.assertEqual(self.record("load.json", records)["reasons"], [reason])
+                self.assertFalse((records / "slo-summary.json").exists())
+                self.assertEqual(self.evidence(records)["drills"]["load_slo"]["records"], ["load.json"])
+
+    def test_saturation_is_read_through_the_api_servers_pod_proxy_and_never_fails_the_drill(self):
+        tools = FakeLoadTools()
+        code, output = self.run_driver(tools, *LOAD_SELECTION)
+        self.assertEqual(code, 0, output)
+        reads = [index for index, call in enumerate(tools.calls)
+                 if call.command[3:5] == ["get", "--raw"] and call.command[5].endswith("/proxy/metrics")]
+        self.assertEqual([tools.calls[index].command for index in reads],
+                         [["kubectl", "--context", "kind-gg-ref", "get", "--raw",
+                           f"/api/v1/namespaces/gg-ref/pods/{pod}:8080/proxy/metrics"] for pod in GATEWAY_PODS] * 2)
+        suite = tools.calls.index(self.node_calls(tools)[1])
+        self.assertEqual([index < suite for index in reads], [True, True, False, False])
+        self.assertIn("  replica-1 during the load: in-flight max 5, pool waiting max 3, audit queue max 7, pool "
+                      "timeouts +1, audit dropped +4, durability refusals +0, restarts +0 (2 samples, 0 failed "
+                      "reads)\n", output)
+        self.assertIn("  replica-2 during the load: in-flight max 1, pool waiting max 1, audit queue max 2, pool "
+                      "timeouts +0, audit dropped +0, durability refusals +0, restarts +0 (2 samples, 0 failed "
+                      "reads)\n", output)
+        replicas = self.record("load.json")["replicas"]
+        self.assertEqual([(entry["replica"], entry["pod"]) for entry in replicas],
+                         [("replica-1", GATEWAY_PODS[0]), ("replica-2", GATEWAY_PODS[1])])
+        self.assertEqual({key: replicas[0][key] for key in ("inflight_max", "audit_dropped_increase", "restarts")},
+                         {"inflight_max": 5.0, "audit_dropped_increase": 4.0, "restarts": 0})
+        # Pod names stay in the record, out of the lines.
+        self.assertFalse([line for line in output.splitlines()
+                          if "during the load" in line and "greengateway-" in line])
+        # A replica whose reads fail, and one that restarted, whose counters reset: said, never fatal.
+        tools = FakeLoadTools(restarts=(0, 1), failed_reads={GATEWAY_PODS[0]})
+        code, output = self.run_driver(tools, *LOAD_SELECTION, records=self.directory / "degraded")
+        self.assertEqual(code, 0, output)
+        self.assertIn("  replica-1 during the load: in-flight max unread, pool waiting max unread, audit queue max "
+                      "unread, pool timeouts unknown, audit dropped unknown, durability refusals unknown, restarts +0 "
+                      "(0 samples, 2 failed reads)\n", output)
+        self.assertIn("  replica-2 during the load: in-flight max 1, pool waiting max 1, audit queue max 2, pool "
+                      "timeouts unknown, audit dropped unknown, durability refusals unknown, restarts +1 (2 samples, 0 "
+                      "failed reads)\n", output)
+        self.assertIn("reference load: saturation: read 2 samples of 2 replicas through the API server's pod proxy, 2 "
+                      "reads failed; these reads never fail the drill", output)
+        # A replica fewer than the deployment's before the load stops the drill before anything is sent.
+        tools = FakeLoadTools()
+        tools.load_kubectl = lambda arguments, original=tools.load_kubectl: (
+            tools.done(json.dumps({"items": [{"metadata": {"name": GATEWAY_PODS[0]}, "status": {"phase": "Running"}}]}))
+            if arguments[:4] == ["get", "pods", "-l", "app=greengateway"] else original(arguments))
+        code, output = self.run_driver(tools, *LOAD_SELECTION, records=self.directory / "one-replica")
+        self.assertEqual(code, 1, output)
+        self.assertIn("reference load: failed at step replicas: 1 running gateway pods before the load, expected 2",
+                      output)
+        self.assertFalse(tools.loaded)
+        # The sampler reads every LOAD_SAMPLE_SECONDS until it is stopped, and parses only what it reads.
+        answers = [gateway_metrics((3, 1, 2, 0, 0, 0)), "", "not metrics at all\n"]
+
+        class Stub:
+            @staticmethod
+            def kubectl(arguments):
+                return ["kubectl", "--context", "kind-gg-ref"] + list(arguments)
+
+            @staticmethod
+            def call(command, **options):
+                return types.SimpleNamespace(returncode=0, stdout=answers.pop(0), stderr="")
+        sampler = self.qr.LoadSampler(Stub(), ["greengateway-a"])
+        waits = []
+        sampler.stopping.wait = lambda seconds: waits.append(seconds) or len(waits) > 3
+        sampler.loop()
+        self.assertEqual((waits, len(sampler.readings["greengateway-a"]), sampler.failed["greengateway-a"]),
+                         ([15, 15, 15, 15], 1, 2))
+        answer = gateway_metrics((3, 1, 2, 0, 5, 1)) + "greengateway_inflight_requests NaN\n"
+        self.assertEqual(self.qr.metric_totals(answer),
+                         {"inflight": 3.0, "pool_waiting": 1.0, "audit_queue": 2.0, "pool_timeouts": 0.0,
+                          "audit_dropped": 5.0, "durability_refusals": 1.0})
+        self.assertEqual(self.qr.metric_totals("greengateway_inflight_requests 4\n"),
+                         {"inflight": 4.0, "pool_timeouts": 0.0, "audit_dropped": 0.0, "durability_refusals": 0.0})
+
+    def test_storage_is_read_on_the_current_primary_before_and_after_and_never_fails_the_drill(self):
+        tools = FakeLoadTools()
+        code, output = self.run_driver(tools, *LOAD_SELECTION)
+        self.assertEqual(code, 0, output)
+        reads = [call.command for call in tools.calls if self.qr.STORAGE_SQL in call.command]
+        self.assertEqual(reads, [["kubectl", "--context", "kind-gg-ref", "--namespace", "gg-ref-deps", "exec",
+                                  "gg-ref-postgres-primary-0", "-c", "postgres", "--", "psql", "--no-psqlrc", "-qAt",
+                                  "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "greengateway", "-c",
+                                  self.qr.STORAGE_SQL]] * 2)
+        for said in ("pg_database_size('greengateway')", "pg_ls_waldir()",
+                     "pg_ls_dir('/var/lib/postgresql/wal-archive')"):
+            self.assertIn(said, self.qr.STORAGE_SQL)
+        disk = [call.command for call in tools.calls if "df" in call.command]
+        self.assertEqual(disk, [["kubectl", "--context", "kind-gg-ref", "--namespace", "gg-ref-deps", "exec",
+                                 "gg-ref-postgres-primary-0", "-c", "postgres", "--", "df", "-Pk",
+                                 "/var/lib/postgresql/data"]] * 2)
+        self.assertIn("reference load: storage-before: database greengateway 100.0 MiB, pg_wal 48.0 MiB, WAL archive "
+                      "32.0 MiB on gg-ref-postgres-primary-0, the current primary; 50.00 GiB free of 80.00 GiB on the "
+                      "filesystem under its data volume\n", output)
+        self.assertIn("reference load: storage-after: database greengateway 1.17 GiB (+1.07 GiB), pg_wal 1.00 GiB "
+                      "(+976.0 MiB), WAL archive 2.05 GiB (+2.02 GiB) on gg-ref-postgres-primary-0, the current "
+                      "primary; 46.00 GiB (-4.00 GiB) free of 80.00 GiB on the filesystem under its data volume\n",
+                      output)
+        record = self.record("load.json")
+        self.assertEqual(record["storage_before"], {"pod": "gg-ref-postgres-primary-0", "database_bytes": 100 * 2 ** 20,
+                                                    "wal_bytes": 48 * 2 ** 20, "archive_bytes": 32 * 2 ** 20,
+                                                    "filesystem_bytes": 80 * 2 ** 30, "available_bytes": 50 * 2 ** 30})
+        # After a failover the current primary is the promoted standby, found through the Service's selector.
+        tools = FakeLoadTools(postgres=FakePostgres(serving="standby"))
+        code, output = self.run_driver(tools, *LOAD_SELECTION, records=self.directory / "standby")
+        self.assertEqual(code, 0, output)
+        self.assertEqual({call.command[6] for call in tools.calls if self.qr.STORAGE_SQL in call.command},
+                         {"gg-ref-postgres-standby-0"})
+        # A read that fails is said, and the drill still passes.
+        tools = FakeLoadTools(storage=False)
+        records = self.directory / "no-df"
+        code, output = self.run_driver(tools, *LOAD_SELECTION, records=records)
+        self.assertEqual(code, 0, output)
+        for when in ("before", "after"):
+            self.assertIn(f"reference load: storage-{when}: the storage could not be read {when} the load: kubectl "
+                          "exec gg-ref-postgres-primary-0 exited 1", output)
+        self.assertEqual((self.record("load.json", records)["storage_before"],
+                          self.record("load.json", records)["storage_after"]), (None, None))
+
+    def test_the_written_evidence_of_the_load_drill_passes_the_evidence_check_unsigned(self):
+        tools = FakeLoadTools()
+        code, output = self.run_driver(tools, *LOAD_SELECTION)
+        self.assertEqual(code, 0, output)
+        evidence = self.evidence()
+        self.assertEqual(q.evidence_problems(evidence), [])
+        self.assertEqual(quietly(q.main, ["evidence", str(self.records / "evidence.json"), "--records-dir",
+                                          str(self.records)]), 0)
+        self.assertIs(evidence["sign_off"]["approved"], False)
+        load = evidence["drills"]["load_slo"]
+        self.assertEqual((load["status"], load["records"]), ("passed", ["load.json", "slo-summary.json"]))
+        self.assertEqual(load["measured"], {
+            "profile_sha256": hashlib.sha256((REFERENCE_KIT / "load-profile.json").read_bytes()).hexdigest(),
+            "slo_scenarios_passed": 2, "slo_scenarios_total": 2})
+        for said in ("Reference run (Part 3), not a production qualification: load passed.",
+                     "Reference load profile docs/deployment/qualification/reference/load-profile.json (sha256 ",
+                     "reference targets set by the baseline rule from run 48406570871, which are "
+                     "reference targets, not SLOs",
+                     "The drill measures the gateway's request path with the caller's limits lifted",
+                     "the reference-only qualification-load role has its own rate-limit rule on /reference/load",
+                     "RATE_LIMIT_READ_RPS 10000 with RATE_LIMIT_READ_BURST 20000",
+                     "so it proves nothing about rate limiting under load", "The drill role keeps 50 requests a second",
+                     "sends through http://127.0.0.1:30080, never a port-forward: not a capacity result.",
+                     "steady-c25 passed: p95 41.0 ms, p99 88.0 ms", "saturation-c400 observed",
+                     "replica-1 during the load: in-flight max 5",
+                     "Storage after the load: database greengateway 1.17 GiB (+1.07 GiB)"):
+            self.assertIn(said, load["notes"])
+        self.assertEqual(evidence["slo_source"], self.qr.LOAD_SLO_SOURCE)
+        self.assertIn("reference targets, not SLOs", evidence["slo_source"])
+        # Changed on purpose at the merge of Part 3's halves: alert and audit-outage are built, not selected here.
+        for name, drill in (("alert_delivery", "alert"), ("audit_outage_decision", "audit-outage")):
+            self.assertEqual((evidence["drills"][name]["status"], evidence["drills"][name]["notes"]),
+                             ("not_run", f"Reference run (Part 3), not a production qualification: {drill} not "
+                                         f"selected. Kit revision {'f' * 40} (refs/heads/other)."))
+        # The copy beside evidence.json is one of the records the check scans.
+        summary = json.loads((self.records / "slo-summary.json").read_text(encoding="utf-8"))
+        summary["scenarios"][0]["note"] = fake_secret("jwt")
+        (self.records / "slo-summary.json").write_text(json.dumps(summary), encoding="utf-8")
+        self.assertEqual(quietly(q.main, ["evidence", str(self.records / "evidence.json"), "--records-dir",
+                                          str(self.records)]), 1)
+        # With db-failover in the same run, load follows it on the promoted primary and both sources are named.
+        tools = FakeLoadTools()
+        records = self.directory / "with-failover"
+        code, output = self.run_driver(tools, *FAILOVER_SELECTION, "load", records=records)
+        self.assertEqual(code, 0, output)
+        self.assertEqual({call.command[6] for call in tools.calls if self.qr.STORAGE_SQL in call.command},
+                         {"gg-ref-postgres-standby-0"})
+        evidence = self.evidence(records)
+        # Changed on purpose for Part 2: its reference targets are set from its baseline runs.
+        self.assertEqual(evidence["slo_source"], "Reference targets of docs/deployment/qualification.md#reference-run, "
+                                                 "set from its baseline runs; reference targets, not SLOs. "
+                                                 + self.qr.LOAD_SLO_SOURCE)
+        self.assertEqual([evidence["drills"][name]["status"] for name in ("database_failover", "load_slo")],
+                         ["passed", "passed"])
+        self.assertEqual(quietly(q.main, ["evidence", str(records / "evidence.json"), "--records-dir",
+                                          str(records)]), 0)
+
+    def test_the_load_drill_needs_bootstrap_and_waits_for_the_drills_it_builds_on(self):
+        tools = FakeLoadTools()
+        code, output = captured(self.qr.main, self.arguments("load"), runner=tools)
+        self.assertEqual((code, tools.calls), (2, []))
+        self.assertIn("load needs bootstrap in the same run: the load token is signed with the key this run's "
+                      "bootstrap published", output)
+        self.assertEqual(self.qr.NEEDS["load"], ("release", "bootstrap", "deploy-live", "db-failover"))
+        # A failover that failed may have left the deployment down: load is skipped, and the evidence says why.
+        tools = FakeLoadTools(postgres=FakePostgres(promote="f"))
+        code, output = self.run_driver(tools, *FAILOVER_SELECTION, "load")
+        self.assertEqual(code, 1, output)
+        self.assertIn("reference load: skipped, db-failover did not pass", output)
+        self.assertEqual(self.node_calls(tools), [])
+        load = self.evidence()["drills"]["load_slo"]
+        self.assertEqual((load["status"], set(load["measured"].values())), ("not_run", {None}))
+        self.assertIn("Reference run (Part 3), not a production qualification: load skipped (db-failover did not "
+                      "pass).", load["notes"])
+        # Load runs only when named: the default selection is every built Part 1 and Part 2 drill.
+        self.assertNotIn("load", self.qr.default_drills(self.qr.build_parser().parse_args(self.arguments())))
+
+    def test_plan_lists_the_load_commands_without_contacting_anything(self):
+        tools = FakeLoadTools()
+        code, output = captured(self.qr.main, ["plan", "--drills", "load"], runner=tools)
+        self.assertEqual((code, tools.calls), (0, []))
+        self.assertIn("\n10. load\n", output)
+        plan = output[output.index("\n10. load\n"):output.index("\n11. alert")]
+        for expected in ("node scripts/run-load-suite.mjs --profile docs/deployment/qualification/reference/"
+                         "load-profile.json --validate-only", "get service gg-ref-postgres -o json",
+                         "exec '<current primary>-0' -c postgres -- psql", "pg_database_size",
+                         "exec '<current primary>-0' -c postgres -- df -Pk /var/lib/postgresql/data",
+                         "get pods -l app=greengateway -o json",
+                         "get --raw '/api/v1/namespaces/gg-ref/pods/<pod>:8080/proxy/metrics'",
+                         "GREENGATEWAY_BASE_URL=http://127.0.0.1:30080 GREENGATEWAY_BEARER_TOKEN=<minted for the "
+                         "qualification-load role> node scripts/run-load-suite.mjs --profile docs/deployment/"
+                         "qualification/reference/load-profile.json --output-dir "
+                         "'artifacts/qualification/<run-id>/load'",
+                         "is copied beside evidence.json"):
+            self.assertIn(expected, plan)
+        self.assertNotRegex(plan, r"kubectl[^#\n]* port-forward")
+        # Changed on purpose at the merge of Part 3's halves: alert is built, so the plan lists it, not selected.
+        self.assertIn("\n11. alert (not selected)\n", output)
+
+
+# -- Part 3, its monitoring half: the alert and audit-outage drills (#389 boxes 3 and 5) -------------------
+
+MONITORING_FILE = REFERENCE / "40-monitoring.yaml"
+# Part 3's monitoring images, exactly as docs/deployment/dependency-controls.md records them.
+MONITORING_IMAGES = {
+    "prometheus": "quay.io/prometheus/prometheus:v3.14.0@sha256:"
+                  "5ce7540c3c00ef4ab0c9d2c995c6a5b9c421f44b4a115d97a2c7af3b1c21cbb0",
+    "alertmanager": "quay.io/prometheus/alertmanager:v0.35.1@sha256:"
+                    "03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09",
+}
+SHIPPED_RULES = ROOT / "docs/deployment/alerts/greengateway.rules.yml"
+OUTAGE_OBSERVATIONS = ("audit-outage-required-primary", "audit-outage-required-audit-only",
+                       "audit-outage-best-effort-primary", "audit-outage-best-effort-audit-only")
+MONITORING_SELECTION = ("release", "bootstrap", "alert", "audit-outage")
+OUTAGE_SELECTION = ("release", "bootstrap", "audit-outage")
+
+
+def shipped_rule_groups():
+    """{group: [alert, ...]} of the shipped rule file, as its layout writes them."""
+    groups, current = {}, None
+    for line in SHIPPED_RULES.read_text(encoding="utf-8").splitlines():
+        group, alert = re.fullmatch(r"  - name: (\S+)\s*", line), re.fullmatch(r"      - alert: (\S+)\s*", line)
+        if group:
+            current = groups.setdefault(group.group(1), [])
+        elif alert:
+            current.append(alert.group(1))
+    return groups
+
+
+def monitoring_objects():
+    return {(item["kind"], item["metadata"]["name"]): item for item in q.manifest_objects([str(MONITORING_FILE)])}
+
+
+def embedded_config(name, key):
+    """The YAML file one ConfigMap of 40-monitoring.yaml holds, read with the overlay's own YAML reader."""
+    text = monitoring_objects()[("ConfigMap", name)]["data"][key]
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / key
+        path.write_text(text, encoding="utf-8")
+        return q.load_documents(str(path), key)[0]
+
+
+class ReferenceMonitoringOverlayTests(unittest.TestCase):
+    """The monitoring half of Part 3 in the reference overlay: 40-monitoring.yaml, the monitoring namespace,
+    the scrape policy and its cases, read as files."""
+
+    def setUp(self):
+        self.objects = monitoring_objects()
+
+    def test_the_monitoring_images_are_pinned_by_digest_and_recorded(self):
+        images = {container["name"]: container["image"] for item, pod in pod_templates(self.objects.values())
+                  for container in all_containers(pod)}
+        self.assertEqual(images, {"prometheus": MONITORING_IMAGES["prometheus"],
+                                  "alertmanager": MONITORING_IMAGES["alertmanager"],
+                                  "nginx": "nginx:1.27-alpine@sha256:"
+                                           "65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10"})
+        controls = (ROOT / "docs/deployment/dependency-controls.md").read_text(encoding="utf-8")
+        section = controls.split("## Reference run tools", 1)[1].split("\n## ", 1)[0]
+        for image in MONITORING_IMAGES.values():
+            with self.subTest(image=image):
+                repository, digest = q.image_digest(image)
+                self.assertTrue(repository.startswith("quay.io/prometheus/"))
+                self.assertIsNotNone(digest)
+                self.assertIn(f"`{image}`", section)
+        # Prometheus matches the promtool the alert rules are checked with; the licences and the BusyBox base
+        # are written down.
+        promtool = json.loads((ROOT / "build-tools.json").read_text(encoding="utf-8"))["promtool"]
+        self.assertIn(f":v{promtool}@", MONITORING_IMAGES["prometheus"])
+        for said in ("Apache-2.0", "BusyBox", "GPL-2.0", "3.14", "no patch release"):
+            self.assertIn(said, section)
+
+    def test_the_monitoring_file_meets_restricted_and_carries_the_banner(self):
+        self.assertEqual(MONITORING_FILE.read_text(encoding="utf-8").splitlines()[0], REFERENCE_BANNER)
+        self.assertEqual({item["metadata"]["namespace"] for item in self.objects.values()},
+                         {"gg-ref-monitoring", "gg-ref"})
+        namespace = next(item for item in reference_documents()
+                         if item["kind"] == "Namespace" and item["metadata"]["name"] == "gg-ref-monitoring")
+        self.assertEqual({key: value for key, value in namespace["metadata"]["labels"].items()},
+                         {f"pod-security.kubernetes.io/{mode}": "restricted" for mode in ("enforce", "warn", "audit")})
+        workloads = pod_templates(self.objects.values())
+        self.assertEqual(sorted(item["metadata"]["name"] for item, _ in workloads),
+                         ["gg-ref-alert-receiver", "gg-ref-alertmanager", "gg-ref-prometheus"])
+        for item, pod in workloads:
+            with self.subTest(workload=item["metadata"]["name"]):
+                self.assertEqual(item["metadata"]["namespace"], "gg-ref-monitoring")
+                self.assertEqual(item["spec"]["replicas"], 1)
+                self.assertEqual(pod_security_problems(pod, "restricted"), [])
+                self.assertIs(pod["automountServiceAccountToken"], False)
+                self.assertIs(pod["enableServiceLinks"], False)
+                for container in all_containers(pod):
+                    self.assertIs(container["securityContext"]["readOnlyRootFilesystem"], True)
+                    self.assertEqual(set(container["resources"]), {"requests", "limits"})
+                # Nothing secret is mounted, and nothing outside ConfigMaps and emptyDirs.
+                self.assertEqual({kind for volume in pod["volumes"] for kind in volume if kind != "name"},
+                                 {"configMap", "emptyDir"})
+        # Neither API is opened for changes: no lifecycle or admin API, gossip off.
+        prometheus = self.objects[("Deployment", "gg-ref-prometheus")]["spec"]["template"]["spec"]["containers"][0]
+        self.assertFalse([arg for arg in prometheus["args"] if "enable-lifecycle" in arg or "admin-api" in arg])
+        alertmanager = self.objects[("Deployment", "gg-ref-alertmanager")]["spec"]["template"]["spec"]["containers"][0]
+        self.assertIn("--cluster.listen-address=", alertmanager["args"])
+
+    def test_prometheus_loads_the_shipped_rules_and_scrapes_through_the_headless_service(self):
+        config = embedded_config("gg-ref-prometheus", "prometheus.yml")
+        pod = self.objects[("Deployment", "gg-ref-prometheus")]["spec"]["template"]["spec"]
+        mounts = {mount["name"]: mount["mountPath"] for mount in pod["containers"][0]["volumeMounts"]}
+        volumes = {volume["name"]: volume for volume in pod["volumes"]}
+        # The rules are the ConfigMap the drill creates from the shipped file, under the file's own name.
+        qr = importlib.import_module("qualification_reference")
+        self.assertEqual(volumes["rules"]["configMap"]["name"], qr.RULES_CONFIGMAP)
+        self.assertEqual(qr.RULES, SHIPPED_RULES)
+        self.assertEqual(config["rule_files"], [f"{mounts['rules']}/{SHIPPED_RULES.name}"])
+        self.assertIn(f"--config.file={mounts['config']}/prometheus.yml", pod["containers"][0]["args"])
+        self.assertEqual(config["alerting"]["alertmanagers"][0]["static_configs"][0]["targets"],
+                         [f"{service_host(self.objects[('Service', 'gg-ref-alertmanager')])}:9093"])
+        job = config["scrape_configs"]
+        self.assertEqual([entry["job_name"] for entry in job], ["greengateway"])
+        self.assertEqual(job[0]["metrics_path"], "/metrics")
+        headless = self.objects[("Service", "greengateway-metrics")]
+        spec = headless["spec"]
+        self.assertEqual((headless["metadata"]["namespace"], spec["clusterIP"], spec["selector"]),
+                         ("gg-ref", "None", {"app": "greengateway"}))
+        self.assertEqual([(port["port"], port["targetPort"]) for port in headless["spec"]["ports"]], [(8080, "http")])
+        self.assertEqual(job[0]["dns_sd_configs"], [{"names": [service_host(headless)], "type": "A", "port": "8080",
+                                                      "refresh_interval": "15s"}])
+        # Only operator-owned labels, as the shipped example: the mode is set, instance stays the address (D13).
+        self.assertEqual(job[0]["relabel_configs"], [
+            {"target_label": "deployment_mode", "replacement": "cluster"},
+            {"action": "labelkeep", "regex": "__.*|job|instance|deployment_mode"}])
+        example = (ROOT / "docs/deployment/alerts/prometheus.example.yml").read_text(encoding="utf-8")
+        self.assertIn("regex: '__.*|job|instance|deployment_mode'", example)
+        self.assertNotIn("targets.example.rules.yml", MONITORING_FILE.read_text(encoding="utf-8").split(
+            "apiVersion:", 1)[1])
+
+    def test_alertmanager_routes_only_the_synthetic_alert_to_qualification_reference(self):
+        config = embedded_config("gg-ref-alertmanager", "alertmanager.yml")
+        route = config["route"]
+        self.assertEqual(route["receiver"], "discard")
+        self.assertEqual(route["routes"], [{"matchers": [f'alertname="{q.DRILL_ALERT}"'],
+                                            "receiver": "qualification-reference"}])
+        receivers = {receiver["name"]: receiver for receiver in config["receivers"]}
+        self.assertEqual(set(receivers), {"discard", "qualification-reference"})
+        self.assertEqual(receivers["discard"], {"name": "discard"})
+        hooks = receivers["qualification-reference"]["webhook_configs"]
+        stub = self.objects[("Service", "gg-ref-alert-receiver")]
+        self.assertEqual(hooks, [{"url": f"http://{service_host(stub)}:8080/alerts", "send_resolved": "false"}])
+        self.assertEqual(importlib.import_module("qualification_reference").RECEIVER, "qualification-reference")
+        # The stub answers 204 on /alerts and logs time, method, path and status, never a body.
+        nginx = self.objects[("ConfigMap", "gg-ref-alert-receiver")]["data"]["receiver.conf"]
+        self.assertIn("log_format stub '$time_iso8601 $request_method $uri $status';", nginx)
+        self.assertIn("location = /alerts {\n      return 204;", nginx)
+        self.assertNotIn("$request_body", nginx)
+        self.assertTrue(importlib.import_module("qualification_reference").WEBHOOK_LINE.fullmatch(
+            "2026-12-09T10:00:05+00:00 POST /alerts 204"))
+
+    def test_the_scrape_rule_admits_only_prometheus_on_the_metrics_port(self):
+        named = objects(reference_files())
+        policy = named["NetworkPolicy"]["greengateway-metrics-scrape"]
+        spec = policy["spec"]
+        self.assertEqual((policy["metadata"]["namespace"], spec["podSelector"], spec["policyTypes"]),
+                         ("gg-ref", {"matchLabels": {"app": "greengateway"}}, ["Ingress"]))
+        self.assertEqual(policy["spec"]["ingress"], [{
+            "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "gg-ref-monitoring"}},
+                      "podSelector": {"matchLabels": {"app.kubernetes.io/name": "gg-ref-prometheus"}}}],
+            "ports": [{"protocol": "TCP", "port": 8080}]}])
+        prometheus = self.objects[("Deployment", "gg-ref-prometheus")]["spec"]["template"]["metadata"]["labels"]
+        self.assertEqual(prometheus, {"app.kubernetes.io/name": "gg-ref-prometheus"})
+        # The admin port stays closed to it: the rule names 8080 only, and the deploy checks see no change.
+        results = q.workload_checks(named["Deployment"]["greengateway"], named["Service"],
+                                    list(named["NetworkPolicy"].values()), named["ConfigMap"], container_name="gateway",
+                                    expected_digest=q.image_digest(named["Deployment"]["greengateway"]["spec"][
+                                        "template"]["spec"]["containers"][0]["image"])[1],
+                                    repository=GATEWAY_REPOSITORY, data_service="greengateway",
+                                    admin_exposure="cluster")
+        self.assertEqual(statuses(results)["management_ingress_restricted"], "pass")
+        # One allow and two denials, each with that allow as its control.
+        cases = {case["name"]: case for case in json.loads(
+            (REFERENCE_KIT / "netpol-cases.json").read_text(encoding="utf-8"))["cases"]}
+        scrape = {name: case for name, case in cases.items() if name.startswith("metrics-")}
+        self.assertEqual({name: (case["namespace"], case["labels"], case["expect"], case.get("control"))
+                          for name, case in scrape.items()}, {
+            "metrics-from-prometheus": ("gg-ref-monitoring", {"app.kubernetes.io/name": "gg-ref-prometheus"},
+                                        "allow", None),
+            "metrics-from-unlabelled-pod": ("gg-ref-monitoring", {}, "deny", "metrics-from-prometheus"),
+            "metrics-label-wrong-namespace": ("gg-ref-deps", {"app.kubernetes.io/name": "gg-ref-prometheus"}, "deny",
+                                              "metrics-from-prometheus")})
+        self.assertEqual({(case["host"], case["port"]) for case in scrape.values()},
+                         {("greengateway.gg-ref.svc.cluster.local", 8080)})
+        # Without the new rule the allow would be refused: the case proves this policy, not another.
+        model = ReferencePolicyModel(reference_documents(typed=False))
+        self.assertTrue(model.connects(cases["metrics-from-prometheus"]))
+        model.policies = [item for item in model.policies if item["metadata"]["name"] != "greengateway-metrics-scrape"]
+        self.assertFalse(model.connects(cases["metrics-from-prometheus"]))
+
+    def test_the_monitoring_namespace_denies_by_default_and_admits_only_the_alert_paths(self):
+        # Added for the review of Part 3: gg-ref-monitoring denies every connection by default, as the scratch
+        # namespaces do, and admits only the alert drill's paths. Bootstrap applies these policies, so they hold
+        # before the NetworkPolicy drill places its probes there; the alert drill's own file holds none.
+        named = objects([REFERENCE / "30-network-policies.yaml"])
+        policies = {name: policy for name, policy in named["NetworkPolicy"].items()
+                    if policy["metadata"]["namespace"] == "gg-ref-monitoring"}
+        self.assertEqual(set(policies), {"default-deny", "cluster-dns", "gg-ref-prometheus", "gg-ref-alertmanager",
+                                         "gg-ref-alert-receiver"})
+        self.assertEqual(policies["default-deny"]["spec"], {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]})
+        self.assertEqual([item for item in self.objects.values() if item["kind"] == "NetworkPolicy"], [])
+        qr = importlib.import_module("qualification_reference")
+        self.assertIn("30-network-policies.yaml", [name for _, files, _ in qr.BOOTSTRAP for name in files])
+        self.assertFalse([rule for policy in policies.values() for rule in policy["spec"].get("ingress") or []
+                          if any("ipBlock" in peer or "namespaceSelector" in peer for peer in rule["from"])])
+        model = ReferencePolicyModel(reference_documents(typed=False))
+        prometheus, alertmanager = ({"app.kubernetes.io/name": "gg-ref-prometheus"},
+                                    {"app.kubernetes.io/name": "gg-ref-alertmanager"})
+        stub, gateway = {"app.kubernetes.io/name": "gg-ref-alert-receiver"}, {"app": "greengateway"}
+        data, postgres = "greengateway.gg-ref.svc.cluster.local", "gg-ref-postgres.gg-ref-deps.svc.cluster.local"
+        manager = "gg-ref-alertmanager.gg-ref-monitoring.svc.cluster.local"
+        receiver = "gg-ref-alert-receiver.gg-ref-monitoring.svc.cluster.local"
+
+        def connects(namespace, labels, host, port):
+            return model.connects({"name": f"{namespace}-{host}", "namespace": namespace, "labels": labels,
+                                   "kind": "dns" if port is None else "tcp", "host": host, "port": port})
+        for namespace, labels, host, port, allowed in (
+                # The alert drill's paths, and the cluster DNS for every pod of the namespace.
+                ("gg-ref-monitoring", prometheus, data, 8080, True),
+                ("gg-ref-monitoring", prometheus, manager, 9093, True),
+                ("gg-ref-monitoring", alertmanager, receiver, 8080, True),
+                ("gg-ref-monitoring", {}, API_SERVER, None, True),
+                ("gg-ref-monitoring", stub, API_SERVER, None, True),
+                # Nothing else leaves the namespace or moves inside it.
+                ("gg-ref-monitoring", prometheus, postgres, 5432, False),
+                ("gg-ref-monitoring", prometheus, receiver, 8080, False),
+                ("gg-ref-monitoring", prometheus, API_SERVER, 443, False),
+                ("gg-ref-monitoring", alertmanager, data, 8080, False),
+                ("gg-ref-monitoring", alertmanager, manager, 9093, False),
+                ("gg-ref-monitoring", stub, manager, 9093, False),
+                ("gg-ref-monitoring", stub, data, 8080, False),
+                ("gg-ref-monitoring", {}, manager, 9093, False),
+                ("gg-ref-monitoring", {}, receiver, 8080, False),
+                # And nothing from outside reaches it, whatever its labels.
+                ("gg-ref-deps", {}, manager, 9093, False),
+                ("gg-ref-deps", prometheus, manager, 9093, False),
+                ("gg-ref-deps", alertmanager, receiver, 8080, False),
+                ("gg-ref", gateway, manager, 9093, False)):
+            with self.subTest(source=(namespace, labels), target=(host, port)):
+                self.assertEqual(connects(namespace, labels, host, port), allowed)
+        # Prometheus has no Service: its port 9090 admits no pod either, only the runner's port-forward, which no
+        # NetworkPolicy governs.
+        for peer in (("gg-ref-deps", {}), ("gg-ref", gateway), ("gg-ref-monitoring", alertmanager)):
+            self.assertFalse(model.admitted("Ingress", "gg-ref-monitoring", prometheus, peer, "9090"))
+        # The NetworkPolicy drill proves the default deny with a Prometheus-labelled probe that cannot reach
+        # PostgreSQL, which no policy guards: its control is the gateway's own allowed connection there.
+        cases = {case["name"]: case for case in json.loads(
+            (REFERENCE_KIT / "netpol-cases.json").read_text(encoding="utf-8"))["cases"]}
+        case = cases["prometheus-to-postgres"]
+        self.assertEqual((case["namespace"], case["labels"], case["host"], case["port"], case["expect"],
+                          case["control"]), ("gg-ref-monitoring", prometheus, postgres, 5432, "deny",
+                                             "egress-to-postgres"))
+        self.assertFalse([policy for policy in model.policies if policy["metadata"]["namespace"] == "gg-ref-deps"])
+        mine = [policy for policy in model.policies if policy["metadata"]["namespace"] == "gg-ref-monitoring"]
+        model.policies = [policy for policy in model.policies if policy not in mine]
+        self.assertTrue(model.connects(case))
+        # And the scrape allow now proves the monitoring namespace's egress rule too: without it, it is refused.
+        model.policies += [policy for policy in mine if policy["metadata"]["name"] != "gg-ref-prometheus"]
+        self.assertFalse(model.connects(cases["metrics-from-prometheus"]))
+
+    def test_the_monitoring_file_opens_no_gateway_pool(self):
+        sizing = importlib.import_module("pool_sizing")
+        results = {result["source"]: result for result in sizing.examples(ROOT)}
+        source = "deploy/qualification-reference/40-monitoring.yaml"
+        self.assertEqual(results[source], {"source": source, "status": "standalone", "uncounted": [
+            "Deployment/gg-ref-prometheus", "Deployment/gg-ref-alertmanager", "Deployment/gg-ref-alert-receiver"]})
+        self.assertNotIn(source, sizing.EXAMPLE_BUDGETS)
+        # Bootstrap leaves it to the alert drill.
+        qr = importlib.import_module("qualification_reference")
+        self.assertNotIn(qr.MONITORING_FILE, [name for _, files, _ in qr.BOOTSTRAP for name in files])
+        self.assertEqual(qr.MONITORING_DEPLOYMENTS, ("gg-ref-prometheus", "gg-ref-alertmanager",
+                                                     "gg-ref-alert-receiver"))
+        pool_doc = (ROOT / "docs/deployment/pool-sizing.md").read_text(encoding="utf-8")
+        self.assertIn("40-monitoring.yaml", pool_doc)
+
+
+class FakeEndpoint:
+    """A loopback HTTP server: the far end of one fake port-forward. `handle(method, path, query, body)`
+    answers (status, body bytes)."""
+
+    def __init__(self, handle):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def answer(self, method):
+                parsed = urllib.parse.urlsplit(self.path)
+                length = int(self.headers.get("content-length") or 0)
+                status, body = handle(method, parsed.path, urllib.parse.parse_qsl(parsed.query),
+                                      self.rfile.read(length) if length else b"")
+                self.send_response(status)
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                self.answer("GET")
+
+            def do_POST(self):
+                self.answer("POST")
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        # A short poll interval, so that shutting the server down takes no half second.
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class FakeGateway:
+    """The gateway Deployment as the audit-outage drill sees it: the AUDIT_DURABILITY its container or a
+    ConfigMap sets, its two live pods, and each pod's audit counters, which the fake observer moves.
+    `rolled_digests` maps a `kubectl set env` assignment to another digest that the first pod of its rollout runs.
+    `readyz` maps such an assignment to what GET /readyz through NodePort 30080, the warm-up's request, answers after
+    its rollout: those answers in order and then 200, or, for None, no connection ever again. Every answer given is
+    kept in `readyz_answers`."""
+
+    # More warm-up requests after one rollout than any test needs (one warm-up's 120 s bound, one request a second,
+    # allows 121, and two observations follow a rollout): a warm-up that lost its bound fails here at once instead of
+    # asking forever.
+    WARM_UP_REQUEST_CAP = 300
+
+    def __init__(self, env_durability=None, configmap_durability=None, rolled_digests=None, readyz=None):
+        self.durability, self.configmap_durability = env_durability, configmap_durability
+        self.generation, self.pods, self.settings = 0, {}, []
+        self.rolled_digests = dict(rolled_digests or {})
+        self.readyz_after, self.readyz_answers, self.pending, self.serving = dict(readyz or {}), [], [], True
+        self.roll()
+
+    @staticmethod
+    def new_pod():
+        """A pod's state when it starts: every counter at 0."""
+        return {"restarts": 0, "refusals": dict.fromkeys(("admission", "store", "timeout"), 0),
+                "dropped": dict.fromkeys(("closed", "full", "control_full", "disconnected", "sink_error", "sqlite",
+                                          "postgres"), 0), "queue": []}
+
+    def roll(self):
+        """A rollout: two new pods, whose counters start at 0."""
+        self.generation += 1
+        self.pods = {f"greengateway-{self.generation}c9d7-{suffix}": self.new_pod() for suffix in ("ab3cd", "qw4rt")}
+        self.asked = 0
+
+    def replace_first(self):
+        """The first pod in name order is replaced by a new one, whose name sorts after the other's."""
+        gone = sorted(self.pods)[0]
+        del self.pods[gone]
+        self.pods[gone.rsplit("-", 1)[0] + "-zz9xy"] = self.new_pod()
+
+    def set(self, assignment):
+        self.settings.append(assignment)
+        self.durability = None if assignment == "AUDIT_DURABILITY-" else assignment.split("=", 1)[1]
+        self.roll()
+        if assignment in self.rolled_digests:
+            self.pods[sorted(self.pods)[0]]["digest"] = self.rolled_digests[assignment]
+        after = self.readyz_after.get(assignment, ())
+        self.serving, self.pending = after is not None, list(after or ())
+
+    def answer(self):
+        """What one GET of /readyz through NodePort 30080 gets: no connection while the gateway does not serve, else
+        the answers pending after the last rollout or fault, in order, then 200. Raises after WARM_UP_REQUEST_CAP
+        requests since the last rollout."""
+        if self.asked >= self.WARM_UP_REQUEST_CAP:
+            raise AssertionError(f"the warm-up sent more than {self.WARM_UP_REQUEST_CAP} requests: it lost its bound")
+        self.asked += 1
+        answer = "error:connection" if not self.serving else self.pending.pop(0) if self.pending else 200
+        self.readyz_answers.append(answer)
+        return answer
+
+    def env(self):
+        return [{"name": "ADMIN_LISTEN_ADDR", "value": "0.0.0.0:9090"}] + (
+            [{"name": "AUDIT_DURABILITY", "value": self.durability}] if self.durability else [])
+
+    def deployment(self):
+        return {"metadata": {"name": "greengateway"}, "spec": {"template": {"spec": {"containers": [
+            {"name": "gateway", "env": self.env(), "envFrom": [{"configMapRef": {"name": "greengateway-cluster"}},
+                                                               {"configMapRef": {"name": "greengateway"}}]}]}}}}
+
+    def configmap(self, name):
+        data = {"STATE_BACKEND": "postgres"} if name == "greengateway-cluster" else {"LISTEN_ADDR": "0.0.0.0:8080"}
+        if name == "greengateway" and self.configmap_durability:
+            data["AUDIT_DURABILITY"] = self.configmap_durability
+        return {"metadata": {"name": name}, "data": data}
+
+    def pod_list(self):
+        return {"items": [{"metadata": {"name": name}, "spec": {"containers": [{"name": "gateway", "env": self.env()}]},
+                           "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}],
+                                      "containerStatuses": [{"name": "gateway", "restartCount": pod["restarts"],
+                                                             "imageID": f"{GATEWAY_REPOSITORY}@"
+                                                                        f"{pod.get('digest', RELEASE)}"}]}}
+                          for name, pod in sorted(self.pods.items())]}
+
+    def metrics(self, name):
+        pod = self.pods.get(name)
+        if pod is None:
+            return None
+        depth = pod["queue"].pop(0) if pod["queue"] else 0
+        lines = ["# HELP greengateway_audit_durability_refusals_total Requests refused.",
+                 "# TYPE greengateway_audit_durability_refusals_total counter"]
+        lines += [f'greengateway_audit_durability_refusals_total{{reason="{reason}"}} {count}'
+                  for reason, count in pod["refusals"].items()]
+        lines += ["# TYPE audit_events_dropped_total counter"]
+        lines += [f'audit_events_dropped_total{{reason="{reason}"}} {count}'
+                  for reason, count in pod["dropped"].items()]
+        lines += ["# TYPE greengateway_audit_queue_depth gauge", f"greengateway_audit_queue_depth {depth}",
+                  "greengateway_audit_queue_capacity 8192", 'greengateway_http_requests_total{status="200"} 412']
+        return "\n".join(lines) + "\n"
+
+
+class MonitoringFakePostgres(FakePostgres):
+    """FakePostgres with the runtime role's INSERT privilege on the audit table, which the audit-only fault
+    revokes and grants; `revoke_failures` REVOKEs and `grant_failures` GRANTs take no effect."""
+
+    def __init__(self, grant_failures=0, revoke_failures=0, **knobs):
+        super().__init__(**knobs)
+        self.insert_granted, self.grant_failures, self.privilege_calls = True, grant_failures, []
+        self.revoke_failures = revoke_failures
+
+    def psql(self, pod, sql, stdin, qr):
+        if sql not in (qr.PRIVILEGE_SQL, qr.REVOKE_SQL, qr.GRANT_SQL):
+            return super().psql(pod, sql, stdin, qr)
+        if self.replicas.get(pod.rsplit("-", 1)[0]) != 1:
+            return 1, ""
+        self.privilege_calls.append((pod, sql))
+        if sql == qr.REVOKE_SQL:
+            if self.revoke_failures:
+                self.revoke_failures -= 1
+            else:
+                self.insert_granted = False
+        elif sql == qr.GRANT_SQL:
+            if self.grant_failures:
+                self.grant_failures -= 1
+            else:
+                self.insert_granted = True
+        return 0, (("t" if self.insert_granted else "f") + "\n") if sql == qr.PRIVILEGE_SQL else ""
+
+
+PROMETHEUS_STATE = {"health": {}, "missing_groups": (), "targets_up": 2, "alertmanagers": 1}
+
+
+class MonitoringFakeTools(FakeTools):
+    """FakeTools with Part 3's cluster: the gateway's durability setting and audit counters; Prometheus's and
+    Alertmanager's HTTP APIs and every gateway pod's /metrics behind port-forwards (loopback servers); the
+    webhook stub's log; the reference gateway's /readyz through NodePort 30080, which the audit-outage drill's
+    warm-ups ask (kept as calls, ["GET", url]); and the audit-outage observer, which runs the driver's own fault
+    command in process, with the drill token in its environment as observe would hand it over.
+
+    Knobs: `prometheus` (rule health, missing groups, scraped targets, Alertmanagers), `route` (the receiver
+    Alertmanager gives the synthetic alert), `alertmanager_unready` (its first /-/ready answers that are
+    503), `webhook` (whether the stub logs it), `stale_webhook` (the stub's log also holds a notification from
+    two minutes before), `outage` ({observation: {"restart": True, "replace": True, "verdict": "failed",
+    "queue": [n, ...], "readyz": [answer, ...]}}: "verdict" "aborted" aborts on the baseline, running no fault
+    command; "readyz" is what /readyz answers first after that observation's fault, as after a primary scale-back)
+    and `scale_up_failures` (scale --replicas=1 calls that fail).
+    """
+
+    def __init__(self, *, gateway=None, postgres=None, prometheus=None, route="qualification-reference", webhook=True,
+                 stale_webhook=False, outage=None, scale_up_failures=0, alertmanager_unready=0, **knobs):
+        super().__init__(postgres=postgres or MonitoringFakePostgres(), **knobs)
+        self.gateway = gateway or FakeGateway()
+        self.prometheus = dict(PROMETHEUS_STATE, **(prometheus or {}))
+        self.route, self.webhook, self.outage = route, webhook, outage or {}
+        self.stale_webhook = stale_webhook
+        self.scale_up_failures = scale_up_failures
+        # How many of Alertmanager's first /-/ready answers are 503.
+        self.alertmanager_unready, self.alertmanager_ready_reads = alertmanager_unready, 0
+        self.alerts, self.forwards, self.endpoints, self.fault_outputs = [], [], {}, {}
+
+    def close(self):
+        for endpoint in self.endpoints.values():
+            endpoint.close()
+
+    def http_status(self, url, timeout):
+        """The audit-outage drill's warm-up: one anonymous GET of the reference gateway's /readyz through NodePort
+        30080. Any other GET is FakeTools' (the upgrade drill's)."""
+        if url != "http://127.0.0.1:30080/readyz":
+            return super().http_status(url, timeout)
+        self.calls.append(types.SimpleNamespace(command=["GET", url], stdin=None, env=None, session=False,
+                                                fault=self.in_fault))
+        if timeout != 5.0:
+            raise AssertionError(f"unexpected GET {url} with a {timeout} s timeout")
+        return self.gateway.answer()
+
+    # -- port-forwards ---------------------------------------------------------------------------------
+
+    def forward(self, command):
+        command = [str(part) for part in command]
+        self.assert_context(command)
+        self.calls.append(types.SimpleNamespace(command=command, stdin=None, env=None, session=False,
+                                                fault=self.in_fault))
+        target = command[command.index("port-forward") + 1]
+        if target not in self.endpoints:
+            self.endpoints[target] = FakeEndpoint(lambda *request: self.serve(target, *request))
+        forward = types.SimpleNamespace(port=self.endpoints[target].port, target=target, closed=False,
+                                        namespace=option(command, "--namespace"),
+                                        spec=command[command.index("port-forward") + 2:])
+        forward.close = lambda: setattr(forward, "closed", True)
+        self.forwards.append(forward)
+        return forward
+
+    def serve(self, target, method, path, query, body):
+        if target.startswith("pod/"):
+            text = self.gateway.metrics(target[4:]) if path == "/metrics" else None
+            return (200, text.encode()) if text is not None else (404, b"")
+        if target == "deployment/gg-ref-prometheus":
+            return self.prometheus_api(path)
+        if target == "service/gg-ref-alertmanager":
+            return self.alertmanager_api(method, path, query, body)
+        return 404, b""
+
+    def prometheus_api(self, path):
+        state, groups = self.prometheus, shipped_rule_groups()
+        if path == "/api/v1/status/buildinfo":
+            data = {"version": "3.14.0", "revision": "x"}
+        elif path == "/api/v1/rules":
+            data = {"groups": [{"name": name, "file": "/etc/prometheus/rules/greengateway.rules.yml", "rules": [
+                {"name": alert, "type": "alerting", "health": state["health"].get(alert, "ok")} for alert in alerts]}
+                for name, alerts in groups.items() if name not in state["missing_groups"]]}
+        elif path == "/api/v1/targets":
+            data = {"activeTargets": [{"labels": {"job": "greengateway", "instance": f"10.244.0.{index}:8080",
+                                                  "deployment_mode": "cluster"},
+                                       "health": "up" if index < state["targets_up"] else "down"}
+                                      for index in range(2)], "droppedTargets": []}
+        elif path == "/api/v1/alertmanagers":
+            data = {"activeAlertmanagers": [{"url": "http://10.96.0.20:9093/api/v2/alerts"}] * state["alertmanagers"]}
+        elif path == "/api/v1/alerts":
+            data = {"alerts": [{"labels": {"alertname": "GreenGatewayExpectedTargetsMissing"}, "state": "firing"},
+                               {"labels": {"alertname": "GreenGatewayMonitoringConfigurationInvalid",
+                                           "instance": "10.244.0.7:8080"}, "state": "pending"},
+                               {"labels": {"alertname": "GreenGatewayMonitoringConfigurationInvalid",
+                                           "instance": "10.244.0.8:8080"}, "state": "pending"}]}
+        else:
+            return 404, b""
+        return 200, json.dumps({"status": "success", "data": data}).encode()
+
+    def alertmanager_api(self, method, path, query, body):
+        if path == "/-/ready":
+            self.alertmanager_ready_reads += 1
+            return (200, b"OK") if self.alertmanager_ready_reads > self.alertmanager_unready else (503, b"")
+        if path != "/api/v2/alerts":
+            return 404, b""
+        if method == "POST":
+            for alert in json.loads(body):
+                receiver = self.route if alert["labels"].get("alertname") == q.DRILL_ALERT else "discard"
+                self.alerts.append(dict(alert, status={"state": "active", "silencedBy": [], "inhibitedBy": []},
+                                        receivers=[{"name": receiver}], posted=q.utc_now()))
+            return 200, b""
+        matchers = [re.fullmatch(r'([^=]+)="(.*)"', value).groups() for key, value in query if key == "filter"]
+        found = [{key: value for key, value in alert.items() if key != "posted"} for alert in self.alerts
+                 if all(alert["labels"].get(key) == value for key, value in matchers)]
+        return 200, json.dumps(found).encode()
+
+    def webhook_log(self):
+        lines = ["2026-12-09T09:00:00+00:00 GET /ready 200"]
+        if self.stale_webhook:
+            # A notification logged before the alert was sent: an earlier one, never this alert's.
+            lines.append(f"{(q.utc_now() - q.timedelta(seconds=120)).replace(microsecond=0).isoformat()} "
+                         "POST /alerts 204")
+        if self.webhook:
+            for alert in self.alerts:
+                if alert["receivers"] == [{"name": "qualification-reference"}]:
+                    at = (alert["posted"] + q.timedelta(seconds=1)).replace(microsecond=0)
+                    lines.append(f"{at.isoformat()} POST /alerts 204")
+        return "".join(line + "\n" for line in lines)
+
+    # -- kubectl and the kit -----------------------------------------------------------------------------
+
+    def kubectl(self, command, stdin=None):
+        self.assert_context(command)
+        arguments = command[command.index("--context") + 2:]
+        if "--namespace" in arguments:
+            index = arguments.index("--namespace")
+            arguments = arguments[:index] + arguments[index + 2:]
+        if arguments[:3] == ["get", "deployment", "greengateway"]:
+            return self.done(json.dumps(self.gateway.deployment()))
+        if arguments[:2] == ["get", "configmap"]:
+            return self.done(json.dumps(self.gateway.configmap(arguments[2])))
+        if arguments[:3] == ["set", "env", "deployment/greengateway"]:
+            self.gateway.set(arguments[-1])
+            return self.done()
+        if arguments[:2] == ["get", "pods"] and option(arguments, "-l") == "app=greengateway":
+            return self.done(json.dumps(self.gateway.pod_list()))
+        if arguments[:2] == ["logs", "deployment/gg-ref-alert-receiver"]:
+            return self.done(self.webhook_log())
+        if arguments[0] == "scale" and arguments[2] == "--replicas=1" and self.scale_up_failures:
+            self.scale_up_failures -= 1
+            return self.done(code=1, stderr="error: the scale was refused\n")
+        return super().kubectl(command, stdin)
+
+    def script(self, name, arguments, env):
+        if name == "qualification.py" and arguments[0] == "alert":
+            # The kit's alert command, for real, in the environment the driver gave it.
+            with mock.patch.dict(os.environ, dict(env, **NO_PROXY), clear=True):
+                code, output = captured(q.main, list(arguments))
+            return types.SimpleNamespace(returncode=code, stdout=output, stderr="")
+        if name == "qualification.py" and arguments[0] == "observe" and \
+                option(arguments, "--drill").startswith("audit-outage-"):
+            return self.observe_outage(arguments, env)
+        return super().script(name, arguments, env)
+
+    def observe_outage(self, arguments, env):
+        """The kit's observer around one audit-outage fault: 40 probes one second apart, the fault command run
+        in process between the 20th and the 21st, and what each fault does in each mode. A primary outage
+        times out probes 21 to 30 in either mode and drops post-decision events; under required an
+        audit-only fault refuses probes 21 to 30 with 503 (reason store); under best_effort it serves them,
+        and their audit rows are lost."""
+        drill, run_id = option(arguments, "--drill"), option(arguments, "--run-id")
+        directory = Path(option(arguments, "--output-dir"))
+        directory.mkdir(parents=True, exist_ok=True)
+        knobs = self.outage.get(drill, {})
+        self.tokens[drill] = env.get("GREENGATEWAY_BEARER_TOKEN")
+        fault = arguments[arguments.index("--") + 1:]
+        if fault[:3] != [sys.executable, str(ROOT / "scripts" / "qualification_reference.py"), "fault"]:
+            raise AssertionError("the fault command is the driver's own fault sub-command")
+        if knobs.get("verdict") == "aborted":
+            return self.aborted(directory, run_id, drill, "command", int(option(arguments, "--replicas")), None)
+        self.in_fault = True
+        try:
+            with mock.patch.dict(os.environ, {"GREENGATEWAY_BEARER_TOKEN": self.tokens[drill]}):
+                code, self.fault_outputs[drill] = captured(importlib.import_module("qualification_reference").main,
+                                                           fault[2:], runner=self)
+        finally:
+            self.in_fault = False
+        primary, required = drill.endswith("-primary"), self.gateway.durability is None
+        start = q.utc_now() - q.timedelta(seconds=90)
+        fault_at = start + q.timedelta(seconds=20.5)
+        markers, lost = [], set()
+        for seq in range(1, 41):
+            sent, during = start + q.timedelta(seconds=seq), 21 <= seq <= 30
+            status, error = (None, "timeout") if during and primary else (503, None) if during and required \
+                else (200, None)
+            if during and not primary and not required:
+                lost.add(seq)
+            markers.append({"seq": seq, "sent_at": q.iso(sent), "acknowledged_at": q.iso(sent + q.timedelta(
+                milliseconds=40)), "status": status, "error": error, "ok": status == 200})
+        for pod in self.gateway.pods.values():
+            if primary:
+                pod["dropped"]["postgres"] += 7
+            elif required:
+                pod["refusals"]["store"] += 5
+                pod["dropped"]["postgres"] += 6
+            else:
+                pod["dropped"]["postgres"] += 5
+            pod["queue"] = list(knobs.get("queue", []))
+        if knobs.get("restart"):
+            first = self.gateway.pods[sorted(self.gateway.pods)[0]]
+            first.update(restarts=1, refusals=dict.fromkeys(first["refusals"], 0),
+                         dropped=dict.fromkeys(first["dropped"], 0))
+        if knobs.get("replace"):
+            self.gateway.replace_first()
+        # What /readyz answers first once the fault is undone, as while the replicas reconnect after a primary
+        # scale-back; the observer, which saw the recovery, has ended by then.
+        self.gateway.pending = list(knobs.get("readyz", ()))
+        disrupted = primary or required
+        passed = code == 0 and knobs.get("verdict", "passed") == "passed"
+        record = {"schema_version": 1, "kind": "greengateway-qualification-observation", "run_id": run_id,
+                  "drill": drill, "mode": "command", "fault_at": q.iso(fault_at), "fault_command_exit": code,
+                  "fault_command_seconds": 10.0,
+                  "recovered_at": q.iso(start + q.timedelta(seconds=31) if disrupted else fault_at),
+                  "detection_seconds": 0.5 if disrupted else None, "rto_seconds": 10.5 if disrupted else 0.0,
+                  "longest_traffic_outage_seconds": 10.0 if disrupted else 0.0, "markers": markers,
+                  "verdict": "passed" if passed else "failed",
+                  "reasons": [] if passed else ["the fault command did not exit 0"] if code else ["chosen"]}
+        (directory / f"observe-{drill}.json").write_text(json.dumps(record), encoding="utf-8")
+        (directory / "audit-markers.sql").write_text(q.audit_marker_sql(run_id), encoding="utf-8")
+        self.postgres.markers, self.postgres.marker_run_id, self.postgres.lost = markers, run_id, lost
+        return self.done(self.fault_outputs[drill] + f"observation {record['verdict']}\n", code=0 if passed else 1)
+
+
+class MonitoringHarness(DriverHarness):
+    """DriverHarness for the Part 3 drills. Their polls and each fault's planned duration run on FakeTools' clock,
+    which moves only when the driver sleeps, so they take no time and a wait that never ends reaches its bound at
+    once; `held` keeps each fault's planned duration. It holds no tests of its own."""
+
+    def setUp(self):
+        super().setUp()
+        self.held = []
+        hold = self.qr.Fault.hold
+
+        def held(fault, seconds):
+            self.held.append(seconds)
+            hold(fault, seconds)
+        self.enterContext(mock.patch.object(self.qr.Fault, "hold", held))
+
+    def tools(self, **knobs):
+        tools = MonitoringFakeTools(**knobs)
+        self.addCleanup(tools.close)
+        return tools
+
+    @staticmethod
+    def kit_calls(tools, command):
+        return [call for call in tools.calls if call.command[0] == sys.executable and len(call.command) > 2
+                and Path(call.command[1]).name == "qualification.py" and call.command[2] == command]
+
+
+class ReferenceAlertDrillTests(MonitoringHarness):
+    """The alert drill of the reference run (#389 Part 3, box 3) against MonitoringFakeTools."""
+
+    def test_the_alert_drill_posts_one_synthetic_alert_and_reads_the_webhook_stub(self):
+        tools = self.tools()
+        code, output = self.run_driver(tools, "release", "bootstrap", "alert")
+        self.assertEqual(code, 0, output)
+        drill = self.record("alert.json")
+        self.assertEqual([step["step"] for step in drill["steps"]],
+                         ["rules", "monitoring", "prometheus", "synthetic-alert", "webhook", "real-rules"])
+        for step in drill["steps"]:
+            self.assertIn(f"reference alert: {step['step']}: ", output)
+        # The rules are the shipped file, as it is, in the ConfigMap Prometheus mounts.
+        created = [document for document in tools.created
+                   if document["items"][0]["metadata"]["name"] == self.qr.RULES_CONFIGMAP]
+        self.assertEqual(len(created), 1)
+        rules = created[0]["items"][0]
+        self.assertEqual((rules["kind"], rules["metadata"]["namespace"]), ("ConfigMap", "gg-ref-monitoring"))
+        self.assertEqual(rules["data"], {"greengateway.rules.yml": SHIPPED_RULES.read_text(encoding="utf-8")})
+        self.assertEqual(drill["rules_sha256"], hashlib.sha256(SHIPPED_RULES.read_bytes()).hexdigest())
+        # Bootstrap did not apply the monitoring file; the drill did, then waited for its three Deployments.
+        applied = [name for name, _ in tools.applied]
+        self.assertEqual(applied.count("40-monitoring.yaml"), 1)
+        self.assertEqual(applied[-1], "40-monitoring.yaml")
+        rollouts = [joined(call) for call in tools.calls if "rollout" in call.command
+                    and "gg-ref-monitoring" in call.command]
+        self.assertEqual(len(rollouts), 3)
+        # One synthetic alert, posted by the kit through a port-forward to the Alertmanager Service.
+        alerts = self.kit_calls(tools, "alert")
+        self.assertEqual(len(alerts), 1)
+        command, env = alerts[0].command, alerts[0].env
+        for flag, value in (("--severity", "critical"), ("--owner", "gateway-operations"),
+                            ("--expect-receiver", "qualification-reference"), ("--hold-minutes", "10"),
+                            ("--timeout-seconds", "120"), ("--run-id", drill["run_id"]),
+                            ("--output-dir", str(self.records / "alert"))):
+            self.assertEqual(option(command, flag), value, flag)
+        self.assertIn("--synthetic", command)
+        manager = next(forward for forward in tools.forwards if forward.target == "service/gg-ref-alertmanager")
+        self.assertEqual(option(command, "--alertmanager-url"), f"http://127.0.0.1:{manager.port}")
+        self.assertEqual((manager.namespace, manager.spec), ("gg-ref-monitoring", [":9093", "--address", "127.0.0.1"]))
+        for name in ("ALERTMANAGER_BEARER_TOKEN", "ALERTMANAGER_URL", "GREENGATEWAY_BEARER_TOKEN"):
+            self.assertNotIn(name, env)
+        self.assertEqual([alert["labels"]["alertname"] for alert in tools.alerts], [q.DRILL_ALERT])
+        self.assertTrue(all(forward.closed for forward in tools.forwards))
+        self.assertTrue(all(forward.target in ("deployment/gg-ref-prometheus", "service/gg-ref-alertmanager")
+                            for forward in tools.forwards))
+        # The kit's record says routed, to qualification-reference; the stub logged the notification.
+        kit = self.record("alert/alert.json")
+        self.assertEqual((kit["verdict"], kit["alert"]["receivers"]), ("routed", ["qualification-reference"]))
+        self.assertEqual((drill["verdict"], drill["alert_receivers"], drill["webhook_notifications"]),
+                         ("passed", ["qualification-reference"], 1))
+        self.assertLessEqual(drill["webhook_after_seconds"], 2)
+        self.assertEqual(drill["prometheus"], {"version": "3.14.0", "groups_missing": [], "rules_missing": [],
+                                               "rules_in_error": [], "rules_not_evaluated": [],
+                                               "alert_rules": sum(map(len, shipped_rule_groups().values())),
+                                               "targets_up": 2, "targets": 2, "alertmanagers": 1})
+        self.assertEqual(drill["shipped_rules_active"], [
+            {"alert": "GreenGatewayExpectedTargetsMissing", "state": "firing"},
+            {"alert": "GreenGatewayMonitoringConfigurationInvalid", "state": "pending"}])
+        for said in (f"Prometheus 3.14.0 loaded the 2 shipped rule groups ({drill['prometheus']['alert_rules']} alert "
+                     "rules, all evaluated ok), sends to 1 Alertmanager, and scrapes 2 of 2 gateway replicas",
+                     "Alertmanager routed the synthetic GreenGatewayQualificationDrill alert to "
+                     "qualification-reference",
+                     "the qualification-reference webhook stub logged 1 notification",
+                     "(routed to discard, never delivered): GreenGatewayExpectedTargetsMissing (firing), "
+                     "GreenGatewayMonitoringConfigurationInvalid (pending)",
+                     "reference alert: passed; GreenGatewayQualificationDrill routed to qualification-reference"):
+            self.assertIn(said, output)
+        self.assertNotIn("10.244.0.", output)
+
+    def test_the_alert_drill_fails_on_rules_routing_or_webhook_but_only_records_the_scrape(self):
+        def run(name, **knobs):
+            # FakeTools' clock reaches the driver's own bounds at once. Prometheus's alone is cut to one read here:
+            # each read is four requests to a loopback server.
+            records = self.directory / name
+            with mock.patch.multiple(self.qr, PROMETHEUS_SECONDS=0):
+                code, output = self.run_driver(self.tools(**knobs), "release", "bootstrap", "alert", records=records)
+            return code, output, self.record("alert.json", records), self.evidence(records)["drills"]["alert_delivery"]
+        # Scraping one replica is a fact, not a failure: routing does not depend on it.
+        code, output, drill, evidence = run("one-target", prometheus={"targets_up": 1})
+        self.assertEqual((code, drill["verdict"]), (0, "passed"), output)
+        self.assertIn("scrapes 1 of 2 gateway replicas (recorded, not judged", output)
+        self.assertEqual(evidence["status"], "waived")
+        # An Alertmanager that needs a moment behind its new port-forward is asked again before the kit posts.
+        code, output, drill, evidence = run("slow-forward", alertmanager_unready=2)
+        self.assertEqual((code, drill["verdict"], evidence["status"]), (0, "passed", "waived"), output)
+        failing = {
+            "rule-in-error": ({"prometheus": {"health": {"GreenGatewayAuditLoss": "err"}}}, "prometheus",
+                              "shipped rules in error: GreenGatewayAuditLoss"),
+            "group-missing": ({"prometheus": {"missing_groups": ("greengateway-authority-events-v1",)}}, "prometheus",
+                              "did not load the shipped rule groups greengateway-authority-events-v1"),
+            "no-alertmanager": ({"prometheus": {"alertmanagers": 0}}, "prometheus",
+                                "Prometheus discovered no Alertmanager"),
+            "wrong-route": ({"route": "discard"}, "synthetic-alert",
+                            "the alert did not route to qualification-reference"),
+            "no-webhook": ({"webhook": False}, "webhook", "the qualification-reference webhook stub logged no "
+                                                          "notification"),
+            "alertmanager-unready": ({"alertmanager_unready": 10}, "synthetic-alert",
+                                     "GET /-/ready answered HTTP 503"),
+        }
+        for name, (knobs, step, reason) in failing.items():
+            with self.subTest(case=name):
+                code, output, drill, evidence = run(name, **knobs)
+                self.assertEqual(code, 1, output)
+                self.assertEqual([s["step"] for s in drill["steps"] if s["status"] == "failed"], [step])
+                self.assertIn(reason, drill["reasons"][0])
+                self.assertIn(f"reference alert: failed at step {step}: ", output)
+                if step == "webhook":
+                    # A wait that never ends fails at the driver's own bound, by the runner's clock.
+                    self.assertIn(f"within {self.qr.WEBHOOK_SECONDS} s of the alert", drill["reasons"][0])
+                # A failed routing proof is failed, never waived; the notes claim only what passed.
+                self.assertEqual(evidence["status"], "failed")
+                self.assertEqual(evidence["measured"]["alert"], q.DRILL_ALERT)
+                self.assertNotIn("logged the notification", evidence["notes"])
+                if step != "webhook":
+                    self.assertNotIn("routed the synthetic", evidence["notes"])
+
+    def test_a_webhook_notification_logged_before_the_alert_does_not_count(self):
+        # Added for the review of Part 3: only a notification the stub logged at or after the alert was sent counts.
+        tools = self.tools(stale_webhook=True, webhook=False)
+        code, output = self.run_driver(tools, "release", "bootstrap", "alert")
+        self.assertEqual(code, 1, output)
+        drill = self.record("alert.json")
+        self.assertEqual([s["step"] for s in drill["steps"] if s["status"] == "failed"], ["webhook"])
+        self.assertIn(f"logged no notification within {self.qr.WEBHOOK_SECONDS} s of the alert", drill["reasons"][0])
+        self.assertEqual(self.evidence()["drills"]["alert_delivery"]["status"], "failed")
+        # Beside this alert's own notification, the earlier one is not counted.
+        records = self.directory / "both"
+        code, output = self.run_driver(self.tools(stale_webhook=True), "release", "bootstrap", "alert", records=records)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.record("alert.json", records)["webhook_notifications"], 1)
+
+    def test_the_port_forward_helper_reads_the_port_and_drains_kubectl_output(self):
+        lines = (["Forwarding from 127.0.0.1:41234 -> 9090\n", "Forwarding from [::1]:41234 -> 9090\n"]
+                 + ["Handling connection for 41234\n"] * 5000)
+        read = []
+
+        class Process:
+            made = []
+
+            def __init__(self, command, **options):
+                self.command, self.options, self.terminated = command, options, False
+                self.stdout = (read.append(line) or line for line in self.output)
+                Process.made.append(self)
+
+            def poll(self):
+                return None if not self.terminated else 0
+
+            def terminate(self):
+                self.terminated = True
+
+            def wait(self, timeout=None):
+                return 0
+        Process.output = lines
+        command = ["kubectl", "--context", "kind-gg-ref", "--namespace", "gg-ref-monitoring", "port-forward",
+                   "deployment/gg-ref-prometheus", ":9090", "--address", "127.0.0.1"]
+        with mock.patch.object(self.qr.subprocess, "Popen", Process):
+            forward = self.qr.Runner().forward(command)
+            self.assertEqual(forward.port, 41234)
+            deadline = time.monotonic() + 5
+            while len(read) < len(lines) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            # kubectl's output is read to its end while the forward lives, so its pipe never fills.
+            self.assertEqual(len(read), len(lines))
+            forward.close()
+        made = Process.made[-1]
+        self.assertTrue(made.terminated)
+        self.assertEqual(made.command, command)
+        self.assertEqual(made.options["stdin"], subprocess.DEVNULL)
+        # A forward that never reports its port is stopped, and the step fails naming only the target.
+        Process.output = ["error: unable to forward port\n"]
+        with mock.patch.object(self.qr.subprocess, "Popen", Process):
+            with self.assertRaisesRegex(self.qr.StepFailed, "^kubectl port-forward to deployment/gg-ref-prometheus "
+                                                            "reported no local port within 0.2 s$"):
+                self.qr.Forward(command, seconds=0.2)
+        self.assertTrue(Process.made[-1].terminated)
+        # The driver reads through the forward with no proxy, whatever the environment says.
+        endpoint = FakeEndpoint(lambda method, path, query, body: (200, b"ok") if path == "/metrics" else (404, b""))
+        self.addCleanup(endpoint.close)
+        with mock.patch.dict(os.environ, {"HTTP_PROXY": "http://192.0.2.1:9", "http_proxy": "http://192.0.2.1:9",
+                                          "NO_PROXY": "", "no_proxy": ""}):
+            self.assertEqual(self.qr.local_get(endpoint.port, "/metrics"), "ok")
+            with self.assertRaisesRegex(self.qr.StepFailed, "^GET /other answered HTTP 404$"):
+                self.qr.local_get(endpoint.port, "/other?x=1")
+
+
+class ReferenceAuditOutageTests(MonitoringHarness):
+    """The audit-outage drill of the reference run (#389 Part 3, box 5) and its fault command."""
+
+    def run_fault(self, tools, *arguments):
+        return captured(self.qr.main, ["fault", "--context", "kind-gg-ref", "--kubectl", "kubectl", *arguments],
+                        runner=tools)
+
+    def observations(self, tools):
+        return [call for call in self.kit_calls(tools, "observe")]
+
+    def test_the_outage_drill_runs_once_per_durability_mode_with_a_fault_command(self):
+        tools = self.tools()
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 0, output)
+        drill = self.record("audit-outage.json")
+        observes = self.observations(tools)
+        self.assertEqual([option(call.command, "--drill") for call in observes], list(OUTAGE_OBSERVATIONS))
+        run_ids = [option(call.command, "--run-id") for call in observes]
+        self.assertEqual(run_ids, [drill["run_id"] + suffix for suffix in ("-rq-pri", "-rq-aud", "-be-pri", "-be-aud")])
+        self.assertEqual(len(set(run_ids)), 4)
+        for call in observes:
+            name = option(call.command, "--drill")
+            command, fault = call.command[:call.command.index("--")], call.command[call.command.index("--") + 1:]
+            with self.subTest(observation=name):
+                self.assertIs(call.session, True)
+                self.assertEqual("--expect-disruption" in command, name != "audit-outage-best-effort-audit-only")
+                for flag, value in (("--url", "http://127.0.0.1:30080/reference/probe"), ("--replicas", "2"),
+                                    ("--expect-digest", RELEASE), ("--baseline-seconds", "60"),
+                                    ("--stable-seconds", "60"), ("--namespace", "gg-ref"),
+                                    ("--timeout-seconds", "600" if name.endswith("-primary") else "300"),
+                                    ("--output-dir", str(self.records / "audit-outage" /
+                                                         name.replace("audit-outage-", "")))):
+                    self.assertEqual(option(command, flag), value, flag)
+                self.assertEqual(fault[:3], [sys.executable, str(ROOT / "scripts" / "qualification_reference.py"),
+                                             "fault"])
+                self.assertEqual((option(fault, "--context"), option(fault, "--seconds")), ("kind-gg-ref", "300"))
+                if name.endswith("-primary"):
+                    self.assertEqual(fault[7:9], ["primary-outage", "--statefulset"])
+                    self.assertEqual(option(fault, "--statefulset"), "gg-ref-postgres-primary")
+                else:
+                    self.assertEqual(fault[7:9], ["audit-only", "--pod"])
+                    self.assertEqual(option(fault, "--pod"), "gg-ref-postgres-primary-0")
+                # Each observation has its own token, only in the observer's environment.
+                self.assertEqual(call.env["GREENGATEWAY_BEARER_TOKEN"], tools.tokens[name])
+        self.assertEqual(len(set(tools.tokens[name] for name in OUTAGE_OBSERVATIONS)), 4)
+        for call in tools.calls:
+            if call.fault:
+                self.assertIsInstance(call.env, dict)
+                self.assertNotIn("GREENGATEWAY_BEARER_TOKEN", call.env)
+        # required first, then best_effort, then the committed default again: the mode is set between the
+        # second and third observation, and removed after the fourth.
+        self.assertEqual(tools.gateway.settings, ["AUDIT_DURABILITY=best_effort", "AUDIT_DURABILITY-"])
+        sets = [i for i, call in enumerate(tools.calls) if call.command[-1].startswith("AUDIT_DURABILITY")]
+        observe_at = [tools.calls.index(call) for call in observes]
+        self.assertTrue(observe_at[1] < sets[0] < observe_at[2] and observe_at[3] < sets[1])
+        self.assertEqual(tools.gateway.durability, None)
+        # Each fault ran and was undone: the primary scaled to 0 and back, INSERT revoked and granted back.
+        self.assertEqual(tools.postgres.replicas, {"gg-ref-postgres-primary": 1, "gg-ref-postgres-standby": 1})
+        self.assertIs(tools.postgres.insert_granted, True)
+        self.assertEqual(sum("--replicas=0" in call.command for call in tools.calls), 2)
+        self.assertEqual([sql for _, sql in tools.postgres.privilege_calls].count(self.qr.REVOKE_SQL), 2)
+        self.assertEqual(self.held, [300] * 4)
+        for name in OUTAGE_OBSERVATIONS:
+            fault_output = tools.fault_outputs[name]
+            self.assertIn("reference fault: passed", fault_output)
+            self.assertIn("reference fault: scale-up: scaled statefulset/gg-ref-postgres-primary back to 1 replica"
+                          if name.endswith("-primary") else "reference fault: grant: granted INSERT on "
+                          "greengateway.audit_events back to the runtime role greengateway", fault_output)
+        # The record and the job log.
+        self.assertEqual(drill["verdict"], "passed")
+        self.assertEqual([(entry["mode"], entry["fault"]) for entry in drill["observations"]],
+                         [("required", "primary"), ("required", "audit-only"), ("best_effort", "primary"),
+                          ("best_effort", "audit-only")])
+        self.assertIs(drill["durability_restored"], True)
+        for step in ("durability-default", "set-best-effort", "restore-default", "required primary: observe",
+                     "best-effort audit-only: reconcile"):
+            self.assertIn(f"reference audit-outage: {step}: ", output)
+        self.assertIn("reference audit-outage: passed; counts of 4 of 4 observations recorded for the owner's box-5 "
+                      "decision; nothing decided", output)
+        self.assertEqual(q.secret_findings(drill), [])
+
+    def test_the_current_primary_is_found_through_the_primary_service_selector(self):
+        run = self.qr.Run(self.qr.build_parser().parse_args(self.arguments()), self.tools(), self.records,
+                          self.directory)
+        self.assertEqual(quietly(run.outage_primary), ("gg-ref-postgres-primary", "gg-ref-postgres-primary-0"))
+        # After db-failover the Service selects the promoted standby, whatever the StatefulSets are named.
+        promoted = MonitoringFakePostgres(serving="standby")
+        promoted.scale("gg-ref-postgres-primary", 0)
+        tools = self.tools(postgres=promoted)
+        run = self.qr.Run(self.qr.build_parser().parse_args(self.arguments()), tools, self.records, self.directory)
+        self.assertEqual(quietly(run.outage_primary), ("gg-ref-postgres-standby", "gg-ref-postgres-standby-0"))
+        code, output = self.run_fault(tools, "primary-outage", "--statefulset", "gg-ref-postgres-standby",
+                                      "--seconds", "300")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(promoted.replicas, {"gg-ref-postgres-primary": 0, "gg-ref-postgres-standby": 1})
+        # None selected, two selected, or a primary in recovery: refused.
+        for change, message in ((lambda p: p.scale("gg-ref-postgres-primary", 0), "selects 0 PostgreSQL"),
+                                (lambda p: p.selector.pop("postgres-instance"), "selects 2 PostgreSQL"),
+                                (lambda p: p.in_recovery.update({"gg-ref-postgres-primary": True}), "is in recovery")):
+            with self.subTest(message=message):
+                postgres = MonitoringFakePostgres()
+                change(postgres)
+                run = self.qr.Run(self.qr.build_parser().parse_args(self.arguments()), self.tools(postgres=postgres),
+                                  self.records, self.directory)
+                with self.assertRaisesRegex(self.qr.StepFailed, message):
+                    quietly(run.outage_primary)
+        # The fault command refuses a StatefulSet or a pod the Service does not select, changing nothing.
+        for arguments in (("primary-outage", "--statefulset", "gg-ref-postgres-standby", "--seconds", "300"),
+                          ("audit-only", "--pod", "gg-ref-postgres-standby-0", "--seconds", "300")):
+            with self.subTest(arguments=arguments):
+                tools = self.tools()
+                code, output = self.run_fault(tools, *arguments)
+                self.assertEqual(code, 2, output)
+                self.assertIn("reference fault: refused at step preconditions", output)
+                self.assertIn("nothing was changed", output)
+                self.assertFalse(any("scale" in call.command for call in tools.calls))
+                self.assertEqual(tools.postgres.privilege_calls, [])
+        for seconds in ("0", "1801", "5m", "-1"):
+            self.assertEqual(self.run_fault(self.tools(), "audit-only", "--pod", "gg-ref-postgres-primary-0",
+                                            "--seconds", seconds)[0], 2)
+
+    def test_the_fault_command_restores_the_primary_and_the_privilege_even_when_interrupted(self):
+        for interruption in (KeyboardInterrupt, self.qr.Interrupted):
+            def interrupted(fault, seconds, kind=interruption):
+                raise kind()
+            with self.subTest(interruption=interruption.__name__), \
+                    mock.patch.object(self.qr.Fault, "hold", interrupted):
+                tools = self.tools()
+                code, output = self.run_fault(tools, "primary-outage", "--statefulset", "gg-ref-postgres-primary",
+                                              "--seconds", "300")
+                self.assertEqual(code, 1, output)
+                self.assertIn("reference fault: failed at step hold: interrupted", output)
+                scales = [joined(call) for call in tools.calls if "scale" in call.command]
+                self.assertEqual([scale.rsplit(" ", 1)[1] for scale in scales], ["--replicas=0", "--replicas=1"])
+                self.assertEqual(tools.postgres.replicas["gg-ref-postgres-primary"], 1)
+                self.assertIn("reference fault: scale-up: scaled statefulset/gg-ref-postgres-primary back to 1 "
+                              "replica", output)
+                tools = self.tools()
+                code, output = self.run_fault(tools, "audit-only", "--pod", "gg-ref-postgres-primary-0", "--seconds",
+                                              "300")
+                self.assertEqual(code, 1, output)
+                self.assertEqual([sql for _, sql in tools.postgres.privilege_calls if sql != self.qr.PRIVILEGE_SQL],
+                                 [self.qr.REVOKE_SQL, self.qr.GRANT_SQL])
+                self.assertIs(tools.postgres.insert_granted, True)
+        # SIGTERM reaches the fault command as Interrupted, so its finally still restores.
+        fault = self.qr.Fault(types.SimpleNamespace(kubectl="kubectl", context="kind-gg-ref"), None)
+        with self.assertRaises(self.qr.Interrupted):
+            fault.interrupted(15, None)
+        # A restore that fails is reported, and the command exits 1.
+        tools = self.tools(scale_up_failures=1)
+        code, output = self.run_fault(tools, "primary-outage", "--statefulset", "gg-ref-postgres-primary",
+                                      "--seconds", "300")
+        self.assertEqual(code, 1, output)
+        self.assertIn("reference fault: failed at step scale-up: scale-up: kubectl scale statefulset/gg-ref-postgres-"
+                      "primary exited 1", output)
+        tools = self.tools(postgres=MonitoringFakePostgres(grant_failures=1))
+        code, output = self.run_fault(tools, "audit-only", "--pod", "gg-ref-postgres-primary-0", "--seconds", "300")
+        self.assertEqual(code, 1, output)
+        self.assertIn("did not hold INSERT on greengateway.audit_events after GRANT", output)
+        # The fault passes nothing it starts the drill token.
+        with mock.patch.dict(os.environ, {"GREENGATEWAY_BEARER_TOKEN": "held-by-observe"}):
+            fault = self.qr.Fault(types.SimpleNamespace(kubectl="kubectl", context="kind-gg-ref"), None)
+        self.assertNotIn("GREENGATEWAY_BEARER_TOKEN", fault.env)
+
+    def test_per_replica_counts_are_read_through_a_port_forward_to_each_pod(self):
+        tools = self.tools(outage={"audit-outage-required-primary": {"queue": [4, 1]}})
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 0, output)
+        drill = self.record("audit-outage.json")
+        forwards = [forward for forward in tools.forwards if forward.target.startswith("pod/")]
+        self.assertTrue(all((forward.namespace, forward.spec, forward.closed) ==
+                            ("gg-ref", [":8080", "--address", "127.0.0.1"], True) for forward in forwards))
+        # Before and after each observation, each replica; after the first, the drain reads both replicas twice
+        # more, until both queues are empty.
+        self.assertEqual(len(forwards), 4 * 2 * 2 + 2 * 2)
+        first, third = drill["observations"][0], drill["observations"][2]
+        self.assertEqual([row["replica"] for row in first["replicas"]], ["replica-1", "replica-2"])
+        self.assertEqual(first["replicas"][0], {
+            "replica": "replica-1", "pod": "greengateway-1c9d7-ab3cd", "uncounted": None, "restarts": 0,
+            "queue_depth_after": 0, "refusals": {"admission": 0, "store": 0, "timeout": 0},
+            "dropped": {"closed": 0, "full": 0, "control_full": 0, "disconnected": 0, "sink_error": 0, "sqlite": 0,
+                        "postgres": 7}})
+        self.assertEqual(drill["observations"][1]["replicas"][1]["refusals"], {"admission": 0, "store": 5,
+                                                                               "timeout": 0})
+        # The best_effort observations read the new pods the mode switch rolled out.
+        self.assertEqual(third["replicas"][0]["pod"], "greengateway-2c9d7-ab3cd")
+        # Changed on purpose for the review of Part 3: each line says that its counts span the whole observation.
+        lines = [line for line in output.splitlines() if re.match(r"  (required|best_effort) ", line)]
+        self.assertEqual(len(lines), 8)
+        self.assertIn("  required primary outage of 300 s, replica-1, counts over the whole observation: refusals "
+                      "admission 0 store 0 timeout 0; dropped closed 0 full 0 control_full 0 disconnected 0 sink_error "
+                      "0 sqlite 0 postgres 7; restarts 0; queue 0", lines)
+        self.assertIn("  best_effort audit-only fault of 300 s, replica-2, counts over the whole observation: refusals "
+                      "admission 0 store 0 timeout 0; dropped closed 0 full 0 control_full 0 disconnected 0 sink_error "
+                      "0 sqlite 0 postgres 5; restarts 0; queue 0", lines)
+        self.assertFalse([line for line in lines if "greengateway-" in line])
+        self.assertIn("they span the whole observation, not the fault alone",
+                      self.evidence()["drills"]["audit_outage_decision"]["notes"])
+        # A replica that restarted during an observation has no counts, and the drill fails, after it ran all.
+        tools = self.tools(outage={"audit-outage-required-audit-only": {"restart": True}})
+        records = self.directory / "restarted"
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION, records=records)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json", records)
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"],
+                         ["required audit-only: counts-after"])
+        self.assertIn("required audit-only fault: replica-1 restarted during the observation", drill["reasons"][0])
+        self.assertEqual((drill["observations"][1]["replicas"][0]["refusals"], len(drill["observations"])), (None, 4))
+        self.assertEqual(drill["observations"][1]["replicas"][0]["uncounted"], "restarted")
+        self.assertIn("  required audit-only fault of 300 s, replica-1, counts over the whole observation: none (its "
+                      "pod restarted during the observation); restarts 1; queue 0", output)
+        self.assertIsNone(tools.gateway.durability)
+        # The counters come from the text exposition, whatever its spelling of a number.
+        counts = self.qr.metric_counts('# HELP x\naudit_events_dropped_total{reason="postgres"} 1.4e+01 1700000000\n'
+                                       'greengateway_audit_durability_refusals_total{reason="store"} 3\n'
+                                       'greengateway_audit_queue_depth 0\n')
+        self.assertEqual(counts, {"refusals": {"store": 3}, "dropped": {"postgres": 14}, "queue_depth": 0})
+        with self.assertRaisesRegex(self.qr.StepFailed, "did not export"):
+            self.qr.metric_counts("greengateway_audit_queue_depth 0\n")
+
+    def test_replica_counts_are_paired_by_pod_name_when_a_pod_is_replaced(self):
+        # Added for the review of Part 3: the reads before and after an observation are paired by pod name, never by
+        # position. A pod replaced by one whose name sorts after the survivor's leaves the survivor its own counts.
+        def read(replica, pod, store, postgres, queue=0):
+            return {"replica": replica, "pod": pod, "restarts": 0, "queue_depth": queue, "refusals": {"store": store},
+                    "dropped": {"postgres": postgres}}
+        before = [read("replica-1", "gw-a", 10, 4), read("replica-2", "gw-b", 20, 5)]
+        after = [read("replica-1", "gw-b", 320, 9), read("replica-2", "gw-c", 7, 1, queue=2)]
+        rows, problems = self.qr.replica_deltas(before, after)
+        self.assertEqual(rows, [
+            {"replica": "replica-1", "pod": "gw-a", "uncounted": "replaced", "restarts": None,
+             "queue_depth_after": None, "refusals": None, "dropped": None},
+            {"replica": "replica-2", "pod": "gw-b", "uncounted": None, "restarts": 0, "queue_depth_after": 0,
+             "refusals": {"store": 300}, "dropped": {"postgres": 4}},
+            {"replica": "replica-3", "pod": "gw-c", "uncounted": "new", "restarts": 0, "queue_depth_after": 2,
+             "refusals": None, "dropped": None}])
+        self.assertEqual(problems, [
+            "replica-1 was replaced during the observation, so its counters are gone and it has no counts",
+            "replica-3 is a new pod that started during the observation, so it has no counts"])
+        # The order of the read after does not matter, and with nothing replaced every replica is counted.
+        self.assertEqual(self.qr.replica_deltas(before, after[::-1]), (rows, problems))
+        rows, problems = self.qr.replica_deltas(before, [read("replica-1", "gw-a", 11, 4), read("replica-2", "gw-b",
+                                                                                                20, 8)][::-1])
+        self.assertEqual(([row["refusals"] for row in rows], [row["dropped"] for row in rows], problems),
+                         ([{"store": 1}, {"store": 0}], [{"postgres": 0}, {"postgres": 3}], []))
+        # In the drill: the first pod is replaced during the required audit-only fault, by one whose name sorts last.
+        tools = self.tools(outage={"audit-outage-required-audit-only": {"replace": True}})
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json")
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"],
+                         ["required audit-only: counts-after"])
+        rows = drill["observations"][1]["replicas"]
+        self.assertEqual([(row["replica"], row["pod"], row["uncounted"]) for row in rows], [
+            ("replica-1", "greengateway-1c9d7-ab3cd", "replaced"), ("replica-2", "greengateway-1c9d7-qw4rt", None),
+            ("replica-3", "greengateway-1c9d7-zz9xy", "new")])
+        # The survivor keeps its own counts: the fault's 5 store refusals and 6 dropped events on each replica.
+        self.assertEqual((rows[1]["refusals"], rows[1]["dropped"]["postgres"]),
+                         ({"admission": 0, "store": 5, "timeout": 0}, 6))
+        for said in ("required audit-only fault: replica-1 was replaced during the observation",
+                     "replica-3 is a new pod that started during the observation"):
+            self.assertIn(said, drill["reasons"][0])
+        head = "  required audit-only fault of 300 s, replica-{}, counts over the whole observation: "
+        for line in (head.format(1) + "none (its pod was replaced during the observation)",
+                     head.format(2) + "refusals admission 0 store 5 timeout 0; dropped closed 0 full 0 control_full 0 "
+                     "disconnected 0 sink_error 0 sqlite 0 postgres 6; restarts 0; queue 0",
+                     head.format(3) + "none (a new pod, started during the observation); restarts 0; queue 0"):
+            self.assertIn(line + "\n", output)
+        self.assertIn("(replica-1: no counts, its pod was replaced during the observation; replica-2: refusals 5, "
+                      "dropped 6; replica-3: no counts, a new pod, started during the observation)",
+                      self.evidence()["drills"]["audit_outage_decision"]["notes"])
+        # The drill still ran every observation, each numbering its replicas from its own read before.
+        self.assertEqual([[row["replica"] for row in entry["replicas"]] for entry in drill["observations"]],
+                         [["replica-1", "replica-2"], ["replica-1", "replica-2", "replica-3"],
+                          ["replica-1", "replica-2"], ["replica-1", "replica-2"]])
+        self.assertIs(drill["durability_restored"], True)
+
+    def test_a_fault_that_does_not_take_hold_fails_the_fault_command(self):
+        # Added for the review of Part 3. A REVOKE that leaves the runtime role its INSERT fails at step revoke and
+        # is never held, and the GRANT still runs.
+        tools = self.tools(postgres=MonitoringFakePostgres(revoke_failures=1))
+        code, output = self.run_fault(tools, "audit-only", "--pod", "gg-ref-postgres-primary-0", "--seconds", "300")
+        self.assertEqual(code, 1, output)
+        self.assertIn("reference fault: failed at step revoke: the runtime role still held INSERT on "
+                      "greengateway.audit_events after REVOKE", output)
+        self.assertEqual(self.held, [])
+        self.assertEqual([sql for _, sql in tools.postgres.privilege_calls if sql != self.qr.PRIVILEGE_SQL],
+                         [self.qr.REVOKE_SQL, self.qr.GRANT_SQL])
+        self.assertIs(tools.postgres.insert_granted, True)
+        # A primary whose pod never goes away fails at step gone, is never held down, and is scaled back.
+        tools = self.tools(postgres=MonitoringFakePostgres(lingering=10 ** 6))
+        code, output = self.run_fault(tools, "primary-outage", "--statefulset", "gg-ref-postgres-primary",
+                                      "--seconds", "300")
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"reference fault: failed at step gone: a pod of gg-ref-postgres-primary was still there after "
+                      f"{self.qr.FENCE_SECONDS} s", output)
+        self.assertEqual(self.held, [])
+        scales = [joined(call) for call in tools.calls if "scale" in call.command]
+        self.assertEqual([scale.rsplit(" ", 1)[1] for scale in scales], ["--replicas=0", "--replicas=1"])
+        self.assertEqual(tools.postgres.replicas["gg-ref-postgres-primary"], 1)
+
+    def test_a_primary_still_in_recovery_after_its_fault_stops_the_drill(self):
+        # Added for the review of Part 3: after each fault the primary must be out of recovery, whatever the fault
+        # command said; when it is not, no further fault runs.
+        tools = self.tools()
+        original = tools.observe_outage
+
+        def left_in_recovery(arguments, env):
+            result = original(arguments, env)
+            if option(arguments, "--drill") == "audit-outage-required-primary":
+                tools.postgres.in_recovery["gg-ref-postgres-primary"] = True
+            return result
+        tools.observe_outage = left_in_recovery
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json")
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"],
+                         ["required primary: restored"])
+        self.assertEqual(drill["reasons"], ["required primary outage: the fault could not be shown undone, so no "
+                                            "further fault runs: gg-ref-postgres-primary-0 is in recovery"])
+        self.assertEqual([option(call.command, "--drill") for call in self.kit_calls(tools, "observe")],
+                         [OUTAGE_OBSERVATIONS[0]])
+        # Nothing had been switched, so nothing was restored.
+        self.assertEqual(tools.gateway.settings, [])
+
+    def test_the_mode_switch_waits_for_every_pod_on_the_release_digest(self):
+        # Added for the review of Part 3: a pod that is Ready with the new setting but runs another digest has not
+        # settled, so the switch fails and the default is restored.
+        tools = self.tools(gateway=FakeGateway(rolled_digests={"AUDIT_DURABILITY=best_effort": "sha256:" + "1" * 64}))
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json")
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"], ["set-best-effort"])
+        self.assertEqual(drill["reasons"], ["the live gateway pods are not 2 Ready pods with "
+                                            "AUDIT_DURABILITY=best_effort on the release digest"])
+        self.assertEqual([option(call.command, "--drill") for call in self.kit_calls(tools, "observe")],
+                         list(OUTAGE_OBSERVATIONS[:2]))
+        self.assertEqual(tools.gateway.settings, ["AUDIT_DURABILITY=best_effort", "AUDIT_DURABILITY-"])
+        self.assertIs(drill["durability_restored"], True)
+
+    def test_each_observation_starts_only_after_the_observers_address_answers_its_warm_up(self):
+        # In reference run 48851428510 the best_effort primary outage's observation began as soon as the switch to
+        # best_effort had rolled out, before NodePort 30080 (externalTrafficPolicy Local) reached the new pods, and its
+        # baseline, which aborts on any failed sample, was not healthy. Each observation now waits until the observer's
+        # own address answers /readyz, asked without the token, 200 five times in a row one second apart. Here the
+        # new pods are not reached at first after the switch, and the replicas answer 503 twice after the required
+        # primary outage, which scales the primary back.
+        gateway = FakeGateway(readyz={"AUDIT_DURABILITY=best_effort": ("error:connection", 503)})
+        tools = self.tools(gateway=gateway, outage={"audit-outage-required-primary": {"readyz": [503, 503]}})
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 0, output)
+        calls = tools.calls
+        gets = [i for i, call in enumerate(calls) if call.command[0] == "GET"]
+        self.assertEqual({tuple(calls[i].command) for i in gets}, {("GET", "http://127.0.0.1:30080/readyz")})
+        observes = [calls.index(call) for call in self.observations(tools)]
+        # Each observation's warm-up: the GETs after the observation before it.
+        warm_ups = [[i for i in gets if start < i < end] for start, end in zip([-1] + observes[:-1], observes)]
+        self.assertEqual([len(warm_up) for warm_up in warm_ups], [5, 7, 7, 5])
+        self.assertEqual(gateway.readyz_answers, [200] * 5 + [503, 503] + [200] * 5 + ["error:connection", 503]
+                         + [200] * 10)
+        # After the switch: its rollout, then the warm-up, then the counts before the observation, then the observer.
+        switch = next(i for i, call in enumerate(calls) if call.command[-1] == "AUDIT_DURABILITY=best_effort")
+        rollout = max(i for i, call in enumerate(calls[:observes[2]])
+                      if call.command[-2:] == ["deployment/greengateway", "--timeout=300s"])
+        self.assertLess(observes[1], switch)
+        self.assertLess(switch, rollout)
+        self.assertLess(rollout, warm_ups[2][0])
+        self.assertEqual(len([i for i, call in enumerate(calls) if warm_ups[2][-1] < i < observes[2]
+                              and "port-forward" in call.command]), 2)
+        self.assertFalse([i for i, call in enumerate(calls) if rollout < i < warm_ups[2][0]
+                          and "port-forward" in call.command])
+        drill = self.record("audit-outage.json")
+        url = "http://127.0.0.1:30080/readyz"
+        self.assertEqual([entry["warm_up"] for entry in drill["observations"]], [
+            {"url": url, "seconds": 4.0, "requests": 5, "answers": {"200": 5}},
+            {"url": url, "seconds": 6.0, "requests": 7, "answers": {"200": 5, "503": 2}},
+            {"url": url, "seconds": 6.0, "requests": 7, "answers": {"200": 5, "503": 1, "error:connection": 1}},
+            {"url": url, "seconds": 4.0, "requests": 5, "answers": {"200": 5}}])
+        steps = [step["step"] for step in drill["steps"]]
+        for label in ("required primary", "required audit-only", "best-effort primary", "best-effort audit-only"):
+            at = steps.index(f"{label}: warm-up")
+            self.assertEqual(steps[at - 1:at + 3], [f"{label}: {step}" for step in ("primary", "warm-up",
+                                                                                    "counts-before", "observe")])
+        self.assertLess(steps.index("set-best-effort"), steps.index("best-effort primary: warm-up"))
+        self.assertIn("reference audit-outage: best-effort primary: warm-up: http://127.0.0.1:30080/readyz, the "
+                      "observer's address, answered 200 5 times in a row 1 s apart, without the token, after 6.0 s and "
+                      "7 requests (200 (5), 503 (1), error:connection (1)); the audit counters are read next, and then "
+                      "the observation starts\n", output)
+        notes = self.evidence()["drills"]["audit_outage_decision"]["notes"]
+        self.assertIn("The warm-up before an observation's counts and baseline: http://127.0.0.1:30080/readyz, the "
+                      "observer's address, answered 200 5 times in a row 1 s apart, without the token, after 4.0 s "
+                      "(AUDIT_DURABILITY=required, primary outage), 6.0 s (AUDIT_DURABILITY=required, audit-only fault), "
+                      "6.0 s (AUDIT_DURABILITY=best_effort, primary outage), 4.0 s (AUDIT_DURABILITY=best_effort, "
+                      "audit-only fault).", notes)
+        # Five answers through an externalTrafficPolicy Local NodePort can all come from one replica: the notes claim
+        # only that the observer's address answered.
+        for unclaimed in ("replicas served", "both replicas", "served through"):
+            self.assertNotIn(unclaimed, notes)
+        # The plan lists the warm-up before each observation's counts, after the switch for the best_effort ones.
+        code, plan = captured(self.qr.main, ["plan", "--drills", "audit-outage"], runner=self.tools())
+        self.assertEqual(code, 0, plan)
+        lines = plan.splitlines()
+        planned = [i for i, line in enumerate(lines) if line.strip() == "GET http://127.0.0.1:30080/readyz   # the "
+                   "warm-up, without the token: until it answers 200 5 times in a row 1 s apart, at most 120 s, through "
+                   "the observer's own address"]
+        self.assertEqual(len(planned), 4)
+        for i in planned:
+            self.assertIn("get service gg-ref-postgres", lines[i - 1])
+            self.assertIn("port-forward 'pod/<gateway-pod>'", lines[i + 1])
+        switched = next(i for i, line in enumerate(lines) if line.endswith("AUDIT_DURABILITY=best_effort"))
+        self.assertLess(planned[1], switched)
+        self.assertLess(switched, planned[2])
+
+    def test_a_gateway_that_never_answers_the_warm_up_stops_the_drill_at_120_s_with_the_default_restored(self):
+        # After the switch to best_effort the observer's address never answers: the warm-up gives up at its bound, 120 s
+        # by the driver's clock, the observation is never started and no fault is injected, the drill stops, and the
+        # committed default is restored.
+        gateway = FakeGateway(readyz={"AUDIT_DURABILITY=best_effort": None})
+        tools = self.tools(gateway=gateway)
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json")
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"],
+                         ["best-effort primary: warm-up"])
+        reason = ("best_effort primary outage: http://127.0.0.1:30080/readyz did not answer 200 5 times in a row "
+                  "within 120 s (121 requests: error:connection (121)), so the observation was not started and no fault "
+                  "was injected")
+        self.assertEqual(drill["reasons"], [reason])
+        self.assertIn(f"reference audit-outage: failed at step best-effort primary: warm-up: {reason}\n", output)
+        calls = tools.calls
+        switch = next(i for i, call in enumerate(calls) if call.command[-1] == "AUDIT_DURABILITY=best_effort")
+        removal = next(i for i, call in enumerate(calls) if call.command[-1] == "AUDIT_DURABILITY-")
+        gets = [i for i, call in enumerate(calls) if call.command[0] == "GET" and switch < i]
+        self.assertEqual(len(gets), 121)
+        self.assertEqual(gateway.readyz_answers[-121:], ["error:connection"] * 121)
+        self.assertEqual([seconds for at, seconds in tools.sleeps if gets[0] < at <= gets[-1]], [1.0] * 120)
+        # Nothing ran between the warm-up and the removal: no counts, no observer, no fault.
+        self.assertLess(gets[-1], removal)
+        self.assertEqual([option(call.command, "--drill") for call in self.kit_calls(tools, "observe")],
+                         list(OUTAGE_OBSERVATIONS[:2]))
+        self.assertFalse([call for call in calls[gets[-1]:removal] if "port-forward" in call.command
+                          or call.command[0] == sys.executable])
+        self.assertEqual(sum("--replicas=0" in call.command for call in calls), 1)
+        self.assertEqual([sql for _, sql in tools.postgres.privilege_calls].count(self.qr.REVOKE_SQL), 1)
+        # The default is restored: removed after the failed warm-up, and the pods back on it.
+        self.assertEqual(gateway.settings, ["AUDIT_DURABILITY=best_effort", "AUDIT_DURABILITY-"])
+        self.assertIsNone(gateway.durability)
+        self.assertEqual((drill["durability_restored"], drill["durability_removed"]), (True, True))
+        self.assertEqual((drill["steps"][-1]["step"], drill["steps"][-1]["status"]), ("restore-default", "passed"))
+        # The record and the evidence say why the third observation has no counts, and the first two keep theirs.
+        observations = drill["observations"]
+        self.assertEqual(len(observations), 3)
+        self.assertIsNone(observations[2]["warm_up"])
+        self.assertNotIn("replicas", observations[2])
+        self.assertIn("reference audit-outage: measured counts of 2 of 4 observations recorded for the owner's box-5 "
+                      "decision; nothing decided", output)
+        evidence = self.evidence()
+        notes = evidence["drills"]["audit_outage_decision"]["notes"]
+        self.assertIn("AUDIT_DURABILITY=best_effort, primary outage of 300 s: no marker counts (before the observation "
+                      "http://127.0.0.1:30080/readyz, the observer's address, did not answer 200 5 times in a row "
+                      "within 120 s, so the observation was not started and no fault was injected).", notes)
+        self.assertIn("after 4.0 s (AUDIT_DURABILITY=required, primary outage), 4.0 s (AUDIT_DURABILITY=required, "
+                      "audit-only fault).", notes)
+        self.assertEqual(q.evidence_problems(evidence), [])
+
+    def test_an_aborted_outage_baseline_is_named_in_one_safe_line(self):
+        # As Part 2's observations do: when the observer aborts on its baseline, the observe step says what the
+        # baseline's traffic samples got, from the kit's record, and no line speaks of a fault command that never ran.
+        tools = self.tools(outage={"audit-outage-best-effort-primary": {"verdict": "aborted"}})
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json")
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"],
+                         ["best-effort primary: observe"])
+        self.assertEqual(drill["reasons"], ["best_effort primary outage: the observation aborted: the baseline was not "
+                                            "healthy, so no fault was injected"])
+        self.assertIn("reference audit-outage: best-effort primary: observe: the observer's baseline: 3 of its 31 "
+                      "traffic samples failed: 503 (1), error:timeout (2); the first failing one was sample 1 and the "
+                      "last sample 3\n", output)
+        self.assertNotIn("reference audit-outage: best-effort primary: observe: the observer saw", output)
+        self.assertNotIn("the fault command took None s", output)
+        # No fault ran for it; the drill went on to the next fault and restored the default.
+        self.assertNotIn("audit-outage-best-effort-primary", tools.fault_outputs)
+        self.assertEqual(sum("--replicas=0" in call.command for call in tools.calls), 1)
+        self.assertEqual(len(self.observations(tools)), 4)
+        self.assertIs(drill["durability_restored"], True)
+        self.assertIn("AUDIT_DURABILITY=best_effort, primary outage of 300 s: no marker counts (observation aborted).",
+                      self.evidence()["drills"]["audit_outage_decision"]["notes"])
+
+    def test_served_without_an_audit_row_uses_the_fault_window(self):
+        start = q.parse_iso("2026-12-09T10:00:00.000Z", "start")
+        run_id = "reference-x-be-aud"
+
+        def marker(seq, ok=True, status=200, error=None):
+            sent = start + q.timedelta(seconds=seq)
+            return {"seq": seq, "sent_at": q.iso(sent), "acknowledged_at": q.iso(sent), "status": status,
+                    "error": error, "ok": ok}
+        markers = [marker(seq) for seq in range(1, 41)]
+        markers[24] = marker(25, ok=False, status=503)
+        markers[25] = marker(26, ok=False, status=None, error="timeout")
+        observation = {"kind": "greengateway-qualification-observation", "run_id": run_id, "drill": "x",
+                       "fault_at": q.iso(start + q.timedelta(seconds=20.5)), "fault_command_seconds": 10.0,
+                       "recovered_at": q.iso(start + q.timedelta(seconds=20.5)), "markers": markers}
+        # The database holds every marker but 5 before the window, 22 to 24 inside it, and 35 after it.
+        recorded = [f"{run_id}-{seq:06d}" for seq in range(1, 41) if seq not in (5, 22, 23, 24, 35)]
+        window = self.qr.outage_figures(observation, recorded)
+        self.assertEqual(window, {"start": observation["fault_at"], "seconds": 10.0, "sent": 10, "served": 8,
+                                  "not_served": {"503": 1, "error:timeout": 1}, "served_without_audit_row": 3})
+        # The kit's own during_outage window ends at recovery, which is the fault itself when nothing was
+        # disrupted, so it sees none of them.
+        self.assertEqual(q.reconcile(observation, recorded)["during_outage"], {"sent": 0, "recorded": 0, "missing": 0})
+        self.assertEqual(self.qr.outage_figures(dict(observation, fault_at=None), recorded)["sent"], 0)
+        # In the drill: best_effort serves through an audit-only fault, and those markers have no audit row.
+        tools = self.tools()
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 0, output)
+        figures = {entry["observation"]: entry["fault_window"] for entry in self.record("audit-outage.json")[
+            "observations"]}
+        self.assertEqual({name: (window["sent"], window["served"], window["served_without_audit_row"])
+                          for name, window in figures.items()},
+                         {"audit-outage-required-primary": (10, 0, 0), "audit-outage-required-audit-only": (10, 0, 0),
+                          "audit-outage-best-effort-primary": (10, 0, 0),
+                          "audit-outage-best-effort-audit-only": (10, 10, 10)})
+        self.assertIn("reference audit-outage: best-effort audit-only: reconcile: markers sent while the fault "
+                      "command ran 10, served 10, not served 0, served without an audit row 10; the kit's "
+                      "during_outage: 0 of 0 missing", output)
+        self.assertIn("markers sent while the fault command ran 10, served 0, not served 10 (error:timeout 10)",
+                      output)
+        for name in OUTAGE_OBSERVATIONS:
+            folder = name.replace("audit-outage-", "")
+            self.assertEqual(self.record(f"audit-outage/{folder}/reconcile-{name}.json")["verdict"], "measured")
+
+    def test_the_mode_switch_refuses_a_durability_set_anywhere_and_restores_the_default_after_a_failure(self):
+        for name, gateway in (("in the env", FakeGateway(env_durability="required")),
+                              ("in an envFrom ConfigMap", FakeGateway(configmap_durability="best_effort"))):
+            with self.subTest(where=name):
+                tools = self.tools(gateway=gateway)
+                records = self.directory / name.replace(" ", "-")
+                code, output = self.run_driver(tools, *OUTAGE_SELECTION, records=records)
+                self.assertEqual(code, 1, output)
+                self.assertIn("reference audit-outage: failed at step durability-default: the gateway container "
+                              "already sets AUDIT_DURABILITY", output)
+                self.assertEqual((gateway.settings, self.kit_calls(tools, "observe")), ([], []))
+        # A fault that cannot be undone after the switch stops the drill, and the mode is still restored: in the
+        # best_effort primary outage both the fault command's scale-up and the drill's repair are refused.
+        tools = self.tools()
+        original = tools.observe_outage
+
+        def unrestorable(arguments, env):
+            if option(arguments, "--drill") == "audit-outage-best-effort-primary":
+                tools.scale_up_failures = 2
+            return original(arguments, env)
+        tools.observe_outage = unrestorable
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json")
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"],
+                         ["best-effort primary: observe", "best-effort primary: restored"])
+        self.assertIn("the fault could not be shown undone, so no further fault runs", drill["reasons"][0])
+        # Changed on purpose for the review of Part 3: the observation's own failure before it stays in the reasons.
+        self.assertIn("best_effort primary outage: the observation failed", drill["reasons"][0])
+        self.assertEqual([option(call.command, "--drill") for call in self.kit_calls(tools, "observe")],
+                         list(OUTAGE_OBSERVATIONS[:3]))
+        self.assertEqual(tools.gateway.settings, ["AUDIT_DURABILITY=best_effort", "AUDIT_DURABILITY-"])
+        self.assertEqual(drill["steps"][-1]["step"], "restore-default")
+        self.assertIs(drill["durability_restored"], True)
+
+        def refusing_removal(tools):
+            original_kubectl = tools.kubectl
+
+            def refusing(command, stdin=None):
+                if command[-1] == "AUDIT_DURABILITY-":
+                    return tools.done(code=1, stderr="error: refused\n")
+                return original_kubectl(command, stdin)
+            tools.kubectl = refusing
+            return tools
+        # A removal that fails may leave best_effort, and the evidence says so. Changed on purpose for the review of
+        # Part 3: worded by the step that failed.
+        tools = refusing_removal(self.tools())
+        records = self.directory / "left"
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION, records=records)
+        self.assertEqual(code, 1, output)
+        self.assertEqual(tools.gateway.durability, "best_effort")
+        removal_failed = ("removing AUDIT_DURABILITY from the gateway Deployment failed, so it may still hold "
+                          "AUDIT_DURABILITY=best_effort: kubectl set env exited 1")
+        self.assertIn(f"reference audit-outage: {removal_failed}", output)
+        drill = self.record("audit-outage.json", records)
+        self.assertEqual((drill["durability_restored"], drill["durability_removed"]), (False, False))
+        self.assertEqual(drill["reasons"], [removal_failed])
+        self.assertIn("Removing AUDIT_DURABILITY from the gateway Deployment failed, so it may still hold "
+                      "AUDIT_DURABILITY=best_effort.",
+                      self.evidence(records)["drills"]["audit_outage_decision"]["notes"])
+        # Added for the review of Part 3: when an error stops the drill, a restore that fails too still reaches the
+        # drill's reasons, after the error.
+        tools = refusing_removal(self.tools())
+        original = tools.observe_outage
+
+        def unrestorable_too(arguments, env):
+            if option(arguments, "--drill") == "audit-outage-best-effort-primary":
+                tools.scale_up_failures = 2
+            return original(arguments, env)
+        tools.observe_outage = unrestorable_too
+        records = self.directory / "stopped-and-left"
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION, records=records)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json", records)
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"],
+                         ["best-effort primary: observe", "best-effort primary: restored", "restore-default"])
+        reasons = drill["reasons"][0]
+        self.assertLess(reasons.index("best_effort primary outage: the observation failed"),
+                        reasons.index("the fault could not be shown undone, so no further fault runs"))
+        self.assertLess(reasons.index("the fault could not be shown undone, so no further fault runs"),
+                        reasons.index(removal_failed))
+        self.assertIs(drill["durability_restored"], False)
+        # Removed, but the pods did not settle back: worded so, never as a removal that failed.
+        tools = self.tools(gateway=FakeGateway(rolled_digests={"AUDIT_DURABILITY-": "sha256:" + "1" * 64}))
+        records = self.directory / "unsettled"
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION, records=records)
+        self.assertEqual(code, 1, output)
+        self.assertIsNone(tools.gateway.durability)
+        drill = self.record("audit-outage.json", records)
+        self.assertEqual((drill["durability_restored"], drill["durability_removed"]), (False, True))
+        self.assertEqual(drill["reasons"], [
+            "AUDIT_DURABILITY was removed from the gateway Deployment, but its pods were not shown back on the "
+            "default, required: the live gateway pods are not 2 Ready pods with AUDIT_DURABILITY unset on the release "
+            "digest"])
+        notes = self.evidence(records)["drills"]["audit_outage_decision"]["notes"]
+        self.assertIn("AUDIT_DURABILITY was removed from the gateway Deployment, but its pods were not shown back on "
+                      "the default, required.", notes)
+        self.assertNotIn("may still hold", output + notes)
+
+    def test_a_fault_left_in_place_is_repaired_and_fails_the_drill(self):
+        # The fault command's GRANT takes no effect; the drill finds INSERT still revoked, grants it, says so,
+        # and runs the remaining faults.
+        tools = self.tools(postgres=MonitoringFakePostgres(grant_failures=1))
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json")
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"],
+                         ["required audit-only: observe", "required audit-only: restored"])
+        self.assertEqual(drill["observations"][1]["repaired"],
+                         ["granted INSERT on greengateway.audit_events back to the runtime role greengateway"])
+        self.assertIn("reference audit-outage: required audit-only: restored: repaired after the fault command: "
+                      "granted INSERT", output)
+        self.assertEqual(len(self.kit_calls(tools, "observe")), 4)
+        self.assertIs(tools.postgres.insert_granted, True)
+        # The primary left at 0 replicas is scaled back the same way.
+        tools = self.tools(scale_up_failures=1)
+        records = self.directory / "scaled"
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION, records=records)
+        self.assertEqual(code, 1, output)
+        self.assertEqual(self.record("audit-outage.json", records)["observations"][0]["repaired"],
+                         ["scaled statefulset/gg-ref-postgres-primary back to 1 replica"])
+        self.assertEqual(tools.postgres.replicas["gg-ref-postgres-primary"], 1)
+        self.assertEqual(len(self.kit_calls(tools, "observe")), 4)
+
+    def test_the_written_evidence_of_the_alert_and_outage_drills_passes_the_evidence_check_unsigned(self):
+        tools = self.tools()
+        code, output = self.run_driver(tools, *MONITORING_SELECTION)
+        self.assertEqual(code, 0, output)
+        evidence = self.evidence()
+        self.assertEqual(q.evidence_problems(evidence), [])
+        self.assertEqual(quietly(q.main, ["evidence", str(self.records / "evidence.json"), "--records-dir",
+                                          str(self.records)]), 0)
+        self.assertIs(evidence["sign_off"]["approved"], False)
+        alert = evidence["drills"]["alert_delivery"]
+        # Waived, saying why and who accepted it; the routing result is still recorded.
+        self.assertEqual((alert["status"], alert["records"]), ("waived", ["alert.json", "alert/alert.json"]))
+        self.assertEqual(alert["measured"], {"alert": q.DRILL_ALERT, "detection_seconds": None,
+                                             "notification_seconds": None, "acknowledgement_seconds": None})
+        for said in ("Reference run (Part 3), not a production qualification: alert passed.",
+                     "the repository owner's Part 3 approval of 2026-12-09 accepted a synthetic-alert-only drill",
+                     "D13 default (a)", "Alertmanager routed the synthetic GreenGatewayQualificationDrill alert to the "
+                     "receiver qualification-reference", "a stub, not a page",
+                     "GreenGatewayMetricsTargetDown is not drilled", f"Kit revision {'f' * 40}"):
+            self.assertIn(said, alert["notes"])
+        decision = evidence["drills"]["audit_outage_decision"]
+        # Never decided here: not_run, with the records that hold the counts.
+        self.assertEqual((decision["status"], decision["completed_at"], decision["measured"]),
+                         ("not_run", None, {"decision": None, "decided_by_role": None}))
+        folders = [name.replace("audit-outage-", "") for name in OUTAGE_OBSERVATIONS]
+        self.assertEqual(decision["records"], ["audit-outage.json"] + [
+            record for folder, name in zip(folders, OUTAGE_OBSERVATIONS)
+            for record in (f"audit-outage/{folder}/observe-{name}.json", f"audit-outage/{folder}/reconcile-{name}.json")])
+        for said in ("Not decided here (D9)", "nothing is decided here",
+                     "AUDIT_DURABILITY=required, primary outage of 300 s (observation passed): of 10 probe markers",
+                     "AUDIT_DURABILITY=best_effort, audit-only fault of 300 s (observation passed): of 10 probe markers "
+                     "sent while the fault command ran, 10 were served and 0 were not; 10 were served without an audit "
+                     "row", "Durability refusals (admission 0, store 10, timeout 0)",
+                     "Counts of one reference run on one shared hosted VM, not a production result",
+                     "AUDIT_SUCCESSFUL_PROBES_METRICS_ONLY is false"):
+            self.assertIn(said, decision["notes"])
+        for path in decision["records"] + alert["records"]:
+            self.assertTrue((self.records / path).is_file(), path)
+        # The drill tokens reached no record, no argument and no line of output.
+        for minted in (tools.tokens[name] for name in OUTAGE_OBSERVATIONS):
+            self.assertNotIn(minted, output)
+            self.assertFalse(any(minted in part for call in tools.calls for part in call.command))
+            for path in self.records.rglob("*"):
+                if path.is_file():
+                    self.assertNotIn(minted.split(".")[2], path.read_text(encoding="utf-8"))
+
+    def test_part3_drills_need_bootstrap_and_audit_outage_a_short_run_id(self):
+        for drills, message in ((("alert",), "alert needs bootstrap in the same run"),
+                                (("release", "audit-outage"), "audit-outage needs bootstrap in the same run")):
+            with self.subTest(drills=drills):
+                tools = self.tools()
+                code, output = captured(self.qr.main, self.arguments(*drills), runner=tools)
+                self.assertEqual((code, tools.calls), (2, []))
+                self.assertIn(message, output)
+        self.assertEqual(self.qr.OUTAGE_RUN_ID_MAX, 41)
+        for suffix in ("-rq-pri", "-rq-aud", "-be-pri", "-be-aud"):
+            self.assertTrue(q.RUN_ID.fullmatch("a" * self.qr.OUTAGE_RUN_ID_MAX + suffix))
+        tools = self.tools()
+        code, output = captured(self.qr.main, self.arguments(*OUTAGE_SELECTION, extra=("--run-id", "r" * 42)),
+                                runner=tools)
+        self.assertEqual((code, tools.calls), (2, []))
+        self.assertIn("so --run-id may have at most 41 characters", output)
+        self.assertEqual(self.qr.checked(self.qr.build_parser().parse_args(
+            self.arguments(*OUTAGE_SELECTION, extra=("--run-id", "r" * 41)))), list(OUTAGE_SELECTION))
+        # The default selection stays every built Part 1 and Part 2 drill: the Part 3 drills run when named.
+        self.assertNotIn("alert", self.qr.default_drills(self.qr.build_parser().parse_args(self.arguments())))
+        # A db-failover that failed skips audit-outage; a bootstrap that failed skips both.
+        tools = self.tools(postgres=MonitoringFakePostgres(streaming="true none"))
+        code, output = self.run_driver(tools, "release", "bootstrap", "deploy-live", "db-failover", "audit-outage")
+        self.assertEqual(code, 1, output)
+        self.assertIn("reference audit-outage: skipped, db-failover did not pass", output)
+        self.assertIn("audit-outage skipped (db-failover did not pass)",
+                      self.evidence()["drills"]["audit_outage_decision"]["notes"])
+        tools = self.tools(wait_failures={"job/greengateway-migrate"})
+        records = self.directory / "no-bootstrap"
+        code, output = self.run_driver(tools, *MONITORING_SELECTION, records=records)
+        self.assertEqual(code, 1, output)
+        for drill in ("alert", "audit-outage"):
+            self.assertIn(f"reference {drill}: skipped, bootstrap did not pass", output)
+        self.assertEqual(self.evidence(records)["drills"]["alert_delivery"]["status"], "not_run")
+        self.assertEqual(tools.forwards, [])
+
+
+# -- Part 3 whole: both halves' drills in one run, after every built Part 1 and Part 2 drill -------------------
+
+# Changed on purpose for the merge of Part 2: every drill, pitr and upgrade (given a predecessor) among them.
+EVERY_BUILT_DRILL = PART1_DRILLS + PART2_DRILLS + PART3_DRILLS
+
+
+class EveryDrillFakeTools(FakeLoadTools, MonitoringFakeTools):
+    """FakeLoadTools' node, pod-proxy and storage answers over MonitoringFakeTools' cluster: the gateway pods,
+    with their readiness and digests, are FakeGateway's, and each one's /metrics through the pod proxy is the
+    load half's reading of the replica in the same place. The pitr and upgrade drills' scratch namespaces, whose
+    gateways share the reference one's names, stay FakeTools' own (FakeScratch and FakeUpgrade)."""
+
+    def kubectl(self, command, stdin=None):
+        if "--namespace" in command and option(command, "--namespace") in ("gg-ref-pitr", "gg-ref-upgrade"):
+            return FakeTools.kubectl(self, command, stdin)
+        return super().kubectl(command, stdin)
+
+    def load_kubectl(self, arguments):
+        if arguments[:4] == ["get", "pods", "-l", "app=greengateway"]:
+            return None
+        proxied = re.fullmatch(r"/api/v1/namespaces/gg-ref/pods/([a-z0-9-]+):8080/proxy/metrics", arguments[2]) \
+            if arguments[:2] == ["get", "--raw"] else None
+        if proxied:
+            replica = GATEWAY_PODS[sorted(self.gateway.pods).index(proxied.group(1))]
+            return self.done(gateway_metrics((METRICS_AFTER if self.loaded else METRICS_BEFORE)[replica]))
+        return super().load_kubectl(arguments)
+
+
+class ReferenceEveryDrillTests(MonitoringHarness):
+    """Every drill of the reference run in one run (#389): Part 1's, Part 2's three, upgrade with a predecessor,
+    then Part 3's three after them."""
+
+    def test_every_built_drill_runs_in_one_run_and_its_evidence_passes_the_check_unsigned(self):
+        tools = EveryDrillFakeTools()
+        self.addCleanup(tools.close)
+        code, output = self.run_driver(tools, *EVERY_BUILT_DRILL, extra=self.predecessor())
+        self.assertEqual(code, 0, output)
+        self.assertEqual([self.record(f"{drill}.json")["verdict"] for drill in EVERY_BUILT_DRILL],
+                         ["passed"] * len(EVERY_BUILT_DRILL))
+        passed = [output.index(f"reference {drill}: passed") for drill in EVERY_BUILT_DRILL]
+        self.assertEqual(passed, sorted(passed))
+        evidence = self.evidence()
+        self.assertEqual(q.evidence_problems(evidence), [])
+        self.assertEqual(quietly(q.main, ["evidence", str(self.records / "evidence.json"), "--records-dir",
+                                          str(self.records)]), 0)
+        self.assertIs(evidence["sign_off"]["approved"], False)
+        drills = evidence["drills"]
+        self.assertEqual({name: drill["status"] for name, drill in drills.items()},
+                         {"deploy_verification": "passed", "network_policy": "passed", "load_slo": "passed",
+                          "replica_loss": "passed", "database_failover": "passed", "backup_pitr": "passed",
+                          "upgrade": "passed", "alert_delivery": "waived", "audit_outage_decision": "not_run"})
+        # pitr restored from the promoted standby, and the scratch namespaces are gone again.
+        self.assertIs(self.record("pitr.json")["after_db_failover"], True)
+        self.assertFalse(tools.scratch.exists)
+        self.assertFalse(tools.upgrade.exists)
+        self.assertEqual(drills["load_slo"]["records"], ["load.json", "slo-summary.json"])
+        self.assertEqual(drills["alert_delivery"]["records"], ["alert.json", "alert/alert.json"])
+        self.assertEqual(len(drills["audit_outage_decision"]["records"]), 9)
+        # Changed on purpose for Part 2: its reference targets are set from its baseline runs.
+        self.assertEqual(evidence["slo_source"], "Reference targets of docs/deployment/qualification.md#reference-run, "
+                                                 "set from its baseline runs; reference targets, not SLOs. "
+                                                 + self.qr.LOAD_SLO_SOURCE)
+        # Load and the audit outage both follow db-failover onto the promoted primary, and the outage drill
+        # puts the default durability back.
+        self.assertEqual({call.command[6] for call in tools.calls if self.qr.STORAGE_SQL in call.command},
+                         {"gg-ref-postgres-standby-0"})
+        self.assertIn("the primary Service gg-ref-postgres selects gg-ref-postgres-standby (pod "
+                      "gg-ref-postgres-standby-0)", output)
+        self.assertEqual(tools.gateway.settings, ["AUDIT_DURABILITY=best_effort", "AUDIT_DURABILITY-"])
+
+
 REFERENCE_WORKFLOW = ROOT / ".github/workflows/qualification-reference.yml"
+# The workloads of the monitoring namespace that the workflow's failure logs may show (Part 3's alert drill).
+MONITORING_WORKLOADS = {"gg-ref-prometheus", "gg-ref-alertmanager", "gg-ref-alert-receiver"}
 
 
 def workflow_steps(text):
@@ -6023,7 +8421,9 @@ class ReferenceWorkflowTests(unittest.TestCase):
 
     def test_inputs_reach_scripts_only_through_validated_environment_variables(self):
         # Changed on purpose for Part 2: Part 2 drill names pass, Part 3's are still refused, and the upgrade
-        # drill's predecessor arrives in three more inputs, validated like the release's.
+        # drill's predecessor arrives in three more inputs, validated like the release's. Changed on purpose for
+        # Part 3: every reference drill name passes (test_the_drills_input_accepts_every_reference_drill_and_
+        # nothing_else), and every drill is built, so the driver refuses none of them as unbuilt.
         inputs = re.findall(r"^      ([a-z-]+):\n        description:", self.text, re.M)
         self.assertEqual(inputs, ["release-digest", "source-sha", "source-ref", "drills", "upgrade-from-digest",
                                   "upgrade-from-sha", "upgrade-from-ref"])
@@ -6037,11 +8437,10 @@ class ReferenceWorkflowTests(unittest.TestCase):
         validate = step_named(self.steps, "Validate the inputs")
         for pattern in ("^sha256:[0-9a-f]{64}$", "^[0-9a-f]{40}$", "^(refs/heads/main|refs/tags/v"):
             self.assertIn(pattern, validate)
-        for drill in PART1_DRILLS + PART2_DRILLS:
+        for drill in PART1_DRILLS + PART2_DRILLS + PART3_DRILLS:
             self.assertIn(drill, validate)
-        for drill in PART3_DRILLS:
-            self.assertNotIn(drill, validate)
-        self.assertIn("release|bootstrap|deploy-static|deploy-live|netpol|replica-loss|db-failover|pitr) ;;", validate)
+        self.assertIn("release|bootstrap|deploy-static|deploy-live|netpol|replica-loss|db-failover|pitr|load|alert|"
+                      "audit-outage) ;;", validate)
         self.assertIn("upgrade) upgrade_named=true ;;", validate)
         for check in ('[[ "$UPGRADE_FROM_REF" =~ ^(refs/heads/main|refs/tags/v',
                       'if [[ -n "$UPGRADE_FROM_DIGEST$UPGRADE_FROM_SHA" ]]; then',
@@ -6055,16 +8454,19 @@ class ReferenceWorkflowTests(unittest.TestCase):
 
     def test_the_job_and_its_drills_step_belong_to_no_one_part(self):
         # Changed on purpose for Part 2: the job and the step lose "Part 1"; the header names Parts 1 and 2.
+        # Changed on purpose for Part 3: the header names Parts 1 to 3 and the load drill.
         self.assertIn("\n  reference-run:\n    name: reference-run\n", self.text)
         names = [re.search(r"^      - name: (.*)$", step, re.M).group(1) for step in self.steps]
         self.assertIn("Run the drills", names)
         self.assertEqual([name for name in names if "Part" in name], [])
         header = self.text.split("\nname: qualification-reference\n", 1)[0]
-        self.assertIn("Parts 1 and 2", header)
+        self.assertIn("Parts 1 to 3", header)
         self.assertIn("db-failover", header)
         # Every Part 2 drill is built: nothing in the workflow says otherwise, and the header names upgrade's inputs.
         self.assertNotIn("being built", self.text)
         self.assertIn("when the upgrade-from inputs\n# name a promoted predecessor release, upgrade", header)
+        self.assertIn("Part 3's load", header)
+        self.assertIn("proves nothing about rate limiting under load", " ".join(header.replace("#", " ").split()))
 
     def test_the_predecessor_evidence_comes_only_from_a_promoting_ci_push_run(self):
         names = [re.search(r"^      - name: (.*)$", step, re.M).group(1) for step in self.steps]
@@ -6155,20 +8557,8 @@ class ReferenceWorkflowTests(unittest.TestCase):
         self.assertIn("python scripts/qualification_reference.py run", run)
         self.assertIn("GH_TOKEN: ${{ github.token }}", run)
 
-    def test_only_the_checked_evidence_is_uploaded_for_seven_days(self):
-        uploads = [step for step in self.steps if "actions/upload-artifact@" in step]
-        self.assertEqual(len(uploads), 1)
-        upload = uploads[0]
-        self.assertIn("path: ${{ runner.temp }}/reference-records/evidence.json\n", upload + "\n")
-        self.assertIn("if: ${{ always() && steps.evidence.outcome == 'success' }}", upload)
-        self.assertIn("retention-days: 7", upload)
-        self.assertIn("if-no-files-found: error", upload)
-        check = step_named(self.steps, "Check the evidence")
-        self.assertIn("id: evidence", check)
-        self.assertIn('python scripts/qualification.py evidence "$records/evidence.json" --records-dir "$records"', check)
-        self.assertNotIn("slo-summary", self.text)
-        diagnostics = step_named(self.steps, "Show the reference workloads on failure")
-        self.assertNotRegex(diagnostics, r"(?i)\bsecrets?\b|-o yaml|-o json|describe|configmap")
+    # Changed on purpose for Part 3: test_only_the_checked_evidence_is_uploaded_for_seven_days became
+    # ReferenceLoadWorkflowTests.test_the_uploaded_artifact_holds_only_evidence_and_slo_summary.
 
     def test_the_release_evidence_comes_only_from_a_promoting_ci_push_run(self):
         checkout = step_named(self.steps, "Checkout")
@@ -6183,16 +8573,20 @@ class ReferenceWorkflowTests(unittest.TestCase):
             self.assertIn(file, download)
 
     def test_the_failure_logs_come_only_from_an_allowlist_that_excludes_every_credential_workload(self):
+        # Changed on purpose for Part 3: the allowlist also names the monitoring namespace's three workloads,
+        # Prometheus, Alertmanager and the alert receiver stub, which handle no credential.
         diagnostics = step_named(self.steps, "Show the reference workloads on failure")
         self.assertIn("if: ${{ failure() && steps.cluster.outcome == 'success' }}", diagnostics)
         # Logs are chosen by label, never by walking every pod in a namespace.
         self.assertNotIn("--output name", diagnostics)
         self.assertEqual(diagnostics.count("cluster logs "), 1)
         self.assertIn('cluster logs --namespace "$1" --selector "$2" --all-containers', diagnostics)
+        self.assertNotRegex(diagnostics, r"(?i)\bsecrets?\b|-o yaml|-o json|describe|configmap")
         shown = re.findall(r"^          show (\S+) '([a-z0-9./-]+) in \(([^)]*)\)'$", diagnostics, re.M)
-        self.assertEqual([namespace for namespace, _, _ in shown], ["gg-ref", "gg-ref-deps"])
+        self.assertEqual([namespace for namespace, _, _ in shown], ["gg-ref", "gg-ref-deps", "gg-ref-monitoring"])
         selectors = {namespace: (key, {value.strip() for value in values.split(",")})
                      for namespace, key, values in shown}
+        self.assertEqual(selectors["gg-ref-monitoring"], ("app.kubernetes.io/name", MONITORING_WORKLOADS))
         credentials = ("gg-ref-postgres-superuser", "gg-ref-role-passwords")
 
         def selected(item):
@@ -6211,12 +8605,105 @@ class ReferenceWorkflowTests(unittest.TestCase):
                     printed.add(name)
                     with self.subTest(workload=name):
                         self.assertFalse(sensitive, f"{kind} {name} handles PostgreSQL credentials")
-        self.assertEqual(printed, {"greengateway", "greengateway-migrate", "greengateway-import", "gg-ref-jwks",
-                                   "gg-ref-upstream", "gg-ref-deny-target"})
+        # The monitoring workloads are added to the overlay by Part 3's alert drill.
+        self.assertEqual(printed - MONITORING_WORKLOADS, {"greengateway", "greengateway-migrate",
+                                                          "greengateway-import", "gg-ref-jwks", "gg-ref-upstream",
+                                                          "gg-ref-deny-target"})
         # The procedure names exactly what the job log can show.
         procedure = (ROOT / "docs/deployment/qualification.md").read_text(encoding="utf-8")
-        for name in ("`greengateway-migrate`", "`greengateway-import`", "JWKS issuer", "deny target"):
-            self.assertIn(name, procedure)
+        for name in ("`greengateway-migrate`", "`greengateway-import`", "JWKS issuer", "deny target",
+                     "`gg-ref-monitoring` Prometheus, Alertmanager and the alert receiver stub"):
+            self.assertIn(name, " ".join(procedure.split()))
+
+
+class ReferenceLoadWorkflowTests(unittest.TestCase):
+    """The reference workflow's Part 3 changes for the load drill (#389), read as text: the drills check, the
+    pinned Node.js and the upload of slo-summary.json beside evidence.json."""
+
+    def setUp(self):
+        self.text = REFERENCE_WORKFLOW.read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.steps = workflow_steps(self.text)
+        self.names = [re.search(r"^      - name: (.*)$", step, re.M).group(1) for step in self.steps]
+
+    def test_the_uploaded_artifact_holds_only_evidence_and_slo_summary(self):
+        uploads = [step for step in self.steps if "actions/upload-artifact@" in step]
+        self.assertEqual(len(uploads), 1)
+        upload = uploads[0]
+        self.assertEqual(self.names[-2:], ["Check the evidence", "Upload the checked evidence"])
+        self.assertIn("if: ${{ always() && steps.evidence.outcome == 'success' }}", upload)
+        self.assertIn("name: qualification-reference-evidence-${{ github.run_id }}", upload)
+        paths = re.search(r"\n          path: \|\n((?:            \S.*\n)+)", upload + "\n")
+        self.assertIsNotNone(paths)
+        # Exactly the two files, at the artifact's root: never the raw records, whose per-scenario load reports
+        # name the target URL.
+        self.assertEqual([line.strip() for line in paths.group(1).splitlines()],
+                         ["${{ runner.temp }}/reference-records/evidence.json",
+                          "${{ runner.temp }}/reference-records/slo-summary.json"])
+        self.assertEqual(re.findall(r"^          (retention-days|if-no-files-found): (\S+)$", upload, re.M),
+                         [("if-no-files-found", "error"), ("retention-days", "7")])
+        self.assertNotIn("reference-records/load", self.text)
+        # Only after the evidence check has accepted evidence.json and scanned the summary as one of load_slo's
+        # records: the driver lists it there whenever it writes it, and the check step refuses a copy it did not.
+        check = step_named(self.steps, "Check the evidence")
+        self.assertIn("id: evidence", check)
+        evidence = 'python scripts/qualification.py evidence "$records/evidence.json" --records-dir "$records"'
+        self.assertIn(evidence, check)
+        guard = re.search(r"python -c '([^']+)' \"\$records/evidence\.json\" \\\n +\|\| \{ echo \"::error::slo-summary"
+                          r"\.json is not among the records the evidence check scanned\"; exit 1; \}", check)
+        self.assertIsNotNone(guard)
+        self.assertLess(check.index(evidence), check.index('if [[ -e "$records/slo-summary.json" ]]; then'))
+        self.assertLess(check.index('if [[ -e "$records/slo-summary.json" ]]; then'), guard.start())
+        template = json.loads((KIT / "evidence-template.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "evidence.json"
+            for records, expected in ((["load.json", "slo-summary.json"], 0), (["load.json"], 1), ([], 1)):
+                with self.subTest(records=records):
+                    template["drills"]["load_slo"]["records"] = records
+                    path.write_text(json.dumps(template), encoding="utf-8")
+                    result = subprocess.run([sys.executable, "-c", guard.group(1), str(path)], capture_output=True,
+                                            text=True, timeout=60)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+        # The header says what leaves the runner.
+        header = " ".join(self.text.split("\nname: qualification-reference\n", 1)[0].replace("#", " ").split())
+        self.assertIn("Only evidence.json, and the load drill's slo-summary.json when that drill ran, are uploaded, "
+                      "and only after `qualification.py evidence` has accepted them", header)
+
+    def test_the_drills_input_accepts_every_reference_drill_and_nothing_else(self):
+        qr = importlib.import_module("qualification_reference")
+        validate = step_named(self.steps, "Validate the inputs")
+        cases = re.findall(r"^              ([a-z|-]+)\) (.*)$", validate, re.M)
+        self.assertEqual([action for _, action in cases], [";;", "upgrade_named=true ;;"])
+        accepted = cases[0][0].split("|") + [cases[1][0]]
+        self.assertEqual(sorted(accepted), sorted(qr.DRILLS))
+        self.assertEqual(len(accepted), len(set(accepted)))
+        self.assertIn('*) echo "::error::drills holds a name that is not a reference drill"; exit 2 ;;', validate)
+        self.assertIn("names='^[a-z -]*$'", validate)
+        self.assertIn('|| { echo "::error::drills holds only reference drill names separated by spaces"; exit 2; }',
+                      validate)
+        self.assertNotIn("Part 1 or Part 2", validate)
+        description = re.search(r"^      drills:\n        description: (.*)$", self.text, re.M).group(1)
+        # Changed on purpose for Part 2: every Part 2 drill is built, and upgrade runs only with a predecessor.
+        self.assertEqual(description, "Drills to run, separated by spaces (empty runs every Part 1 and Part 2 drill, "
+                                      "upgrade only with the upgrade-from inputs; Part 3's run only when named)")
+        # Which drills an empty value runs is the driver's choice, and Part 3's are not among them.
+        args = qr.build_parser().parse_args(["run", "--context", "kind-gg-ref", "--release-digest", RELEASE,
+                                             "--repository", RELEASE_REPOSITORY, "--source-sha", SOURCE_SHA,
+                                             "--source-ref", SOURCE_REF, "--evidence-dir", "."])
+        self.assertFalse(set(qr.default_drills(args)) & set(qr.PART3))
+
+    def test_node_is_set_up_by_the_shared_action_for_the_load_suite(self):
+        setup = step_named(self.steps, "Set up pinned build tools")
+        self.assertIn("uses: ./.github/actions/build-tools", setup)
+        self.assertEqual(re.findall(r"^          (rust|node): (.*)$", setup, re.M),
+                         [("rust", "none"), ("node", "'true'")])
+        self.assertLess(self.names.index("Set up pinned build tools"), self.names.index("Run the drills"))
+        # The shared contract's Node.js of .node-version and no other.
+        self.assertNotIn("actions/setup-node", self.text)
+        self.assertNotRegex(self.text, r"node-version(-file)?:")
+        install = step_named(self.steps, "Install Calico and wait for the cluster")
+        self.assertNotIn("which this job does not set up", install)
+        self.assertIn("this job sets Node.js up for the load drill, and this step runs none",
+                      " ".join(install.replace("#", " ").split()))
 
 
 # The shape of Calico's calico.yaml where the pin script touches it: the CNI configuration in the

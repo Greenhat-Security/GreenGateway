@@ -1,6 +1,7 @@
 # REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
 #
-# The gateway's network boundary on the reference cluster. Apply it before
+# The gateway's network boundary on the reference cluster and, last, that of
+# the monitoring namespace of Part 3's alert drill. Apply it before
 # 31-gateway.yaml, so no replica runs unconfined. A policy is only as good as
 # the CNI that enforces it: docs/deployment/qualification/reference/netpol-cases.json
 # proves each rule with a probe on both sides, and a denial counts only when
@@ -110,3 +111,165 @@ spec:
       ports:
         - protocol: TCP
           port: 9090
+---
+# Part 3: the reference Prometheus (40-monitoring.yaml, which the alert drill
+# applies) scrapes /metrics from each replica, through the headless Service
+# greengateway-metrics. Only its pods, in gg-ref-monitoring, are admitted, and
+# only to port 8080; the admin port stays closed to them. /metrics is on the
+# data listener and a NetworkPolicy works at layer 4, so this opens the whole
+# data listener to those pods: with no token they reach only the answers of
+# the paths exempt from authentication (the probes, /metrics, /health and
+# /version). netpol-cases.json proves the admission with a probe that carries
+# the Prometheus label, and its refusal of that label from gg-ref-deps; an
+# unlabelled probe beside Prometheus is refused too, but by this rule and the
+# monitoring namespace's own policies below together, which one probe cannot
+# tell apart.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: greengateway-metrics-scrape
+  namespace: gg-ref
+spec:
+  podSelector:
+    matchLabels:
+      app: greengateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gg-ref-monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gg-ref-prometheus
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# Part 3: the monitoring namespace. Every pod in gg-ref-monitoring is denied
+# every connection in both directions, as in the pitr and upgrade scratch
+# namespaces, and the policies after this one admit only the alert drill's
+# paths: Prometheus out to each gateway replica's port 8080 (which the rule
+# above admits there) and to Alertmanager on 9093, and Alertmanager out to the
+# webhook stub on 8080. Bootstrap applies them, so they hold before the
+# NetworkPolicy drill places its probes in this namespace and before the alert
+# drill starts anything in it; netpol-cases.json proves the default deny with a
+# Prometheus-labelled probe that cannot reach PostgreSQL. No rule admits the
+# runner: it reaches the Prometheus and Alertmanager APIs only through kubectl
+# port-forward, which the API server and the kubelet carry into the pod's own
+# network namespace and no NetworkPolicy governs. The kubelet's readiness
+# probes need no rule either: Kubernetes always allows a pod's own node to
+# connect to it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: gg-ref-monitoring
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Every pod of the namespace may ask the cluster DNS, the NetworkPolicy drill's
+# probes included: they name their targets, so each of their denials is the
+# connection's, never the name lookup's. Prometheus and Alertmanager need it to
+# find the gateway replicas, Alertmanager and the stub.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cluster-dns
+  namespace: gg-ref-monitoring
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Prometheus scrapes the gateway replicas and sends its alerts to Alertmanager.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gg-ref-prometheus
+  namespace: gg-ref-monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gg-ref-prometheus
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gg-ref
+          podSelector:
+            matchLabels:
+              app: greengateway
+      ports:
+        - protocol: TCP
+          port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gg-ref-alertmanager
+      ports:
+        - protocol: TCP
+          port: 9093
+---
+# Alertmanager takes alerts from Prometheus alone and notifies the stub alone.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gg-ref-alertmanager
+  namespace: gg-ref-monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gg-ref-alertmanager
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gg-ref-prometheus
+      ports:
+        - protocol: TCP
+          port: 9093
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gg-ref-alert-receiver
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# The webhook stub takes notifications from Alertmanager alone, and reaches
+# nothing but the cluster DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gg-ref-alert-receiver
+  namespace: gg-ref-monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gg-ref-alert-receiver
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gg-ref-alertmanager
+      ports:
+        - protocol: TCP
+          port: 8080

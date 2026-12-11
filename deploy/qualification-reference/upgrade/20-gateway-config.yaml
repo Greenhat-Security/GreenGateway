@@ -2,9 +2,11 @@
 #
 # The gateway configuration of the upgrade drill's scratch namespace: the
 # ConfigMaps of 20-gateway-config.yaml, value for value, but for
-# DEPLOYMENT_ID. The scratch is a logical deployment of its own,
-# qualification-reference-upgrade, with a database of its own; it shares the
-# run's JWKS issuer and test upstream in gg-ref-deps. The predecessor's
+# DEPLOYMENT_ID and the global read lane, which keeps its default here: the
+# load drill lifts it for the reference deployment's replicas alone. The
+# scratch is a logical deployment of its own, qualification-reference-upgrade,
+# with a database of its own; it shares the run's JWKS issuer and test
+# upstream in gg-ref-deps. The predecessor's
 # migrate, import and gateway pods read these, and so do the release's after
 # the upgrade: the configuration does not change across it.
 apiVersion: v1

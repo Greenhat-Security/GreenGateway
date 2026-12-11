@@ -8,8 +8,10 @@
 # The two ConfigMaps are 20-gateway-config.yaml's, value for value, so the
 # scratch runs under the backup's own DEPLOYMENT_ID, qualification-reference:
 # the restored deployment binding refuses any other. Only the credentials
-# differ. The Job is the check Job of db-failover/40-migrate-check.yaml with
-# the scratch namespace's own Secrets, which name the scratch database
+# differ, and the global read lane, which keeps its default here: the load
+# drill lifts it for the reference deployment's replicas alone. The Job is
+# the check Job of db-failover/40-migrate-check.yaml with the scratch
+# namespace's own Secrets, which name the scratch database
 # gg-ref-pitr-postgres.gg-ref-pitr.svc.cluster.local and its own CA.
 #
 # The drill's internal `restore` sub-command applies this file only after
