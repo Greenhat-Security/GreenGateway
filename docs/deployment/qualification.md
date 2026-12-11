@@ -427,9 +427,13 @@ What the gateway does with its audit records while their store fails depends on
 
 So the modes differ when the audit store alone fails while the rest of the
 database works: `required` refuses what it cannot record, and `best_effort`
-serves it unrecorded. During an outage of a cluster-mode primary, readiness
-fails with `storage_unavailable` and the replicas refuse protected traffic in
-both modes; what is lost then are the records written after a decision.
+serves it unrecorded. During an outage of a cluster-mode primary, in both
+modes, readiness fails with `storage_unavailable`, so the Service stops sending
+requests to the replicas, and the few that still reach one are refused; what
+is lost then are the records written after a decision. In reference runs
+48406599713 and 48581084317 ([audit outage counts](#audit-outage-counts-audit-outage)),
+of the 303 or 304 probe markers sent during each 300-second primary outage,
+301 to 303 failed to connect and 1 or 2 were answered `503`.
 
 Whether that meets your requirements is a decision for the audit or security
 owner, not a test result. Supply it with counts per replica, under the mode you
@@ -1105,14 +1109,29 @@ method, path and status of each request. Both images are pinned by digest (see
 finds the two gateway replicas through the headless Service
 `greengateway-metrics` and scrapes each one's `/metrics` on port 8080. The
 NetworkPolicy `greengateway-metrics-scrape` admits only the Prometheus pods of
-`gg-ref-monitoring` to that port, which three NetworkPolicy cases prove: an
-allow (`metrics-from-prometheus`) and two denials with it as their control (an
-unlabelled pod beside Prometheus, and the Prometheus label in `gg-ref-deps`).
-`gg-ref-monitoring` itself has no NetworkPolicy, as `gg-ref-deps` has none: its
-pods reach whatever an unconfined pod can, PostgreSQL's port included, where
-TLS and generated per-role passwords stand, none of which exists in that
-namespace. The reference run proves the gateway's boundary, not that
-namespace's.
+`gg-ref-monitoring` to that port. `gg-ref-monitoring` itself denies every
+connection in both directions by default, as the `pitr` and `upgrade` scratch
+namespaces do, and its policies admit only the drill's paths: Prometheus out to
+the gateway replicas' port 8080 and to Alertmanager on 9093, Alertmanager out
+to the stub on 8080, and every pod of the namespace out to the cluster DNS, so
+that a NetworkPolicy probe placed there is refused at its connection, never at
+its name lookup. They are in `30-network-policies.yaml`, which bootstrap
+applies, so they hold before the `netpol` drill places its probes in the
+namespace. No rule admits the runner: the drill reaches the Prometheus and
+Alertmanager APIs only through `kubectl port-forward`, which the API server and
+the kubelet carry into the pod's own network namespace and no NetworkPolicy
+governs. Four NetworkPolicy cases cover these rules: an allow
+(`metrics-from-prometheus`, which needs both the monitoring namespace's egress
+rule and the scrape rule) and three denials, each with an allow to the same
+target as its control: the Prometheus label in `gg-ref-deps`
+(`metrics-label-wrong-namespace`), an unlabelled pod beside Prometheus
+(`metrics-from-unlabelled-pod`, which the namespace's default deny and the
+scrape rule both refuse, so it cannot tell which), and a Prometheus-labelled
+pod that cannot reach PostgreSQL, which no policy guards
+(`prometheus-to-postgres`, with the gateway's own connection there as its
+control). Which pods may reach Alertmanager and the stub is not probed: both
+start only with this drill, after the `netpol` drill. The stub's log shows that
+Alertmanager reached it.
 
 Alertmanager's root route goes to the receiver `discard`, which has no
 integration; one child route sends `GreenGatewayQualificationDrill` alone to
@@ -1133,8 +1152,11 @@ throwaway cluster.
 
 - **The reference drill proves:** that Prometheus at the pinned version loads
   and evaluates the shipped rules, that an Alertmanager with this routing sends
-  the synthetic alert to the intended receiver and to no other, and that the
-  receiver's webhook was called.
+  the synthetic alert to the intended receiver, and that the receiver's webhook
+  was called. That the alert reaches no other receiver holds only as far as the
+  routing configuration sends it nowhere else, which a test reads in the file;
+  the drill requires the intended receiver among those Alertmanager names and
+  does not check that it is the only one.
 - **It does not prove:** delivery to a person or to a paging system (the stub is
   not a page); a real rule firing on a real condition, since a Deployment gives
   no stable target inventory (section 8); any operator's Alertmanager routing,
@@ -1176,8 +1198,9 @@ pod is Ready it is the real server. Afterwards the driver checks that the
 primary is back at one ready replica, selected by the Service and out of
 recovery, and that the runtime role holds `INSERT` again; it repairs what is
 not, says so and fails the drill, or stops the drill when it cannot. It removes
-`AUDIT_DURABILITY` again at the end, also after a failure, and the evidence
-says so if that failed.
+`AUDIT_DURABILITY` again at the end, also after a failure or a stop. If that
+fails, the drill's reasons and the evidence say so, and whether the removal
+itself failed or the pods were not shown back on the default after it.
 
 Before and after each fault the driver reads every replica's `/metrics`
 through a port-forward to its pod, which readiness does not gate:
@@ -1185,9 +1208,14 @@ through a port-forward to its pod, which readiness does not gate:
 `audit_events_dropped_total` by reason, and `greengateway_audit_queue_depth`,
 read again for up to 120 s until the queue is empty. It prints one line per
 replica, without pod names, such as
-`required primary outage 300 s replica-1: refusals admission 0 store 0 timeout 0; dropped closed 0 full 0 control_full 0 disconnected 0 sink_error 0 sqlite 0 postgres 14; restarts 0; queue 0`.
-A replica replaced or restarted during a fault has no counts, and the drill
-fails. It then reads the probe markers the primary holds, as `db-failover`
+`required primary outage of 300 s, replica-1, counts over the whole observation: refusals admission 0 store 0 timeout 0; dropped closed 0 full 0 control_full 0 disconnected 0 sink_error 0 sqlite 0 postgres 14; restarts 0; queue 0`.
+The counts are the increase from a read just before the observation's 60 s
+baseline to a read after the recovery, 60 s of stability and the queue's
+drain, not over the fault alone. The two reads are paired by pod name, and the
+replicas numbered in the order of the read before. A replica whose pod was
+replaced or restarted during the observation has no counts, nor has a new pod
+that only the read after holds, and the drill fails. It then reads the probe
+markers the primary holds, as `db-failover`
 does, and runs `qualification.py reconcile` without a target. Over the window
 in which the fault command ran it counts the markers sent, served, not served
 (by status or error) and served without an audit row; the kit's own

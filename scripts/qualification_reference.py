@@ -1503,30 +1503,56 @@ def ordered(counts, known):
 
 
 def replica_deltas(before, after):
-    """Each replica's increase over one observation, paired by pod name order. A replica whose pod was
-    replaced or restarted started its counters again, so it has no deltas, and it is named in the problems."""
-    rows, problems = [], []
-    for first, last in zip(before, after):
-        row = {"replica": first["replica"], "pod": last["pod"], "restarts": last["restarts"],
+    """Each replica's increase over one observation, its reads before and after paired by pod name, never by
+    position, and numbered replica-1, replica-2 in the order of the read before. A pod of the read before that the
+    read after lacks was replaced, and one that restarted started its counters again: neither has counts. A pod only
+    the read after holds is new, numbered after them, and has no counts either. `uncounted` says which, and each is
+    named in the problems."""
+    rows, problems, later = [], [], {row["pod"]: row for row in after}
+    for first in before:
+        last = later.pop(first["pod"], None)
+        if last is None:
+            rows.append({"replica": first["replica"], "pod": first["pod"], "uncounted": "replaced", "restarts": None,
+                         "queue_depth_after": None, "refusals": None, "dropped": None})
+            problems.append(f"{first['replica']} was replaced during the observation, so its counters are gone and it "
+                            "has no counts")
+            continue
+        row = {"replica": first["replica"], "pod": last["pod"], "uncounted": None, "restarts": last["restarts"],
                "queue_depth_after": last["queue_depth"]}
-        if first["pod"] != last["pod"] or first["restarts"] != last["restarts"]:
-            row.update(refusals=None, dropped=None)
-            problems.append(f"{first['replica']} " + ("was replaced" if first["pod"] != last["pod"] else "restarted")
-                            + " during the observation, so its counters started again and it has no counts")
+        if first["restarts"] != last["restarts"]:
+            row.update(uncounted="restarted", refusals=None, dropped=None)
+            problems.append(f"{first['replica']} restarted during the observation, so its counters started again and "
+                            "it has no counts")
         else:
             for key, known in (("refusals", REFUSAL_REASONS), ("dropped", DROP_REASONS)):
                 row[key] = {reason: whole(last[key].get(reason, 0) - first[key].get(reason, 0))
                             for reason in ordered({**first[key], **last[key]}, known)}
         rows.append(row)
+    # What is left of the read after is new: pods are read in name order, so these are too.
+    for index, last in enumerate(later.values(), len(before) + 1):
+        rows.append({"replica": f"replica-{index}", "pod": last["pod"], "uncounted": "new",
+                     "restarts": last["restarts"], "queue_depth_after": last["queue_depth"], "refusals": None,
+                     "dropped": None})
+        problems.append(f"replica-{index} is a new pod that started during the observation, so it has no counts")
     return rows, problems
 
 
+# Why a replica of an audit-outage observation has no counts, for the job log and the evidence notes.
+UNCOUNTED_WORDS = {"replaced": "its pod was replaced during the observation",
+                   "restarted": "its pod restarted during the observation",
+                   "new": "a new pod, started during the observation"}
+
+
 def outage_replica_line(words, seconds, row):
-    """One replica's counts over one audit-outage observation, without its pod name, for the job log."""
-    head = f"  {words} {seconds} s {row['replica']}: "
+    """One replica's counts over one audit-outage observation, without its pod name, for the job log. They are the
+    increase from a read before the observation's baseline to one after its audit queue drained, which the line says:
+    they span the whole observation, not the fault alone."""
+    head = f"  {words} of {seconds} s, {row['replica']}, counts over the whole observation: "
+    if row["uncounted"] == "replaced":
+        return head + f"none ({UNCOUNTED_WORDS['replaced']})"
     tail = f"restarts {row['restarts']}; queue {row['queue_depth_after']}"
-    if row["refusals"] is None:
-        return head + "no counts (its pod was replaced or restarted); " + tail
+    if row["uncounted"]:
+        return head + f"none ({UNCOUNTED_WORDS[row['uncounted']]}); " + tail
     return (head + "refusals " + " ".join(f"{reason} {count}" for reason, count in row["refusals"].items())
             + "; dropped " + " ".join(f"{reason} {count}" for reason, count in row["dropped"].items()) + "; " + tail)
 
@@ -1816,7 +1842,8 @@ class MonitoringDrills:
         elif mine.get("synthetic-alert") == "failed":
             notes.append(f"The synthetic {q.DRILL_ALERT} alert was not shown routed to {RECEIVER}.")
         if mine.get("webhook") == "passed":
-            notes.append(f"The {RECEIVER} webhook stub, an nginx that logs only method, path and status, logged the "
+            notes.append(f"The {RECEIVER} webhook stub, an nginx that logs only the time, method, path and status of "
+                         "each request, logged the "
                          f"notification {self.facts.get('webhook_after_seconds')} s after the alert was sent: a stub, "
                          "not a page.")
         active = self.facts.get("shipped_rules_active")
@@ -1897,10 +1924,12 @@ class MonitoringDrills:
         default) then best_effort, a primary outage and an audit-only fault, each the fault command of the
         kit's observer, with each replica's audit refusals and drops read through a port-forward to its pod
         before and after, the probe markers the primary holds, and the kit's reconcile. AUDIT_DURABILITY is
-        removed again in a finally. It decides nothing: audit_outage_decision stays not_run (D9)."""
+        removed again in a finally; when that fails, its problem joins the drill's reasons, also when an error
+        stopped the drill early, as do the problems of the faults before it. It decides nothing:
+        audit_outage_decision stays not_run (D9)."""
         self.outage = []
         self.facts["observations"] = self.outage
-        problems, switched, restore_problem = [], False, None
+        problems, switched, stopped, restore_problem = [], False, None, None
         try:
             with self.step("durability-default"):
                 setting = self.durability_setting()
@@ -1918,27 +1947,50 @@ class MonitoringDrills:
                         self.say(f"set AUDIT_DURABILITY={value}; {REPLICAS} replicas ready on the release digest")
                 for fault in OUTAGE_FAULTS:
                     problems += self.outage_observation(mode, value, fault)
+        except (StepFailed, InputError) as error:
+            # Stopped early: a fault not shown undone, a mode switch that failed, input the kit refused.
+            stopped = error
+        except (OSError, subprocess.SubprocessError) as error:
+            # Worded as run_drill words it, the class name and errno text only, so the restore's problem can join it.
+            stopped = StepFailed("a local file or process operation failed: "
+                                 + (getattr(error, "strerror", None) or type(error).__name__))
         finally:
             if switched:
-                try:
-                    with self.step("restore-default"):
-                        self.set_durability(None)
-                        self.say(f"removed AUDIT_DURABILITY (the default, required); {REPLICAS} replicas ready on "
-                                 "the release digest")
-                    self.facts["durability_restored"] = True
-                except (StepFailed, InputError) as error:
-                    self.facts["durability_restored"] = False
-                    restore_problem = f"the gateway Deployment was left with AUDIT_DURABILITY=best_effort: {error}"
-                    print(f"reference audit-outage: {restore_problem}", file=sys.stderr, flush=True)
+                restore_problem = self.restore_default_durability()
             counted = sum("fault_window" in entry for entry in self.outage)
             if counted:
                 self.summary = (f"counts of {counted} of {len(DURABILITY_MODES) * len(OUTAGE_FAULTS)} observations "
                                 "recorded for the owner's box-5 decision; nothing decided")
             self.notes = self.outage_notes()
-        if restore_problem:
-            problems.append(restore_problem)
-        if problems:
-            raise StepFailed("; ".join(problems))
+        reasons = problems + ([str(stopped)] if stopped is not None else []) + (
+            [restore_problem] if restore_problem else [])
+        if stopped is not None:
+            # The error that stopped the drill keeps its class, which decides the verdict (InputError: inconclusive).
+            raise type(stopped)("; ".join(reasons)) from None
+        if reasons:
+            raise StepFailed("; ".join(reasons))
+
+    def restore_default_durability(self):
+        """Remove AUDIT_DURABILITY again, which restores the committed default, required. None once the live pods
+        are back on it, else the problem, worded by the step that failed: the removal itself, or the pods after it."""
+        removed = False
+        try:
+            with self.step("restore-default"):
+                self.call(self.durability_command(None), show=False)
+                removed = True
+                self.durability_settled(None)
+                self.say(f"removed AUDIT_DURABILITY (the default, required); {REPLICAS} replicas ready on the release "
+                         "digest")
+        except (StepFailed, InputError) as error:
+            self.facts.update(durability_restored=False, durability_removed=removed)
+            problem = (f"AUDIT_DURABILITY was removed from the gateway Deployment, but its pods were not shown back on "
+                       f"the default, required: {error}" if removed else
+                       f"removing AUDIT_DURABILITY from the gateway Deployment failed, so it may still hold "
+                       f"AUDIT_DURABILITY=best_effort: {error}")
+            print(f"reference audit-outage: {problem}", file=sys.stderr, flush=True)
+            return problem
+        self.facts.update(durability_restored=True, durability_removed=True)
+        return None
 
     def outage_observation(self, mode, value, fault):
         """One fault under the kit's observer and what is read around it. Returns the problems that fail the
@@ -1976,15 +2028,17 @@ class MonitoringDrills:
                                      + "; ".join(repaired))
                 self.say(f"{statefulset} is the primary again at 1 ready replica, not in recovery, and the runtime "
                          f"role {RUNTIME_ROLE} holds INSERT on {AUDIT_TABLE}")
-        except Unrestored:
-            raise
+        except Unrestored as error:
+            # No further fault runs: this fault's problems so far go with the error, so the drill's reasons keep them.
+            raise Unrestored("; ".join(problems + [f"{words}: {error}"])) from None
         except StepFailed as error:
             problems.append(f"{words}: {error}")
         try:
             with self.step(f"{label}: counts-after"):
                 after = self.drained_counters()
                 entry["replicas"], voided = replica_deltas(before, after)
-                waiting = [row["replica"] for row in after if row["queue_depth"]]
+                # Named as the rows name them, from the read before, even when a pod was replaced.
+                waiting = [row["replica"] for row in entry["replicas"] if row["queue_depth_after"]]
                 self.say("read the audit counters again, " + (
                     f"with events still queued on {', '.join(waiting)} after {QUEUE_DRAIN_SECONDS} s" if waiting
                     else "once every replica's audit queue was empty"))
@@ -2151,10 +2205,14 @@ class MonitoringDrills:
         return q.environment_value(containers[0], "AUDIT_DURABILITY", configmaps)
 
     def set_durability(self, value):
-        """Set AUDIT_DURABILITY on the gateway container (None removes it), and wait until the rollout is done
-        and each live pod is Ready with that setting on the release digest. AUDIT_DURABILITY is outside the
-        static configuration fingerprint, so the rolling update completes."""
+        """Set AUDIT_DURABILITY on the gateway container, then wait until the pods have settled on it."""
         self.call(self.durability_command(value), show=False)
+        self.durability_settled(value)
+
+    def durability_settled(self, value):
+        """Wait until the gateway's rollout is done and each live pod is Ready with AUDIT_DURABILITY=value (None:
+        unset) on the release digest. AUDIT_DURABILITY is outside the static configuration fingerprint, so the
+        rolling update completes."""
         if self.call(self.wait_command(NAMESPACE, "rollout", f"deployment/{DEPLOYMENT}"), check=False).returncode:
             raise StepFailed(f"the gateway's rollout did not complete within {WAIT_SECONDS} s")
         if self.durability_setting() != (("set", value) if value else ("unset", None)):
@@ -2165,8 +2223,8 @@ class MonitoringDrills:
             return len(pods) == REPLICAS and all(pod["ready"] and pod["durability"] == value
                                                  and pod["digest"] == self.args.release_digest for pod in pods)
         if not self.poll(SETTLE_SECONDS, settled):
-            raise StepFailed(f"the live gateway pods are not {REPLICAS} Ready pods with AUDIT_DURABILITY "
-                             + (f"={value}" if value else "unset") + " on the release digest")
+            raise StepFailed(f"the live gateway pods are not {REPLICAS} Ready pods with AUDIT_DURABILITY"
+                             + (f"={value}" if value else " unset") + " on the release digest")
 
     def outage_notes(self):
         """The counts this run's records hold, for the owner's box-5 decision; nothing is decided here."""
@@ -2189,7 +2247,7 @@ class MonitoringDrills:
                 totals[key] = ", ".join(f"{reason} {count}" for reason, count in summed.items()) or "none read"
             per_replica = "; ".join(f"{row['replica']}: refusals {sum(row['refusals'].values())}, dropped "
                                     f"{sum(row['dropped'].values())}" if row["refusals"] is not None
-                                    else f"{row['replica']}: no counts, replaced or restarted"
+                                    else f"{row['replica']}: no counts, {UNCOUNTED_WORDS[row['uncounted']]}"
                                     for row in entry.get("replicas") or [])
             during = kit.get("during_outage") or {}
             notes.append(f"{words} (observation {entry.get('verdict')}): of {window['sent']} probe markers sent while "
@@ -2200,12 +2258,16 @@ class MonitoringDrills:
                          f"refusals ({totals['refusals']}) and dropped audit events ({totals['dropped']}) over the "
                          f"replicas ({per_replica}).")
         notes.append("Counts of one reference run on one shared hosted VM, not a production result. Each replica's "
-                     "counts are the increase between reads before and after its observation, which spans the 60 s "
-                     "baseline, the fault, the recovery and 60 s of stability. Dropped events include the "
+                     "counts are the increase between a read just before its observation's 60 s baseline and a read "
+                     "after the recovery, 60 s of stability and the wait for its audit queue to drain: they span the "
+                     "whole observation, not the fault alone. Dropped events include the "
                      "observation events of kubelet probes, of the driver's own /metrics reads and, when the alert "
                      "drill ran first, of Prometheus's scrapes (AUDIT_SUCCESSFUL_PROBES_METRICS_ONLY is false).")
         if self.facts.get("durability_restored") is False:
-            notes.append("The gateway Deployment was left with AUDIT_DURABILITY=best_effort: removing it failed.")
+            notes.append("AUDIT_DURABILITY was removed from the gateway Deployment, but its pods were not shown back "
+                         "on the default, required." if self.facts.get("durability_removed") else
+                         "Removing AUDIT_DURABILITY from the gateway Deployment failed, so it may still hold "
+                         "AUDIT_DURABILITY=best_effort.")
         return notes
 
     # -- evidence ----------------------------------------------------------------------------------------

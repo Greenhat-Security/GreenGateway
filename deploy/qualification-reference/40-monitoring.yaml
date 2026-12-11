@@ -10,27 +10,27 @@
 #
 # Only the drill's synthetic GreenGatewayQualificationDrill alert is routed, to
 # the receiver qualification-reference, whose webhook is the stub below: an
-# nginx that answers 204 and logs the method, path and status of each request,
-# never a body. Every other alert, the shipped rules' own included, reaches the
-# root route's receiver `discard`, which has no integration. Nothing here pages
-# a person, and the stub is not a page.
+# nginx that answers 204 and logs the time, method, path and status of each
+# request, never a body. Every other alert, the shipped rules' own included,
+# reaches the root route's receiver `discard`, which has no integration.
+# Nothing here pages a person, and the stub is not a page.
 #
 # Prometheus finds the gateway replicas through the headless Service
 # greengateway-metrics (DNS A records, refreshed every 15 s) and scrapes /metrics
 # on port 8080, which 30-network-policies.yaml admits from these Prometheus pods
 # alone. There is no reviewed target inventory: a Deployment's pods get new
 # names and addresses on every start, so `instance` stays the pod address, the
-# expected-target rules of docs/deployment/operational-alerts.md fire, and the
+# expected-target rules of docs/deployment/operational-alerts.md become active
+# (pending, then firing once their 2-minute `for` has passed), and the
 # real-rule drill GreenGatewayMetricsTargetDown is not run (D13 of the #389
 # specification; docs/deployment/qualification.md, section 8).
 #
-# gg-ref-monitoring has no NetworkPolicy, as gg-ref-deps has none: its
-# workloads can open connections like any unconfined pod of this throwaway
-# cluster, and nothing proves otherwise. What stands in the way of PostgreSQL
-# there is its TLS-only pg_hba and the generated per-role passwords, none of
-# which exists in this namespace; the drill reaches the Prometheus and
-# Alertmanager APIs only through kubectl port-forward. The reference run proves
-# the gateway's boundary, not this namespace's.
+# gg-ref-monitoring denies every connection by default. Its NetworkPolicies are
+# in 30-network-policies.yaml, which bootstrap applies before anything runs
+# here: they admit only Prometheus out to the gateway replicas' port 8080 and
+# to Alertmanager on 9093, Alertmanager out to this stub on 8080, and every pod
+# out to the cluster DNS. The drill reaches the Prometheus and Alertmanager
+# APIs only through kubectl port-forward, which no NetworkPolicy governs.
 #
 # Images: Prometheus v3.14.0 (the version of the promtool pinned in
 # build-tools.json) and Alertmanager v0.35.1, each pinned by its multi-platform

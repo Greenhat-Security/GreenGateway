@@ -1396,9 +1396,12 @@ class ReferenceOverlayTests(unittest.TestCase):
                          ("set", "verify"))
         # The pod holds the migration DSN. No NetworkPolicy of the overlay's own files selects it, as none selects
         # the migrate Job's; its own policy, which selects it alone, lets it reach DNS and the reference PostgreSQL
-        # on 5432, the primary's and, after the promotion, the standby's, and nothing else.
+        # on 5432, the primary's and, after the promotion, the standby's, and nothing else. Changed on purpose for the
+        # review of Part 3: only a policy of the Job's own namespace can select it, and the monitoring namespace's
+        # two namespace-wide policies select every pod of that namespace and none of another.
         self.assertFalse([name for name, policy in self.named["NetworkPolicy"].items()
-                          if q.selector_matches(policy["spec"]["podSelector"], {"app": "greengateway-migrate-check"})])
+                          if policy["metadata"]["namespace"] == "gg-ref"
+                          and q.selector_matches(policy["spec"]["podSelector"], {"app": "greengateway-migrate-check"})])
         policy = check[0]["spec"]
         self.assertEqual((policy["podSelector"], policy["policyTypes"], "ingress" in policy),
                          ({"matchLabels": {"app": "greengateway-migrate-check"}}, ["Egress"], False))
@@ -6857,6 +6860,76 @@ class ReferenceMonitoringOverlayTests(unittest.TestCase):
         model.policies = [item for item in model.policies if item["metadata"]["name"] != "greengateway-metrics-scrape"]
         self.assertFalse(model.connects(cases["metrics-from-prometheus"]))
 
+    def test_the_monitoring_namespace_denies_by_default_and_admits_only_the_alert_paths(self):
+        # Added for the review of Part 3: gg-ref-monitoring denies every connection by default, as the scratch
+        # namespaces do, and admits only the alert drill's paths. Bootstrap applies these policies, so they hold
+        # before the NetworkPolicy drill places its probes there; the alert drill's own file holds none.
+        named = objects([REFERENCE / "30-network-policies.yaml"])
+        policies = {name: policy for name, policy in named["NetworkPolicy"].items()
+                    if policy["metadata"]["namespace"] == "gg-ref-monitoring"}
+        self.assertEqual(set(policies), {"default-deny", "cluster-dns", "gg-ref-prometheus", "gg-ref-alertmanager",
+                                         "gg-ref-alert-receiver"})
+        self.assertEqual(policies["default-deny"]["spec"], {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]})
+        self.assertEqual([item for item in self.objects.values() if item["kind"] == "NetworkPolicy"], [])
+        qr = importlib.import_module("qualification_reference")
+        self.assertIn("30-network-policies.yaml", [name for _, files, _ in qr.BOOTSTRAP for name in files])
+        self.assertFalse([rule for policy in policies.values() for rule in policy["spec"].get("ingress") or []
+                          if any("ipBlock" in peer or "namespaceSelector" in peer for peer in rule["from"])])
+        model = ReferencePolicyModel(reference_documents(typed=False))
+        prometheus, alertmanager = ({"app.kubernetes.io/name": "gg-ref-prometheus"},
+                                    {"app.kubernetes.io/name": "gg-ref-alertmanager"})
+        stub, gateway = {"app.kubernetes.io/name": "gg-ref-alert-receiver"}, {"app": "greengateway"}
+        data, postgres = "greengateway.gg-ref.svc.cluster.local", "gg-ref-postgres.gg-ref-deps.svc.cluster.local"
+        manager = "gg-ref-alertmanager.gg-ref-monitoring.svc.cluster.local"
+        receiver = "gg-ref-alert-receiver.gg-ref-monitoring.svc.cluster.local"
+
+        def connects(namespace, labels, host, port):
+            return model.connects({"name": f"{namespace}-{host}", "namespace": namespace, "labels": labels,
+                                   "kind": "dns" if port is None else "tcp", "host": host, "port": port})
+        for namespace, labels, host, port, allowed in (
+                # The alert drill's paths, and the cluster DNS for every pod of the namespace.
+                ("gg-ref-monitoring", prometheus, data, 8080, True),
+                ("gg-ref-monitoring", prometheus, manager, 9093, True),
+                ("gg-ref-monitoring", alertmanager, receiver, 8080, True),
+                ("gg-ref-monitoring", {}, API_SERVER, None, True),
+                ("gg-ref-monitoring", stub, API_SERVER, None, True),
+                # Nothing else leaves the namespace or moves inside it.
+                ("gg-ref-monitoring", prometheus, postgres, 5432, False),
+                ("gg-ref-monitoring", prometheus, receiver, 8080, False),
+                ("gg-ref-monitoring", prometheus, API_SERVER, 443, False),
+                ("gg-ref-monitoring", alertmanager, data, 8080, False),
+                ("gg-ref-monitoring", alertmanager, manager, 9093, False),
+                ("gg-ref-monitoring", stub, manager, 9093, False),
+                ("gg-ref-monitoring", stub, data, 8080, False),
+                ("gg-ref-monitoring", {}, manager, 9093, False),
+                ("gg-ref-monitoring", {}, receiver, 8080, False),
+                # And nothing from outside reaches it, whatever its labels.
+                ("gg-ref-deps", {}, manager, 9093, False),
+                ("gg-ref-deps", prometheus, manager, 9093, False),
+                ("gg-ref-deps", alertmanager, receiver, 8080, False),
+                ("gg-ref", gateway, manager, 9093, False)):
+            with self.subTest(source=(namespace, labels), target=(host, port)):
+                self.assertEqual(connects(namespace, labels, host, port), allowed)
+        # Prometheus has no Service: its port 9090 admits no pod either, only the runner's port-forward, which no
+        # NetworkPolicy governs.
+        for peer in (("gg-ref-deps", {}), ("gg-ref", gateway), ("gg-ref-monitoring", alertmanager)):
+            self.assertFalse(model.admitted("Ingress", "gg-ref-monitoring", prometheus, peer, "9090"))
+        # The NetworkPolicy drill proves the default deny with a Prometheus-labelled probe that cannot reach
+        # PostgreSQL, which no policy guards: its control is the gateway's own allowed connection there.
+        cases = {case["name"]: case for case in json.loads(
+            (REFERENCE_KIT / "netpol-cases.json").read_text(encoding="utf-8"))["cases"]}
+        case = cases["prometheus-to-postgres"]
+        self.assertEqual((case["namespace"], case["labels"], case["host"], case["port"], case["expect"],
+                          case["control"]), ("gg-ref-monitoring", prometheus, postgres, 5432, "deny",
+                                             "egress-to-postgres"))
+        self.assertFalse([policy for policy in model.policies if policy["metadata"]["namespace"] == "gg-ref-deps"])
+        mine = [policy for policy in model.policies if policy["metadata"]["namespace"] == "gg-ref-monitoring"]
+        model.policies = [policy for policy in model.policies if policy not in mine]
+        self.assertTrue(model.connects(case))
+        # And the scrape allow now proves the monitoring namespace's egress rule too: without it, it is refused.
+        model.policies += [policy for policy in mine if policy["metadata"]["name"] != "gg-ref-prometheus"]
+        self.assertFalse(model.connects(cases["metrics-from-prometheus"]))
+
     def test_the_monitoring_file_opens_no_gateway_pool(self):
         sizing = importlib.import_module("pool_sizing")
         results = {result["source"]: result for result in sizing.examples(ROOT)}
@@ -6909,25 +6982,39 @@ class FakeEndpoint:
 
 class FakeGateway:
     """The gateway Deployment as the audit-outage drill sees it: the AUDIT_DURABILITY its container or a
-    ConfigMap sets, its two live pods, and each pod's audit counters, which the fake observer moves."""
+    ConfigMap sets, its two live pods, and each pod's audit counters, which the fake observer moves.
+    `rolled_digests` maps a `kubectl set env` assignment to another digest that the first pod of its rollout runs."""
 
-    def __init__(self, env_durability=None, configmap_durability=None):
+    def __init__(self, env_durability=None, configmap_durability=None, rolled_digests=None):
         self.durability, self.configmap_durability = env_durability, configmap_durability
         self.generation, self.pods, self.settings = 0, {}, []
+        self.rolled_digests = dict(rolled_digests or {})
         self.roll()
+
+    @staticmethod
+    def new_pod():
+        """A pod's state when it starts: every counter at 0."""
+        return {"restarts": 0, "refusals": dict.fromkeys(("admission", "store", "timeout"), 0),
+                "dropped": dict.fromkeys(("closed", "full", "control_full", "disconnected", "sink_error", "sqlite",
+                                          "postgres"), 0), "queue": []}
 
     def roll(self):
         """A rollout: two new pods, whose counters start at 0."""
         self.generation += 1
-        self.pods = {f"greengateway-{self.generation}c9d7-{suffix}": {
-            "restarts": 0, "refusals": dict.fromkeys(("admission", "store", "timeout"), 0),
-            "dropped": dict.fromkeys(("closed", "full", "control_full", "disconnected", "sink_error", "sqlite",
-                                      "postgres"), 0), "queue": []} for suffix in ("ab3cd", "qw4rt")}
+        self.pods = {f"greengateway-{self.generation}c9d7-{suffix}": self.new_pod() for suffix in ("ab3cd", "qw4rt")}
+
+    def replace_first(self):
+        """The first pod in name order is replaced by a new one, whose name sorts after the other's."""
+        gone = sorted(self.pods)[0]
+        del self.pods[gone]
+        self.pods[gone.rsplit("-", 1)[0] + "-zz9xy"] = self.new_pod()
 
     def set(self, assignment):
         self.settings.append(assignment)
         self.durability = None if assignment == "AUDIT_DURABILITY-" else assignment.split("=", 1)[1]
         self.roll()
+        if assignment in self.rolled_digests:
+            self.pods[sorted(self.pods)[0]]["digest"] = self.rolled_digests[assignment]
 
     def env(self):
         return [{"name": "ADMIN_LISTEN_ADDR", "value": "0.0.0.0:9090"}] + (
@@ -6948,7 +7035,8 @@ class FakeGateway:
         return {"items": [{"metadata": {"name": name}, "spec": {"containers": [{"name": "gateway", "env": self.env()}]},
                            "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}],
                                       "containerStatuses": [{"name": "gateway", "restartCount": pod["restarts"],
-                                                             "imageID": f"{GATEWAY_REPOSITORY}@{RELEASE}"}]}}
+                                                             "imageID": f"{GATEWAY_REPOSITORY}@"
+                                                                        f"{pod.get('digest', RELEASE)}"}]}}
                           for name, pod in sorted(self.pods.items())]}
 
     def metrics(self, name):
@@ -6970,11 +7058,12 @@ class FakeGateway:
 
 class MonitoringFakePostgres(FakePostgres):
     """FakePostgres with the runtime role's INSERT privilege on the audit table, which the audit-only fault
-    revokes and grants; `grant_failures` GRANTs take no effect."""
+    revokes and grants; `revoke_failures` REVOKEs and `grant_failures` GRANTs take no effect."""
 
-    def __init__(self, grant_failures=0, **knobs):
+    def __init__(self, grant_failures=0, revoke_failures=0, **knobs):
         super().__init__(**knobs)
         self.insert_granted, self.grant_failures, self.privilege_calls = True, grant_failures, []
+        self.revoke_failures = revoke_failures
 
     def psql(self, pod, sql, stdin, qr):
         if sql not in (qr.PRIVILEGE_SQL, qr.REVOKE_SQL, qr.GRANT_SQL):
@@ -6983,7 +7072,10 @@ class MonitoringFakePostgres(FakePostgres):
             return 1, ""
         self.privilege_calls.append((pod, sql))
         if sql == qr.REVOKE_SQL:
-            self.insert_granted = False
+            if self.revoke_failures:
+                self.revoke_failures -= 1
+            else:
+                self.insert_granted = False
         elif sql == qr.GRANT_SQL:
             if self.grant_failures:
                 self.grant_failures -= 1
@@ -7003,17 +7095,18 @@ class MonitoringFakeTools(FakeTools):
 
     Knobs: `prometheus` (rule health, missing groups, scraped targets, Alertmanagers), `route` (the receiver
     Alertmanager gives the synthetic alert), `alertmanager_unready` (its first /-/ready answers that are
-    503), `webhook` (whether the stub logs it), `outage` ({observation:
-    {"restart": True, "verdict": "failed", "queue": [n, ...]}}) and `scale_up_failures` (scale --replicas=1
-    calls that fail).
+    503), `webhook` (whether the stub logs it), `stale_webhook` (the stub's log also holds a notification from
+    two minutes before), `outage` ({observation: {"restart": True, "replace": True, "verdict": "failed",
+    "queue": [n, ...]}}) and `scale_up_failures` (scale --replicas=1 calls that fail).
     """
 
     def __init__(self, *, gateway=None, postgres=None, prometheus=None, route="qualification-reference", webhook=True,
-                 outage=None, scale_up_failures=0, alertmanager_unready=0, **knobs):
+                 stale_webhook=False, outage=None, scale_up_failures=0, alertmanager_unready=0, **knobs):
         super().__init__(postgres=postgres or MonitoringFakePostgres(), **knobs)
         self.gateway = gateway or FakeGateway()
         self.prometheus = dict(PROMETHEUS_STATE, **(prometheus or {}))
         self.route, self.webhook, self.outage = route, webhook, outage or {}
+        self.stale_webhook = stale_webhook
         self.scale_up_failures = scale_up_failures
         # How many of Alertmanager's first /-/ready answers are 503.
         self.alertmanager_unready, self.alertmanager_ready_reads = alertmanager_unready, 0
@@ -7094,6 +7187,10 @@ class MonitoringFakeTools(FakeTools):
 
     def webhook_log(self):
         lines = ["2026-12-09T09:00:00+00:00 GET /ready 200"]
+        if self.stale_webhook:
+            # A notification logged before the alert was sent: an earlier one, never this alert's.
+            lines.append(f"{(q.utc_now() - q.timedelta(seconds=120)).replace(microsecond=0).isoformat()} "
+                         "POST /alerts 204")
         if self.webhook:
             for alert in self.alerts:
                 if alert["receivers"] == [{"name": "qualification-reference"}]:
@@ -7182,6 +7279,8 @@ class MonitoringFakeTools(FakeTools):
             first = self.gateway.pods[sorted(self.gateway.pods)[0]]
             first.update(restarts=1, refusals=dict.fromkeys(first["refusals"], 0),
                          dropped=dict.fromkeys(first["dropped"], 0))
+        if knobs.get("replace"):
+            self.gateway.replace_first()
         disrupted = primary or required
         passed = code == 0 and knobs.get("verdict", "passed") == "passed"
         record = {"schema_version": 1, "kind": "greengateway-qualification-observation", "run_id": run_id,
@@ -7340,6 +7439,21 @@ class ReferenceAlertDrillTests(MonitoringHarness):
                 self.assertNotIn("logged the notification", evidence["notes"])
                 if step != "webhook":
                     self.assertNotIn("routed the synthetic", evidence["notes"])
+
+    def test_a_webhook_notification_logged_before_the_alert_does_not_count(self):
+        # Added for the review of Part 3: only a notification the stub logged at or after the alert was sent counts.
+        tools = self.tools(stale_webhook=True, webhook=False)
+        code, output = self.run_driver(tools, "release", "bootstrap", "alert")
+        self.assertEqual(code, 1, output)
+        drill = self.record("alert.json")
+        self.assertEqual([s["step"] for s in drill["steps"] if s["status"] == "failed"], ["webhook"])
+        self.assertIn(f"logged no notification within {self.qr.WEBHOOK_SECONDS} s of the alert", drill["reasons"][0])
+        self.assertEqual(self.evidence()["drills"]["alert_delivery"]["status"], "failed")
+        # Beside this alert's own notification, the earlier one is not counted.
+        records = self.directory / "both"
+        code, output = self.run_driver(self.tools(stale_webhook=True), "release", "bootstrap", "alert", records=records)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.record("alert.json", records)["webhook_notifications"], 1)
 
     def test_the_port_forward_helper_reads_the_port_and_drains_kubectl_output(self):
         lines = (["Forwarding from 127.0.0.1:41234 -> 9090\n", "Forwarding from [::1]:41234 -> 9090\n"]
@@ -7573,23 +7687,26 @@ class ReferenceAuditOutageTests(MonitoringHarness):
         first, third = drill["observations"][0], drill["observations"][2]
         self.assertEqual([row["replica"] for row in first["replicas"]], ["replica-1", "replica-2"])
         self.assertEqual(first["replicas"][0], {
-            "replica": "replica-1", "pod": "greengateway-1c9d7-ab3cd", "restarts": 0, "queue_depth_after": 0,
-            "refusals": {"admission": 0, "store": 0, "timeout": 0},
+            "replica": "replica-1", "pod": "greengateway-1c9d7-ab3cd", "uncounted": None, "restarts": 0,
+            "queue_depth_after": 0, "refusals": {"admission": 0, "store": 0, "timeout": 0},
             "dropped": {"closed": 0, "full": 0, "control_full": 0, "disconnected": 0, "sink_error": 0, "sqlite": 0,
                         "postgres": 7}})
         self.assertEqual(drill["observations"][1]["replicas"][1]["refusals"], {"admission": 0, "store": 5,
                                                                                "timeout": 0})
         # The best_effort observations read the new pods the mode switch rolled out.
         self.assertEqual(third["replicas"][0]["pod"], "greengateway-2c9d7-ab3cd")
+        # Changed on purpose for the review of Part 3: each line says that its counts span the whole observation.
         lines = [line for line in output.splitlines() if re.match(r"  (required|best_effort) ", line)]
         self.assertEqual(len(lines), 8)
-        self.assertIn("  required primary outage 300 s replica-1: refusals admission 0 store 0 timeout 0; dropped "
-                      "closed 0 full 0 control_full 0 disconnected 0 sink_error 0 sqlite 0 postgres 7; restarts 0; "
-                      "queue 0", lines)
-        self.assertIn("  best_effort audit-only fault 300 s replica-2: refusals admission 0 store 0 timeout 0; "
-                      "dropped closed 0 full 0 control_full 0 disconnected 0 sink_error 0 sqlite 0 postgres 5; "
-                      "restarts 0; queue 0", lines)
+        self.assertIn("  required primary outage of 300 s, replica-1, counts over the whole observation: refusals "
+                      "admission 0 store 0 timeout 0; dropped closed 0 full 0 control_full 0 disconnected 0 sink_error "
+                      "0 sqlite 0 postgres 7; restarts 0; queue 0", lines)
+        self.assertIn("  best_effort audit-only fault of 300 s, replica-2, counts over the whole observation: refusals "
+                      "admission 0 store 0 timeout 0; dropped closed 0 full 0 control_full 0 disconnected 0 sink_error "
+                      "0 sqlite 0 postgres 5; restarts 0; queue 0", lines)
         self.assertFalse([line for line in lines if "greengateway-" in line])
+        self.assertIn("they span the whole observation, not the fault alone",
+                      self.evidence()["drills"]["audit_outage_decision"]["notes"])
         # A replica that restarted during an observation has no counts, and the drill fails, after it ran all.
         tools = self.tools(outage={"audit-outage-required-audit-only": {"restart": True}})
         records = self.directory / "restarted"
@@ -7600,8 +7717,9 @@ class ReferenceAuditOutageTests(MonitoringHarness):
                          ["required audit-only: counts-after"])
         self.assertIn("required audit-only fault: replica-1 restarted during the observation", drill["reasons"][0])
         self.assertEqual((drill["observations"][1]["replicas"][0]["refusals"], len(drill["observations"])), (None, 4))
-        self.assertIn("  required audit-only fault 300 s replica-1: no counts (its pod was replaced or restarted); "
-                      "restarts 1; queue 0", output)
+        self.assertEqual(drill["observations"][1]["replicas"][0]["uncounted"], "restarted")
+        self.assertIn("  required audit-only fault of 300 s, replica-1, counts over the whole observation: none (its "
+                      "pod restarted during the observation); restarts 1; queue 0", output)
         self.assertIsNone(tools.gateway.durability)
         # The counters come from the text exposition, whatever its spelling of a number.
         counts = self.qr.metric_counts('# HELP x\naudit_events_dropped_total{reason="postgres"} 1.4e+01 1700000000\n'
@@ -7610,6 +7728,126 @@ class ReferenceAuditOutageTests(MonitoringHarness):
         self.assertEqual(counts, {"refusals": {"store": 3}, "dropped": {"postgres": 14}, "queue_depth": 0})
         with self.assertRaisesRegex(self.qr.StepFailed, "did not export"):
             self.qr.metric_counts("greengateway_audit_queue_depth 0\n")
+
+    def test_replica_counts_are_paired_by_pod_name_when_a_pod_is_replaced(self):
+        # Added for the review of Part 3: the reads before and after an observation are paired by pod name, never by
+        # position. A pod replaced by one whose name sorts after the survivor's leaves the survivor its own counts.
+        def read(replica, pod, store, postgres, queue=0):
+            return {"replica": replica, "pod": pod, "restarts": 0, "queue_depth": queue, "refusals": {"store": store},
+                    "dropped": {"postgres": postgres}}
+        before = [read("replica-1", "gw-a", 10, 4), read("replica-2", "gw-b", 20, 5)]
+        after = [read("replica-1", "gw-b", 320, 9), read("replica-2", "gw-c", 7, 1, queue=2)]
+        rows, problems = self.qr.replica_deltas(before, after)
+        self.assertEqual(rows, [
+            {"replica": "replica-1", "pod": "gw-a", "uncounted": "replaced", "restarts": None,
+             "queue_depth_after": None, "refusals": None, "dropped": None},
+            {"replica": "replica-2", "pod": "gw-b", "uncounted": None, "restarts": 0, "queue_depth_after": 0,
+             "refusals": {"store": 300}, "dropped": {"postgres": 4}},
+            {"replica": "replica-3", "pod": "gw-c", "uncounted": "new", "restarts": 0, "queue_depth_after": 2,
+             "refusals": None, "dropped": None}])
+        self.assertEqual(problems, [
+            "replica-1 was replaced during the observation, so its counters are gone and it has no counts",
+            "replica-3 is a new pod that started during the observation, so it has no counts"])
+        # The order of the read after does not matter, and with nothing replaced every replica is counted.
+        self.assertEqual(self.qr.replica_deltas(before, after[::-1]), (rows, problems))
+        rows, problems = self.qr.replica_deltas(before, [read("replica-1", "gw-a", 11, 4), read("replica-2", "gw-b",
+                                                                                                20, 8)][::-1])
+        self.assertEqual(([row["refusals"] for row in rows], [row["dropped"] for row in rows], problems),
+                         ([{"store": 1}, {"store": 0}], [{"postgres": 0}, {"postgres": 3}], []))
+        # In the drill: the first pod is replaced during the required audit-only fault, by one whose name sorts last.
+        tools = self.tools(outage={"audit-outage-required-audit-only": {"replace": True}})
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json")
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"],
+                         ["required audit-only: counts-after"])
+        rows = drill["observations"][1]["replicas"]
+        self.assertEqual([(row["replica"], row["pod"], row["uncounted"]) for row in rows], [
+            ("replica-1", "greengateway-1c9d7-ab3cd", "replaced"), ("replica-2", "greengateway-1c9d7-qw4rt", None),
+            ("replica-3", "greengateway-1c9d7-zz9xy", "new")])
+        # The survivor keeps its own counts: the fault's 5 store refusals and 6 dropped events on each replica.
+        self.assertEqual((rows[1]["refusals"], rows[1]["dropped"]["postgres"]),
+                         ({"admission": 0, "store": 5, "timeout": 0}, 6))
+        for said in ("required audit-only fault: replica-1 was replaced during the observation",
+                     "replica-3 is a new pod that started during the observation"):
+            self.assertIn(said, drill["reasons"][0])
+        head = "  required audit-only fault of 300 s, replica-{}, counts over the whole observation: "
+        for line in (head.format(1) + "none (its pod was replaced during the observation)",
+                     head.format(2) + "refusals admission 0 store 5 timeout 0; dropped closed 0 full 0 control_full 0 "
+                     "disconnected 0 sink_error 0 sqlite 0 postgres 6; restarts 0; queue 0",
+                     head.format(3) + "none (a new pod, started during the observation); restarts 0; queue 0"):
+            self.assertIn(line + "\n", output)
+        self.assertIn("(replica-1: no counts, its pod was replaced during the observation; replica-2: refusals 5, "
+                      "dropped 6; replica-3: no counts, a new pod, started during the observation)",
+                      self.evidence()["drills"]["audit_outage_decision"]["notes"])
+        # The drill still ran every observation, each numbering its replicas from its own read before.
+        self.assertEqual([[row["replica"] for row in entry["replicas"]] for entry in drill["observations"]],
+                         [["replica-1", "replica-2"], ["replica-1", "replica-2", "replica-3"],
+                          ["replica-1", "replica-2"], ["replica-1", "replica-2"]])
+        self.assertIs(drill["durability_restored"], True)
+
+    def test_a_fault_that_does_not_take_hold_fails_the_fault_command(self):
+        # Added for the review of Part 3. A REVOKE that leaves the runtime role its INSERT fails at step revoke and
+        # is never held, and the GRANT still runs.
+        tools = self.tools(postgres=MonitoringFakePostgres(revoke_failures=1))
+        code, output = self.run_fault(tools, "audit-only", "--pod", "gg-ref-postgres-primary-0", "--seconds", "300")
+        self.assertEqual(code, 1, output)
+        self.assertIn("reference fault: failed at step revoke: the runtime role still held INSERT on "
+                      "greengateway.audit_events after REVOKE", output)
+        self.assertEqual(self.held, [])
+        self.assertEqual([sql for _, sql in tools.postgres.privilege_calls if sql != self.qr.PRIVILEGE_SQL],
+                         [self.qr.REVOKE_SQL, self.qr.GRANT_SQL])
+        self.assertIs(tools.postgres.insert_granted, True)
+        # A primary whose pod never goes away fails at step gone, is never held down, and is scaled back.
+        tools = self.tools(postgres=MonitoringFakePostgres(lingering=10 ** 6))
+        code, output = self.run_fault(tools, "primary-outage", "--statefulset", "gg-ref-postgres-primary",
+                                      "--seconds", "300")
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"reference fault: failed at step gone: a pod of gg-ref-postgres-primary was still there after "
+                      f"{self.qr.FENCE_SECONDS} s", output)
+        self.assertEqual(self.held, [])
+        scales = [joined(call) for call in tools.calls if "scale" in call.command]
+        self.assertEqual([scale.rsplit(" ", 1)[1] for scale in scales], ["--replicas=0", "--replicas=1"])
+        self.assertEqual(tools.postgres.replicas["gg-ref-postgres-primary"], 1)
+
+    def test_a_primary_still_in_recovery_after_its_fault_stops_the_drill(self):
+        # Added for the review of Part 3: after each fault the primary must be out of recovery, whatever the fault
+        # command said; when it is not, no further fault runs.
+        tools = self.tools()
+        original = tools.observe_outage
+
+        def left_in_recovery(arguments, env):
+            result = original(arguments, env)
+            if option(arguments, "--drill") == "audit-outage-required-primary":
+                tools.postgres.in_recovery["gg-ref-postgres-primary"] = True
+            return result
+        tools.observe_outage = left_in_recovery
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json")
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"],
+                         ["required primary: restored"])
+        self.assertEqual(drill["reasons"], ["required primary outage: the fault could not be shown undone, so no "
+                                            "further fault runs: gg-ref-postgres-primary-0 is in recovery"])
+        self.assertEqual([option(call.command, "--drill") for call in self.kit_calls(tools, "observe")],
+                         [OUTAGE_OBSERVATIONS[0]])
+        # Nothing had been switched, so nothing was restored.
+        self.assertEqual(tools.gateway.settings, [])
+
+    def test_the_mode_switch_waits_for_every_pod_on_the_release_digest(self):
+        # Added for the review of Part 3: a pod that is Ready with the new setting but runs another digest has not
+        # settled, so the switch fails and the default is restored.
+        tools = self.tools(gateway=FakeGateway(rolled_digests={"AUDIT_DURABILITY=best_effort": "sha256:" + "1" * 64}))
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json")
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"], ["set-best-effort"])
+        self.assertEqual(drill["reasons"], ["the live gateway pods are not 2 Ready pods with "
+                                            "AUDIT_DURABILITY=best_effort on the release digest"])
+        self.assertEqual([option(call.command, "--drill") for call in self.kit_calls(tools, "observe")],
+                         list(OUTAGE_OBSERVATIONS[:2]))
+        self.assertEqual(tools.gateway.settings, ["AUDIT_DURABILITY=best_effort", "AUDIT_DURABILITY-"])
+        self.assertIs(drill["durability_restored"], True)
 
     def test_served_without_an_audit_row_uses_the_fault_window(self):
         start = q.parse_iso("2026-12-09T10:00:00.000Z", "start")
@@ -7681,29 +7919,77 @@ class ReferenceAuditOutageTests(MonitoringHarness):
         self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"],
                          ["best-effort primary: observe", "best-effort primary: restored"])
         self.assertIn("the fault could not be shown undone, so no further fault runs", drill["reasons"][0])
+        # Changed on purpose for the review of Part 3: the observation's own failure before it stays in the reasons.
+        self.assertIn("best_effort primary outage: the observation failed", drill["reasons"][0])
         self.assertEqual([option(call.command, "--drill") for call in self.kit_calls(tools, "observe")],
                          list(OUTAGE_OBSERVATIONS[:3]))
         self.assertEqual(tools.gateway.settings, ["AUDIT_DURABILITY=best_effort", "AUDIT_DURABILITY-"])
         self.assertEqual(drill["steps"][-1]["step"], "restore-default")
         self.assertIs(drill["durability_restored"], True)
-        # A restore that fails leaves best_effort, and the evidence says so.
-        tools = self.tools()
-        original_kubectl = tools.kubectl
 
-        def refusing(command, stdin=None):
-            if command[-1] == "AUDIT_DURABILITY-":
-                return tools.done(code=1, stderr="error: refused\n")
-            return original_kubectl(command, stdin)
-        tools.kubectl = refusing
+        def refusing_removal(tools):
+            original_kubectl = tools.kubectl
+
+            def refusing(command, stdin=None):
+                if command[-1] == "AUDIT_DURABILITY-":
+                    return tools.done(code=1, stderr="error: refused\n")
+                return original_kubectl(command, stdin)
+            tools.kubectl = refusing
+            return tools
+        # A removal that fails may leave best_effort, and the evidence says so. Changed on purpose for the review of
+        # Part 3: worded by the step that failed.
+        tools = refusing_removal(self.tools())
         records = self.directory / "left"
         code, output = self.run_driver(tools, *OUTAGE_SELECTION, records=records)
         self.assertEqual(code, 1, output)
         self.assertEqual(tools.gateway.durability, "best_effort")
-        self.assertIn("reference audit-outage: the gateway Deployment was left with AUDIT_DURABILITY=best_effort",
-                      output)
-        self.assertIs(self.record("audit-outage.json", records)["durability_restored"], False)
-        self.assertIn("left with AUDIT_DURABILITY=best_effort: removing it failed",
+        removal_failed = ("removing AUDIT_DURABILITY from the gateway Deployment failed, so it may still hold "
+                          "AUDIT_DURABILITY=best_effort: kubectl set env exited 1")
+        self.assertIn(f"reference audit-outage: {removal_failed}", output)
+        drill = self.record("audit-outage.json", records)
+        self.assertEqual((drill["durability_restored"], drill["durability_removed"]), (False, False))
+        self.assertEqual(drill["reasons"], [removal_failed])
+        self.assertIn("Removing AUDIT_DURABILITY from the gateway Deployment failed, so it may still hold "
+                      "AUDIT_DURABILITY=best_effort.",
                       self.evidence(records)["drills"]["audit_outage_decision"]["notes"])
+        # Added for the review of Part 3: when an error stops the drill, a restore that fails too still reaches the
+        # drill's reasons, after the error.
+        tools = refusing_removal(self.tools())
+        original = tools.observe_outage
+
+        def unrestorable_too(arguments, env):
+            if option(arguments, "--drill") == "audit-outage-best-effort-primary":
+                tools.scale_up_failures = 2
+            return original(arguments, env)
+        tools.observe_outage = unrestorable_too
+        records = self.directory / "stopped-and-left"
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION, records=records)
+        self.assertEqual(code, 1, output)
+        drill = self.record("audit-outage.json", records)
+        self.assertEqual([step["step"] for step in drill["steps"] if step["status"] == "failed"],
+                         ["best-effort primary: observe", "best-effort primary: restored", "restore-default"])
+        reasons = drill["reasons"][0]
+        self.assertLess(reasons.index("best_effort primary outage: the observation failed"),
+                        reasons.index("the fault could not be shown undone, so no further fault runs"))
+        self.assertLess(reasons.index("the fault could not be shown undone, so no further fault runs"),
+                        reasons.index(removal_failed))
+        self.assertIs(drill["durability_restored"], False)
+        # Removed, but the pods did not settle back: worded so, never as a removal that failed.
+        tools = self.tools(gateway=FakeGateway(rolled_digests={"AUDIT_DURABILITY-": "sha256:" + "1" * 64}))
+        records = self.directory / "unsettled"
+        code, output = self.run_driver(tools, *OUTAGE_SELECTION, records=records)
+        self.assertEqual(code, 1, output)
+        self.assertIsNone(tools.gateway.durability)
+        drill = self.record("audit-outage.json", records)
+        self.assertEqual((drill["durability_restored"], drill["durability_removed"]), (False, True))
+        self.assertEqual(drill["reasons"], [
+            "AUDIT_DURABILITY was removed from the gateway Deployment, but its pods were not shown back on the "
+            "default, required: the live gateway pods are not 2 Ready pods with AUDIT_DURABILITY unset on the release "
+            "digest"])
+        notes = self.evidence(records)["drills"]["audit_outage_decision"]["notes"]
+        self.assertIn("AUDIT_DURABILITY was removed from the gateway Deployment, but its pods were not shown back on "
+                      "the default, required.", notes)
+        self.assertNotIn("may still hold", output + notes)
 
     def test_a_fault_left_in_place_is_repaired_and_fails_the_drill(self):
         # The fault command's GRANT takes no effect; the drill finds INSERT still revoked, grants it, says so,
@@ -7946,7 +8232,7 @@ class ReferenceWorkflowTests(unittest.TestCase):
         # Changed on purpose for Part 2: Part 2 drill names pass, Part 3's are still refused, and the upgrade
         # drill's predecessor arrives in three more inputs, validated like the release's. Changed on purpose for
         # Part 3: every reference drill name passes (test_the_drills_input_accepts_every_reference_drill_and_
-        # nothing_else); the driver itself refuses the drills that are being built.
+        # nothing_else), and every drill is built, so the driver refuses none of them as unbuilt.
         inputs = re.findall(r"^      ([a-z-]+):\n        description:", self.text, re.M)
         self.assertEqual(inputs, ["release-digest", "source-sha", "source-ref", "drills", "upgrade-from-digest",
                                   "upgrade-from-sha", "upgrade-from-ref"])
