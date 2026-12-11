@@ -1461,11 +1461,12 @@ impl StateDir {
 /// A role name that must never reach the output.
 const ROLE_CANARY: &str = "zqcanaryrole";
 
-/// A deny-by-default policy granting each of `roles` one permission.
+/// A deny-by-default policy granting each of `roles` one permission outside
+/// the admin API, so that removing a role takes no administrator's access.
 fn roles_policy(roles: &[&str]) -> String {
     let roles: Vec<String> = roles
         .iter()
-        .map(|role| format!("\"{role}\": {{\"permissions\": [\"admin:policy:read\"]}}"))
+        .map(|role| format!("\"{role}\": {{\"permissions\": [\"mcp:tools\"]}}"))
         .collect();
     format!(
         "{{\"schema_version\": \"0.1.0\", \"default_action\": \"deny\", \"roles\": {{{}}}}}\n",

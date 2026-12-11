@@ -532,10 +532,12 @@ fn each_known_policy_weakening_carries_its_code() {
             "policy.roles",
             &["risk.policy_broadened"],
         ),
+        // `operator` grants an admin permission, so changing who may
+        // activate it is also a change to an admin authentication path.
         (
             |p| p["roles"]["operator"]["issuers"] = json!([]),
             "policy.roles",
-            &["risk.policy_broadened"],
+            &["risk.admin_access_path_removed", "risk.policy_broadened"],
         ),
         (
             |p| p["roles"]["new"] = json!({"permissions": ["admin:config:read"]}),
@@ -785,6 +787,7 @@ fn bundle_settings_and_resource_sources_are_compared() {
     assert_eq!(fields(&diff), ["resources.policy.sha256"]);
     assert_eq!(only(&diff).effect(), Effect::Neutral);
 
+    // A policy the diff cannot see into can hold other admin role bindings.
     let unreadable = BundleView {
         policy: pinned("22", None),
         ..base
@@ -794,13 +797,44 @@ fn bundle_settings_and_resource_sources_are_compared() {
         fields(&diff),
         ["policy.document", "resources.policy.sha256"]
     );
-    assert_eq!(risks(&diff), ["risk.unknown_impact"]);
+    assert_eq!(
+        risks(&diff),
+        ["risk.admin_access_path_removed", "risk.unknown_impact"]
+    );
 
     let server = BundleView {
         policy: ResourceView::Server,
         ..base
     };
-    assert_eq!(risks(&bundle_diff(&base, &server)), ["risk.unknown_impact"]);
+    assert_eq!(
+        risks(&bundle_diff(&base, &server)),
+        ["risk.admin_access_path_removed", "risk.unknown_impact"]
+    );
+
+    // Nothing maps a bundle onto the compiler yet to say that declaring no
+    // policy means having none, so an undeclared policy counts as one the
+    // diff cannot see, as the server's does, and declaring one is no
+    // addition.
+    let undeclared = bundle(ResourceView::Undeclared);
+    for (before, after) in [
+        (&undeclared, &base),
+        (&base, &undeclared),
+        (&undeclared, &server),
+    ] {
+        assert_eq!(
+            risks(&bundle_diff(before, after)),
+            ["risk.admin_access_path_removed", "risk.unknown_impact"]
+        );
+    }
+    // The tools document binds no role.
+    let tools_from_server = BundleView {
+        tools: ResourceView::Server,
+        ..base
+    };
+    assert_eq!(
+        risks(&bundle_diff(&base, &tools_from_server)),
+        ["risk.unknown_impact"]
+    );
 
     let other_member = BundleView {
         deployment_sha256: "cc",
@@ -1033,5 +1067,788 @@ fn the_policy_model_takes_the_policy_loaders_defaults() {
     assert_eq!(
         DEFAULT_TOOL_MAX_CONCURRENT,
         u64::from(DEFAULT_TOOL_POLICY_MAX_CONCURRENT)
+    );
+}
+
+// --- Admin role bindings ------------------------------------------------------------
+
+const ADMIN_PATH: &str = "risk.admin_access_path_removed";
+
+fn remove_role(policy: &mut Value, role: &str) {
+    policy["roles"]
+        .as_object_mut()
+        .expect("the policy has roles")
+        .remove(role);
+}
+
+/// `base_policy`'s `operator` grants an admin permission and `reader` none.
+/// Changing or removing a role that grants one changes who holds admin
+/// access; a role that only gains one, or is new, takes nobody's.
+#[test]
+fn changing_or_removing_a_role_that_grants_admin_permissions_raises_the_admin_access_code() {
+    type Edit = fn(&mut Value);
+    let cases: &[(&str, Edit, &[&str], Effect)] = &[
+        (
+            "an admin role removed",
+            |p| remove_role(p, "operator"),
+            &[ADMIN_PATH],
+            Effect::Loosened,
+        ),
+        (
+            "its admin permission removed",
+            |p| p["roles"]["operator"]["permissions"] = json!(["mcp:tools"]),
+            &[ADMIN_PATH, "risk.policy_broadened"],
+            Effect::Loosened,
+        ),
+        (
+            "every permission removed",
+            |p| p["roles"]["operator"]["permissions"] = json!([]),
+            &[ADMIN_PATH],
+            Effect::Loosened,
+        ),
+        (
+            "another admin permission granted",
+            |p| {
+                p["roles"]["operator"]["permissions"] =
+                    json!(["admin:status:read", "admin:policy:write"])
+            },
+            &[ADMIN_PATH, "risk.policy_broadened"],
+            Effect::Loosened,
+        ),
+        (
+            "another issuer",
+            |p| p["roles"]["operator"]["issuers"] = json!(["provider:other"]),
+            &[ADMIN_PATH, "risk.policy_broadened"],
+            Effect::Loosened,
+        ),
+        (
+            "restricted to one authentication method",
+            |p| p["roles"]["operator"]["auth_methods"] = json!(["bearer_token"]),
+            &[ADMIN_PATH],
+            Effect::Loosened,
+        ),
+        (
+            "only its description",
+            |p| p["roles"]["operator"]["description"] = json!("Reads gateway status"),
+            &[],
+            Effect::Neutral,
+        ),
+        (
+            "a role without an admin permission removed",
+            |p| remove_role(p, "reader"),
+            &[],
+            Effect::Tightened,
+        ),
+        (
+            "an admin permission granted to a role that had none",
+            |p| p["roles"]["reader"]["permissions"] = json!(["mcp:tools", "admin:policy:write"]),
+            &["risk.policy_broadened"],
+            Effect::Loosened,
+        ),
+        (
+            "a new role granting everything",
+            |p| p["roles"]["root"] = json!({"permissions": ["*"]}),
+            &["risk.policy_broadened"],
+            Effect::Loosened,
+        ),
+    ];
+    for (case, edit, expected, effect) in cases {
+        let diff = policy_diff(&base_policy(), &edited(*edit));
+        let change = only(&diff);
+        assert_eq!(change.field(), "policy.roles", "{case}");
+        assert_eq!(risks(&diff), *expected, "{case}");
+        assert_eq!(change.effect(), *effect, "{case}");
+        assert_eq!(change.class(), ChangeClass::Live, "{case}");
+    }
+
+    // A role granting every permission grants every admin permission.
+    let root = edited(|p| p["roles"]["root"] = json!({"permissions": ["*"]}));
+    let mut without_root = root.clone();
+    remove_role(&mut without_root, "root");
+    assert_eq!(risks(&policy_diff(&root, &without_root)), [ADMIN_PATH]);
+}
+
+/// `base_policy` in mapped-role mode: `alice` from the issuer holds
+/// `operator`, an admin role, and everyone from it holds `reader`.
+fn mapped_policy() -> Value {
+    edited(|p| {
+        p["schema_version"] = json!("1.0.0");
+        p["identity_mappings"] = json!([
+            {"id": "map-operators", "issuer": "https://issuer.example.test", "subjects": ["alice"], "grant_roles": ["operator"]},
+            {"id": "map-readers", "issuer": "https://issuer.example.test", "grant_roles": ["reader"]}
+        ]);
+    })
+}
+
+/// `policy` without its `identity_mappings`, in claimed-role mode.
+fn claimed(policy: Value) -> Value {
+    let mut policy = policy;
+    policy
+        .as_object_mut()
+        .expect("a policy")
+        .remove("identity_mappings");
+    policy
+}
+
+/// In mapped-role mode the identity mappings bind principals to roles. A
+/// mapping that grants an admin role, removed or changed, raises the code.
+/// So does switching to mapped roles while a role grants an admin
+/// permission, under which claimed roles stop counting and a service token
+/// holds no role, and switching back while a mapping grants one.
+#[test]
+fn changing_how_identities_are_bound_to_admin_roles_raises_the_admin_access_code() {
+    let unknown = "risk.unknown_impact";
+    // Without `operator`, the one admin role, and the mapping granting it.
+    let no_admin_role = |policy: Value| {
+        let mut policy = policy;
+        remove_role(&mut policy, "operator");
+        if let Some(mappings) = policy
+            .get_mut("identity_mappings")
+            .and_then(Value::as_array_mut)
+        {
+            mappings.retain(|mapping| mapping["id"] != "map-operators");
+        }
+        policy
+    };
+    let cases: [(&str, Value, Value, &[&str]); 9] = [
+        (
+            "mapped roles switched on",
+            base_policy(),
+            edited(|p| p["identity_mappings"] = json!([])),
+            &[ADMIN_PATH, unknown],
+        ),
+        (
+            "mapped roles switched on where no role grants an admin permission",
+            no_admin_role(base_policy()),
+            no_admin_role(edited(|p| p["identity_mappings"] = json!([]))),
+            &[unknown],
+        ),
+        (
+            "mapped roles switched off",
+            mapped_policy(),
+            claimed(mapped_policy()),
+            &[ADMIN_PATH, unknown],
+        ),
+        (
+            "mapped roles switched off where no mapping grants an admin role",
+            no_admin_role(mapped_policy()),
+            claimed(no_admin_role(mapped_policy())),
+            &[unknown],
+        ),
+        (
+            "an admin mapping removed",
+            mapped_policy(),
+            {
+                let mut policy = mapped_policy();
+                policy["identity_mappings"] = json!([policy["identity_mappings"][1].clone()]);
+                policy
+            },
+            &[ADMIN_PATH, unknown],
+        ),
+        (
+            "an admin mapping changed",
+            mapped_policy(),
+            {
+                let mut policy = mapped_policy();
+                policy["identity_mappings"][0]["subjects"] = json!(["bob"]);
+                policy
+            },
+            &[ADMIN_PATH, unknown],
+        ),
+        (
+            "a mapping granting no admin role changed",
+            mapped_policy(),
+            {
+                let mut policy = mapped_policy();
+                policy["identity_mappings"][1]["auth_methods"] = json!(["bearer_token"]);
+                policy
+            },
+            &[unknown],
+        ),
+        (
+            "another mapping granting an admin role",
+            mapped_policy(),
+            {
+                let mut policy = mapped_policy();
+                push(
+                    &mut policy["identity_mappings"],
+                    json!({"id": "map-oncall", "issuer": "https://issuer.example.test", "subjects": ["carol"], "grant_roles": ["operator"]}),
+                );
+                policy
+            },
+            &[unknown],
+        ),
+        (
+            "mappings that cannot be read",
+            mapped_policy(),
+            edited(|p| p["identity_mappings"] = json!("not a list")),
+            &[ADMIN_PATH, unknown],
+        ),
+    ];
+    for (case, before, after, expected) in cases {
+        let diff = policy_diff(&before, &after);
+        let mappings = diff
+            .changes()
+            .iter()
+            .find(|change| change.field() == "policy.identity_mappings")
+            .unwrap_or_else(|| panic!("{case}: {}", report(&diff)));
+        let carried: Vec<&str> = mappings.risks().iter().map(|risk| risk.as_str()).collect();
+        assert_eq!(carried, expected, "{case}");
+    }
+
+    // Their order is no change.
+    let mut reordered = mapped_policy();
+    if let Some(mappings) = reordered["identity_mappings"].as_array_mut() {
+        mappings.reverse();
+    }
+    assert!(policy_diff(&mapped_policy(), &reordered).is_empty());
+}
+
+/// Generated policies: removing a role, or changing who may activate it,
+/// raises the code exactly when the role grants an admin permission, and
+/// restoring it never does.
+#[test]
+fn generated_policies_raise_the_admin_access_code_exactly_for_their_admin_roles() {
+    let mut seeded = Seeded(0x51_7c_c1_b7_27_22_0a_95);
+    for _ in 0..300 {
+        let policy = seeded.policy();
+        let roles: Vec<String> = policy["roles"]
+            .as_object()
+            .map(|roles| roles.keys().cloned().collect())
+            .unwrap_or_default();
+        for role in roles {
+            let admin = policy["roles"][&role]["permissions"]
+                .as_array()
+                .is_some_and(|permissions| {
+                    permissions
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .any(|permission| permission == "*" || permission.starts_with("admin:"))
+                });
+            let mut removed = policy.clone();
+            remove_role(&mut removed, &role);
+            let mut restricted = policy.clone();
+            restricted["roles"][&role]["issuers"] = json!(["provider:elsewhere"]);
+            for candidate in [&removed, &restricted] {
+                let raised = risks(&policy_diff(&policy, candidate)).contains(&ADMIN_PATH);
+                assert_eq!(raised, admin, "{role}\n{policy}\n{candidate}");
+            }
+            assert!(!risks(&policy_diff(&removed, &policy)).contains(&ADMIN_PATH));
+        }
+    }
+}
+
+#[test]
+fn admin_role_names_and_mappings_never_reach_the_report() {
+    let base = edited(|p| {
+        p["schema_version"] = json!("1.0.0");
+        p["roles"]["zqcanary-admin"] = json!({"permissions": ["admin:policy:write"], "issuers": ["https://zqcanary.example.test"]});
+        p["identity_mappings"] = json!([
+            {"id": "zqcanary-mapping", "issuer": "https://zqcanary.example.test", "subjects": ["zqcanary-subject"], "grant_roles": ["zqcanary-admin"]}
+        ]);
+    });
+    let mut candidate = base.clone();
+    remove_role(&mut candidate, "zqcanary-admin");
+    candidate["identity_mappings"][0]["subjects"] = json!(["zqcanary-other"]);
+    let diff = policy_diff(&base, &candidate);
+    assert_eq!(fields(&diff), ["policy.identity_mappings", "policy.roles"]);
+    assert!(risks(&diff).contains(&ADMIN_PATH));
+    assert!(!report(&diff).to_string().contains("zqcanary"));
+    assert!(!format!("{diff:?}").contains("zqcanary"));
+}
+
+// --- Bundles: admin sign-in, providers and cluster mode ----------------------------
+
+fn deployment_document(spec: Value) -> Vec<u8> {
+    serde_json::to_vec(
+        &json!({"apiVersion": API_VERSION_V1ALPHA1, "kind": "GatewayDeployment", "spec": spec}),
+    )
+    .expect("a deployment document serializes")
+}
+
+/// A deployment document whose administrators sign in through `primary`,
+/// beside a second provider.
+fn signed_in_spec() -> Value {
+    json!({
+        "profile": "production",
+        "authentication": {"providers": [
+            {"name": "primary", "type": "jwt", "issuer": "https://issuer.example.test"},
+            {"name": "partner", "type": "jwt", "issuer": "https://partner.example.test"}
+        ]},
+        "admin_login": {
+            "provider": "primary",
+            "client_id": "admin-ui",
+            "client_secret": {"secret": "admin-login-client"},
+            "redirect_uri": "https://management.example.test/v1/admin/auth/callback"
+        }
+    })
+}
+
+fn spec_edited(edit: impl FnOnce(&mut Value)) -> Value {
+    let mut spec = signed_in_spec();
+    edit(&mut spec);
+    spec
+}
+
+fn deployment_diff(base: &Value, candidate: &Value) -> SemanticDiff {
+    let (base, candidate) = (
+        deployment_document(base.clone()),
+        deployment_document(candidate.clone()),
+    );
+    let view = bundle(ResourceView::Undeclared);
+    bundle_diff(
+        &BundleView {
+            deployment_canonical_json: &base,
+            ..view
+        },
+        &BundleView {
+            deployment_canonical_json: &candidate,
+            ..view
+        },
+    )
+}
+
+/// A bundle's admin sign-in and providers are compared as the environment's
+/// are, under the same names, rather than as the opaque rest of its
+/// deployment document.
+#[test]
+fn a_bundles_admin_sign_in_and_providers_are_admin_authentication_paths() {
+    let auth_trust = "risk.auth_trust_changed";
+    let cases: [(&str, Value, Value, &str, &[&str], Display); 8] = [
+        (
+            "the login provider replaced",
+            signed_in_spec(),
+            spec_edited(|s| s["admin_login"]["provider"] = json!("partner")),
+            "ADMIN_LOGIN_PROVIDER",
+            &[ADMIN_PATH, auth_trust],
+            Display::Withheld,
+        ),
+        (
+            "the login client secret replaced",
+            signed_in_spec(),
+            spec_edited(|s| {
+                s["admin_login"]["client_secret"] = json!({"secret": "rotated-client"})
+            }),
+            "ADMIN_LOGIN_PROVIDER",
+            &[ADMIN_PATH, auth_trust],
+            Display::Reference,
+        ),
+        (
+            "admin sign-in removed",
+            signed_in_spec(),
+            spec_edited(|s| {
+                s.as_object_mut().expect("a spec").remove("admin_login");
+            }),
+            "ADMIN_LOGIN_PROVIDER",
+            &[ADMIN_PATH, auth_trust],
+            Display::Reference,
+        ),
+        (
+            "admin sign-in where there was none",
+            spec_edited(|s| {
+                s.as_object_mut().expect("a spec").remove("admin_login");
+            }),
+            signed_in_spec(),
+            "ADMIN_LOGIN_PROVIDER",
+            &[auth_trust],
+            Display::Reference,
+        ),
+        (
+            "a provider removed",
+            signed_in_spec(),
+            spec_edited(|s| {
+                s["authentication"]["providers"]
+                    .as_array_mut()
+                    .expect("providers")
+                    .pop();
+            }),
+            "AUTH_PROVIDERS",
+            &[ADMIN_PATH],
+            Display::Reference,
+        ),
+        (
+            "a provider changed",
+            signed_in_spec(),
+            spec_edited(|s| {
+                s["authentication"]["providers"][1]["audience"] = json!("greengateway")
+            }),
+            "AUTH_PROVIDERS",
+            &[ADMIN_PATH, auth_trust],
+            Display::Reference,
+        ),
+        (
+            "a provider added",
+            signed_in_spec(),
+            spec_edited(|s| {
+                push(
+                    &mut s["authentication"]["providers"],
+                    json!({"name": "contractors", "type": "jwt", "issuer": "https://contractors.example.test"}),
+                )
+            }),
+            "AUTH_PROVIDERS",
+            &[auth_trust],
+            Display::Reference,
+        ),
+        (
+            "providers the compiler refuses",
+            signed_in_spec(),
+            spec_edited(|s| s["authentication"]["providers"][1]["type"] = json!("unknown")),
+            "AUTH_PROVIDERS",
+            &[ADMIN_PATH, auth_trust],
+            Display::Reference,
+        ),
+    ];
+    for (case, before, after, field, expected, display) in cases {
+        let diff = deployment_diff(&before, &after);
+        let change = diff
+            .changes()
+            .iter()
+            .find(|change| change.field() == field)
+            .unwrap_or_else(|| panic!("{case}: {}", report(&diff)));
+        let carried: Vec<&str> = change.risks().iter().map(|risk| risk.as_str()).collect();
+        assert_eq!(carried, expected, "{case}");
+        assert_eq!(change.display(), display, "{case}");
+        assert_eq!(change.class(), ChangeClass::Restart, "{case}");
+        // Taken out of the opaque rest, which is unchanged.
+        assert!(
+            !fields(&diff).contains(&"deployment.document"),
+            "{case}: {}",
+            report(&diff)
+        );
+        assert_eq!(
+            risks(&diff).contains(&ADMIN_PATH),
+            expected.contains(&ADMIN_PATH),
+            "{case}"
+        );
+    }
+
+    // Providers are compared as the compiler reads them: a spelled-out
+    // default and an issuer's trailing slash are no change.
+    let respelled = spec_edited(|s| {
+        s["authentication"]["providers"][1]["jwks_timeout_ms"] = json!(2000);
+        s["authentication"]["providers"][1]["require_jti"] = json!(false);
+        s["authentication"]["providers"][1]["issuer"] = json!("https://partner.example.test/");
+    });
+    let diff = deployment_diff(&signed_in_spec(), &respelled);
+    assert!(diff.is_empty(), "{}", report(&diff));
+
+    // Another member of the document is still only unknown.
+    let unrelated = spec_edited(|s| s["discovery"] = json!({"endpoint_limit": 20000}));
+    let diff = deployment_diff(&signed_in_spec(), &unrelated);
+    assert_eq!(fields(&diff), ["deployment.document"]);
+    assert_eq!(risks(&diff), ["risk.unknown_impact"]);
+}
+
+#[test]
+fn a_bundles_admin_sign_in_values_never_reach_the_report() {
+    let before = spec_edited(|s| {
+        s["authentication"]["providers"][0]["name"] = json!("zqcanary-login");
+        s["authentication"]["providers"][0]["issuer"] = json!("https://zqcanary.example.test");
+        s["admin_login"]["provider"] = json!("zqcanary-login");
+        s["admin_login"]["client_id"] = json!("zqcanary-client");
+        s["admin_login"]["client_secret"] = json!({"secret": "zqcanary"});
+    });
+    let after = spec_edited(|s| {
+        s["admin_login"]["client_id"] = json!("zqcanary-client-2");
+        s["admin_login"]["client_secret"] = json!({"secret": "zqcanary-2"});
+    });
+    for diff in [
+        deployment_diff(&before, &after),
+        deployment_diff(&after, &before),
+    ] {
+        assert!(risks(&diff).contains(&ADMIN_PATH));
+        assert!(!report(&diff).to_string().contains("zqcanary"));
+        assert!(!format!("{diff:?}").contains("zqcanary"));
+    }
+}
+
+// --- Golden reports ------------------------------------------------------------------
+
+/// Golden: a fixed pair of policies in mapped-role mode. The admin role
+/// gains a permission (the code), a mapping granting no admin role changes
+/// (only unknown), and an egress host is added (neither). Every member of
+/// the report is pinned.
+#[test]
+fn golden_a_policy_diff_with_an_admin_role_change() {
+    let mut candidate = mapped_policy();
+    candidate["roles"]["operator"]["permissions"] =
+        json!(["admin:status:read", "admin:policy:write"]);
+    candidate["identity_mappings"][1]["auth_methods"] = json!(["bearer_token"]);
+    candidate["egress"]["hosts"] = json!(["api.example.test", "more.example.test"]);
+    assert_eq!(
+        report(&policy_diff(&mapped_policy(), &candidate)),
+        json!({
+            "changed": true,
+            "severity": "high",
+            "riskCodes": [
+                "risk.admin_access_path_removed",
+                "risk.egress_broadened",
+                "risk.policy_broadened",
+                "risk.unknown_impact"
+            ],
+            "sections": ["egress", "policy"],
+            "changes": [
+                {
+                    "field": "policy.egress.hosts", "section": "egress", "kind": "modified",
+                    "class": "restart", "effect": "loosened", "severity": "high",
+                    "riskCodes": ["risk.egress_broadened"],
+                    "value": {"display": "withheld"},
+                    "entries": {"added": 1, "removed": 0, "changed": 0}
+                },
+                {
+                    "field": "policy.identity_mappings", "section": "policy", "kind": "modified",
+                    "class": "live", "effect": "unknown", "severity": "high",
+                    "riskCodes": ["risk.unknown_impact"],
+                    "value": {"display": "withheld"}
+                },
+                {
+                    "field": "policy.roles", "section": "policy", "kind": "modified",
+                    "class": "live", "effect": "loosened", "severity": "high",
+                    "riskCodes": ["risk.admin_access_path_removed", "risk.policy_broadened"],
+                    "value": {"display": "withheld"},
+                    "entries": {"added": 0, "removed": 0, "changed": 1}
+                }
+            ]
+        })
+    );
+}
+
+/// Golden: a fixed pair of cluster-mode bundles. Admin sign-in moves to
+/// another provider (the code, and a cutover), the rest of the deployment
+/// document changes inside and outside the fingerprint (a cutover), and the
+/// policy loses its admin role (the code, live).
+#[test]
+fn golden_a_cluster_bundle_diff_with_admin_access_changes_and_cutovers() {
+    let before = deployment_document(cluster_spec());
+    let mut spec = cluster_spec();
+    spec["admin_login"]["provider"] = json!("partner");
+    spec["egress"] = json!({"allowed_hosts": ["api.example.test"]});
+    spec["discovery"] = json!({"endpoint_limit": 20000});
+    let after = deployment_document(spec);
+    let (policy, narrower) = (base_policy(), edited(|p| remove_role(p, "operator")));
+    let base = BundleView {
+        deployment_canonical_json: &before,
+        policy: ResourceView::Bundle {
+            sha256: "11",
+            document: Some(&policy),
+        },
+        ..bundle(ResourceView::Undeclared)
+    };
+    let candidate = BundleView {
+        deployment_sha256: "bb",
+        deployment_canonical_json: &after,
+        policy: ResourceView::Bundle {
+            sha256: "22",
+            document: Some(&narrower),
+        },
+        ..base
+    };
+    assert_eq!(
+        report(&bundle_diff(&base, &candidate)),
+        json!({
+            "changed": true,
+            "severity": "high",
+            "riskCodes": [
+                "risk.admin_access_path_removed",
+                "risk.auth_trust_changed",
+                "risk.unknown_impact"
+            ],
+            "sections": ["bundle", "admin", "policy"],
+            "changes": [
+                {
+                    "field": "deployment.document", "section": "bundle", "kind": "modified",
+                    "class": "coordinated_cutover", "effect": "unknown", "severity": "high",
+                    "riskCodes": ["risk.unknown_impact"],
+                    "value": {"display": "withheld"}
+                },
+                {
+                    "field": "deployment.sha256", "section": "bundle", "kind": "modified",
+                    "class": "restart", "effect": "neutral", "severity": "none", "riskCodes": [],
+                    "value": {"display": "withheld"}
+                },
+                {
+                    "field": "ADMIN_LOGIN_PROVIDER", "section": "admin", "kind": "modified",
+                    "class": "coordinated_cutover", "effect": "loosened", "severity": "high",
+                    "riskCodes": ["risk.admin_access_path_removed", "risk.auth_trust_changed"],
+                    "value": {"display": "withheld"}
+                },
+                {
+                    "field": "policy.roles", "section": "policy", "kind": "modified",
+                    "class": "live", "effect": "loosened", "severity": "high",
+                    "riskCodes": ["risk.admin_access_path_removed"],
+                    "value": {"display": "withheld"},
+                    "entries": {"added": 0, "removed": 1, "changed": 0}
+                },
+                {
+                    "field": "resources.policy.sha256", "section": "policy", "kind": "modified",
+                    "class": "live", "effect": "neutral", "severity": "none", "riskCodes": [],
+                    "value": {"display": "withheld"}
+                }
+            ]
+        })
+    );
+}
+
+/// The strict deployment in cluster mode.
+fn cluster_spec() -> Value {
+    spec_edited(|s| {
+        s["state"] = json!({"backend": "postgres"});
+        s["cluster"] = json!({"deployment_id": "deploy-diff"});
+    })
+}
+
+fn class_of(diff: &SemanticDiff, field: &str) -> ChangeClass {
+    diff.changes()
+        .iter()
+        .find(|change| change.field() == field)
+        .unwrap_or_else(|| panic!("no {field} change: {}", report(diff)))
+        .class()
+}
+
+/// In cluster mode a change the fingerprint covers is a coordinated
+/// cutover, whether a detector compares it or it is in the opaque rest of
+/// the deployment document; a rest that differs only outside the
+/// fingerprint still rolls, and a member the diff does not recognize counts
+/// as covered.
+#[test]
+fn a_bundles_fingerprinted_change_in_cluster_mode_is_a_coordinated_cutover() {
+    let cutover = ChangeClass::CoordinatedCutover;
+    let restart = ChangeClass::Restart;
+    let cases: [(&str, fn(&mut Value), &str, ChangeClass); 8] = [
+        (
+            "egress hosts",
+            |s| s["egress"] = json!({"allowed_hosts": ["api.example.test"]}),
+            "deployment.document",
+            cutover,
+        ),
+        (
+            "a discovery bound",
+            |s| s["discovery"] = json!({"endpoint_limit": 20000}),
+            "deployment.document",
+            restart,
+        ),
+        (
+            "a listener's TLS",
+            |s| s["listeners"] = json!({"public": {"tls": "required"}}),
+            "deployment.document",
+            restart,
+        ),
+        (
+            "a member the diff does not know",
+            |s| s["later"] = json!(1),
+            "deployment.document",
+            cutover,
+        ),
+        (
+            "authentication",
+            |s| s["authentication"]["enabled"] = json!(false),
+            "AUTH_ENABLED",
+            cutover,
+        ),
+        (
+            "audit durability",
+            |s| s["audit"] = json!({"durability": "best_effort"}),
+            "AUDIT_DURABILITY",
+            restart,
+        ),
+        (
+            "a provider",
+            |s| s["authentication"]["providers"][1]["audience"] = json!("greengateway"),
+            "AUTH_PROVIDERS",
+            cutover,
+        ),
+        (
+            "admin sign-in",
+            |s| s["admin_login"]["provider"] = json!("partner"),
+            "ADMIN_LOGIN_PROVIDER",
+            cutover,
+        ),
+    ];
+    for (case, edit, field, class) in cases {
+        let mut candidate = cluster_spec();
+        edit(&mut candidate);
+        assert_eq!(
+            class_of(&deployment_diff(&cluster_spec(), &candidate), field),
+            class,
+            "{case}"
+        );
+        assert_eq!(
+            class_of(&deployment_diff(&candidate, &cluster_spec()), field),
+            class,
+            "{case}, reversed"
+        );
+        // Standalone, every one of them rolls.
+        let mut standalone = signed_in_spec();
+        edit(&mut standalone);
+        assert_eq!(
+            class_of(&deployment_diff(&signed_in_spec(), &standalone), field),
+            restart,
+            "{case}, standalone"
+        );
+    }
+
+    // Covered and uncovered members together are a cutover.
+    let both = |s: &mut Value| {
+        s["egress"] = json!({"allowed_hosts": ["api.example.test"]});
+        s["discovery"] = json!({"endpoint_limit": 20000});
+    };
+    let mut candidate = cluster_spec();
+    both(&mut candidate);
+    assert_eq!(
+        class_of(
+            &deployment_diff(&cluster_spec(), &candidate),
+            "deployment.document"
+        ),
+        cutover
+    );
+
+    // A change of mode is the import, which starts a new fleet: nothing in
+    // it is a cutover.
+    let mut moved = cluster_spec();
+    moved["egress"] = json!({"allowed_hosts": ["api.example.test"]});
+    let diff = deployment_diff(&signed_in_spec(), &moved);
+    assert!(diff
+        .changes()
+        .iter()
+        .all(|change| change.class() != ChangeClass::CoordinatedCutover));
+    // As in an environment diff, the backend and the deployment are cluster
+    // operations, never part of the opaque rest.
+    assert_eq!(
+        class_of(&diff, "STATE_BACKEND"),
+        ChangeClass::ClusterOperation
+    );
+    assert_eq!(class_of(&diff, "deployment.document"), restart);
+    let mut redeployed = cluster_spec();
+    redeployed["cluster"]["deployment_id"] = json!("deploy-other");
+    let diff = deployment_diff(&cluster_spec(), &redeployed);
+    assert_eq!(fields(&diff), ["DEPLOYMENT_ID"]);
+    assert_eq!(
+        class_of(&diff, "DEPLOYMENT_ID"),
+        ChangeClass::ClusterOperation
+    );
+    assert_eq!(risks(&diff), ["risk.storage_changed"]);
+
+    // A policy's content keeps its own class in cluster mode.
+    let policy = base_policy();
+    let wider = edited(|p| p["default_action"] = json!("allow"));
+    let document = deployment_document(cluster_spec());
+    let base = BundleView {
+        deployment_canonical_json: &document,
+        policy: ResourceView::Bundle {
+            sha256: "11",
+            document: Some(&policy),
+        },
+        ..bundle(ResourceView::Undeclared)
+    };
+    let candidate = BundleView {
+        policy: ResourceView::Bundle {
+            sha256: "22",
+            document: Some(&wider),
+        },
+        ..base
+    };
+    assert_eq!(
+        class_of(&bundle_diff(&base, &candidate), "policy.default_action"),
+        ChangeClass::Live
     );
 }

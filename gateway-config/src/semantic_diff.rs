@@ -21,6 +21,10 @@
 //! - `unknown`: no detector can tell, so it carries `risk.unknown_impact`.
 //!   A change is never left without a code because a detector is missing.
 //!
+//! A change takes its field's class, except that when both configurations
+//! are in cluster mode the caller reclasses a `restart` change to a setting
+//! the static-configuration fingerprint covers as `coordinated_cutover`.
+//!
 //! The result is redacted by construction. Only closed-vocabulary values can
 //! be shown: booleans, words the caller fixes as `&'static str`, and
 //! numbers. Every other value (a path, URL, host, CIDR, name or document
@@ -534,6 +538,14 @@ pub enum Impact {
     Unknown,
 }
 
+/// The facet of a change that removes or changes an existing admin
+/// authentication path: the admin login provider, an identity provider, or
+/// a binding of admin permissions to a role. The diff does not model which
+/// path each administrator uses, so it cannot show that every one keeps a
+/// path (ADR-0008); whatever the change does to trust, it can take away the
+/// access administrators manage the gateway with, so it is a loosening.
+pub(crate) const ADMIN_ACCESS_PATH: Impact = Impact::Loosened(RiskCode::AdminAccessPathRemoved);
+
 /// What a change does, over all its facets: `loosened` when any loosens,
 /// otherwise `unknown` when any is unknown, otherwise `tightened` when any
 /// tightens, otherwise `neutral`.
@@ -634,6 +646,9 @@ pub struct EntryCounts {
 #[derive(Clone, Debug)]
 pub struct Change {
     field: &'static Field,
+    /// The field's class, unless the comparison found the change needs
+    /// another (a fingerprinted change in cluster mode).
+    class: ChangeClass,
     kind: ChangeKind,
     effect: Effect,
     risks: BTreeSet<RiskCode>,
@@ -651,7 +666,7 @@ impl Change {
     }
 
     pub fn class(&self) -> ChangeClass {
-        self.field.class
+        self.class
     }
 
     pub fn kind(&self) -> ChangeKind {
@@ -725,12 +740,27 @@ impl Comparison {
         }
         self.changes.push(Change {
             field,
+            class: field.class,
             kind,
             effect,
             risks,
             display,
             entries,
         });
+    }
+
+    /// Classes every `restart` change to a field the static-configuration
+    /// fingerprint covers as `coordinated_cutover` (ADR-0008, "Change
+    /// classes"): in cluster mode a replica whose fingerprint differs from a
+    /// live member's never becomes ready (ADR-0007), so such a change cannot
+    /// roll through the fleet one replica at a time. A caller runs this only
+    /// when both configurations are in cluster mode.
+    pub(crate) fn coordinate_fingerprinted(&mut self, fingerprinted: impl Fn(&Field) -> bool) {
+        for change in &mut self.changes {
+            if change.class == ChangeClass::Restart && fingerprinted(change.field) {
+                change.class = ChangeClass::CoordinatedCutover;
+            }
+        }
     }
 
     /// A flag, shown.
@@ -1053,7 +1083,7 @@ impl Serialize for Change {
         record.serialize_field("field", self.field.id)?;
         record.serialize_field("section", self.field.section.as_str())?;
         record.serialize_field("kind", self.kind.as_str())?;
-        record.serialize_field("class", self.field.class.as_str())?;
+        record.serialize_field("class", self.class.as_str())?;
         record.serialize_field("effect", self.effect.as_str())?;
         record.serialize_field("severity", severity_name(self.severity()))?;
         record.serialize_field("riskCodes", &self.risks)?;
