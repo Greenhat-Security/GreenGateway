@@ -1,17 +1,23 @@
 # REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION
 #
-# The reference run of the qualification kit, Part 1 (#389). It creates a
-# throwaway one-node kind cluster on a hosted runner, verifies a release that
+# The reference run of the qualification kit, Parts 1 and 2 (#389). It creates
+# a throwaway one-node kind cluster on a hosted runner, verifies a release that
 # main's CI promoted, deploys it in cluster mode from
-# deploy/qualification-reference/ and runs the Part 1 drills with
-# scripts/qualification_reference.py: release, bootstrap, deploy-static,
-# deploy-live, netpol and replica-loss.
+# deploy/qualification-reference/ and runs the drills with
+# scripts/qualification_reference.py: Part 1's release, bootstrap,
+# deploy-static, deploy-live, netpol and replica-loss, and Part 2's db-failover,
+# a scripted PostgreSQL promotion, pitr, a point-in-time restore into a
+# scratch namespace the drill deletes again, and, when the upgrade-from inputs
+# name a promoted predecessor release, upgrade, a coordinated upgrade from that
+# predecessor to the release in a scratch namespace of its own, which the drill
+# deletes again too.
 #
 # A reference run shows that the kit runs end to end on one conformant cluster,
 # that one promoted release deploys in cluster mode and passes these drills, and
 # that the evidence format works. It qualifies no production platform and
 # measures no capacity or SLO: one shared hosted VM, one node, Calico,
-# Kubernetes Secrets, a static JWKS on nginx. See "Reference run" in
+# Kubernetes Secrets, a static JWKS on nginx, a scripted promotion instead of
+# automatic database HA. See "Reference run" in
 # docs/deployment/qualification.md.
 #
 # The cluster's network plugin is Calico, not kind's default kindnet: in run
@@ -52,10 +58,25 @@ name: qualification-reference
         type: string
         default: refs/heads/main
       drills:
-        description: Part 1 drills to run, separated by spaces (empty runs every Part 1 drill)
+        description: Part 1 and Part 2 drills to run, separated by spaces (empty runs them all, upgrade only with the upgrade-from inputs)
         required: false
         type: string
         default: ""
+      upgrade-from-digest:
+        description: Optional, for the upgrade drill. OCI index digest of a promoted predecessor release (sha256:<64 hex>)
+        required: false
+        type: string
+        default: ""
+      upgrade-from-sha:
+        description: Optional, with upgrade-from-digest. The 40-hex commit main's CI built and promoted the predecessor from
+        required: false
+        type: string
+        default: ""
+      upgrade-from-ref:
+        description: The source ref of the predecessor's build (refs/heads/main or refs/tags/vX.Y.Z)
+        required: false
+        type: string
+        default: refs/heads/main
 
 permissions:
   contents: read
@@ -72,7 +93,7 @@ defaults:
 
 jobs:
   reference-run:
-    name: reference-run (Part 1)
+    name: reference-run
     runs-on: ubuntu-latest
     timeout-minutes: 150
     env:
@@ -117,6 +138,9 @@ jobs:
           SOURCE_SHA: ${{ inputs.source-sha }}
           SOURCE_REF: ${{ inputs.source-ref }}
           DRILLS: ${{ inputs.drills }}
+          UPGRADE_FROM_DIGEST: ${{ inputs.upgrade-from-digest }}
+          UPGRADE_FROM_SHA: ${{ inputs.upgrade-from-sha }}
+          UPGRADE_FROM_REF: ${{ inputs.upgrade-from-ref }}
         run: |
           # Values are never echoed: a rejected input could carry anything.
           [[ "$RELEASE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] \
@@ -127,14 +151,30 @@ jobs:
             || { echo "::error::source-ref must be refs/heads/main or refs/tags/vMAJOR.MINOR.PATCH"; exit 2; }
           names='^[a-z -]*$'
           [[ "$DRILLS" =~ $names ]] \
-            || { echo "::error::drills holds only Part 1 drill names separated by spaces"; exit 2; }
+            || { echo "::error::drills holds only Part 1 and Part 2 drill names separated by spaces"; exit 2; }
           set -f
+          upgrade_named=false
           for drill in $DRILLS; do
             case "$drill" in
-              release|bootstrap|deploy-static|deploy-live|netpol|replica-loss) ;;
-              *) echo "::error::drills holds a name that is not a Part 1 drill"; exit 2 ;;
+              release|bootstrap|deploy-static|deploy-live|netpol|replica-loss|db-failover|pitr) ;;
+              upgrade) upgrade_named=true ;;
+              *) echo "::error::drills holds a name that is not a Part 1 or Part 2 drill"; exit 2 ;;
             esac
           done
+          # The upgrade drill's predecessor: a digest and a commit together, or neither.
+          [[ "$UPGRADE_FROM_REF" =~ ^(refs/heads/main|refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]] \
+            || { echo "::error::upgrade-from-ref must be refs/heads/main or refs/tags/vMAJOR.MINOR.PATCH"; exit 2; }
+          if [[ -n "$UPGRADE_FROM_DIGEST$UPGRADE_FROM_SHA" ]]; then
+            [[ "$UPGRADE_FROM_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] \
+              || { echo "::error::upgrade-from-digest must be sha256: followed by 64 lowercase hex digits"; exit 2; }
+            [[ "$UPGRADE_FROM_SHA" =~ ^[0-9a-f]{40}$ ]] \
+              || { echo "::error::upgrade-from-sha must be a full 40-hex commit"; exit 2; }
+            [[ "$UPGRADE_FROM_DIGEST" != "$RELEASE_DIGEST" ]] \
+              || { echo "::error::upgrade-from-digest must name another release than release-digest"; exit 2; }
+          elif [[ "$upgrade_named" == true ]]; then
+            echo "::error::the upgrade drill needs upgrade-from-digest and upgrade-from-sha"
+            exit 2
+          fi
       - name: Find and download the release's image evidence
         env:
           GH_TOKEN: ${{ github.token }}
@@ -162,6 +202,37 @@ jobs:
               || { echo "::error::the image evidence of CI run ${run_id} has no ${file}"; exit 1; }
           done
           echo "Image evidence from CI run ${run_id}."
+      - name: Find and download the predecessor's image evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPGRADE_FROM_SHA: ${{ inputs.upgrade-from-sha }}
+          UPGRADE_FROM_REF: ${{ inputs.upgrade-from-ref }}
+        run: |
+          # For the upgrade drill only: the release's search, for the
+          # predecessor's commit and ref. The upgrade drill verifies the
+          # predecessor against its signed attestations before deploying it.
+          if [[ -z "$UPGRADE_FROM_SHA" ]]; then
+            echo "No predecessor release was given; the upgrade drill will not run."
+            exit 0
+          fi
+          REFERENCE_BRANCH="${UPGRADE_FROM_REF#refs/heads/}"
+          REFERENCE_BRANCH="${REFERENCE_BRANCH#refs/tags/}"
+          export REFERENCE_BRANCH
+          run_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${UPGRADE_FROM_SHA}&event=push&status=success&per_page=100" \
+            --jq '[.workflow_runs[] | select(.head_branch == env.REFERENCE_BRANCH)] | sort_by(.run_number) | last | .id // empty')"
+          [[ "$run_id" =~ ^[0-9]+$ ]] \
+            || { echo "::error::no successful CI push run of the predecessor's commit on its ref was found"; exit 1; }
+          promoted="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "Promote checked image") | .conclusion')"
+          [[ "$promoted" == "success" ]] \
+            || { echo "::error::CI run ${run_id} did not promote the predecessor's image"; exit 1; }
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+            --name "image-evidence-${UPGRADE_FROM_SHA}" --dir "$RUNNER_TEMP/upgrade-from-evidence"
+          for file in sbom.spdx.json image-index.oci.json; do
+            [[ -s "$RUNNER_TEMP/upgrade-from-evidence/$file" ]] \
+              || { echo "::error::the predecessor's image evidence of CI run ${run_id} has no ${file}"; exit 1; }
+          done
+          echo "Predecessor image evidence from CI run ${run_id}."
       - name: Install the pinned kind and kubectl
         run: |
           bin="$RUNNER_TEMP/reference-bin"
@@ -252,13 +323,16 @@ jobs:
           fi
           cluster get pods --namespace kube-system --output wide
           echo "Calico ${CALICO_VERSION} is ready; its one IP pool is the kind pod range ${pod_range}."
-      - name: Run the Part 1 drills
+      - name: Run the drills
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_DIGEST: ${{ inputs.release-digest }}
           SOURCE_SHA: ${{ inputs.source-sha }}
           SOURCE_REF: ${{ inputs.source-ref }}
           DRILLS: ${{ inputs.drills }}
+          UPGRADE_FROM_DIGEST: ${{ inputs.upgrade-from-digest }}
+          UPGRADE_FROM_SHA: ${{ inputs.upgrade-from-sha }}
+          UPGRADE_FROM_REF: ${{ inputs.upgrade-from-ref }}
         run: |
           bin="$RUNNER_TEMP/reference-bin"
           set -f
@@ -267,12 +341,18 @@ jobs:
             read -r -a names <<< "$DRILLS"
             selected=(--drills "${names[@]}")
           fi
+          # The upgrade drill's predecessor, only when one was given.
+          upgrade=()
+          if [[ -n "$UPGRADE_FROM_DIGEST" ]]; then
+            upgrade=(--upgrade-from-digest "$UPGRADE_FROM_DIGEST" --upgrade-from-sha "$UPGRADE_FROM_SHA"
+              --upgrade-from-ref "$UPGRADE_FROM_REF" --upgrade-from-evidence-dir "$RUNNER_TEMP/upgrade-from-evidence")
+          fi
           python scripts/qualification_reference.py run \
             --context "kind-$CLUSTER" --kubectl "$bin/kubectl" \
             --release-digest "$RELEASE_DIGEST" --repository "$GITHUB_REPOSITORY" \
             --source-sha "$SOURCE_SHA" --source-ref "$SOURCE_REF" \
             --evidence-dir "$RUNNER_TEMP/image-evidence" \
-            --output-dir "$RUNNER_TEMP/reference-records" "${selected[@]}"
+            --output-dir "$RUNNER_TEMP/reference-records" "${upgrade[@]}" "${selected[@]}"
       - name: Show the reference workloads on failure
         if: ${{ failure() && steps.cluster.outcome == 'success' }}
         run: |

@@ -3,9 +3,13 @@
 # The streaming standby of the reference run. Its init container clones the
 # primary over verified TLS as the replication role (11-bootstrap-roles.yaml
 # creates it, so apply this file after that Job completes), and the server then
-# follows the primary. It runs the primary's settings, so a scripted promotion
-# leaves a server that archives and serves exactly as the primary did. Nothing
-# promotes it automatically.
+# follows the primary. It runs the primary's settings and serves the same
+# certificate, whose names include gg-ref-postgres, so once the db-failover
+# drill has fenced the primary, promoted this server with pg_promote() and
+# repointed the Service gg-ref-postgres, the gateways reconnect to it with
+# verified TLS. A promoted standby archives only the WAL it writes from then
+# on, into its own wal-archive volume; what the primary archived before stays
+# on the primary's volume. Nothing promotes it automatically.
 #
 # Needs the Secrets 10-postgres-primary.yaml and 11-bootstrap-roles.yaml name.
 apiVersion: v1
