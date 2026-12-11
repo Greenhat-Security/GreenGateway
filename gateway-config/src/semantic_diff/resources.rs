@@ -22,7 +22,7 @@ use serde_json::{Map, Value};
 
 use super::{
     unmatched, ChangeClass, ChangeKind, Comparison, Display, EntryCounts, Field, Impact, Redaction,
-    RiskCode, Rule, Section, SemanticDiff, SetCounts,
+    RiskCode, Rule, Section, SemanticDiff, SetCounts, Shown, ADMIN_ACCESS_PATH,
 };
 use crate::{
     bundle::{Bundle, BundledResource, ProductionBundle},
@@ -264,9 +264,13 @@ struct ResourceFields {
     source: Field,
     pin: Field,
     document: Field,
+    /// The resource holds the roles that grant admin permissions, so a
+    /// change the diff cannot see into can take them.
+    admin_bindings: bool,
 }
 
 static POLICY_RESOURCE: ResourceFields = ResourceFields {
+    admin_bindings: true,
     source: field(
         "resources.policy.source",
         Section::Policy,
@@ -291,6 +295,7 @@ static POLICY_RESOURCE: ResourceFields = ResourceFields {
 };
 
 static TOOLS_RESOURCE: ResourceFields = ResourceFields {
+    admin_bindings: false,
     source: field(
         "resources.tools.source",
         Section::Tools,
@@ -336,16 +341,30 @@ pub fn compare_bundles(
         document.get_mut("spec")?.as_object_mut()?.remove("profile");
         Some(document)
     };
-    let rest_differs = match (
+    let (base_rest, candidate_rest) = (
         rest(base.deployment_canonical_json),
         rest(candidate.deployment_canonical_json),
-    ) {
+    );
+    // Cluster mode on both sides; a document that does not parse is not
+    // known to be in it.
+    let in_cluster = |document: &Option<Value>| {
+        document
+            .as_ref()
+            .is_some_and(crate::compiler::semantic_diff::cluster_mode)
+    };
+    let cluster = in_cluster(&base_rest) && in_cluster(&candidate_rest);
+    // In cluster mode the opaque rest is a coordinated cutover unless what
+    // differs is known to be outside the fingerprint.
+    let mut rest_fingerprinted = true;
+    let rest_differs = match (base_rest, candidate_rest) {
         (Some(mut base), Some(mut candidate)) => {
             crate::compiler::semantic_diff::compare_profile_settings(
                 comparison,
                 &mut base,
                 &mut candidate,
             );
+            rest_fingerprinted =
+                crate::compiler::semantic_diff::residual_fingerprinted(&base, &candidate);
             base != candidate
         }
         _ => base.deployment_canonical_json != candidate.deployment_canonical_json,
@@ -385,6 +404,12 @@ pub fn compare_bundles(
         connections(base),
         connections(candidate),
     );
+    if cluster {
+        comparison.coordinate_fingerprinted(|field| {
+            crate::compiler::semantic_diff::fingerprinted(field)
+                || (rest_fingerprinted && std::ptr::eq(field, &DEPLOYMENT_DOCUMENT))
+        });
+    }
 }
 
 fn compare_resource(
@@ -395,8 +420,36 @@ fn compare_resource(
     compare: fn(&mut Comparison, &Value, &Value),
 ) {
     // A resource that moves between the bundle and the server changes its
-    // writer, and the server's content is not known here.
-    comparison.word(&fields.source, base.source(), candidate.source());
+    // writer, and the server's content is not known here. Nothing maps a
+    // bundle onto the compiler yet to say that an undeclared policy means
+    // none, so it counts as the server's, and declaring one is not taken as
+    // an added policy the way setting `POLICY_FILE` where it was unset is.
+    // Whatever the diff cannot see of the policy can change the roles that
+    // grant admin permissions.
+    let unseen = |impacts: &mut Vec<Impact>| {
+        if fields.admin_bindings {
+            impacts.push(ADMIN_ACCESS_PATH);
+        }
+    };
+    let (base_source, candidate_source) = (base.source(), candidate.source());
+    if base_source != candidate_source {
+        let mut impacts =
+            vec![fields
+                .source
+                .rule
+                .word(fields.source.risk, base_source, candidate_source)];
+        unseen(&mut impacts);
+        comparison.record(
+            &fields.source,
+            ChangeKind::Modified,
+            &impacts,
+            Display::Shown {
+                before: Shown::Word(base_source),
+                after: Shown::Word(candidate_source),
+            },
+            None,
+        );
+    }
     let (
         ResourceView::Bundle {
             sha256: base_pin,
@@ -413,13 +466,17 @@ fn compare_resource(
     comparison.value(&fields.pin, Some(*base_pin), Some(*candidate_pin));
     match (base_document, candidate_document) {
         (Some(base), Some(candidate)) => compare(comparison, base, candidate),
-        _ if base_pin != candidate_pin => comparison.record(
-            &fields.document,
-            ChangeKind::Modified,
-            &[Impact::Unknown],
-            Display::Withheld,
-            None,
-        ),
+        _ if base_pin != candidate_pin => {
+            let mut impacts = vec![Impact::Unknown];
+            unseen(&mut impacts);
+            comparison.record(
+                &fields.document,
+                ChangeKind::Modified,
+                &impacts,
+                Display::Withheld,
+                None,
+            );
+        }
         _ => {}
     }
 }
@@ -551,21 +608,35 @@ pub fn compare_policy(comparison: &mut Comparison, base: &Value, candidate: &Val
         Redaction::Withheld,
         &roles(base),
         &roles(candidate),
-        role_impacts,
+        |before, after| {
+            let mut impacts = role_impacts(before, after);
+            if impacts.is_empty() {
+                impacts.push(Impact::Unknown);
+            }
+            if admin_role_changed(before, after) {
+                impacts.push(ADMIN_ACCESS_PATH);
+            }
+            impacts
+        },
     );
     // An absent list uses claimed roles. Even an empty list enables mapped
     // roles, so preserve field presence when comparing the two policies.
-    opaque_member(
-        comparison,
-        &IDENTITY_MAPPINGS,
-        base.get("identity_mappings")
-            .map(normalized_mappings)
-            .as_ref(),
-        candidate
-            .get("identity_mappings")
-            .map(normalized_mappings)
-            .as_ref(),
-    );
+    let mappings =
+        |document: &Map<String, Value>| document.get("identity_mappings").map(normalized_mappings);
+    let (base_mappings, candidate_mappings) = (mappings(base), mappings(candidate));
+    if base_mappings != candidate_mappings {
+        let mut impacts = vec![Impact::Unknown];
+        if admin_mappings_changed(base, base_mappings.as_ref(), candidate_mappings.as_ref()) {
+            impacts.push(ADMIN_ACCESS_PATH);
+        }
+        comparison.record(
+            &IDENTITY_MAPPINGS,
+            ChangeKind::Modified,
+            &impacts,
+            Display::Withheld,
+            None,
+        );
+    }
 
     let routes = |document: &Map<String, Value>| list(document.get("routes"));
     let (base_routes, candidate_routes) = (routes(base), routes(candidate));
@@ -846,6 +917,98 @@ fn role_impacts(base: Option<&Value>, candidate: Option<&Value>) -> Vec<Impact> 
         }
         (None, None) => Vec::new(),
     }
+}
+
+/// Whether a role grants an admin permission: the `*` wildcard, which grants
+/// every permission, or one in the `admin:` namespace the admin API checks.
+/// There is no built-in administrator: an administrator is whoever a role
+/// grants these to. A role whose permissions cannot be read counts as one.
+fn grants_admin(role: &Value) -> bool {
+    string_set(role.get("permissions"), false).is_none_or(|permissions| {
+        permissions
+            .iter()
+            .any(|permission| permission == "*" || permission.starts_with("admin:"))
+    })
+}
+
+/// Whether one role entry that differs removes, or changes in anything but
+/// its description, a role the base grants an admin permission: its
+/// permissions, the issuers and authentication methods allowed to activate
+/// it, or a member the diff does not model. A role that only gains admin
+/// permissions, or is new, takes no administrator's access.
+fn admin_role_changed(base: Option<&Value>, candidate: Option<&Value>) -> bool {
+    let Some(base) = base.filter(|role| grants_admin(role)) else {
+        return false;
+    };
+    let binding = |role: &Value| {
+        let mut role = role.clone();
+        if let Some(members) = role.as_object_mut() {
+            members.remove("description");
+        }
+        role
+    };
+    candidate.is_none_or(|candidate| binding(base) != binding(candidate))
+}
+
+/// The roles a policy grants an admin permission, or `None` when its roles
+/// cannot be read.
+fn admin_roles(policy: &Map<String, Value>) -> Option<BTreeSet<&str>> {
+    match policy.get("roles") {
+        None => Some(BTreeSet::new()),
+        Some(roles) => Some(
+            roles
+                .as_object()?
+                .iter()
+                .filter(|(_, role)| grants_admin(role))
+                .map(|(name, _)| name.as_str())
+                .collect(),
+        ),
+    }
+}
+
+/// Whether a change to the identity mappings changes how the base binds
+/// principals to the roles it grants admin permissions. Adding the member
+/// switches to mapped roles, under which claimed roles stop counting and a
+/// service token holds no role: that changes how every admin role of the
+/// base is held. Otherwise a mapping of the base that grants one of its
+/// admin roles is removed, the member with it, or changed. Mappings or roles
+/// that cannot be read count.
+fn admin_mappings_changed(
+    base_policy: &Map<String, Value>,
+    base: Option<&Value>,
+    candidate: Option<&Value>,
+) -> bool {
+    /// A `null` member is no member: the loader reads it as absent.
+    fn present(mappings: Option<&Value>) -> Option<&Value> {
+        mappings.filter(|value| !value.is_null())
+    }
+    let Some(admin_roles) = admin_roles(base_policy) else {
+        return true;
+    };
+    let by_id = |mappings: &Value| -> Option<BTreeMap<String, Value>> {
+        let items = mappings.as_array()?;
+        let by_id: BTreeMap<String, Value> = items
+            .iter()
+            .map(|mapping| Some((mapping.get("id")?.as_str()?.to_owned(), mapping.clone())))
+            .collect::<Option<_>>()?;
+        (by_id.len() == items.len()).then_some(by_id)
+    };
+    let before = match present(base) {
+        None => return present(candidate).is_some() && !admin_roles.is_empty(),
+        Some(base) => by_id(base),
+    };
+    let after = match present(candidate) {
+        None => Some(BTreeMap::new()),
+        Some(candidate) => by_id(candidate),
+    };
+    let (Some(before), Some(after)) = (before, after) else {
+        return true;
+    };
+    before.iter().any(|(id, mapping)| {
+        let grants_admin_role = string_set(mapping.get("grant_roles"), false)
+            .is_none_or(|roles| roles.iter().any(|role| admin_roles.contains(role.as_str())));
+        grants_admin_role && after.get(id) != Some(mapping)
+    })
 }
 
 /// The impacts of one tool policy entry that differs. A tool with no entry

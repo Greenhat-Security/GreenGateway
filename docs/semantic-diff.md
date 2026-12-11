@@ -66,11 +66,12 @@ Each field that differs is one change with:
   (#241's `gateway import-standalone` and its procedure). Bundle policy and
   tools content is `live`, except the policy's `egress` member, which the
   gateway applies only at startup (`restart`); the manifest and deployment
-  document are `restart`; the Connections source is `connection_or_secret`.
-  In cluster mode a restart change to a setting in ADR-0007's
-  static-configuration fingerprint also needs ADR-0007's coordinated
-  procedure; the diff does not single those out yet, and `coordinated_cutover`
-  is reserved for it;
+  document are `restart`, except the deployment document's state backend
+  and deployment ID, which are `cluster_operation` as in an environment
+  diff; the Connections source is `connection_or_secret`.
+  When both configurations are in cluster mode, a `restart` change to a
+  setting in ADR-0007's static-configuration fingerprint is
+  `coordinated_cutover` ([below](#coordinated-cutovers));
 - `effect`: `loosened` when any facet of the change weakens a control,
   otherwise `unknown` when no detector can tell, otherwise `tightened` or
   `neutral`;
@@ -97,8 +98,9 @@ document member) is reported only as `{"display": "withheld"}`, with entry
 counts for a collection; entry names such as role, tool or provider names
 never appear. A secret, secret reference or secret locator (TLS private keys,
 `DATABASE_URL_FILE`, Connections roots, aliases, keyrings and secret
-providers, authority pseudonym key aliases, and the auth provider list, which
-holds client secrets) is reported only as `{"display": "reference"}`: never
+providers, authority pseudonym key aliases, the auth provider list, which
+holds client secrets, and a bundle's admin sign-in client secret) is reported
+only as `{"display": "reference"}`: never
 an old or new value, and nothing derived from one, such as a fingerprint.
 Values are compared for equality in memory and dropped; tests plant canary
 values in every redacted kind and assert none reaches a report or a `Debug`
@@ -137,9 +139,108 @@ route and direct-rule edits are `unknown`; a route switched to
 `enforcement_mode: shadow` is also `risk.shadow_enabled`. An unset upstream
 timeout is compared as the egress timeout it inherits.
 
+A bundle's admin sign-in (`spec.admin_login`: the provider and the OAuth
+client it signs in with), its providers (`spec.authentication.providers`),
+its state backend and its deployment ID are compared as
+`ADMIN_LOGIN_PROVIDER`, `AUTH_PROVIDERS`, `STATE_BACKEND` and
+`DEPLOYMENT_ID`, as in an environment diff, rather than as part of the opaque
+rest of the deployment document. Providers are compared as the compiler
+reads them, so a spelled-out default or an issuer's trailing slash is no
+change; providers the compiler would refuse are compared whole.
+
 The authoritative tables are `SETTINGS` in
 `gateway-config/src/compiler/semantic_diff.rs` for the environment and
 `gateway-config/src/semantic_diff/resources.rs` for bundles and documents.
+
+### Admin authentication paths
+
+There is no built-in administrator: whoever a policy role grants an admin
+permission to administers the gateway, signing in through an identity
+provider, the admin login or a service token
+([recovery and lockout](deployment/recovery-and-lockout.md#how-admin-access-works-today)).
+The diff does not model which path each administrator uses, so it cannot
+show that every one keeps a path after a change to one of them (ADR-0008).
+A change that removes, or changes in any way, an existing admin login
+provider, identity provider or admin role binding therefore carries
+`risk.admin_access_path_removed`, which no online request can acknowledge
+([acknowledgements](configuration-ledger.md#acknowledgements)):
+
+- **the admin login provider**: `ADMIN_LOGIN_PROVIDER` unset or naming
+  another provider; in a bundle, any change to `spec.admin_login`'s
+  provider or OAuth client while a provider is set;
+- **an identity provider**: an `AUTH_PROVIDERS` entry removed or changed in
+  any member. In an environment diff these are the providers that apply, so
+  while `AUTH_PROVIDERS` is unset, a change to the `JWT_*` settings or
+  `ROLES_CLAIM` that describe its `legacy` provider is one;
+- **an admin role binding**: a policy role that grants an admin permission
+  (`*`, or any permission in the `admin:` namespace) removed or changed in
+  anything but its `description`; `identity_mappings` added while such a role
+  exists (in mapped-role mode claimed roles stop counting and a service token
+  holds no role); a mapping that grants such a role removed, with the member
+  or alone, or changed; and a change to a policy the diff cannot read:
+  `POLICY_FILE` removed (no admin API is served without a policy) or pointed
+  at another file, a bundle's policy moved to another source, or a policy pin
+  that changed with no document to compare. A bundle that declares no policy
+  counts as one the diff cannot read, as `server` does: nothing maps a bundle
+  onto the compiler yet to say that it means no policy, so declaring one
+  carries the code, although setting `POLICY_FILE` where it was unset does
+  not.
+
+A change that carries the code is `loosened`, whatever else it does: a
+removed provider trusts fewer issuers, but it can take away the access
+administrators manage the gateway with. Adding a login provider where none
+was set, a provider, an admin role, or a mapping to existing
+`identity_mappings` changes no existing path and does not carry the code.
+Switching mapped roles on while an admin role exists does carry it, because
+claimed roles then stop counting. The service-token store is a way in too
+(above), but this definition names only providers, the admin login and role
+bindings, so a change to `SERVICE_TOKEN_SQLITE_PATH` carries
+`risk.auth_trust_changed` and not this code. Other inputs that decide
+whether the admin API can be reached (the admin prefix and listener, its TLS
+and client certificates, sessions and cookies, exemptions, readiness, and
+policy rules or routes that deny admin paths) are not admin authentication
+paths under this definition and do not carry it.
+
+### Coordinated cutovers
+
+In cluster mode a replica whose static-configuration fingerprint differs from
+a live member's is never admitted to readiness
+([ADR-0007](adr/0007-shared-state-and-ha-modes.md)), so a change to a
+fingerprinted setting cannot roll through the fleet one replica at a time.
+When both configurations are in cluster mode (`STATE_BACKEND=postgres`, or
+`spec.state.backend: postgres`), such a change is `coordinated_cutover`,
+whatever it does to security. A change of mode is #241's import and keeps its
+own class, `cluster_operation`, as a change of `DEPLOYMENT_ID` does; the
+other changes beside a change of mode stay `restart`, because the import
+starts a new fleet.
+
+The fingerprinted settings are the ones `static_config_fingerprint` in
+`gateway/src/ha.rs` reads: the mode and deployment; the public URL, admin
+prefix, admin login and its pending-login limits, admin sessions, cookie and
+CSRF names, `CSRF_ENABLED`, `CSRF_COOKIE_DOMAIN`, CORS origins and the
+allowed content types; `AUTH_ENABLED`, `AUTH_MODE`, `ROLES_CLAIM`, the
+`JWT_*` settings, `SERVICE_TOKEN_CACHE_TTL_MS`, `AUTH_PROVIDERS` and both
+listeners' client-certificate settings; trusted proxies; the three
+exemption lists; `UPSTREAM_URL`, `UPSTREAM_ROUTES` and
+`MCP_UPSTREAM_SERVERS`; the egress allowlist, timeouts, size bounds, NAT64
+prefixes and `EGRESS_DENY_PRIVATE_IPS`; the global rate limits, bucket
+bounds and `RATE_LIMIT_KEYRING`; `ADMIN_LOGIN_KEYRING`, the Connections
+keyring, secret aliases and the five secret providers; the authority event
+sink, format, durability, pseudonym key aliases, journal capacity and
+retention; and `POLICY_TESTS_REQUIRED`. A gateway test holds the list to the
+fingerprint: for every setting cluster mode reads, a change is classed a
+cutover exactly when it moves the fingerprint. Some settings enter only in
+part (a route's traffic-shaping members, a provider's client secret beyond
+its presence, keyring file names); the diff does not split them, so any
+change to one is a cutover, which also completes a change a rolling restart
+could have made. In a bundle, the opaque rest of the deployment document is
+a cutover unless everything in it that changed belongs to a setting outside
+the fingerprint. A respelling the diff normalizes away, such as the order of
+an exemption list or of the egress allowlist, is no change to the diff,
+although the fingerprint joins those lists as written. The revision ledger
+never applies a `coordinated_cutover` change
+([plans](configuration-ledger.md#plans-and-conditional-apply)): ledger mode
+is standalone only.
 
 ## Risk codes
 
@@ -150,7 +251,7 @@ record of them, and anything no detector can classify, are `high`.
 
 | Code | Severity | Meaning | Raised by |
 | --- | --- | --- | --- |
-| `risk.admin_access_path_removed` | high | an admin authentication path was removed, which can lock administrators out | reserved: no detector raises it yet (ADR-0008 makes it non-acknowledgeable online) |
+| `risk.admin_access_path_removed` | high | an admin authentication path was removed, which can lock administrators out | a change to or removal of `ADMIN_LOGIN_PROVIDER`, an `AUTH_PROVIDERS` entry (the `legacy` `JWT_*` provider included) or a policy role that grants an admin permission, `identity_mappings` that grant one or are switched on while one exists, and a policy the diff cannot read ([admin authentication paths](#admin-authentication-paths)); not acknowledgeable online (ADR-0008) |
 | `risk.audit_durability_reduced` | medium | fewer events are recorded, less durably, or for less time | audit sinks and stores, retention, `AUDIT_DRAIN_TIMEOUT_MS`, `AUDIT_SUCCESSFUL_PROBES_METRICS_ONLY`, `AUTHORITY_EVENT_SINK`, journal capacity and retention |
 | `risk.auth_disabled` | high | authentication is turned off | `AUTH_ENABLED` |
 | `risk.auth_observe_only` | high | failed authentication is observed instead of refused | `AUTH_MODE` |
@@ -182,7 +283,12 @@ record of them, and anything no detector can classify, are `high`.
 Tests hold every code to its text, sort order and severity, check that each
 known weakening of a policy and of an environment configuration carries its
 code, and that applying more weakenings, in any seeded order, never removes a
-code or lowers the severity.
+code or lowers the severity. They check that each admin authentication path
+raises `risk.admin_access_path_removed` when changed or removed and not when
+added, that a seeded generated policy raises it exactly for its admin roles,
+and that no change outside those paths raises it; golden tests pin the whole
+report of fixed environment, cluster-mode, policy and bundle pairs, classes,
+codes and redaction included.
 
 ## Output in `ggctl diff`
 

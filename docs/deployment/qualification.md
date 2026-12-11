@@ -607,6 +607,23 @@ own at `http://127.0.0.1:30082/reference/probe`, NodePort 30082, which the kind
 configuration maps to loopback beside 30080; on a cluster you supply, those
 addresses must reach them.
 
+Bootstrap and the `upgrade` drill start PostgreSQL servers that the image
+initialises itself: the reference primary and the upgrade drill's scratch
+server. On its first start the image runs a temporary server on the pod's
+socket only and then restarts into the real one, so the pod can be Ready, and a
+check over the socket pass, before the real server is up; in reference run
+48577060297 the upgrade drill's roles step met that restart (`kubectl exec`
+exited 2, psql's code for a failed connection). After the rollout both
+therefore wait, every 2 s for at most 120 s, until the server accepts a TLS
+connection over TCP inside its pod, verified (`sslmode=verify-full`) against the
+run's CA for the name its clients dial, which the temporary server never does,
+and reports the same postmaster start time in two reads 3 s apart; the step's
+line says how long that took. The `pitr` drill's scratch server and the
+reference standby start from a copied data directory, so the image never
+initialises them. The upgrade drill also tries its roles transaction again when
+psql's connection fails (exit 2), at most five attempts 2 s apart, with a line
+each time; an SQL error is never retried.
+
 ### Database failover (`db-failover`)
 
 A scripted promotion on one node, not automatic high availability. The drill
@@ -614,17 +631,38 @@ finds the current primary through the selector of the Service
 `gg-ref-postgres`, never by a fixed name, refuses unless the other PostgreSQL
 StatefulSet is a standby streaming from it, and records the five counts of
 restore check 5 as the migration role. Then, as the command after `--` of
-`qualification.py observe --drill db-failover --expect-disruption`, the
-driver's internal `failover` sub-command:
+`qualification.py observe --drill db-failover --expect-disruption --interval 1.0
+--request-timeout 5.0` (the kit's defaults for both, given explicitly because
+the hold below is derived from them), the driver's internal `failover`
+sub-command:
 
 1. scales the primary's StatefulSet to 0 replicas and waits until its pod is
    gone, at most 120 s: the fence;
-2. promotes the standby with `SELECT pg_promote(true, 60)`;
-3. runs restore checks 2 to 5 of
+2. holds that fenced state for 7 s, during which no PostgreSQL serves the
+   Service `gg-ref-postgres`, and then checks that no pod of the old primary
+   has come back: the hold;
+3. promotes the standby with `SELECT pg_promote(true, 60)`;
+4. runs restore checks 2 to 5 of
    [backup and recovery](backup-and-recovery.md#verify-the-restore-before-you-point-anything-at-it)
    on the promoted server, inside its pod, before anything can reach it;
-4. repoints the Service with a JSON patch that first tests the selector's
+5. repoints the Service with a JSON patch that first tests the selector's
    current value, and waits until the Service serves the promoted pod alone.
+
+The hold makes the disruption observable; it is not part of a promotion. The
+observer requires a disruption, and a probe that needs the database while it is
+away waits for a connection, up to the gateway's `DATABASE_CONNECT_TIMEOUT_MS`
+and `DATABASE_ACQUIRE_TIMEOUT_MS` (5 s each in `20-gateway-config.yaml`), and is
+answered once the database is back if that comes first. Without the hold, the
+outage (the fence wait, the promotion, the checks and the repoint, about 3 s)
+was about as long as that wait: in reference run 48577060297 every probe sent
+into it waited and succeeded, the observer saw no failed sample, and the drill
+failed with "no disruption and recovery within --timeout-seconds", where four
+earlier runs of the same release had each seen the outage about 1 s after the
+fault and recovery about 2 s after it. The observer sends a probe every second,
+or as soon as the one before ends if that is later, and gives up on a probe
+after its 5 s request timeout, so a hold of that timeout plus two intervals
+lets a probe sent into the outage end inside it, as a failure, with one
+interval to spare.
 
 It never scales a StatefulSet up: a promotion that reports nothing may still
 complete, and a restarted old primary would be a second writable one. A
@@ -646,11 +684,17 @@ as the image's `postgres` user, so the drill uses no database password. Every
 step prints one line saying what it did, and the last line gives the measured
 times against the reference targets.
 
-`rto_seconds` is the kit's: it dates each probe by when it was sent, so a probe
-sent during the outage that the gateway answered once the database was back
-counts from its sending, and `rto_seconds` can be shorter than the failover
-command itself. The evidence notes give the failover command's duration beside
-it; the kit is unchanged.
+`rto_seconds` is the kit's: it runs from the start of the failover command
+until the probes and the gateway pods were first healthy again after their last
+unhealthy sample. It therefore includes the command's preconditions, the fence
+and the wait for the old pod to go, the 7 s hold, the promotion, restore checks
+2 to 5, the repoint and the gateways' reconnection and readiness: it times this
+scripted procedure with its deliberate hold, not how fast a promotion can be.
+The kit dates each probe by when it was sent, so a probe sent during the outage
+that the gateway answered once the database was back counts from its sending,
+and `rto_seconds` can be shorter than the failover command itself. The
+evidence notes give the failover command's duration beside it and say what
+`rto_seconds` includes; the kit is unchanged.
 
 - **The reference drill proves:** on the reference cluster, a fenced, scripted
   promotion of a streaming standby with checks before the repoint; that the
@@ -662,15 +706,18 @@ it; the kit is unchanged.
 - **It does not prove:** automatic failover, or any platform's own failover
   command; fencing other than scaling a StatefulSet to 0 on one node; zero data
   loss in general (one run, asynchronous replication, the old primary stopped
-  by Kubernetes); any managed database's behaviour; that the replicas' audit
-  queues were empty when the markers were read, since two equal reads 10 s
-  apart stand in for section 5's `greengateway_audit_queue_depth`; restore
-  check 1 before the repoint, since its DSN names the Service, so it runs once
-  the gateways have reconnected while checks 2 to 5 run before.
+  by Kubernetes); any managed database's behaviour; how fast a promotion alone
+  is, since `rto_seconds` includes the 7 s hold; how the gateways ride out an
+  outage shorter than their own database wait, which the hold rules out; that
+  the replicas' audit queues were empty when the markers were read, since two
+  equal reads 10 s apart stand in for section 5's
+  `greengateway_audit_queue_depth`; restore check 1 before the repoint, since
+  its DSN names the Service, so it runs once the gateways have reconnected
+  while checks 2 to 5 run before.
 
 The evidence notes of `database_failover` say only what that run's records
-show: the fence, the promotion, the checks, the repoint and the disruption each
-appear only when their step passed.
+show: the fence, the hold, the promotion, the checks, the repoint and the
+disruption each appear only when their step passed.
 
 Each Part 2 observation uses its own run ID, the run's ID plus a suffix
 (`-failover` here, `-pitr-markers` and `-pitr-restore` for `pitr`, `-upgrade`
@@ -806,9 +853,11 @@ The driver:
 3. builds the predecessor's environment the way bootstrap builds the reference
    deployment's: the namespace (Pod Security `restricted`) with default-deny
    NetworkPolicies, Secrets of its own created from stdin, a PostgreSQL of its
-   own on the pinned image with verified TLS, the two application roles
-   created over the pod's socket with SCRAM verifiers the driver computes and
-   the grants of `11-bootstrap-roles.yaml`, the configuration of
+   own on the pinned image with verified TLS, used only once its real server is
+   up ([above](#reference-run)), the two application roles created over the
+   pod's socket with SCRAM verifiers the driver computes and the grants of
+   `11-bootstrap-roles.yaml`, in one transaction tried again only when psql's
+   connection fails, the configuration of
    `20-gateway-config.yaml` under its own `DEPLOYMENT_ID`,
    `qualification-reference-upgrade`, the predecessor's own `migrate up`, the
    grants of `22-grants.yaml` (checked on every table), the predecessor's
@@ -889,7 +938,10 @@ The evidence notes of `upgrade` say only what that run's records show: the
 verification, the environment, the matrix step, the backup, the warm-up, each
 step of the procedure, the disruption, the checks and the deletion each appear
 only when their step passed. The predecessor's replicas are said to have become
-ready after their rollout, and to have served only once the warm-up passed.
+ready after their rollout. The warm-up's note says only that the observer's
+address answered 200 five times in a row: through a NodePort whose
+`externalTrafficPolicy` is `Local`, those answers can all come from one replica,
+so the note never says that both replicas served.
 
 ### Reference targets
 
@@ -915,6 +967,14 @@ evidence keeps its measurements and its targets. The `upgrade` drill has no
 reference target: its `unavailable_seconds` is measured and recorded, not
 judged; a target for it would come from baseline runs of its own, by the same
 rule.
+
+The failover baseline runs ran before the failover command held the fenced
+state for 7 s ([above](#database-failover-db-failover)), so their
+`rto_seconds` do not include the hold, and the failover RTO target stayed at
+30 s when the hold was added. A run with the hold also counts the hold, and the
+gateways' return to readiness after a longer outage, in `rto_seconds`, and must
+still meet the 30 s target or the drill fails; the target changes only by the
+rule above, from baseline runs that include the hold.
 
 ### Load (`load`)
 
@@ -1108,9 +1168,13 @@ setting), it runs two faults, each as the command after `--` of
 The observer expects a disruption from both primary outages and from the
 audit-only fault under `required`, which refuses what it cannot record;
 `best_effort` serves through its audit-only fault. Each fault is undone in a
-`finally`, also when its command is interrupted. Afterwards the driver checks
-that the primary is back at one ready replica, selected by the Service and out
-of recovery, and that the runtime role holds `INSERT` again; it repairs what is
+`finally`, also when its command is interrupted. A primary scaled back to 1
+restarts from the data directory its volume kept, so the image does not
+initialise it again: unlike the reference primary's first start at bootstrap
+([above](#reference-run)), no temporary first-start server runs, and once its
+pod is Ready it is the real server. Afterwards the driver checks that the
+primary is back at one ready replica, selected by the Service and out of
+recovery, and that the runtime role holds `INSERT` again; it repairs what is
 not, says so and fails the drill, or stops the drill when it cannot. It removes
 `AUDIT_DURABILITY` again at the end, also after a failure, and the evidence
 says so if that failed.

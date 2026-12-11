@@ -2358,6 +2358,20 @@ pub(crate) fn check_document_providers(
     (problems.is_empty(), refused)
 }
 
+/// A deployment document's `authentication.providers`, as the compiler reads
+/// them from the environment: validated, with every default filled in and
+/// issuers canonicalized. `None` when the compiler would refuse them. The
+/// semantic diff compares a bundle's providers in this form; the problems,
+/// which can quote input, are dropped.
+pub(crate) fn document_auth_providers(
+    providers: &serde_json::Value,
+) -> Option<Vec<AuthProviderConfig>> {
+    let raw: Vec<RawAuthProviderConfig> = serde_json::from_value(providers.clone()).ok()?;
+    let mut problems = Vec::new();
+    let providers = validate_auth_providers(AUTH_PROVIDERS, raw, &mut problems);
+    problems.is_empty().then_some(providers)
+}
+
 fn normalize_optional_config_string(value: Option<String>) -> Option<String> {
     value
         .map(|value| value.trim().to_owned())

@@ -64,11 +64,11 @@ impl State {
     }
 }
 
-/// A deny-by-default policy granting each of `roles` one permission.
-fn policy(roles: &[&str]) -> String {
+/// A deny-by-default policy granting each of `roles` `permission`.
+fn policy_granting(roles: &[&str], permission: &str) -> String {
     let roles: Vec<String> = roles
         .iter()
-        .map(|role| format!("\"{role}\": {{\"permissions\": [\"admin:policy:read\"]}}"))
+        .map(|role| format!("\"{role}\": {{\"permissions\": [\"{permission}\"]}}"))
         .collect();
     format!(
         "{{\n  \"schema_version\": \"0.1.0\",\n  \"default_action\": \"deny\",\n  \"roles\": {{{}}}\n}}\n",
@@ -76,8 +76,19 @@ fn policy(roles: &[&str]) -> String {
     )
 }
 
+/// A deny-by-default policy granting each of `roles` one permission outside
+/// the admin API, so that removing a role takes no administrator's access.
+fn policy(roles: &[&str]) -> String {
+    policy_granting(roles, "mcp:tools")
+}
+
 fn roles_bundle(roles: &[&str]) -> Fixture {
     Fixture::with("production", &policy(roles))
+}
+
+/// `roles_bundle`, with each role granting an admin permission.
+fn admin_roles_bundle(roles: &[&str]) -> Fixture {
+    Fixture::with("production", &policy_granting(roles, "admin:policy:read"))
 }
 
 fn seeded_ledger(fixture: &Fixture, state: &State) -> Value {
@@ -675,6 +686,61 @@ fn refusals_map_to_ledger_codes_and_a_rollback_without_risk_needs_no_acknowledge
     assert!(captured
         .stdout()
         .contains("\nrolled back: a new forward revision restores that content\n"));
+    assert_eq!(state.state().revisions, 3);
+}
+
+/// The lockout recovery path: a rollback that removes a role granting an
+/// admin permission carries `risk.admin_access_path_removed`, which no
+/// online request can acknowledge, and applies offline once it is named.
+#[test]
+fn a_rollback_that_removes_an_admin_role_applies_once_its_admin_access_code_is_named() {
+    let state = State::new();
+    let seeded = seeded_ledger(&admin_roles_bundle(&["auditor"]), &state);
+    let seed_id = seeded["result"]["ledger"]["desired"]["revision"]
+        .as_str()
+        .expect("the seed's ID")
+        .to_owned();
+    apply_online(&state, &admin_roles_bundle(&["auditor", "operator"]));
+
+    let words = [
+        "ledger",
+        "rollback",
+        seed_id.as_str(),
+        "--state-dir",
+        state.path(),
+        "--format",
+        "json",
+    ];
+    let (exit, captured) = run(&words);
+    assert_eq!(exit, Exit::Invalid);
+    let found = report(&captured);
+    assert_eq!(codes(&found), ["ledger.acknowledgement_required"]);
+    let plan = &found["result"]["plan"];
+    assert_eq!(plan["riskCodes"], json!(["risk.admin_access_path_removed"]));
+    assert_eq!(
+        plan["unacknowledged"],
+        json!(["risk.admin_access_path_removed"])
+    );
+    assert_eq!(state.state().revisions, 2);
+
+    let (exit, captured) = run(&[
+        "ledger",
+        "rollback",
+        &seed_id,
+        "--state-dir",
+        state.path(),
+        "--acknowledge",
+        "risk.admin_access_path_removed",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(exit, Exit::Success, "{}", captured.stderr());
+    let found = report(&captured);
+    assert_eq!(found["result"]["rolledBack"], true);
+    assert_eq!(
+        found["result"]["revision"]["riskCodes"],
+        json!(["risk.admin_access_path_removed"])
+    );
     assert_eq!(state.state().revisions, 3);
 }
 
