@@ -259,6 +259,8 @@ scanner pin. See [Trivy image options](https://trivy.dev/docs/latest/references/
 CI retains `image-scan-<source SHA>` for 30 days: raw platform JSON inventories,
 OCI index, database metadata and `decision.json` with identities, scanner version,
 report hashes, unexcepted blocking findings, applied exceptions and gate stage.
+A blocked scan also names each blocking finding in the job log: advisory, package,
+installed and fixed versions, and severity.
 Export this evidence to your release archive for longer retention. Failure to
 upload available evidence also fails the job. A failed or skipped scan emits no
 passing digest, and promotion requires that output to equal the candidate digest.

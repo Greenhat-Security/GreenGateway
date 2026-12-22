@@ -1,6 +1,7 @@
 """Sanitized final-image decision and orchestration regressions; no live targets."""
 import copy
 from datetime import datetime, timedelta, timezone
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -82,6 +83,16 @@ class DecisionTests(unittest.TestCase):
             data = report()
             data["Results"][0]["Vulnerabilities"] = [finding(severity)]
             self.assertEqual(len(self.check_report(data)["blocked"]), 1)
+
+    def test_blocking_findings_are_named_without_forming_log_commands(self):
+        hostile = {**finding(), "PkgName": "fixture\n::set-output name=digest::x", "FixedVersion": "1.1"}
+        with patch("sys.stdout", new_callable=io.StringIO) as log:
+            scan.log_blocking([finding(), hostile])
+        lines = log.getvalue().splitlines()
+        self.assertEqual(lines[0], "Blocking finding: CVE-2099-12345 fixture 1.0 HIGH no fixed version")
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[1].endswith("1.0 HIGH fixed in 1.1"))
+        self.assertNotIn("::", lines[1])
 
     def test_report_cannot_substitute_identity_or_omit_inventory(self):
         mutations = [

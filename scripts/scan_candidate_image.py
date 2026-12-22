@@ -196,6 +196,19 @@ def evaluate_inventory(report, candidate, rules):
     return {"blocked": blocked, "applied_exceptions": applied}
 
 
+def log_blocking(blocked):
+    """Name each blocking finding in the job log, so triage needs no artifact download.
+
+    Only the advisory, package, versions and severity, reduced to a plain
+    character set: nothing in a report can form a workflow command or a new line.
+    """
+    for finding in blocked:
+        fields = [finding[key] for key in ["VulnerabilityID", "PkgName", "InstalledVersion", "Severity"]]
+        fixed = finding.get("FixedVersion")
+        fields.append("fixed in " + fixed if isinstance(fixed, str) and fixed else "no fixed version")
+        print("Blocking finding: " + " ".join(re.sub(r"[^A-Za-z0-9.+~_ -]", "?", field)[:128] for field in fields))
+
+
 def install_trivy(destination):
     pins = versions()
     url = f"https://github.com/aquasecurity/trivy/releases/download/v{pins['trivy']}/trivy_{pins['trivy']}_Linux-64bit.tar.gz"
@@ -270,6 +283,8 @@ def scan(repository, digest, sha, output, scanner=None):
                 stream.write(f"Source: `{sha}`\n\nCandidate: `ghcr.io/{repository.lower()}@{digest}`\n\n")
                 stream.write("Raw inventory, database metadata and decisions: `image-scan-" + sha + "` artifact.\n")
     if evidence["status"] != "passed":
+        for result in evidence["platforms"].values():
+            log_blocking(result["blocked"])
         raise ValueError("candidate has unexcepted blocking findings; see scan evidence")
     if path := os.environ.get("GITHUB_OUTPUT"):
         with open(path, "a", encoding="utf-8") as stream:
