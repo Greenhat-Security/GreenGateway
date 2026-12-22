@@ -832,7 +832,16 @@ impl RbacState {
         Arc::clone(&self.policy)
     }
 
+    /// Install `policy` as the live snapshot, unless it is already the one
+    /// serving. A reload that finds the policy unchanged must not reset the
+    /// policy-lane buckets: the file watcher sees the admin API's own write a
+    /// moment after that write was installed, and rebuilding the rate stage
+    /// then would hand every caller a second burst. Callers hold the policy
+    /// write lane, so the comparison cannot race another install.
     fn replace_policy(&self, policy: Policy) {
+        if *self.policy.load().compiled.engine().policy() == policy {
+            return;
+        }
         let snapshot = Arc::new(RbacPolicyState::from_policy(policy));
         if let Some(rate_limit) = &self.rate_limit {
             rate_limit.install_policy_snapshot(Arc::clone(&snapshot), &self.audit);
