@@ -28,7 +28,21 @@ that maintainers check by hand; it is not enforced by CI.
 
 ### Advisory exceptions
 
-There are none at present.
+One is in force, approved by the repository owner on 2026-12-22 for 30 days:
+[CVE-2026-146838](https://security-tracker.debian.org/tracker/CVE-2026-146838)
+in `libc6` 2.41-12+deb13u6, expiring 2027-01-21. In the CP1255 character set,
+`wcrtomb` and `wcsrtombs` can overflow a buffer sized from `MB_CUR_MAX`. The
+scan rates it high; Debian marks it `no-dsa` (minor issue) for trixie and lists
+no fixed version. Exploitation needs a process running in a CP1255 locale. In a
+Linux release build of the gateway, the imported symbols include no function
+that sets a locale and neither affected function, so the process stays in the C
+locale. The pull-request preview scan ignores exceptions, so `Build image` stays
+red on this finding; only the release scan on `main` honours it.
+
+**Remove or renew the entry before 2027-01-21.** An expired exception fails
+validation of the whole policy file, so every release and preview scan would
+fail from then on. Remove it sooner if the runtime base gains a fixed `libc6`:
+the entry matches only 2.41-12+deb13u6.
 
 ## September 2026 audit reconciliation
 
@@ -246,6 +260,11 @@ critical or unknown again, for example after the NVD finishes its own analysis,
 the scan blocks again and a new exception needs a fresh review and the owner's
 approval.
 
+Debian has since fixed all three in `libc6` 2.41-12+deb13u6
+([DSA-6693-1](https://security-tracker.debian.org/tracker/DSA-6693-1)), which
+the runtime base now carries, so the paragraph above is history: no exception
+for them is needed on this base.
+
 Update the scanner release and its verified official Linux archive checksum
 together, run the gate regressions and a real registry scan, and review changes
 in package detection. The database intentionally refreshes independently of the
@@ -254,6 +273,8 @@ scanner pin. See [Trivy image options](https://trivy.dev/docs/latest/references/
 CI retains `image-scan-<source SHA>` for 30 days: raw platform JSON inventories,
 OCI index, database metadata and `decision.json` with identities, scanner version,
 report hashes, unexcepted blocking findings, applied exceptions and gate stage.
+A blocked scan also names each blocking finding in the job log: advisory, package,
+installed and fixed versions, and severity.
 Export this evidence to your release archive for longer retention. Failure to
 upload available evidence also fails the job. A failed or skipped scan emits no
 passing digest, and promotion requires that output to equal the candidate digest.

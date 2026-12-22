@@ -15,7 +15,7 @@ import time
 import urllib.request
 
 from build_tools import versions
-from scan_candidate_image import evaluate_inventory, fresh, install_trivy, policy, ROOT
+from scan_candidate_image import evaluate_inventory, fresh, install_trivy, log_blocking, policy, ROOT
 
 
 def require(condition):
@@ -144,6 +144,7 @@ def scan_preview(image, config, output):
         decision['status'] = 'blocked' if decision['blocked'] else 'passed'
         (output / 'preview-decision.json').write_text(json.dumps(decision, indent=2))
         if decision['blocked']:
+            log_blocking(decision['blocked'])
             raise ValueError('preview contains blocking findings; inspect preview-scan.json')
         print('PR preview scan passed with no exceptions.')
 
