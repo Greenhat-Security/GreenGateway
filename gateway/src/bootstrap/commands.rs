@@ -25,6 +25,10 @@ pub(crate) async fn run_one_shot_command() -> Result<bool, Box<dyn std::error::E
         egress::check_local_health(url.to_str().ok_or("probe URL must be UTF-8")?).await?;
         return Ok(true);
     }
+    // Everything past this point may read a secret file, so files handed over
+    // in the environment are written first. The probe above stays before it: a
+    // container runs it on a schedule with the same environment.
+    secret_files::hand_off_if_requested()?;
     // `gateway migrate check|up` (issue #241, PR 4): a one-shot schema
     // command that connects, does its work, prints one line, and exits --
     // never a serving process. It is dispatched BEFORE the connection-secret

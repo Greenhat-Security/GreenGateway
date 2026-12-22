@@ -113,6 +113,7 @@ impl EnvFile {
                     line: number,
                     setting: compiler::source::SELECTORS
                         .into_iter()
+                        .chain(compiler::source::SECRET_FILE_HANDOFF)
                         .find(|name| *name == key)
                         .or_else(|| compiler::inventory::config_input(key)),
                 });
