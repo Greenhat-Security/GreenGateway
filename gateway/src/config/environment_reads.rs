@@ -69,13 +69,21 @@ struct EnvironmentRead {
 ///
 /// Within the gateway's own source, `process_environment` is the compiler's
 /// only window onto the process, and the other reads written for the running
-/// gateway are the two rows below it. This is all the scan below can see: a
+/// gateway are the rows without a test-harness purpose. This is all the scan below can see: a
 /// read inside a dependency, the standard library included, is in no file
 /// here and is recorded in [`DEPENDENCY_READS`] instead. The test-harness
 /// reads are kept here too, because a disposable-database locator is still an
 /// environment input, and listing it is what lets the scan hold this table to
 /// the source.
 const ENVIRONMENT_READS: &[EnvironmentRead] = &[
+    // Read, and removed, before the process that compiles configuration
+    // starts (ADR-0010).
+    EnvironmentRead {
+        file: "src/bootstrap/secret_files.rs",
+        names: ReadNames::Fixed(&["GATEWAY_SECRET_FILES", "GATEWAY_SECRET_FILES_DIR"]),
+        purpose: ReadPurpose::Gateway,
+        reads: 2,
+    },
     EnvironmentRead {
         file: "src/config.rs",
         names: ReadNames::ConfigInputs,

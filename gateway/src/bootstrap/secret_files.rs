@@ -57,14 +57,14 @@ fn directory_error(reason: &'static str) -> SecretFilesError {
 /// Write the files the environment hands over and start again without them.
 /// Returns only when the environment hands over none, or with the refusal.
 pub(crate) fn hand_off_if_requested() -> Result<(), SecretFilesError> {
-    let files = match std::env::var(GATEWAY_SECRET_FILES) {
+    let files = match std::env::var("GATEWAY_SECRET_FILES") {
         Ok(value) => Some(value),
         Err(std::env::VarError::NotPresent) => None,
         Err(std::env::VarError::NotUnicode(_)) => {
             return Err(files_error("the value is not valid UTF-8"));
         }
     };
-    let directory = match std::env::var(GATEWAY_SECRET_FILES_DIR) {
+    let directory = match std::env::var("GATEWAY_SECRET_FILES_DIR") {
         Ok(value) => Some(value),
         Err(std::env::VarError::NotPresent) => None,
         Err(std::env::VarError::NotUnicode(_)) => {
