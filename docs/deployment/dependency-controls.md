@@ -246,6 +246,11 @@ critical or unknown again, for example after the NVD finishes its own analysis,
 the scan blocks again and a new exception needs a fresh review and the owner's
 approval.
 
+Debian has since fixed all three in `libc6` 2.41-12+deb13u6
+([DSA-6693-1](https://security-tracker.debian.org/tracker/DSA-6693-1)), which
+the runtime base now carries, so the paragraph above is history: no exception
+for them is needed on this base.
+
 Update the scanner release and its verified official Linux archive checksum
 together, run the gate regressions and a real registry scan, and review changes
 in package detection. The database intentionally refreshes independently of the

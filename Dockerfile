@@ -69,7 +69,7 @@ RUN printf 'root:x:0:0:root:/root:/sbin/nologin\ngreengateway:x:10001:10001::/no
 # Debian 13 glibc supports the older builder ABI. The supported no-SSL base
 # keeps CA roots, NSS/DNS, fixed timezone data and scanner-visible metadata.
 # Shells, apt, curl, Perl, mount tools and unused OpenSSL are absent.
-FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:4006ac92504be607b70de01d1f64f38288c69fcd8faa820f6d3aed266ea32ac5 AS runtime
+FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:a6d287ece9070d33e24682f426e24c95f3ee30ca5a5ffc0826d6be87aba0441b AS runtime
 
 COPY --from=builder /tmp/runtime-gcc/ /
 COPY --from=builder /app/target/release/gateway /usr/local/bin/gateway
