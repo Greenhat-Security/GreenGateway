@@ -7972,6 +7972,16 @@
     {
       "file": "gateway/src/auth/oidc_login.rs",
       "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::auth::oidc_login::use base64 :: Engine as _#1",
+      "sha256": "0ec0fcd621234deae72cc8e26ec92c979612a11b70a23cad219f03df96f033fb",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/auth/oidc_login.rs",
+      "reasons": [
         "unexpanded-macro"
       ],
       "scope": "gateway::auth::oidc_login::impl  PendingLoginStore::inner_guard#1",
