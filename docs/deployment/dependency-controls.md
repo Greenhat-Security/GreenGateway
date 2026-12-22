@@ -28,7 +28,21 @@ that maintainers check by hand; it is not enforced by CI.
 
 ### Advisory exceptions
 
-There are none at present.
+One is in force, approved by the repository owner on 2026-12-22 for 30 days:
+[CVE-2026-146838](https://security-tracker.debian.org/tracker/CVE-2026-146838)
+in `libc6` 2.41-12+deb13u6, expiring 2027-01-21. In the CP1255 character set,
+`wcrtomb` and `wcsrtombs` can overflow a buffer sized from `MB_CUR_MAX`. The
+scan rates it high; Debian marks it `no-dsa` (minor issue) for trixie and lists
+no fixed version. Exploitation needs a process running in a CP1255 locale. In a
+Linux release build of the gateway, the imported symbols include no function
+that sets a locale and neither affected function, so the process stays in the C
+locale. The pull-request preview scan ignores exceptions, so `Build image` stays
+red on this finding; only the release scan on `main` honours it.
+
+**Remove or renew the entry before 2027-01-21.** An expired exception fails
+validation of the whole policy file, so every release and preview scan would
+fail from then on. Remove it sooner if the runtime base gains a fixed `libc6`:
+the entry matches only 2.41-12+deb13u6.
 
 ## September 2026 audit reconciliation
 

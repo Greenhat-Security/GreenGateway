@@ -2,5 +2,14 @@
   "schema_version": 1,
   "platforms": ["linux/amd64"],
   "max_database_age_hours": 48,
-  "exceptions": []
+  "exceptions": [
+    {
+      "advisory": "CVE-2026-146838",
+      "package": "libc6",
+      "version": "2.41-12+deb13u6",
+      "owner": "GreenGateway maintainers",
+      "rationale": "CP1255 sets MB_CUR_MAX to 1, so wcrtomb or wcsrtombs can overflow a buffer sized from it. Debian marks this no-dsa (minor issue) for trixie and lists no fixed version. Exploitation needs a process running in a CP1255 locale. The gateway binary imports no locale-setting function (setlocale, newlocale, uselocale) and neither wcrtomb nor wcsrtombs, so it stays in the C locale. Approved by the repository owner on 2026-12-22 for 30 days. Re-review on expiry or on any base-image change.",
+      "expires": "2027-01-21T00:00:00Z"
+    }
+  ]
 }
