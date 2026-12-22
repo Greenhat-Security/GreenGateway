@@ -317,7 +317,7 @@ const ADMIN_LOGIN_PROVIDERS: &str = r#"[{"name":"primary","type":"jwt","issuer":
 
 /// Every provider member the document can hold.
 const EVERY_PROVIDER_MEMBER: &str = r#"[
-    {"name":"primary","type":"jwt","jwks_url":"https://issuer.example.test/jwks","issuer":"https://issuer.example.test/","audience":"greengateway","jwks_timeout_ms":2500,"jwks_max_key_age_secs":600,"require_jti":true,"roles_claim":"scope","roles_claim_delimiter":" ","org_claim":"org","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"},
+    {"name":"primary","type":"jwt","jwks_url":"https://issuer.example.test/jwks","issuer":"https://issuer.example.test/","audience":"greengateway","resource":"https://gateway.example.test/api","jwks_timeout_ms":2500,"jwks_max_key_age_secs":600,"require_jti":true,"roles_claim":"scope","roles_claim_delimiter":" ","org_claim":"org","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"},
     {"name":"sessions","type":"cookie_session","introspection_url":"https://sessions.example.test/introspect","introspection_timeout_ms":1500,"cache_ttl_ms":30000,"user_id_claim":"sub","email_claim":"email","roles_claim":"roles"}
 ]"#;
 

@@ -1124,6 +1124,7 @@ pub(super) struct DiscoveredAdminLoginEndpoints {
     pub(super) jwks_url: String,
     pub(super) authorization_endpoint: String,
     pub(super) token_endpoint: String,
+    pub(super) client_authentication: crate::auth::oidc_login::ClientAuthentication,
 }
 
 #[derive(Clone)]

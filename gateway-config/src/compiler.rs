@@ -1167,6 +1167,10 @@ pub struct AuthProviderConfig {
     pub jwks_url: Option<String>,
     pub issuer: Option<String>,
     pub audience: Option<String>,
+    /// The RFC 8707 resource indicator the admin login sends to the
+    /// authorization and token endpoints, for a provider that issues a JWT
+    /// access token only for a named API.
+    pub resource: Option<String>,
     pub jwks_timeout_ms: u64,
     pub jwks_max_key_age_secs: u64,
     pub require_jti: bool,
@@ -1199,6 +1203,7 @@ impl fmt::Debug for AuthProviderConfig {
             .field("jwks_url", &self.jwks_url)
             .field("issuer", &self.issuer)
             .field("audience", &self.audience)
+            .field("resource", &self.resource)
             .field("jwks_timeout_ms", &self.jwks_timeout_ms)
             .field("require_jti", &self.require_jti)
             .field("roles_claim", &self.roles_claim)
@@ -1238,6 +1243,8 @@ pub(crate) struct RawAuthProviderConfig {
     issuer: Option<String>,
     #[serde(default)]
     audience: Option<String>,
+    #[serde(default)]
+    resource: Option<String>,
     #[serde(default)]
     jwks_timeout_ms: Option<u64>,
     #[serde(default)]
@@ -1281,6 +1288,7 @@ impl fmt::Debug for RawAuthProviderConfig {
             .field("jwks_url", &self.jwks_url)
             .field("issuer", &self.issuer)
             .field("audience", &self.audience)
+            .field("resource", &self.resource)
             .field("jwks_timeout_ms", &self.jwks_timeout_ms)
             .field("require_jti", &self.require_jti)
             .field("roles_claim", &self.roles_claim)
@@ -2074,6 +2082,7 @@ fn validate_auth_providers(
         let mut jwks_url = None;
         let mut issuer = None;
         let mut audience = None;
+        let mut resource = None;
         let mut jwks_timeout_ms = DEFAULT_JWT_JWKS_TIMEOUT_MS;
         let mut jwks_max_key_age_secs = DEFAULT_JWT_JWKS_MAX_KEY_AGE_SECS;
         let mut require_jti = false;
@@ -2110,6 +2119,15 @@ fn validate_auth_providers(
                     ));
                 }
                 audience = normalize_optional_config_string(provider.audience);
+                resource = normalize_optional_config_string(provider.resource);
+                if resource
+                    .as_deref()
+                    .is_some_and(|resource| !is_resource_indicator(resource))
+                {
+                    problems.push(format!(
+                        "{provider_name}.resource must be an absolute URI without a fragment"
+                    ));
+                }
                 jwks_timeout_ms = provider
                     .jwks_timeout_ms
                     .unwrap_or(DEFAULT_JWT_JWKS_TIMEOUT_MS);
@@ -2159,6 +2177,7 @@ fn validate_auth_providers(
             jwks_url,
             issuer,
             audience,
+            resource,
             jwks_timeout_ms,
             jwks_max_key_age_secs,
             require_jti,
@@ -2372,6 +2391,12 @@ pub(crate) fn document_auth_providers(
     problems.is_empty().then_some(providers)
 }
 
+/// RFC 8707 section 2: a resource indicator is an absolute URI and has no
+/// fragment.
+fn is_resource_indicator(value: &str) -> bool {
+    url::Url::parse(value).is_ok_and(|uri| uri.fragment().is_none())
+}
+
 fn normalize_optional_config_string(value: Option<String>) -> Option<String> {
     value
         .map(|value| value.trim().to_owned())
@@ -2494,6 +2519,7 @@ fn legacy_auth_providers(
         jwks_url: Some(jwks_url.to_owned()),
         issuer: jwt_issuer.map(str::to_owned),
         audience: jwt_audience.map(str::to_owned),
+        resource: None,
         jwks_timeout_ms: jwt_jwks_timeout_ms,
         jwks_max_key_age_secs: jwt_jwks_max_key_age_secs,
         require_jti: jwt_require_jti,

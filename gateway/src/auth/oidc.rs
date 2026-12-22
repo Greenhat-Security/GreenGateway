@@ -6,7 +6,7 @@ use tokio::time::timeout;
 
 use crate::egress::EgressClient;
 
-use super::{principal::canonical_issuer, AuthError};
+use super::{oidc_login::ClientAuthentication, principal::canonical_issuer, AuthError};
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct DiscoveryDocument {
@@ -14,6 +14,9 @@ pub(crate) struct DiscoveryDocument {
     jwks_uri: Option<String>,
     authorization_endpoint: Option<String>,
     token_endpoint: Option<String>,
+    /// Read leniently: a malformed member must not fail a discovery that
+    /// never needed it.
+    token_endpoint_auth_methods_supported: Option<serde_json::Value>,
 }
 
 impl DiscoveryDocument {
@@ -31,6 +34,24 @@ impl DiscoveryDocument {
 
     pub(crate) fn token_endpoint(&self) -> Option<String> {
         normalize_discovery_endpoint(self.token_endpoint.as_deref())
+    }
+
+    /// How the admin login proves the client at the token endpoint. The form
+    /// body stays the choice wherever it may work, as it always was: only a
+    /// provider that lists `client_secret_basic` and not `client_secret_post`
+    /// gets the `Authorization` header.
+    pub(crate) fn client_authentication(&self) -> ClientAuthentication {
+        let supports = |method: &str| {
+            self.token_endpoint_auth_methods_supported
+                .as_ref()
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|methods| methods.iter().any(|entry| entry == method))
+        };
+        if supports("client_secret_basic") && !supports("client_secret_post") {
+            ClientAuthentication::Basic
+        } else {
+            ClientAuthentication::Post
+        }
     }
 }
 
@@ -243,6 +264,37 @@ mod tests {
             [secure, local, "http://remote.example.test/path"]
         )
         .is_err());
+    }
+
+    #[test]
+    fn only_a_basic_only_provider_gets_http_basic_client_authentication() {
+        let chosen = |methods: Option<serde_json::Value>| {
+            let mut document = serde_json::json!({"issuer": "https://id.example.test"});
+            if let Some(methods) = methods {
+                document["token_endpoint_auth_methods_supported"] = methods;
+            }
+            serde_json::from_value::<DiscoveryDocument>(document)
+                .expect("discovery document")
+                .client_authentication()
+        };
+
+        assert_eq!(
+            chosen(Some(serde_json::json!(["client_secret_basic"]))),
+            ClientAuthentication::Basic
+        );
+        for methods in [
+            None,
+            Some(serde_json::json!([
+                "client_secret_basic",
+                "client_secret_post"
+            ])),
+            Some(serde_json::json!(["client_secret_post"])),
+            Some(serde_json::json!(["private_key_jwt"])),
+            Some(serde_json::json!("client_secret_basic")),
+            Some(serde_json::json!([1, null])),
+        ] {
+            assert_eq!(chosen(methods), ClientAuthentication::Post);
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]

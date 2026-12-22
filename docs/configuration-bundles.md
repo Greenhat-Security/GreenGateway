@@ -664,6 +664,7 @@ One authentication provider, an AUTH_PROVIDERS entry. client_id, client_secret a
 | `jwks_url` | string |
 | `issuer` | string |
 | `audience` | string |
+| `resource` | string |
 | `jwks_timeout_ms` | integer, 0 to 9007199254740991 |
 | `jwks_max_key_age_secs` | integer, 0 to 9007199254740991 |
 | `require_jti` | `true` or `false` |

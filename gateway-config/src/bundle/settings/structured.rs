@@ -179,6 +179,7 @@ pub(crate) static AUTH_PROVIDER: Form = Form {
         optional("jwks_url", Kind::Text),
         optional("issuer", Kind::Text),
         optional("audience", Kind::Text),
+        optional("resource", Kind::Text),
         optional("jwks_timeout_ms", Kind::Integer(U64)),
         optional("jwks_max_key_age_secs", Kind::Integer(U64)),
         optional("require_jti", Kind::Boolean),

@@ -549,6 +549,14 @@ impl MockOidcTokenEndpoint {
 }
 
 fn spawn_mock_oidc_discovery_endpoint(token_endpoint: Option<String>) -> MockOidcDiscoveryEndpoint {
+    spawn_mock_oidc_discovery_endpoint_with(token_endpoint, json!({}))
+}
+
+/// `members` are added to the discovery document.
+fn spawn_mock_oidc_discovery_endpoint_with(
+    token_endpoint: Option<String>,
+    members: serde_json::Value,
+) -> MockOidcDiscoveryEndpoint {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
         .expect("mock OIDC discovery endpoint should bind");
     let addr = listener
@@ -557,12 +565,15 @@ fn spawn_mock_oidc_discovery_endpoint(token_endpoint: Option<String>) -> MockOid
     let issuer = format!("http://127.0.0.1:{}", addr.port());
     let authorization_endpoint = format!("{issuer}/authorize");
     let token_endpoint = token_endpoint.unwrap_or_else(|| format!("{issuer}/token"));
-    let discovery = json!({
+    let mut discovery = json!({
         "issuer": issuer.clone(),
         "jwks_uri": format!("{issuer}/jwks.json"),
         "authorization_endpoint": authorization_endpoint.clone(),
         "token_endpoint": token_endpoint
     });
+    for (name, value) in members.as_object().expect("discovery members") {
+        discovery[name] = value.clone();
+    }
     let server = spawn_blocking_json_server(
         listener,
         vec![(
@@ -689,6 +700,7 @@ fn admin_oidc_login_config(issuer: &str) -> config::Config {
         jwks_url: None,
         issuer: Some(issuer.to_owned()),
         audience: None,
+        resource: None,
         jwks_timeout_ms: ADMIN_OIDC_TEST_FETCH_TIMEOUT_MS,
         jwks_max_key_age_secs: 300,
         require_jti: false,
@@ -3363,6 +3375,7 @@ fn configure_test_jwt_provider(config: &mut config::Config, jwks_addr: std::net:
         jwks_url: Some(jwks_url),
         issuer: None,
         audience: None,
+        resource: None,
         jwks_timeout_ms: config.jwt_jwks_timeout_ms,
         jwks_max_key_age_secs: 300,
         require_jti: config.jwt_require_jti,
@@ -3388,6 +3401,7 @@ fn configure_test_cookie_session_provider(config: &mut config::Config, introspec
         jwks_url: None,
         issuer: None,
         audience: None,
+        resource: None,
         jwks_timeout_ms: config.jwt_jwks_timeout_ms,
         jwks_max_key_age_secs: 300,
         require_jti: false,
