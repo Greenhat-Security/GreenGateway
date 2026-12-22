@@ -16,7 +16,7 @@ use std::{collections::BTreeMap, fmt, path::Path};
 use base64::Engine as _;
 use gateway_config::compiler::source::{GATEWAY_SECRET_FILES, GATEWAY_SECRET_FILES_DIR};
 use serde::{
-    de::{Error as _, MapAccess, Visitor},
+    de::{self, MapAccess, Visitor},
     Deserialize, Deserializer,
 };
 
@@ -117,7 +117,7 @@ impl<'de> Deserialize<'de> for Entries {
                 let mut entries = Vec::new();
                 while let Some(entry) = map.next_entry()? {
                     if entries.len() == MAX_FILES {
-                        return Err(A::Error::custom("too many files"));
+                        return Err(<A::Error as de::Error>::custom("too many files"));
                     }
                     entries.push(entry);
                 }
@@ -181,8 +181,8 @@ mod platform {
         fs,
         io::{ErrorKind, Write as _},
         os::unix::{
-            fs::{DirBuilderExt as _, MetadataExt as _},
-            process::CommandExt as _,
+            fs::{DirBuilderExt, MetadataExt},
+            process::CommandExt,
         },
         path::Path,
         process::Command,
@@ -190,7 +190,7 @@ mod platform {
 
     use cap_std::{
         ambient_authority,
-        fs::{Dir, OpenOptions, OpenOptionsExt as _},
+        fs::{Dir, OpenOptions, OpenOptionsExt},
     };
 
     use super::{
