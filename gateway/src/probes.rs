@@ -5,7 +5,7 @@ use crate::config::bundle::MountDrift;
 const SQLITE_READINESS_INTERVAL: Duration = Duration::from_secs(15);
 const SQLITE_READINESS_MAX_AGE: Duration = Duration::from_secs(45);
 const SQLITE_READINESS_BUSY_TIMEOUT: Duration = Duration::from_millis(500);
-const BUNDLE_DRIFT_INTERVAL: Duration = Duration::from_secs(60);
+const CONFIGURATION_WATCH_INTERVAL: Duration = Duration::from_secs(60);
 
 /// In bundle mode, compares the mounted bundle with the served one once a
 /// minute (ADR-0008, "Bundle mode"). Drift is reported and never acted on: it
@@ -21,8 +21,8 @@ pub(super) fn watch_mounted_bundle(config: &config::Config, lifecycle: &GatewayL
     let cancellation = lifecycle.background_cancellation();
     lifecycle.register_background_task(tokio::spawn(async move {
         let mut interval = tokio::time::interval_at(
-            tokio::time::Instant::now() + BUNDLE_DRIFT_INTERVAL,
-            BUNDLE_DRIFT_INTERVAL,
+            tokio::time::Instant::now() + CONFIGURATION_WATCH_INTERVAL,
+            CONFIGURATION_WATCH_INTERVAL,
         );
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -49,6 +49,51 @@ pub(super) fn watch_mounted_bundle(config: &config::Config, lifecycle: &GatewayL
             }
         }
     }));
+}
+
+/// In ledger mode, publishes once a minute whether the newest revision waits
+/// for a restart, and whether the ledger can be read at all.
+pub(super) fn watch_ledger(config: &config::Config, lifecycle: &GatewayLifecycle) {
+    let Some(bundle) = config
+        .bundle
+        .clone()
+        .filter(|bundle| bundle.source_mode() == admin_config::SourceMode::Ledger)
+    else {
+        return;
+    };
+    let cancellation = lifecycle.background_cancellation();
+    lifecycle.register_background_task(tokio::spawn(async move {
+        let mut interval = tokio::time::interval(CONFIGURATION_WATCH_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => break,
+                _ = interval.tick() => {}
+            }
+            let bundle = Arc::clone(&bundle);
+            let state = tokio::task::spawn_blocking(move || ledger_state(&bundle));
+            publish_ledger(state.await.ok().flatten());
+        }
+    }));
+}
+
+/// `None` when the ledger cannot be read.
+fn ledger_state(bundle: &config::bundle::BundleAuthority) -> Option<(bool, u64)> {
+    let state = bundle.revisions()?.state().ok()?;
+    Some((state.restart_pending(), state.revisions))
+}
+
+/// Whether a restart is pending, and how many revisions there are. A ledger
+/// that cannot be read leaves both at their last known value.
+pub(super) fn publish_ledger(state: Option<(bool, u64)>) {
+    let gauge = |healthy| if healthy { 1.0 } else { 0.0 };
+    ::metrics::gauge!(metrics::CONFIG_LEDGER_HEALTHY).set(gauge(state.is_some()));
+    if let Some((pending, revisions)) = state {
+        ::metrics::gauge!(metrics::CONFIG_RESTART_PENDING).set(gauge(pending));
+        // At most `MAX_RETAINED_REVISIONS`, which a float holds exactly.
+        ::metrics::gauge!(metrics::CONFIG_LEDGER_REVISIONS).set(revisions as f64);
+    }
 }
 
 fn publish_bundle_drift(drift: MountDrift) {

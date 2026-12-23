@@ -38,6 +38,7 @@ pub(super) const CONFIG_ROLLBACK_ADMIN_ROUTE: &str = "/v1/admin/config/rollback/
 pub(super) const CONFIG_OPERATION_ADMIN_ROUTE: &str = "/v1/admin/config/operations/{id}";
 pub(super) const CONFIG_CAPABILITIES_ADMIN_ROUTE: &str = "/v1/admin/config/capabilities";
 /// Credential-free MCP client configuration templates (issue #242).
+pub(super) const OPENAPI_ADMIN_ROUTE: &str = "/v1/admin/openapi.json";
 pub(super) const MCP_CLIENT_CONFIGS_ADMIN_ROUTE: &str = "/v1/admin/mcp/client-configs";
 pub(super) const CLUSTER_ADMIN_ROUTE: &str = "/v1/admin/cluster";
 pub(super) const CLUSTER_REPLICAS_ADMIN_ROUTE: &str = "/v1/admin/cluster/replicas";
@@ -387,6 +388,7 @@ pub(super) struct AdminRoutes {
     pub(super) config_rollback_route: String,
     pub(super) config_operation_route: String,
     pub(super) mcp_client_configs_route: String,
+    pub(super) openapi_route: String,
     pub(super) cluster_route: String,
     pub(super) cluster_replicas_route: String,
     pub(super) policy_route: String,
@@ -529,6 +531,7 @@ impl AdminRoutes {
             config_rollback_route: format!("{api_prefix}/config/rollback/{{id}}"),
             config_operation_route: format!("{api_prefix}/config/operations/{{id}}"),
             mcp_client_configs_route: format!("{api_prefix}/mcp/client-configs"),
+            openapi_route: format!("{api_prefix}/openapi.json"),
             cluster_route: format!("{api_prefix}/cluster"),
             cluster_replicas_route: format!("{api_prefix}/cluster/replicas"),
             policy_route: format!("{api_prefix}/policy"),

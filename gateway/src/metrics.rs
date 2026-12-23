@@ -19,6 +19,18 @@ pub const SQLITE_STORAGE_CHECK_AGE_SECONDS: &str = "greengateway_sqlite_storage_
 /// In bundle mode, 1 while the mounted bundle differs from the served one, by
 /// reason (`changed` or `unreadable`), and 0 otherwise.
 pub const CONFIG_BUNDLE_DRIFT: &str = "greengateway_config_bundle_drift";
+/// In ledger mode, 1 while the newest revision waits for a restart.
+pub const CONFIG_RESTART_PENDING: &str = "greengateway_config_restart_pending";
+/// In ledger mode, 1 while the configuration ledger can be read.
+pub const CONFIG_LEDGER_HEALTHY: &str = "greengateway_config_ledger_healthy";
+/// In ledger mode, how many revisions the ledger holds. It refuses every
+/// change once it holds `gateway_config::ledger::MAX_RETAINED_REVISIONS`.
+pub const CONFIG_LEDGER_REVISIONS: &str = "greengateway_config_ledger_revisions";
+/// Requests to record a planned revision, by `operation` (`apply` or
+/// `rollback`) and `result` (`recorded`, `refused` or `failed`).
+pub const CONFIG_CHANGES_TOTAL: &str = "greengateway_config_changes_total";
+/// Diagnostic checks run on request, by `check` and `status`.
+pub const CONFIG_DIAGNOSTICS_TOTAL: &str = "greengateway_config_diagnostics_total";
 /// Last SQLite audit flush succeeded. A later success recovers this gauge;
 /// dropped-event counters retain the history of loss.
 pub const AUDIT_SQLITE_HEALTHY: &str = "greengateway_audit_sqlite_healthy";

@@ -1648,6 +1648,46 @@
         }
       }
     },
+    "/v1/admin/openapi.json": {
+      "get": {
+        "operationId": "getAdminOpenApi",
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the admin API's OpenAPI document",
+        "description": "Requires admin:config:read. Returns one OpenAPI 3.1 document describing every admin route of this gateway: this document, the Connections document and the MCP client templates document with the schemas they reference, and with the configured ADMIN_PREFIX in its paths. It describes the API and nothing about this deployment. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "x-greengateway-permission": "admin:config:read",
+        "responses": {
+          "200": {
+            "description": "The OpenAPI document.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "An OpenAPI 3.1 document."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
     "/v1/admin/capabilities": {
       "get": {
         "operationId": "getAdminCapabilities",

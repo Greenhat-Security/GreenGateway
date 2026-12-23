@@ -7074,7 +7074,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::routing::add_admin_api_routes#1",
-      "sha256": "5b6c067bded74673cb04ca488f4277ae0562ee475ce34210a55e438941c5b945",
+      "sha256": "fcc09d401d3567a253d08f83e3df2aeef573a41604d94084de0c68ec8c44c936",
       "owner": "GreenGateway maintainers",
       "purpose": "Registers authenticated approval, keyed preparation and token revocation routes alongside the owner-scoped policy replay registry."
     },
@@ -7157,6 +7157,16 @@
       "sha256": "fb9c0fa03e896b64b3729e60baeb7087f4e387160a4c58abf0140d05d76644fc",
       "owner": "GreenGateway maintainers",
       "purpose": "Metrics gauge macro for the mounted-bundle drift reason; opens no transport."
+    },
+    {
+      "file": "gateway/src/probes.rs",
+      "reasons": [
+        "unexpanded-macro"
+      ],
+      "scope": "gateway::probes::publish_ledger#1",
+      "sha256": "53335f386ccf671e77c9453fc4ea910b645c702f7a383a7c9b8819b734510e4f",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Metrics gauge macros for the configuration ledger state; opens no transport."
     },
     {
       "file": "gateway/src/main.rs",
@@ -17045,6 +17055,16 @@
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     },
     {
+      "file": "gateway/src/admin_config_changes.rs",
+      "reasons": [
+        "unexpanded-macro"
+      ],
+      "scope": "gateway::admin_config_changes::counted#1",
+      "sha256": "6ee8744fbee28871640a8773f8ca8622e24b434e43e1a7d6d751b88b6211468f",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Metrics counter macro for recorded configuration changes; opens no transport."
+    },
+    {
       "file": "gateway/src/main.rs",
       "reasons": [
         "capability-import-or-glob"
@@ -17704,6 +17724,16 @@
       "sha256": "5d9f812e6d6973f484fcf6f9205e773ecbb4503112229f85e702d7904367395b",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/admin_diagnostics.rs",
+      "reasons": [
+        "unexpanded-macro"
+      ],
+      "scope": "gateway::admin_diagnostics::record#1",
+      "sha256": "12a3acad4143e8f9d3f8b175b80cc060336c0eed568b58322df123f63e2344ba",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Metrics counter macro for a finished diagnostic check; opens no transport."
     },
     {
       "file": "gateway/src/admin_setup.rs",

@@ -332,6 +332,11 @@ fn a_standalone_pod_owns_its_state_and_a_cluster_pod_has_none() {
     // Only the job runs DDL, and applying the directory does not start it.
     assert!(!files["deployment.yaml"].contains("migrat"));
     assert!(!files["kustomization.yaml"].contains("migrate.yaml"));
+    // Replicas with other static settings never become ready beside the old
+    // ones, so the steps for a change stop those first.
+    let steps = &files["README.md"];
+    assert!(steps.contains("kubectl scale deployment/payments-production --replicas=0\n"));
+    assert!(steps.contains("app.kubernetes.io/instance=payments-production,"));
 
     let (files, _) = rendered(&cluster, "compose");
     let compose = &files["compose.yaml"];

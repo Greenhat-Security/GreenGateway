@@ -1207,6 +1207,7 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
     let cluster_security_status: Option<Arc<dyn cluster_status::SecurityStatus>> = None;
     let standalone_storage_readiness = StandaloneStorageReadiness::start(&config, &lifecycle);
     watch_mounted_bundle(&config, &lifecycle);
+    watch_ledger(&config, &lifecycle);
     let cluster_admin_state = ClusterAdminState {
         rbac_state: rbac_state.clone(),
         // Having an authority to read *is* cluster mode here: both seeds

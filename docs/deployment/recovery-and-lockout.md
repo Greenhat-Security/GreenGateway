@@ -1,11 +1,14 @@
 # Recovery and lockout
 
-This guide covers environment mode (`GATEWAY_CONFIG_SOURCE` unset or
-`environment`,
+This guide says what an operator can do when nobody can administer a
+gateway, or it will not start. It first covers environment mode
+(`GATEWAY_CONFIG_SOURCE` unset or `environment`,
 [configuration.md](../configuration.md#gateway_config_source)) in both state
 backends: standalone (`STATE_BACKEND=sqlite`) and cluster
-(`STATE_BACKEND=postgres`). The other values of that setting are described
-under the same heading and are not covered here. It is a status view of main:
+(`STATE_BACKEND=postgres`). A gateway configured by a bundle or a ledger
+differs only in where its policy and settings are kept:
+[bundle mode](#bundle-mode) and [ledger mode](#ledger-mode).
+It is a status view of main:
 it says how admin access works, what the gateway refuses, and what an
 operator can do when admin access is lost or a gateway will not start, using
 only the commands and routes main has. It proposes no recovery credential and
@@ -127,6 +130,64 @@ These one-shot commands exist for a cluster, each documented in
 
 **Verified by:** `gateway/src/config_tests.rs#postgres_mode_rejects_writable_local_authority_settings`; `gateway/src/storage/migrations.rs#cli_arguments_are_parsed_or_refused` (the `check` and `up` arguments); `gateway/src/storage/contract_tests.rs#readiness_is_refused_on_fingerprint_mismatch_and_granted_on_agreement` (needs PostgreSQL; runs in `postgres-foundation-pg`); `gateway/src/import/tests.rs#a_non_empty_namespace_refuses_the_import` (needs PostgreSQL; runs in `postgres-foundation-pg`); `gateway/src/import/tests.rs#the_default_mode_is_a_dry_run_and_apply_resume_are_explicit`; `gateway/tests/ha/import_drill.rs#an_interrupted_apply_resumes_to_the_state_a_clean_apply_reaches` (needs PostgreSQL; runs in `ha-release-gate`)
 
+## Bundle mode
+
+The policy and every setting come from the mounted
+[bundle](../configuration-bundles.md), and the admin API changes neither. The
+way in is the way the bundle got there:
+
+1. Take the last bundle that worked, for example by reverting the commit, or
+   correct the present one.
+2. `ggctl validate BUNDLE --strict`.
+3. [Deploy it](bundle-rollouts.md) and restart the gateway.
+
+A gateway that refuses its bundle exits, names a file, a place and a code on
+standard error, and serves nothing: it does not fall back to an earlier one.
+A cluster's policy is in its database, so for a lost policy role see
+[Cluster](#cluster-state_backendpostgres).
+
+**Verified by:** `gateway/src/bootstrap_tests.rs#mounted_bundles_are_checked_before_any_startup_stage`; `gateway/src/bundle_mode_app_tests.rs#bundled_documents_are_served_and_the_source_is_reported`
+
+## Ledger mode
+
+The configuration is the newest revision in the state directory's
+[ledger](../configuration-ledger.md).
+
+**Someone can still sign in.** Return to an earlier revision from the
+[Setup Center](../setup-center.md) or with
+[`ggctl rollback`](../ggctl.md#plan-apply-and-rollback). A change that removes
+an administrator's way in carries `risk.admin_access_path_removed`, which no
+online request can accept.
+
+**Nobody can sign in, or the gateway will not start.** On the host, as the
+account that owns the state directory:
+
+```sh
+# Stop the gateway first. ggctl refuses while it runs.
+ggctl ledger verify --state-dir /var/lib/greengateway
+ggctl ledger rollback rev-... --state-dir /var/lib/greengateway
+# Start the gateway again.
+```
+
+If the rollback has risks it exits without changing anything and names them;
+run it again with one `--acknowledge` for each. It records a new revision and
+rewrites no history. You need the ID of a revision that worked: `ggctl history`
+lists them while the gateway runs, and each `config.activated` audit event
+names one. Note the present one before a risky change.
+
+**The ledger is damaged.** `ledger verify` says which check failed, and neither
+the gateway nor `ggctl` will use it. [Restore a backup](../standalone-backup.md#restoring-a-backup).
+Without one, move `config-ledger.sqlite3` and any `-wal` and `-shm` file beside
+it out of the state directory and [seed a new
+ledger](../ggctl.md#ledger-seed) from the last bundle you have. The other
+stores are untouched, and the configuration's history is lost.
+
+Whoever can write the state directory controls the gateway. That is why this
+works without signing in, and why the directory must belong to the gateway's
+account alone.
+
+**Verified by:** `gateway/tests/bundle_startup.rs#the_binary_serves_a_ledgers_desired_revision_and_refuses_a_damaged_ledger`; `ggctl/src/ledger/tests.rs#a_rollback_needs_every_risk_code_named_and_appends_a_forward_revision`; `ggctl/src/ledger/tests.rs#a_rollback_that_removes_an_admin_role_applies_once_its_admin_access_code_is_named`; `gateway/src/admin_config_changes_app_tests.rs#risks_are_acknowledged_exactly_or_not_online_at_all`
+
 ## Restoring from a backup
 
 - Standalone: [standalone backup](../standalone-backup.md) and
@@ -147,9 +208,8 @@ No `gateway` one-shot command changes an existing active policy
 `import-standalone` never replaces a policy already present: a section that
 already holds something else is refused); in cluster mode a policy version
 is restored only through the admin rollback route. There is no
-recovery credential. The offline `ggctl ledger` commands work on a
-configuration ledger, which no gateway on main reads
-([configuration-ledger.md](../configuration-ledger.md), status line).
+recovery credential: in ledger mode the way in without signing in is the
+offline [rollback](#ledger-mode), on the host.
 
 **Verified by:** none; read from the code (see [Not covered by tests](#not-covered-by-tests))
 

@@ -34,6 +34,7 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     ("/v1{ADMIN_PREFIX}/status", Documented),
     ("/v1{ADMIN_PREFIX}/config/capabilities", Documented),
     ("/v1{ADMIN_PREFIX}/capabilities", Documented),
+    ("/v1{ADMIN_PREFIX}/openapi.json", Documented),
     // Configuration state and revisions.
     ("/v1{ADMIN_PREFIX}/config", Documented),
     ("/v1{ADMIN_PREFIX}/config/revisions", Documented),
@@ -280,6 +281,7 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         config_rollback_route,
         config_operation_route,
         mcp_client_configs_route,
+        openapi_route,
         cluster_route,
         cluster_replicas_route,
         policy_route,
@@ -378,6 +380,7 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         ("config_rollback_route", config_rollback_route),
         ("config_operation_route", config_operation_route),
         ("mcp_client_configs_route", mcp_client_configs_route),
+        ("openapi_route", openapi_route),
         ("cluster_route", cluster_route),
         ("cluster_replicas_route", cluster_replicas_route),
         ("policy_route", policy_route),
