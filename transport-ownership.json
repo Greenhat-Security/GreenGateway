@@ -12760,7 +12760,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::policy_drafts::summary_from_row#1",
-      "sha256": "9cd89ca573aa9bae93b82c4efe1852be2090e407d60cf70deafa8359fec5255d",
+      "sha256": "309d2e0d1013ba5f6b64882ecde633bcf02fcadaa10300acc216f48f41ef15fb",
       "owner": "GreenGateway maintainers",
       "purpose": "Decodes one standalone policy draft SQLite row; no network, process or HTTP authority."
     },
@@ -14683,7 +14683,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_policy_drafts::summary_from_row#1",
-      "sha256": "a6432740af4cb693ad2d8ac4988bbcc7b3e2c6561b54487dc165c932aa5e56be",
+      "sha256": "171e7f64ec284ed52ff5f99b2684be448d6e127c4d023b881fbf78c6cc0fa5e1",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
@@ -14693,7 +14693,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_policy_drafts::record_from_row#1",
-      "sha256": "ae843a09d2d9ddcc9681b74414416a3c6d2b283a4b75e5c98af5cac6a80b387c",
+      "sha256": "284668f0114b19a08c3c0588a7faddc7f393281873468f3cadcdb488f19d1886",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },

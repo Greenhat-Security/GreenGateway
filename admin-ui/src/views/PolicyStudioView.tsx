@@ -32,6 +32,7 @@ import {
   POLICY_DRAFT_TOO_LARGE_REASON,
   POLICY_DRAFTS_UNAVAILABLE_REASON,
   POLICY_ETAG_MISMATCH_REASON,
+  POLICY_DRAFT_RESOURCES_STALE_REASON,
   RESOURCE_SNAPSHOT_STALE_REASON,
   convertPolicySource,
   createPolicyDraft,
@@ -118,7 +119,7 @@ import {
   type StoredRunRequest,
 } from './policy-studio/workbench/StoredSuite';
 import { TestsPanel } from './policy-studio/workbench/TestsPanel';
-import { targetText } from './policy-studio/suggestions/model';
+import { freshnessReasonText, targetText } from './policy-studio/suggestions/model';
 import {
   SuggestionReview,
   type SuggestionBinding,
@@ -1436,7 +1437,10 @@ export function PolicyStudioView() {
         kind: 'draft-gone',
         message: 'This draft no longer exists on the gateway, so nothing was published. Your edits are kept here.',
       });
-    } else if (reason === RESOURCE_SNAPSHOT_STALE_REASON) {
+    } else if (
+      reason === RESOURCE_SNAPSHOT_STALE_REASON ||
+      reason === POLICY_DRAFT_RESOURCES_STALE_REASON
+    ) {
       revalidate();
       setProblem({
         kind: 'alert',
@@ -2693,6 +2697,25 @@ function RevisionSummary({
           )}
         </dd>
       </div>
+      {summary.state !== 'published' && summary.resource_freshness !== null ? (
+        <div>
+          <dt>Resources since last save</dt>
+          <dd>
+            {summary.resource_freshness.status === 'current' ? (
+              <span className="badge success">Unchanged</span>
+            ) : (
+              <>
+                <span className="badge warning">
+                  {summary.resource_freshness.status === 'unbound' ? 'Not recorded' : 'Review again'}
+                </span>{' '}
+                {summary.resource_freshness.status === 'unbound'
+                  ? null
+                  : summary.resource_freshness.reasons.map(freshnessReasonText).join('; ')}
+              </>
+            )}
+          </dd>
+        </div>
+      ) : null}
       <div>
         <dt>Resource snapshot</dt>
         <dd>

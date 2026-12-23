@@ -28,6 +28,10 @@
 //! - A stored candidate is re-validated on every read and must reproduce the
 //!   ETag recorded beside it. A row that does not is `InvalidData` and is
 //!   never served.
+//! - Every candidate write records the resource snapshot it was validated
+//!   against, with the revision it was recorded at. A pin whose revision is
+//!   not the draft's was left behind by a build that does not know the
+//!   columns, and reads as no pin at all.
 
 use std::{
     fmt,
@@ -40,6 +44,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 use time::OffsetDateTime;
 
+use crate::discovery::lifecycle::ensure_sqlite_column;
 use crate::metrics::LOCK_POISON_RECOVERIES_TOTAL;
 use crate::rbac::Policy;
 
@@ -58,6 +63,9 @@ pub const MAX_POLICY_DRAFTS: usize = 128;
 /// The largest candidate a draft stores, as its serialized JSON. With the
 /// deployment bound this caps what drafts can occupy at 128 MiB.
 pub const MAX_POLICY_DRAFT_CANDIDATE_BYTES: usize = 1024 * 1024;
+/// The largest resource snapshot a draft pins, as its serialized JSON
+/// (migration 38's bound).
+pub(crate) const MAX_POLICY_DRAFT_RESOURCE_SNAPSHOT_BYTES: usize = 16 * 1024;
 /// Expired rows removed per create, oldest expiry first, so cleanup work is
 /// bounded by the create rate rather than by how long drafts sat unused.
 pub(crate) const POLICY_DRAFT_PRUNE_BATCH: i64 = 64;
@@ -100,6 +108,17 @@ pub struct PolicyDraftOwner {
     pub subject: String,
 }
 
+/// The policy resource snapshot a draft's candidate was last validated
+/// against (issue #243, items 8 and 9), as the snapshot itself serializes.
+/// `digest` and `complete` are its own members, held apart because the
+/// PostgreSQL columns constrain them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyDraftResourcePin {
+    pub digest: Option<String>,
+    pub complete: bool,
+    pub snapshot: Value,
+}
+
 /// A draft to insert. The store derives the candidate's ETag itself, so a
 /// caller cannot record one that does not describe the candidate.
 pub struct NewPolicyDraft<'a> {
@@ -107,18 +126,21 @@ pub struct NewPolicyDraft<'a> {
     pub owner: &'a PolicyDraftOwner,
     pub base_etag: &'a str,
     pub candidate: &'a Policy,
+    pub resource_pin: &'a PolicyDraftResourcePin,
 }
 
 /// One compare-and-set write to an open, unexpired draft.
 pub enum PolicyDraftChange<'a> {
-    /// Replace the candidate and the base it is pinned to (either may be
-    /// unchanged), and restart the TTL.
+    /// Replace the candidate, the base and the resource snapshot it is
+    /// pinned to (any may be unchanged), and restart the TTL.
     Candidate {
         candidate: &'a Policy,
         base_etag: &'a str,
+        resource_pin: &'a PolicyDraftResourcePin,
     },
     /// Record that the candidate was published as `published_etag`. Terminal:
-    /// a published draft accepts no further change. The TTL is not extended.
+    /// a published draft accepts no further change. The TTL is not extended,
+    /// and the draft keeps the resource snapshot it was pinned to.
     Published { published_etag: &'a str },
 }
 
@@ -135,6 +157,8 @@ pub struct PolicyDraftSummary {
     pub updated_at: i64,
     pub expires_at: i64,
     pub expired: bool,
+    /// `None` for a draft last written by a build that recorded no pin.
+    pub resource_pin: Option<PolicyDraftResourcePin>,
 }
 
 /// A draft with its validated candidate.
@@ -258,6 +282,70 @@ pub(crate) fn candidate_from_stored(
     Ok(policy)
 }
 
+/// A resource pin's document as both adapters store it.
+pub(crate) fn stored_resource_pin(
+    pin: &PolicyDraftResourcePin,
+    operation: &'static str,
+) -> Result<String, RepositoryError> {
+    let json = pin.snapshot.to_string();
+    if json.len() > MAX_POLICY_DRAFT_RESOURCE_SNAPSHOT_BYTES || !pin_describes_its_snapshot(pin) {
+        return Err(RepositoryError::invalid_parameter(
+            operation,
+            "resource_pin",
+        ));
+    }
+    Ok(json)
+}
+
+/// The pin columns of one row, as either adapter reads them.
+pub(crate) struct StoredResourcePin {
+    pub(crate) digest: Option<String>,
+    pub(crate) complete: Option<bool>,
+    pub(crate) json: Option<String>,
+    pub(crate) revision: Option<i64>,
+}
+
+/// The pin recorded for the draft's current `draft_revision`, if there is
+/// one. A pin that is only partly there, or whose columns do not describe
+/// its document, is refused like a tampered candidate: read as absent, it
+/// would let a stale draft be published as an unpinned one.
+pub(crate) fn resource_pin_from_stored(
+    stored: StoredResourcePin,
+    draft_revision: i64,
+    operation: &'static str,
+) -> Result<Option<PolicyDraftResourcePin>, RepositoryError> {
+    let invalid = || RepositoryError::new(RepositoryErrorKind::InvalidData, operation);
+    let (complete, json, revision) = match (stored.complete, stored.json, stored.revision) {
+        (None, None, None) if stored.digest.is_none() => return Ok(None),
+        (Some(complete), Some(json), Some(revision)) => (complete, json, revision),
+        _ => return Err(invalid()),
+    };
+    if revision != draft_revision {
+        return Ok(None);
+    }
+    let pin = PolicyDraftResourcePin {
+        digest: stored.digest,
+        complete,
+        snapshot: serde_json::from_str(&json).map_err(|_| invalid())?,
+    };
+    if !pin_describes_its_snapshot(&pin) {
+        tracing::error!(
+            operation,
+            "a stored policy draft's resource snapshot does not match its recorded digest; refusing it"
+        );
+        return Err(invalid());
+    }
+    Ok(Some(pin))
+}
+
+/// Whether the pin's digest and completeness are its document's own, and a
+/// complete snapshot has a digest.
+fn pin_describes_its_snapshot(pin: &PolicyDraftResourcePin) -> bool {
+    pin.snapshot.get("digest").and_then(Value::as_str) == pin.digest.as_deref()
+        && pin.snapshot.get("complete").and_then(Value::as_bool) == Some(pin.complete)
+        && (!pin.complete || pin.digest.is_some())
+}
+
 const CREATE_POLICY_DRAFTS_SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS policy_drafts (
     draft_id TEXT PRIMARY KEY NOT NULL,
@@ -270,7 +358,11 @@ CREATE TABLE IF NOT EXISTS policy_drafts (
     published_etag TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    expires_at INTEGER NOT NULL CHECK (expires_at > updated_at)
+    expires_at INTEGER NOT NULL CHECK (expires_at > updated_at),
+    resource_snapshot_digest TEXT,
+    resource_snapshot_complete INTEGER,
+    resource_snapshot_json TEXT,
+    resource_snapshot_revision INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_policy_drafts_expires_at
@@ -278,7 +370,16 @@ ON policy_drafts(expires_at);
 "#;
 
 const SELECT_SUMMARY_COLUMNS: &str = "draft_id, revision, base_etag, candidate_etag, \
-     published_etag, created_at, updated_at, expires_at";
+     published_etag, created_at, updated_at, expires_at, resource_snapshot_digest, \
+     resource_snapshot_complete, resource_snapshot_json, resource_snapshot_revision";
+
+/// The pin columns, added in place to a table an earlier build created.
+const RESOURCE_PIN_COLUMNS: [(&str, &str); 4] = [
+    ("resource_snapshot_digest", "TEXT"),
+    ("resource_snapshot_complete", "INTEGER"),
+    ("resource_snapshot_json", "TEXT"),
+    ("resource_snapshot_revision", "INTEGER"),
+];
 
 /// The standalone draft store. It opens the policy history database
 /// (`POLICY_HISTORY_SQLITE_PATH`, or the `<POLICY_FILE>.history.sqlite`
@@ -321,9 +422,11 @@ impl SqlitePolicyDraftStore {
         let path = path.as_ref().to_path_buf();
         let opened = Connection::open(&path)
             .and_then(|connection| {
-                connection
-                    .execute_batch(CREATE_POLICY_DRAFTS_SCHEMA_SQL)
-                    .map(|()| connection)
+                connection.execute_batch(CREATE_POLICY_DRAFTS_SCHEMA_SQL)?;
+                for (column, column_type) in RESOURCE_PIN_COLUMNS {
+                    ensure_sqlite_column(&connection, "policy_drafts", column, column_type)?;
+                }
+                Ok(connection)
             })
             .map_err(|source| {
                 tracing::error!(operation = OPERATION_OPEN, error = %source, "policy draft store failed to open");
@@ -373,6 +476,7 @@ impl SqlitePolicyDraftStore {
         base_etag: &str,
         candidate: Policy,
         stored: &StoredCandidate,
+        pin: SerializedPin,
     ) -> Result<PolicyDraftCreated, RepositoryError> {
         let fail = |error: rusqlite::Error| sqlite_failure(OPERATION_CREATE, &error);
         let now = now_unix();
@@ -424,8 +528,10 @@ impl SqlitePolicyDraftStore {
                 "INSERT INTO policy_drafts (
                      draft_id, owner_issuer, owner_subject, revision, base_etag,
                      candidate_json, candidate_etag, published_etag,
-                     created_at, updated_at, expires_at
-                 ) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, NULL, ?7, ?7, ?8)",
+                     created_at, updated_at, expires_at,
+                     resource_snapshot_digest, resource_snapshot_complete,
+                     resource_snapshot_json, resource_snapshot_revision
+                 ) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, NULL, ?7, ?7, ?8, ?9, ?10, ?11, 1)",
                 params![
                     draft_id,
                     owner.issuer,
@@ -434,7 +540,10 @@ impl SqlitePolicyDraftStore {
                     stored.json,
                     stored.etag,
                     now,
-                    expires_at
+                    expires_at,
+                    pin.resource_pin.digest,
+                    pin.resource_pin.complete,
+                    pin.json
                 ],
             )
             .map_err(fail)?;
@@ -450,6 +559,7 @@ impl SqlitePolicyDraftStore {
                 updated_at: now,
                 expires_at,
                 expired: false,
+                resource_pin: Some(pin.resource_pin),
             },
             candidate,
         })))
@@ -487,7 +597,9 @@ impl SqlitePolicyDraftStore {
             .map_err(fail)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(fail)?;
-        Ok(rows)
+        rows.into_iter()
+            .map(|row| row.into_summary(OPERATION_LIST))
+            .collect()
     }
 
     fn update_blocking(
@@ -504,11 +616,18 @@ impl SqlitePolicyDraftStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(fail)?;
         let changed = match &change {
-            OwnedChange::Candidate { stored, base_etag } => transaction
+            OwnedChange::Candidate {
+                stored,
+                base_etag,
+                pin,
+            } => transaction
                 .execute(
                     "UPDATE policy_drafts
                      SET candidate_json = ?1, candidate_etag = ?2, base_etag = ?3,
-                         revision = revision + 1, updated_at = ?4, expires_at = ?5
+                         revision = revision + 1, updated_at = ?4, expires_at = ?5,
+                         resource_snapshot_digest = ?10, resource_snapshot_complete = ?11,
+                         resource_snapshot_json = ?12,
+                         resource_snapshot_revision = revision + 1
                      WHERE draft_id = ?6 AND owner_issuer = ?7 AND owner_subject = ?8
                        AND revision = ?9 AND published_etag IS NULL AND expires_at > ?4",
                     params![
@@ -520,14 +639,21 @@ impl SqlitePolicyDraftStore {
                         draft_id,
                         owner.issuer,
                         owner.subject,
-                        expected_revision
+                        expected_revision,
+                        pin.resource_pin.digest,
+                        pin.resource_pin.complete,
+                        pin.json
                     ],
                 )
                 .map_err(fail)?,
             OwnedChange::Published { published_etag } => transaction
                 .execute(
                     "UPDATE policy_drafts
-                     SET published_etag = ?1, revision = revision + 1, updated_at = ?2
+                     SET published_etag = ?1, revision = revision + 1, updated_at = ?2,
+                         resource_snapshot_revision =
+                             CASE WHEN resource_snapshot_revision = revision
+                                  THEN revision + 1
+                                  ELSE resource_snapshot_revision END
                      WHERE draft_id = ?3 AND owner_issuer = ?4 AND owner_subject = ?5
                        AND revision = ?6 AND published_etag IS NULL AND expires_at > ?2",
                     params![
@@ -574,12 +700,31 @@ impl SqlitePolicyDraftStore {
     }
 }
 
+/// A resource pin and its document, already serialized.
+struct SerializedPin {
+    resource_pin: PolicyDraftResourcePin,
+    json: String,
+}
+
+impl SerializedPin {
+    fn of(
+        resource_pin: &PolicyDraftResourcePin,
+        operation: &'static str,
+    ) -> Result<Self, RepositoryError> {
+        Ok(Self {
+            json: stored_resource_pin(resource_pin, operation)?,
+            resource_pin: resource_pin.clone(),
+        })
+    }
+}
+
 /// A change with its candidate already serialized, so the blocking closure
 /// owns everything it writes.
 enum OwnedChange {
     Candidate {
         stored: StoredCandidate,
         base_etag: String,
+        pin: SerializedPin,
     },
     Published {
         published_etag: String,
@@ -597,13 +742,14 @@ impl PolicyDraftStore for SqlitePolicyDraftStore {
         draft: NewPolicyDraft<'_>,
     ) -> Result<PolicyDraftCreated, RepositoryError> {
         let stored = stored_candidate(draft.candidate, OPERATION_CREATE)?;
+        let pin = SerializedPin::of(draft.resource_pin, OPERATION_CREATE)?;
         let store = self.clone();
         let draft_id = draft.draft_id.to_owned();
         let owner = draft.owner.clone();
         let base_etag = draft.base_etag.to_owned();
         let candidate = draft.candidate.clone();
         run_blocking(move || {
-            store.create_blocking(&draft_id, &owner, &base_etag, candidate, &stored)
+            store.create_blocking(&draft_id, &owner, &base_etag, candidate, &stored, pin)
         })
         .await
     }
@@ -639,9 +785,11 @@ impl PolicyDraftStore for SqlitePolicyDraftStore {
             PolicyDraftChange::Candidate {
                 candidate,
                 base_etag,
+                resource_pin,
             } => OwnedChange::Candidate {
                 stored: stored_candidate(candidate, OPERATION_UPDATE)?,
                 base_etag: base_etag.to_owned(),
+                pin: SerializedPin::of(resource_pin, OPERATION_UPDATE)?,
             },
             PolicyDraftChange::Published { published_etag } => OwnedChange::Published {
                 published_etag: published_etag.to_owned(),
@@ -686,20 +834,36 @@ fn read_record(
                  WHERE draft_id = ?1 AND owner_issuer = ?2 AND owner_subject = ?3"
             ),
             params![draft_id, owner.issuer, owner.subject],
-            |row| Ok((summary_from_row(row, now)?, row.get::<_, String>(8)?)),
+            |row| Ok((summary_from_row(row, now)?, row.get::<_, String>(12)?)),
         )
         .optional()
         .map_err(|error| sqlite_failure(operation, &error))?;
-    let Some((summary, candidate_json)) = row else {
+    let Some((row, candidate_json)) = row else {
         return Ok(None);
     };
+    let summary = row.into_summary(operation)?;
     let candidate = candidate_from_stored(&candidate_json, &summary.candidate_etag, operation)?;
     Ok(Some(PolicyDraftRecord { summary, candidate }))
 }
 
-fn summary_from_row(row: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<PolicyDraftSummary> {
+/// A summary row as SQLite returned it, with its pin columns not yet judged.
+struct SummaryRow {
+    summary: PolicyDraftSummary,
+    resource_pin: StoredResourcePin,
+}
+
+impl SummaryRow {
+    fn into_summary(self, operation: &'static str) -> Result<PolicyDraftSummary, RepositoryError> {
+        let mut summary = self.summary;
+        summary.resource_pin =
+            resource_pin_from_stored(self.resource_pin, summary.revision, operation)?;
+        Ok(summary)
+    }
+}
+
+fn summary_from_row(row: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<SummaryRow> {
     let expires_at: i64 = row.get(7)?;
-    Ok(PolicyDraftSummary {
+    let summary = PolicyDraftSummary {
         draft_id: row.get(0)?,
         revision: row.get(1)?,
         base_etag: row.get(2)?,
@@ -709,6 +873,16 @@ fn summary_from_row(row: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<Polic
         updated_at: row.get(6)?,
         expires_at,
         expired: expires_at <= now,
+        resource_pin: None,
+    };
+    Ok(SummaryRow {
+        summary,
+        resource_pin: StoredResourcePin {
+            digest: row.get(8)?,
+            complete: row.get(9)?,
+            json: row.get(10)?,
+            revision: row.get(11)?,
+        },
     })
 }
 

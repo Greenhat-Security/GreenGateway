@@ -1,11 +1,20 @@
 import { AdminApiError, adminFetchJsonResponse } from './api';
 import { adminApiUrl } from './config';
+import { projectFreshness, type SuggestionFreshness } from './freshness';
 import {
   POLICY_DRAFT_ETAG_HEADER,
   isPolicyDraftId,
   projectPolicyDraft,
   type PolicyDraft,
 } from './policyDrafts';
+
+export {
+  KNOWN_FRESHNESS_REASONS,
+  UNRECOGNISED_FRESHNESS_REASON,
+  projectFreshness,
+  type FreshnessStatus,
+  type SuggestionFreshness,
+} from './freshness';
 
 // The discovery rule suggestions (`/suggestions`). A suggestion is advisory:
 // the Studio opens its rule in a server-side draft for review, and only a
@@ -38,13 +47,7 @@ const MAX_TIMESTAMP_LENGTH = 64;
 const MAX_CURSOR_LENGTH = 1_024;
 const MAX_LIST_ENTRIES = 64;
 const MAX_VERSION_LENGTH = 64;
-const MAX_FRESHNESS_REASONS = 16;
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
-const REASON_CODE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
-// The text an unrecognised reason code is kept as when it is not even a
-// well-formed code.
-export const UNRECOGNISED_FRESHNESS_REASON = 'unrecognised';
-
 export type RuleSuggestionState = 'open' | 'dismissed' | 'accepted';
 
 export type ProposedRulePrincipal = Readonly<{
@@ -84,34 +87,6 @@ export type SuggestionGeneration = Readonly<{
   evidence_digest: string;
   resource_snapshot_digest: string | null;
   resource_snapshot_complete: boolean;
-}>;
-
-export type FreshnessStatus = 'current' | 'stale' | 'superseded' | 'unbound' | 'unknown';
-
-// The reason codes this view describes in words. Any other code is kept and
-// shown as unrecognised, never dropped.
-export const KNOWN_FRESHNESS_REASONS = [
-  'policy_changed',
-  'generator_changed',
-  'evidence_schema_changed',
-  'configuration_changed',
-  'tools_changed',
-  'connections_changed',
-  'egress_changed',
-  'evaluator_changed',
-  'gateway_build_changed',
-  'resource_snapshot_incomplete',
-  'rule_already_live',
-  'binding_not_recorded',
-  'policy_unavailable',
-] as const;
-
-// Whether an open suggestion is still bound to the live policy and
-// resources, computed by the gateway on every read. `status` is null for a
-// suggestion that is not open.
-export type SuggestionFreshness = Readonly<{
-  status: FreshnessStatus | null;
-  reasons: readonly string[];
 }>;
 
 export type RuleSuggestion = Readonly<{
@@ -443,39 +418,6 @@ export function projectGeneration(value: unknown): SuggestionGeneration | null |
     resource_snapshot_digest:
       typeof value.resource_snapshot_digest === 'string' ? value.resource_snapshot_digest : null,
     resource_snapshot_complete: value.resource_snapshot_complete,
-  };
-}
-
-// A suggestion's freshness: null when the route reports none, undefined (an
-// invalid response) when what it sent is malformed. A reason code this view
-// does not know is kept, and one that is not even a code is kept as
-// `unrecognised`.
-export function projectFreshness(value: unknown): SuggestionFreshness | null | undefined {
-  if (value === undefined) {
-    return null;
-  }
-  if (
-    !isJsonObject(value) ||
-    !(
-      value.status === null ||
-      value.status === 'current' ||
-      value.status === 'stale' ||
-      value.status === 'superseded' ||
-      value.status === 'unbound' ||
-      value.status === 'unknown'
-    ) ||
-    !Array.isArray(value.reasons) ||
-    value.reasons.length > MAX_FRESHNESS_REASONS
-  ) {
-    return undefined;
-  }
-  return {
-    status: value.status,
-    reasons: value.reasons.map((reason) =>
-      typeof reason === 'string' && REASON_CODE_PATTERN.test(reason)
-        ? reason
-        : UNRECOGNISED_FRESHNESS_REASON,
-    ),
   };
 }
 

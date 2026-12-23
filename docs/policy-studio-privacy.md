@@ -89,8 +89,10 @@ Candidate policies saved on the server
 
 **Retained**
 - The candidate policy, its owner (canonical issuer and subject), revision and
-  base ETag: standalone in the `policy_drafts` table of the policy history
-  database, cluster in `greengateway.policy_drafts`.
+  base ETag, and the resource snapshot it was last validated against (digests,
+  versions and the Connection collection ETag, no names or values): standalone
+  in the `policy_drafts` table of the policy history database, cluster in
+  `greengateway.policy_drafts`.
 - 24 hours after the last write (`POLICY_DRAFT_TTL_SECS` in
   `gateway/src/storage/policy_drafts.rs`, a compile-time ceiling, not
   configuration); publication does not extend it. An expired draft answers
@@ -102,7 +104,8 @@ Candidate policies saved on the server
 - Only the owner reads, lists, edits or publishes a draft; every other
   principal gets `404`.
 - `policy.draft_changed`, `policy.draft_published` and
-  `policy.draft_publish_refused` carry ids, revisions, ETags and reason codes.
+  `policy.draft_publish_refused` carry ids, revisions, ETags and reason codes,
+  and `policy.draft_changed` the resource snapshot digest.
 
 **Excluded**
 - Draft audit events carry no policy content (documented in

@@ -226,6 +226,24 @@ describe('policy drafts client', () => {
     expect(created.summary.draft_id).toBe(DRAFT_ID);
   });
 
+  it('reads whether the resources a draft was saved against changed, and refuses a malformed answer', async () => {
+    const answer = (extra: Record<string, unknown>) =>
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => Promise.resolve(jsonResponse(200, draftBody(extra), { ETag: '"sha256:draft-1"' }))),
+      );
+    answer({ resource_freshness: { status: 'stale', reasons: ['tools_changed', 'Not a code'] } });
+    expect((await fetchPolicyDraft(DRAFT_ID)).summary.resource_freshness).toEqual({
+      status: 'stale',
+      reasons: ['tools_changed', 'unrecognised'],
+    });
+    // A gateway that does not report it says nothing either way.
+    answer({});
+    expect((await fetchPolicyDraft(DRAFT_ID)).summary.resource_freshness).toBeNull();
+    answer({ resource_freshness: { status: 'fine', reasons: [] } });
+    await expect(fetchPolicyDraft(DRAFT_ID)).rejects.toThrow('Invalid policy draft response.');
+  });
+
   it('refuses a draft identifier that is not one before building a URL', async () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);

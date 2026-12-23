@@ -49,7 +49,8 @@ use crate::storage::{
     },
     policy_drafts::{
         is_policy_draft_id, NewPolicyDraft, PolicyDraftChange, PolicyDraftCreated,
-        PolicyDraftLimits, PolicyDraftOwner, POLICY_DRAFT_ID_PREFIX,
+        PolicyDraftLimits, PolicyDraftOwner, PolicyDraftResourcePin,
+        MAX_POLICY_DRAFT_RESOURCE_SNAPSHOT_BYTES, POLICY_DRAFT_ID_PREFIX,
     },
     AnalysisSuppressionStore, AuditEventStore, PolicyDraftStore, PolicyHistory,
     PrincipalDirectoryStore, RepositoryError, RepositoryErrorKind, ServiceTokenStore,
@@ -3769,6 +3770,12 @@ pub(crate) trait PolicyDraftBackdoor: Sync {
     /// Rewrite the recorded candidate ETag so it no longer describes the
     /// stored candidate.
     async fn tamper(&self, draft_id: &str);
+    /// Advance the revision and touch no pin column, as a build that does
+    /// not know them would.
+    async fn write_without_pin(&self, draft_id: &str);
+    /// Rewrite the pinned snapshot document so the recorded digest is no
+    /// longer its own.
+    async fn tamper_pin(&self, draft_id: &str);
 }
 
 /// The bounds the draft contract runs under: small enough to fill.
@@ -3796,6 +3803,21 @@ fn contract_etag(policy: &Policy) -> String {
     crate::policy_etag(policy).expect("contract policy ETag")
 }
 
+/// A resource pin whose digest is `digit` repeated.
+fn contract_resource_pin(digit: &str) -> PolicyDraftResourcePin {
+    let digest = format!("sha256:{}", digit.repeat(64));
+    PolicyDraftResourcePin {
+        digest: Some(digest.clone()),
+        complete: true,
+        snapshot: serde_json::json!({
+            "schema_version": "1.0.0",
+            "digest": digest,
+            "complete": true,
+            "components": { "tools": digit },
+        }),
+    }
+}
+
 async fn create_contract_draft(
     store: &dyn PolicyDraftStore,
     index: u8,
@@ -3809,6 +3831,7 @@ async fn create_contract_draft(
             owner,
             base_etag,
             candidate,
+            resource_pin: &contract_resource_pin("a"),
         })
         .await
         .expect("draft create should not fail")
@@ -3849,6 +3872,10 @@ pub(crate) async fn policy_draft_store_contract(
         CONTRACT_DRAFT_LIMITS.ttl_secs
     );
     assert_eq!(created.candidate, candidate);
+    assert_eq!(
+        created.summary.resource_pin,
+        Some(contract_resource_pin("a"))
+    );
 
     // Owner scope: the same subject under another issuer, and another
     // subject, see nothing and change nothing.
@@ -3878,6 +3905,7 @@ pub(crate) async fn policy_draft_store_contract(
                 PolicyDraftChange::Candidate {
                     candidate: &base,
                     base_etag: &base_etag,
+                    resource_pin: &contract_resource_pin("a"),
                 },
             )
             .await
@@ -3905,6 +3933,7 @@ pub(crate) async fn policy_draft_store_contract(
             PolicyDraftChange::Candidate {
                 candidate: &edited,
                 base_etag: &rebased_etag,
+                resource_pin: &contract_resource_pin("a"),
             },
         )
         .await
@@ -3918,6 +3947,7 @@ pub(crate) async fn policy_draft_store_contract(
             PolicyDraftChange::Candidate {
                 candidate: &edited,
                 base_etag: &rebased_etag,
+                resource_pin: &contract_resource_pin("a"),
             },
         )
         .await
@@ -3934,6 +3964,7 @@ pub(crate) async fn policy_draft_store_contract(
     assert_eq!(updated.candidate, edited);
 
     // Two writers holding one revision: exactly one wins.
+    let racing_pin = contract_resource_pin("c");
     let (first, second) = tokio::join!(
         store.update(
             &alice,
@@ -3942,6 +3973,7 @@ pub(crate) async fn policy_draft_store_contract(
             PolicyDraftChange::Candidate {
                 candidate: &candidate,
                 base_etag: &rebased_etag,
+                resource_pin: &racing_pin,
             },
         ),
         store.update(
@@ -3951,6 +3983,7 @@ pub(crate) async fn policy_draft_store_contract(
             PolicyDraftChange::Candidate {
                 candidate: &base,
                 base_etag: &rebased_etag,
+                resource_pin: &racing_pin,
             },
         ),
     );
@@ -3960,6 +3993,11 @@ pub(crate) async fn policy_draft_store_contract(
         .collect::<Vec<_>>();
     assert_eq!(winners.len(), 1, "one revision admits exactly one write");
     assert_eq!(winners[0].summary.revision, 3);
+    assert_eq!(
+        winners[0].summary.resource_pin,
+        Some(contract_resource_pin("c")),
+        "a candidate write records the resources it was validated against"
+    );
 
     // Publication freezes the draft without extending its TTL.
     let published_etag = contract_etag(&winners[0].candidate);
@@ -3981,10 +4019,16 @@ pub(crate) async fn policy_draft_store_contract(
         Some(published_etag.as_str())
     );
     assert_eq!(published.summary.expires_at, winners[0].summary.expires_at);
+    assert_eq!(
+        published.summary.resource_pin,
+        Some(contract_resource_pin("c")),
+        "a published draft keeps its pin"
+    );
     for change in [
         PolicyDraftChange::Candidate {
             candidate: &base,
             base_etag: &base_etag,
+            resource_pin: &contract_resource_pin("a"),
         },
         PolicyDraftChange::Published {
             published_etag: &published_etag,
@@ -4055,6 +4099,7 @@ pub(crate) async fn policy_draft_store_contract(
             PolicyDraftChange::Candidate {
                 candidate: &base,
                 base_etag: &base_etag,
+                resource_pin: &contract_resource_pin("a"),
             },
         )
         .await
@@ -4106,6 +4151,89 @@ pub(crate) async fn policy_draft_store_contract(
         .count();
     assert_eq!(admitted, 1, "{first:?} / {second:?}");
 
+    // A pin a build without the columns left behind describes an earlier
+    // candidate, so it reads as none; the next candidate write records one.
+    let pinned = contract_draft_id(3);
+    backdoor.write_without_pin(&pinned).await;
+    let left_behind = store
+        .get(&alice, &pinned)
+        .await
+        .expect("read of a left-behind pin")
+        .expect("the draft is still served");
+    assert_eq!(left_behind.summary.revision, 2);
+    assert_eq!(left_behind.summary.resource_pin, None);
+    let incomplete = PolicyDraftResourcePin {
+        digest: None,
+        complete: false,
+        snapshot: serde_json::json!({ "complete": false, "components": {} }),
+    };
+    let repinned = store
+        .update(
+            &alice,
+            &pinned,
+            2,
+            PolicyDraftChange::Candidate {
+                candidate: &candidate,
+                base_etag: &base_etag,
+                resource_pin: &incomplete,
+            },
+        )
+        .await
+        .expect("re-pin")
+        .expect("the current revision wins");
+    assert_eq!(repinned.summary.resource_pin, Some(incomplete.clone()));
+    for misdescribed in [
+        PolicyDraftResourcePin {
+            digest: Some(format!("sha256:{}", "a".repeat(64))),
+            ..incomplete.clone()
+        },
+        PolicyDraftResourcePin {
+            complete: true,
+            ..incomplete.clone()
+        },
+        PolicyDraftResourcePin {
+            snapshot: serde_json::json!({
+                "complete": false,
+                "padding": "x".repeat(MAX_POLICY_DRAFT_RESOURCE_SNAPSHOT_BYTES),
+            }),
+            ..incomplete
+        },
+    ] {
+        let refused = store
+            .update(
+                &alice,
+                &pinned,
+                3,
+                PolicyDraftChange::Candidate {
+                    candidate: &candidate,
+                    base_etag: &base_etag,
+                    resource_pin: &misdescribed,
+                },
+            )
+            .await
+            .expect_err("a pin that does not describe its snapshot is not stored");
+        assert_eq!(refused.kind(), RepositoryErrorKind::InvalidData);
+    }
+
+    // A pin that no longer describes its document is refused, never read as
+    // no pin.
+    let racer = match (&first, &second) {
+        (PolicyDraftCreated::Created(record), _) | (_, PolicyDraftCreated::Created(record)) => {
+            record.summary.draft_id.clone()
+        }
+        _ => panic!("one racer was admitted"),
+    };
+    backdoor.tamper_pin(&racer).await;
+    let refused = store
+        .get(&alice, &racer)
+        .await
+        .expect_err("a tampered pin must not be served");
+    assert_eq!(refused.kind(), RepositoryErrorKind::InvalidData);
+    assert_eq!(
+        store.list(&alice).await.expect_err("nor listed").kind(),
+        RepositoryErrorKind::InvalidData
+    );
+
     // A row that does not reproduce its recorded ETag is never served.
     backdoor.tamper(&contract_draft_id(3)).await;
     let refused = store
@@ -4151,6 +4279,100 @@ impl PolicyDraftBackdoor for SqliteDraftBackdoor {
             .expect("tamper draft");
         assert_eq!(changed, 1);
     }
+
+    async fn write_without_pin(&self, draft_id: &str) {
+        let changed = self
+            .connection()
+            .execute(
+                "UPDATE policy_drafts SET revision = revision + 1 WHERE draft_id = ?1",
+                [draft_id],
+            )
+            .expect("unpinned write");
+        assert_eq!(changed, 1);
+    }
+
+    async fn tamper_pin(&self, draft_id: &str) {
+        let changed = self
+            .connection()
+            .execute(
+                "UPDATE policy_drafts SET resource_snapshot_json = '{\"complete\":true}'
+                 WHERE draft_id = ?1",
+                [draft_id],
+            )
+            .expect("tamper pin");
+        assert_eq!(changed, 1);
+    }
+}
+
+/// A drafts table an earlier build created gains the pin columns in place,
+/// and its drafts are served unpinned.
+#[tokio::test]
+async fn sqlite_policy_drafts_from_before_the_resource_pin_are_served_unpinned() {
+    let db = TempDb::new("draft-pin-upgrade");
+    let candidate = contract_policy("draft-before-pins");
+    let etag = contract_etag(&candidate);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let connection = rusqlite::Connection::open(&db.path).expect("earlier database");
+    connection
+        .execute_batch(
+            "CREATE TABLE policy_drafts (
+                 draft_id TEXT PRIMARY KEY NOT NULL,
+                 owner_issuer TEXT NOT NULL,
+                 owner_subject TEXT NOT NULL,
+                 revision INTEGER NOT NULL CHECK (revision >= 1),
+                 base_etag TEXT NOT NULL,
+                 candidate_json TEXT NOT NULL,
+                 candidate_etag TEXT NOT NULL,
+                 published_etag TEXT,
+                 created_at INTEGER NOT NULL,
+                 updated_at INTEGER NOT NULL,
+                 expires_at INTEGER NOT NULL CHECK (expires_at > updated_at)
+             );",
+        )
+        .expect("earlier table");
+    connection
+        .execute(
+            "INSERT INTO policy_drafts VALUES (?1, '', 'bob', 4, ?2, ?3, ?2, NULL, ?4, ?4, ?5)",
+            rusqlite::params![
+                contract_draft_id(1),
+                etag,
+                serde_json::to_string(&candidate).expect("candidate serializes"),
+                now,
+                now + 3_600
+            ],
+        )
+        .expect("earlier draft");
+    drop(connection);
+
+    // Opening twice adds the columns once.
+    drop(SqlitePolicyDraftStore::open(&db.path).expect("first open"));
+    let store = SqlitePolicyDraftStore::open(&db.path).expect("second open");
+    let bob = contract_owner("", "bob");
+    let read = store
+        .get(&bob, &contract_draft_id(1))
+        .await
+        .expect("read")
+        .expect("the earlier draft is served");
+    assert_eq!(read.candidate, candidate);
+    assert_eq!(read.summary.resource_pin, None);
+    let repinned = store
+        .update(
+            &bob,
+            &contract_draft_id(1),
+            4,
+            PolicyDraftChange::Candidate {
+                candidate: &candidate,
+                base_etag: &etag,
+                resource_pin: &contract_resource_pin("b"),
+            },
+        )
+        .await
+        .expect("update")
+        .expect("the current revision wins");
+    assert_eq!(
+        repinned.summary.resource_pin,
+        Some(contract_resource_pin("b"))
+    );
 }
 
 #[tokio::test]
@@ -10690,6 +10912,39 @@ pub(crate) mod postgres_audit_tests {
                 )
                 .await
                 .expect("tamper draft");
+            assert_eq!(changed, 1);
+        }
+
+        async fn write_without_pin(&self, draft_id: &str) {
+            let changed = self
+                .pool
+                .get()
+                .await
+                .expect("backdoor checkout")
+                .execute(
+                    "UPDATE greengateway.policy_drafts SET revision = revision + 1
+                     WHERE draft_id = $1",
+                    &[&draft_id],
+                )
+                .await
+                .expect("unpinned write");
+            assert_eq!(changed, 1);
+        }
+
+        async fn tamper_pin(&self, draft_id: &str) {
+            let changed = self
+                .pool
+                .get()
+                .await
+                .expect("backdoor checkout")
+                .execute(
+                    "UPDATE greengateway.policy_drafts
+                     SET resource_snapshot_json = '{\"complete\":true}'
+                     WHERE draft_id = $1",
+                    &[&draft_id],
+                )
+                .await
+                .expect("tamper pin");
             assert_eq!(changed, 1);
         }
     }

@@ -229,6 +229,7 @@ const FRESHNESS_REASON_TEXT: Readonly<Record<(typeof KNOWN_FRESHNESS_REASONS)[nu
   rule_already_live: 'the live policy already holds this rule',
   binding_not_recorded: 'no binding was recorded',
   policy_unavailable: 'the live policy could not be read',
+  resource_snapshot_schema_changed: 'the resource snapshot format changed',
 };
 
 // One freshness reason code in words. A code this view does not know is

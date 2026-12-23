@@ -130,12 +130,22 @@ fn publish_request(draft_id: &str, draft_etag: &str, policy_etag: &str) -> Reque
 }
 
 fn captured_router(policy: &TempPolicyFile) -> (Router, audit::sink::tests::CaptureSink) {
+    // These tests send more writes than the global write lane's default
+    // burst admits, faster than it refills; that lane is not what they test.
+    captured_router_with_write_burst(policy, 1_000)
+}
+
+/// [`captured_router`] under another write burst. The burst is part of the
+/// configuration fingerprint, so a second router on the same files stands in
+/// for the gateway restarted with changed configuration.
+fn captured_router_with_write_burst(
+    policy: &TempPolicyFile,
+    write_burst: u32,
+) -> (Router, audit::sink::tests::CaptureSink) {
     let capture = audit::sink::tests::CaptureSink::new();
     let audit_log = audit::AuditLog::new(Arc::new(capture.clone()) as Arc<dyn audit::AuditSink>);
     let mut config = policy_admin_config_with_sqlite(Some(policy), None);
-    // These tests send more writes than the global write lane's default
-    // burst admits, faster than it refills; that lane is not what they test.
-    config.rate_limit_write_burst = 1_000;
+    config.rate_limit_write_burst = write_burst;
     let recorder = PrometheusBuilder::new().build_recorder();
     let router = app(
         config,
@@ -1294,6 +1304,160 @@ async fn draft_routes_without_a_policy_authority_answer_like_the_policy_api() {
 /// The draft routes and `PUT /admin/policy` over a file authority at
 /// `policy_file` whose live policy is `policy_document(policy_id, ..)`,
 /// `store`, and `history_store` when one is given.
+/// A draft is pinned to the resources its candidate was validated against
+/// (issue #243, items 8 and 9): once they change, reading it says so and
+/// publishing it is refused until the owner reviews it again, by saving it or
+/// by naming the current snapshot.
+#[tokio::test]
+async fn publishing_a_draft_whose_resources_changed_is_refused_until_it_is_reviewed_again() {
+    let policy = TempPolicyFile::new(&policy_document_string("base-policy", "test:old"));
+    let (router, _) = captured_router(&policy);
+    let (base_etag, _) = current_policy(&router).await;
+    let (first_id, first_etag, first) = create_draft(
+        &router,
+        &base_etag,
+        Some(policy_document("first-draft", "test:new")),
+    )
+    .await;
+    let (second_id, second_etag, _) = create_draft(
+        &router,
+        &base_etag,
+        Some(policy_document("second-draft", "test:new")),
+    )
+    .await;
+    assert_eq!(
+        first["resource_freshness"],
+        json!({ "status": "current", "reasons": [] })
+    );
+    let pinned = first["resource_snapshot_digest"]
+        .as_str()
+        .expect("a saved draft names its resource snapshot")
+        .to_owned();
+
+    // The gateway restarts with changed configuration. The draft itself did
+    // not change, so its ETag did not either.
+    let (router, capture) = captured_router_with_write_burst(&policy, 999);
+    let read = send(
+        &router,
+        draft_request(Method::GET, &draft_uri(&first_id), admin(), None, &[]),
+    )
+    .await;
+    assert_eq!(policy_etag_header(&read), first_etag);
+    let read = json_body(read).await;
+    let stale = json!({ "status": "stale", "reasons": ["configuration_changed"] });
+    assert_eq!(read["resource_freshness"], stale);
+    assert_eq!(read["resource_snapshot_digest"], json!(pinned));
+    let listed = json_body(
+        send(
+            &router,
+            draft_request(Method::GET, POLICY_DRAFTS_ADMIN_ROUTE, admin(), None, &[]),
+        )
+        .await,
+    )
+    .await;
+    for draft in listed["drafts"].as_array().expect("a listing") {
+        assert_eq!(draft["resource_freshness"], stale);
+    }
+
+    // Refused, with what changed and the current snapshot; nothing written.
+    let (status, body) = refusal(publish(&router, &first_id, &first_etag, &base_etag).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["reason"], "policy_draft_resources_stale");
+    assert_eq!(body["resource_freshness"], stale);
+    let current = body["resource_snapshot"]["digest"]
+        .as_str()
+        .expect("the refusal carries the current snapshot")
+        .to_owned();
+    assert_ne!(current, pinned);
+    assert_eq!(current_policy(&router).await.0, base_etag);
+    assert_eventually(Duration::from_secs(1), || {
+        !events_of(&capture, audit::event::POLICY_DRAFT_PUBLISH_REFUSED).is_empty()
+    });
+    assert_eq!(
+        events_of(&capture, audit::event::POLICY_DRAFT_PUBLISH_REFUSED),
+        [json!({
+            "draft_id": first_id,
+            "draft_revision": 1,
+            "reason": "policy_draft_resources_stale",
+            "base_etag": base_etag,
+            "candidate_etag": first["candidate_etag"],
+            "current_policy_etag": base_etag,
+        })]
+    );
+    assert!(events_of(&capture, audit::event::POLICY_CHANGED).is_empty());
+
+    // Naming the snapshot the draft was saved against is stale as well.
+    let bound = |draft_id: &str, draft_etag: &str, policy_etag: &str, snapshot: &str| {
+        draft_request(
+            Method::POST,
+            &draft_publish_uri(draft_id),
+            admin(),
+            None,
+            &[
+                (POLICY_DRAFT_ETAG_HEADER, draft_etag),
+                ("if-match", policy_etag),
+                (RESOURCE_SNAPSHOT_HEADER, snapshot),
+            ],
+        )
+    };
+    let (status, body) =
+        refusal(send(&router, bound(&first_id, &first_etag, &base_etag, &pinned)).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["reason"], "resource_snapshot_stale");
+
+    // Saving the draft again validates and pins it to the current resources.
+    let saved = send(
+        &router,
+        draft_request(
+            Method::PATCH,
+            &draft_uri(&first_id),
+            admin(),
+            Some(json!({ "base_etag": base_etag })),
+            &[("if-match", &first_etag)],
+        ),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let saved_etag = policy_etag_header(&saved);
+    let saved = json_body(saved).await;
+    assert_eq!(saved["resource_snapshot_digest"], json!(current));
+    assert_eq!(saved["resource_freshness"]["status"], "current");
+    let published = publish(&router, &first_id, &saved_etag, &base_etag).await;
+    assert_eq!(published.status(), StatusCode::OK);
+    let live_etag = policy_etag_header(&published);
+
+    // Naming the current snapshot is the other way to say it was reviewed:
+    // the second draft, rebased before the resources move once more, is
+    // published without being saved again.
+    let rebased = send(
+        &router,
+        draft_request(
+            Method::PATCH,
+            &draft_uri(&second_id),
+            admin(),
+            Some(json!({ "base_etag": live_etag })),
+            &[("if-match", &second_etag)],
+        ),
+    )
+    .await;
+    assert_eq!(rebased.status(), StatusCode::OK);
+    let rebased_etag = policy_etag_header(&rebased);
+    let (router, _) = captured_router_with_write_burst(&policy, 998);
+    let (status, body) =
+        refusal(publish(&router, &second_id, &rebased_etag, &live_etag).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let current = body["resource_snapshot"]["digest"]
+        .as_str()
+        .expect("the refusal carries the current snapshot");
+    let published = send(
+        &router,
+        bound(&second_id, &rebased_etag, &live_etag, current),
+    )
+    .await;
+    assert_eq!(published.status(), StatusCode::OK);
+    assert_eq!(current_policy(&router).await.1["id"], "second-draft");
+}
+
 fn direct_draft_router(
     policy_file: std::path::PathBuf,
     policy_id: &str,
