@@ -62,6 +62,7 @@ function token(subject) {
   const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
   const input = `${part({ alg: 'ES256', kid: KEY_ID, typ: 'JWT' })}.${part({
     sub: subject,
+    aud: 'greengateway',
     roles: ['operator'],
     iat: now,
     exp: now + 3_600,
@@ -143,6 +144,7 @@ async function start(upstreamPort) {
         {
           name: 'policy-load',
           type: 'jwt',
+          audience: 'greengateway',
           jwks_url: `http://${HOST}:${upstreamPort}/jwks.json`,
           roles_claim: 'roles',
           require_jti: false,
