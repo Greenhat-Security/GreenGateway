@@ -3061,6 +3061,106 @@ fn status_and_history_only_read() {
     assert_eq!(gateway.requests().len(), 2);
 }
 
+/// The answer of a gateway that exports `deployment` and a manifest for it.
+fn exported(deployment: &str, unresolved: Value) -> Vec<u8> {
+    let digest = gateway_config::bundle::sha256_pin(deployment.as_bytes());
+    let manifest = format!(
+        "apiVersion: greengateway.dev/v1alpha1\nkind: GatewayBundle\nmetadata:\n  name: exported\nspec:\n  deployment:\n    path: deployment.yaml\n    sha256: \"{digest}\"\n"
+    );
+    json_response(
+        "200 OK",
+        "",
+        &json!({
+            "sourceMode": "ledger", "revision": NEW_REVISION,
+            "files": {"bundle.yaml": manifest, "deployment.yaml": deployment},
+            "unresolved": unresolved, "bootstrapInputs": ["LISTEN_ADDR"], "omittedSettings": []
+        }),
+    )
+}
+
+#[test]
+fn export_writes_the_gateways_bundle_and_reports_what_is_left_to_fill_in() {
+    let deployment = |value: &str| {
+        format!("apiVersion: greengateway.dev/v1alpha1\nkind: GatewayDeployment\nspec:\n  profile: development\n  limits:\n    max_body_bytes: {value}\n")
+    };
+    let pointer = "/spec/limits/max_body_bytes";
+    let placeholder = |reason: &str| {
+        (
+            deployment(&format!("{{unresolved: {reason}}}")),
+            json!([{"pointer": pointer, "reason": reason}]),
+        )
+    };
+    let whole = (deployment("4096"), json!([]));
+    for (answer, code, valid) in [
+        (whole, 0, true),
+        (placeholder("template_value"), 0, false),
+        (placeholder("legacy_inline_secret"), 3, false),
+    ] {
+        let parent = StateDir::new();
+        let output = parent.0.join("exported");
+        let gateway = ScriptedGateway::start(vec![
+            serving(gateway_config::capabilities::SourceMode::Ledger),
+            exported(&answer.0, answer.1.clone()),
+        ]);
+        let words = ["export", "--output", output.to_str().expect("UTF-8")];
+        let (exit, reported) = remote_report(&gateway, &words);
+        assert_eq!(exit, code, "{reported:#}");
+        assert_eq!(reported["result"]["written"], true);
+        assert_eq!(reported["result"]["valid"], valid);
+        assert_eq!(reported["result"]["unresolved"], answer.1);
+        assert_eq!(request_lines(&gateway)[1..], ["POST /exports"]);
+        assert_eq!(
+            std::fs::read_to_string(output.join("deployment.yaml")).expect("the document"),
+            answer.0
+        );
+        // The same directory again: refused before anything is asked.
+        let base = gateway.base();
+        let again = ggctl(
+            &[&words[..], &["--server", &base, "--token-stdin"]].concat(),
+            Some(CANARY.as_bytes()),
+        );
+        assert_no_canary(&again);
+        assert_eq!(again.status.code(), Some(5));
+        assert_eq!(request_lines(&gateway).len(), 2);
+    }
+}
+
+#[test]
+fn export_writes_nothing_an_answer_should_not_name() {
+    let answer = |files: Value| {
+        json_response(
+            "200 OK",
+            "",
+            &json!({
+                "sourceMode": "environment", "revision": null, "files": files,
+                "unresolved": [], "bootstrapInputs": [], "omittedSettings": []
+            }),
+        )
+    };
+    for (scripted, code) in [
+        (answer(json!({"bundle.yaml": "", "../outside.yaml": ""})), 3),
+        (answer(json!({"deployment.yaml": ""})), 3),
+        (refused("403 Forbidden", "forbidden"), 8),
+        (
+            refused("503 Service Unavailable", "config_export_audit_unavailable"),
+            6,
+        ),
+    ] {
+        let parent = StateDir::new();
+        let output = parent.0.join("exported");
+        let gateway = ScriptedGateway::start(vec![
+            serving(gateway_config::capabilities::SourceMode::Ledger),
+            scripted,
+        ]);
+        let words = ["export", "--output", output.to_str().expect("UTF-8")];
+        let (exit, reported) = remote_report(&gateway, &words);
+        assert_eq!(exit, code, "{reported:#}");
+        assert_eq!(gateway.requests().len(), 2);
+        assert_eq!(reported["result"]["written"], false);
+        assert_eq!(std::fs::read_dir(&parent.0).expect("the parent").count(), 0);
+    }
+}
+
 #[test]
 fn a_change_with_bad_arguments_sends_nothing() {
     let gateway = ScriptedGateway::start(vec![refused("500 Internal Server Error", "unused")]);

@@ -10,8 +10,8 @@
 //! and diff of an environment file with the gateway's own configuration
 //! compiler (`gateway-config`), the offline commands over a standalone
 //! revision ledger (`ggctl ledger`), offline backups of a standalone state
-//! directory and their restore (`ggctl backup`), the commands that plan, record
-//! and read a running gateway's configuration (`ggctl plan`), the policy commands, which
+//! directory and their restore (`ggctl backup`), the commands that plan, record,
+//! read and export a running gateway's configuration (`ggctl plan`), the policy commands, which
 //! ask a gateway's own validator and evaluator (`ggctl policy`), and offline
 //! evidence package verification (`ggctl evidence verify`).
 //!
@@ -33,6 +33,7 @@ mod diff;
 mod doctor;
 mod env;
 mod evidence;
+mod export;
 mod help;
 mod init;
 mod input;

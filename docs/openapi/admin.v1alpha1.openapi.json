@@ -799,6 +799,97 @@
         }
       }
     },
+    "/v1/admin/config/exports": {
+      "post": {
+        "operationId": "exportConfig",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Export the configuration as a bundle",
+        "description": "Requires admin:config:export. Also requires admin:policy:read and admin:tools:read, because an export holds both documents. In any source mode, returns this gateway's configuration as the files of a new bundle: a ledger's desired revision, a mounted bundle, or the documents the process environment amounts to. It holds references and never a secret value, a key, a host path or a provider locator: a value a bundle accepts only as a secret reference, and one it cannot hold, is a placeholder listed in `unresolved`, and the bundle is refused until each is replaced. The audit event config.exported is accepted before anything is released. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
+        "x-greengateway-permission": "admin:config:export",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigExportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The bundle.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigExport"
+                },
+                "example": {
+                  "sourceMode": "environment",
+                  "revision": null,
+                  "files": {
+                    "bundle.yaml": "apiVersion: \"greengateway.dev/v1alpha1\"\n",
+                    "deployment.yaml": "apiVersion: \"greengateway.dev/v1alpha1\"\n"
+                  },
+                  "unresolved": [
+                    {
+                      "pointer": "/spec/upstream/url",
+                      "reason": "legacy_inline_secret"
+                    }
+                  ],
+                  "bootstrapInputs": [
+                    "TLS_CERT_FILE",
+                    "TLS_KEY_FILE"
+                  ],
+                  "omittedSettings": []
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ConfigBodyBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ConfigForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConfigNotExportable"
+          },
+          "413": {
+            "$ref": "#/components/responses/ConfigPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ConfigUnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigExportUnavailable"
+          }
+        }
+      }
+    },
     "/v1/admin/config/plans": {
       "post": {
         "operationId": "createConfigPlan",
@@ -10069,6 +10160,34 @@
           }
         }
       },
+      "ConfigNotExportable": {
+        "description": "The configuration has no form this version can export (`config_not_exportable`): for example the desired revision no longer passes this gateway's validators.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "this gateway's configuration has no form this version can export",
+              "reason": "config_not_exportable"
+            }
+          }
+        }
+      },
+      "ConfigExportUnavailable": {
+        "description": "The export's audit event was not accepted, so nothing was released (`config_export_audit_unavailable`); the configuration ledger could not be read (`reason` is its ledger.* code); the admin API could not prove a current policy revision (cluster mode, `policy state unavailable`); or the request pipeline could not verify the credential or reach its rate limiter.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "the export could not be recorded; nothing was released",
+              "reason": "config_export_audit_unavailable"
+            }
+          }
+        }
+      },
       "ConfigQueryBadRequest": {
         "description": "The query has an unknown or repeated parameter, or a value out of range. Nothing of it is echoed.",
         "content": {
@@ -11611,7 +11730,7 @@
         ],
         "properties": {
           "permissions": {
-            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:validate, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
+            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:validate, admin:config:export, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
             "type": "array",
             "uniqueItems": true,
             "items": {
@@ -11662,7 +11781,7 @@
         ],
         "properties": {
           "permissions": {
-            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:validate, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
+            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:validate, admin:config:export, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
             "type": "array",
             "uniqueItems": true,
             "items": {
@@ -14792,6 +14911,99 @@
           "restartPending": {
             "description": "The desired revision is not the active one: the next start activates it.",
             "type": "boolean"
+          }
+        }
+      },
+      "ConfigExportRequest": {
+        "description": "What to export.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "template": {
+            "description": "Also leave every value that names one environment, such as an address, an origin or an issuer, as a placeholder. Default false.",
+            "type": "boolean"
+          }
+        }
+      },
+      "ConfigExport": {
+        "description": "The configuration as a new bundle, and what it leaves out.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceMode",
+          "revision",
+          "files",
+          "unresolved",
+          "bootstrapInputs",
+          "omittedSettings"
+        ],
+        "properties": {
+          "sourceMode": {
+            "description": "Where the configuration comes from.",
+            "type": "string",
+            "enum": [
+              "environment",
+              "bundle",
+              "ledger"
+            ]
+          },
+          "revision": {
+            "description": "The exported ledger revision, the desired one; null outside ledger mode.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {
+            "$ref": "#/components/schemas/ConfigBundleFiles"
+          },
+          "unresolved": {
+            "description": "Every placeholder in the deployment document.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigUnresolvedValue"
+            }
+          },
+          "bootstrapInputs": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "The variables of the host inputs that are set. They stay with the host, and their values are never shown."
+          },
+          "omittedSettings": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "The variables of the settings that are set and have no place in a bundle."
+          }
+        }
+      },
+      "ConfigUnresolvedValue": {
+        "description": "A value the export could not supply.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pointer",
+          "reason"
+        ],
+        "properties": {
+          "pointer": {
+            "description": "Where it is in the deployment document, as a JSON Pointer.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "`legacy_inline_secret`: the value may carry a secret, which a bundle holds only as a reference. `template_value`: left for each environment, as asked. `not_representable`: a bundle cannot hold it.",
+            "type": "string",
+            "enum": [
+              "legacy_inline_secret",
+              "template_value",
+              "not_representable"
+            ]
           }
         }
       },

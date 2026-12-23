@@ -1,6 +1,6 @@
 //! Writing bundles (issue #242; ADR-0008, "Bootstrap model" and "Digests"):
-//! a new bundle directory, which `ggctl init` and `ggctl convert --output`
-//! share, and a new manifest for an existing bundle, which `ggctl pin`
+//! a new bundle directory, which `ggctl init`, `ggctl convert --output` and
+//! `ggctl export` share, and a new manifest for an existing bundle, which `ggctl pin`
 //! writes ([`replace_manifest`], below).
 //!
 //! A new bundle appears at its destination whole or not at all:
@@ -20,7 +20,8 @@
 //!    even the staging directory never holds a manifest before every file it
 //!    pins.
 //! 4. The staging directory is read back with the bundle reader, strictly,
-//!    and must yield exactly the files written. It is flushed on Unix.
+//!    and must yield exactly the files written, unless it is an export, whose
+//!    placeholders the reader refuses. It is flushed on Unix.
 //! 5. It is renamed onto the destination (an empty destination directory is
 //!    removed first), and on Unix the parent directory is flushed.
 //!
@@ -48,8 +49,8 @@ use std::{
 };
 
 use gateway_config::bundle::{
-    self, init::GITATTRIBUTES, ProductionValidators, ReadOptions, SourceFile, MANIFEST_FILE_NAME,
-    MAX_MANIFEST_BYTES,
+    self, init::GITATTRIBUTES, FileName, ProductionValidators, ReadOptions, SourceFile,
+    MANIFEST_FILE_NAME, MAX_MANIFEST_BYTES,
 };
 
 use crate::{
@@ -103,18 +104,46 @@ pub(crate) fn write_new_bundle(
     destination: &Path,
     files: &[SourceFile],
 ) -> Result<BundleRead, WriteError> {
+    let named: Vec<_> = files
+        .iter()
+        .map(|file| (&file.name, file.bytes.as_slice()))
+        .collect();
+    write_bundle(destination, &named, |read| {
+        read.bundle
+            .as_ref()
+            .is_some_and(|bundle| bundle.source_files() == files)
+    })
+}
+
+/// Writes `files` as a new directory exactly as a new bundle is written,
+/// whether or not they are a valid bundle yet, and returns how the reader
+/// read them. An exported bundle holds placeholders the reader refuses, and
+/// the caller reports what it found.
+pub(crate) fn write_unfinished_bundle(
+    destination: &Path,
+    files: &[(&FileName, &[u8])],
+) -> Result<BundleRead, WriteError> {
+    write_bundle(destination, files, |_| true)
+}
+
+fn write_bundle(
+    destination: &Path,
+    files: &[(&FileName, &[u8])],
+    accept: impl FnOnce(&BundleRead) -> bool,
+) -> Result<BundleRead, WriteError> {
     let found = destination_state(destination)?;
     let staging = Staging::create(destination)?;
+    let is_manifest = |name: &FileName| name.as_str() == MANIFEST_FILE_NAME;
     let ordered = files
         .iter()
-        .filter(|file| file.name.as_str() != MANIFEST_FILE_NAME)
-        .map(|file| (OsString::from(file.name.as_str()), file.bytes.as_slice()))
-        .chain([(OsString::from(GITATTRIBUTES_FILE), GITATTRIBUTES.as_bytes())])
+        .filter(|(name, _)| !is_manifest(name))
+        .map(|(name, bytes)| (name.as_str(), *bytes))
+        .chain([(GITATTRIBUTES_FILE, GITATTRIBUTES.as_bytes())])
         .chain(
             files
                 .iter()
-                .filter(|file| file.name.as_str() == MANIFEST_FILE_NAME)
-                .map(|file| (OsString::from(file.name.as_str()), file.bytes.as_slice())),
+                .filter(|(name, _)| is_manifest(name))
+                .map(|(name, bytes)| (name.as_str(), *bytes)),
         );
     for (name, bytes) in ordered {
         write_file(&staging.path.join(name), bytes)?;
@@ -125,11 +154,7 @@ pub(crate) fn write_new_bundle(
         ReadOptions { strict: true },
         &ProductionValidators,
     );
-    if read
-        .bundle
-        .as_ref()
-        .is_none_or(|bundle| bundle.source_files() != files)
-    {
+    if !accept(&read) {
         return Err(WriteError::Invalid(Box::new(read)));
     }
     sync_directory(&staging.path)?;

@@ -393,11 +393,11 @@ pub(super) async fn config_operation_endpoint(
     settle(read.await)
 }
 
-type Caller = (auth::Principal, middleware::rbac::RbacState);
+pub(super) type Caller = (auth::Principal, middleware::rbac::RbacState);
 
 /// The caller, once it holds every one of `permissions`. Nothing of the
 /// request is read before.
-fn authorize(
+pub(super) fn authorize(
     state: &StatusAdminState,
     principal: Option<Extension<auth::Principal>>,
     permissions: &[&str],
@@ -482,13 +482,13 @@ pub(super) fn configuration_refusal(error: RevisionError) -> Box<Response> {
     Box::new((status, Json(body)).into_response())
 }
 
-fn unfinished() -> Box<Response> {
+pub(super) fn unfinished() -> Box<Response> {
     Box::new(internal_server_error(
         "the configuration request did not finish",
     ))
 }
 
-fn settle(outcome: ResponseResult<Response>) -> Response {
+pub(super) fn settle(outcome: ResponseResult<Response>) -> Response {
     outcome.unwrap_or_else(|response| *response)
 }
 
@@ -501,7 +501,7 @@ fn bundle_body_limit(state: &StatusAdminState) -> usize {
         .min(MAX_BUNDLE_BYTES.saturating_mul(6))
 }
 
-async fn json_body<T: serde::de::DeserializeOwned>(
+pub(super) async fn json_body<T: serde::de::DeserializeOwned>(
     headers: &HeaderMap,
     body: Body,
     limit: usize,

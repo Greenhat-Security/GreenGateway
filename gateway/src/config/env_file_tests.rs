@@ -18,7 +18,7 @@ use std::{collections::BTreeMap, env::VarError};
 
 use gateway_config::env_file::EnvFile;
 
-use super::{into_config, Config};
+use super::{from_environment, Config};
 
 /// An upstream route document, and an identity provider document holding a
 /// client secret inline.
@@ -198,7 +198,11 @@ fn ggctl_reaches_the_gateways_verdict_on_every_parity_fixture() {
             assert_eq!(file.clone().into_variables(), expected, "{name}: {text:?}");
             match (file.compile(), &gateway) {
                 (Ok(plan), Ok(config)) => {
-                    assert_eq!(&into_config(plan), config, "{name}");
+                    assert_eq!(
+                        &from_environment(plan, |name| file.var(name)),
+                        config,
+                        "{name}"
+                    );
                 }
                 (Err(error), Err(expected)) => {
                     assert_eq!(error.problems(), expected.problems(), "{name}");

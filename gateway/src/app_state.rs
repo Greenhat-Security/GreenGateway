@@ -30,6 +30,7 @@ pub(super) const CONFIG_PLANS_ADMIN_ROUTE: &str = "/v1/admin/config/plans";
 pub(super) const CONFIG_PLAN_ADMIN_ROUTE: &str = "/v1/admin/config/plans/{id}";
 pub(super) const CONFIG_ACKNOWLEDGEMENTS_ADMIN_ROUTE: &str =
     "/v1/admin/config/plans/{id}/acknowledgements";
+pub(super) const CONFIG_EXPORTS_ADMIN_ROUTE: &str = "/v1/admin/config/exports";
 pub(super) const CONFIG_ROLLBACK_ADMIN_ROUTE: &str = "/v1/admin/config/rollback/{id}";
 pub(super) const CONFIG_OPERATION_ADMIN_ROUTE: &str = "/v1/admin/config/operations/{id}";
 pub(super) const CONFIG_CAPABILITIES_ADMIN_ROUTE: &str = "/v1/admin/config/capabilities";
@@ -165,6 +166,7 @@ pub(super) const ADMIN_CONFIG_READ_PERMISSION: &str = "admin:config:read";
 /// Validates a submitted configuration bundle and plans a change with it
 /// (issue #242, ADR-0008). It records nothing.
 pub(super) const ADMIN_CONFIG_VALIDATE_PERMISSION: &str = "admin:config:validate";
+pub(super) const ADMIN_CONFIG_EXPORT_PERMISSION: &str = "admin:config:export";
 /// Reads the MCP client configuration templates (issue #242, ADR-0008). It
 /// is not `admin:config:read` and implies nothing else: the templates name
 /// only the gateway's public MCP endpoint and hold no credential.
@@ -218,12 +220,13 @@ pub(super) const ADMIN_PRINCIPALS_WRITE_PERMISSION: &str = "admin:principals:wri
 /// validation reports an `admin:` grant outside it that no route of the
 /// policy requires (`admin_permission_unknown`). A test scans the sources so
 /// that a permission declared anywhere else cannot be left out.
-pub(crate) const ADMIN_PERMISSIONS: [&str; 35] = [
+pub(crate) const ADMIN_PERMISSIONS: [&str; 36] = [
     ADMIN_AUDIT_READ_PERMISSION,
     ADMIN_AUDIT_STREAM_PERMISSION,
     ADMIN_STATUS_READ_PERMISSION,
     ADMIN_CONFIG_READ_PERMISSION,
     ADMIN_CONFIG_VALIDATE_PERMISSION,
+    ADMIN_CONFIG_EXPORT_PERMISSION,
     gateway_config::revisions::ADMIN_CONFIG_WRITE,
     gateway_config::revisions::ADMIN_CONFIG_SECRETS_WRITE,
     ADMIN_MCP_CLIENTS_READ_PERMISSION,
@@ -369,6 +372,7 @@ pub(super) struct AdminRoutes {
     pub(super) config_revisions_route: String,
     pub(super) config_revision_route: String,
     pub(super) config_validate_route: String,
+    pub(super) config_exports_route: String,
     pub(super) config_plans_route: String,
     pub(super) config_plan_route: String,
     pub(super) config_acknowledgements_route: String,
@@ -505,6 +509,7 @@ impl AdminRoutes {
             config_revisions_route: format!("{api_prefix}/config/revisions"),
             config_revision_route: format!("{api_prefix}/config/revisions/{{id}}"),
             config_validate_route: format!("{api_prefix}/config/validate"),
+            config_exports_route: format!("{api_prefix}/config/exports"),
             config_plans_route: format!("{api_prefix}/config/plans"),
             config_plan_route: format!("{api_prefix}/config/plans/{{id}}"),
             config_acknowledgements_route: format!(

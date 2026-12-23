@@ -562,7 +562,7 @@ All routes live under `/v1{ADMIN_PREFIX}` on the admin listener, honoring a cust
 | `POST /config/revisions/{id}/activate` | Activate a staged `live`-class revision | `admin:config:write` and the union |
 | `POST /config/rollback/{id}` | Create a new forward revision from a prior one, bound to a rollback plan; `If-Match` and `Idempotency-Key` required | `admin:config:write` and the union |
 | `GET /config/operations/{id}` | Desired, active, restart, and readiness state of one operation | `admin:config:read` |
-| `POST /config/exports` | Release a reference-only export; the `config.exported` event is accepted before any byte is released | `admin:config:export` |
+| `POST /config/exports` | Release a reference-only export; the `config.exported` event is accepted before any byte is released | `admin:config:export`, and `admin:policy:read` and `admin:tools:read` for the documents it holds |
 | `GET /setup/status` | Readiness checklist derived from authoritative state | `admin:config:read` |
 | `POST /diagnostics` | Run fixed check IDs against persisted targets | `admin:diagnostics:run` |
 | `GET /mcp/client-configs` | Credential-free client templates | `admin:mcp:clients:read` |

@@ -636,8 +636,7 @@ today:
   `unplaced`, and the bundle front end must refuse it until the ADR decides.
   (`OPENAPI_SPEC_PATH`, which the ADR makes not representable in `v1alpha1`,
   is catalogued `not_representable` with the legacy JWT provider.)
-- **Exportability and template placeholders, membership of the
-  static-configuration fingerprint, and doctor checks.** `ha.rs` stays the
+- **Membership of the static-configuration fingerprint, and doctor checks.** `ha.rs` stays the
   authority on the fingerprint.
 - **Renderer coverage.** A native, Compose, or Kubernetes deployment sets
   the environment directly, so every field is available there; no renderer

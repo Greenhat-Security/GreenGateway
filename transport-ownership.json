@@ -7074,7 +7074,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::routing::add_admin_api_routes#1",
-      "sha256": "035f9dc7972ce76f1a56f472429711b35f2bbee88b5852ca63e627ae3e71058d",
+      "sha256": "7960c222ff1bc3def9f210d88c3ca54bbafe55848561b1f02344b0a36d6a3605",
       "owner": "GreenGateway maintainers",
       "purpose": "Registers authenticated approval, keyed preparation and token revocation routes alongside the owner-scoped policy replay registry."
     },
@@ -17664,6 +17664,26 @@
       "sha256": "be2ea4dde034c7add7b10c2abba92d2f8b0771201d9d83cc9339f9b57002b80f",
       "owner": "GreenGateway maintainers: operator CLI (#242)",
       "purpose": "Reviewed for #242 PR 16 (ggctl deploy render): sets the Unix mode of a rendered directory (0755) or file (0644) through PermissionsExt before the staging directory is renamed into place; the files hold no secret and the container's account reads them. Local filesystem only; no network or process capability."
+    },
+    {
+      "file": "gateway/src/admin_config_exports.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::admin_config_exports::use super :: *#1",
+      "sha256": "5d9f812e6d6973f484fcf6f9205e773ecbb4503112229f85e702d7904367395b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/main.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::use admin_config_exports :: *#1",
+      "sha256": "12c9ff802e211f2115d45f4891ae036ce5b53f7292eedd89a75d5601ad739bde",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     }
   ]
 }

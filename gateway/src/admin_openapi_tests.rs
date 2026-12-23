@@ -39,6 +39,7 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     ("/v1{ADMIN_PREFIX}/config/revisions", Documented),
     ("/v1{ADMIN_PREFIX}/config/revisions/{id}", Documented),
     ("/v1{ADMIN_PREFIX}/config/validate", Documented),
+    ("/v1{ADMIN_PREFIX}/config/exports", Documented),
     ("/v1{ADMIN_PREFIX}/config/plans", Documented),
     ("/v1{ADMIN_PREFIX}/config/plans/{id}", Documented),
     (
@@ -266,6 +267,7 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         config_revisions_route,
         config_revision_route,
         config_validate_route,
+        config_exports_route,
         config_plans_route,
         config_plan_route,
         config_acknowledgements_route,
@@ -357,6 +359,7 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         ("config_revisions_route", config_revisions_route),
         ("config_revision_route", config_revision_route),
         ("config_validate_route", config_validate_route),
+        ("config_exports_route", config_exports_route),
         ("config_plans_route", config_plans_route),
         ("config_plan_route", config_plan_route),
         (
@@ -1210,6 +1213,8 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
     ("#/components/schemas/ConfigPlan", "rollbackOf"),
     // Only an invalid candidate has diagnostics.
     ("#/components/schemas/ConfigError", "diagnostics"),
+    // Optional in the request, defaulting to a plain export.
+    ("#/components/schemas/ConfigExportRequest", "template"),
     ("#/components/schemas/ServiceTokenRecord", "expires_at"),
     ("#/components/schemas/ServiceTokenRecord", "last_used_at"),
     ("#/components/schemas/ServiceTokenRecord", "revoked_at"),

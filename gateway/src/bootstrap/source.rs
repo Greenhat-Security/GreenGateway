@@ -83,7 +83,7 @@ pub(crate) fn compile_source(
     mut get_var: impl FnMut(&str) -> Result<String, std::env::VarError>,
     references: SecretReferences,
 ) -> Result<config::Config, StartupFailure> {
-    use gateway_config::bundle::BindRefusal;
+    use gateway_config::bundle::{export::HostInputs, BindRefusal};
 
     // Every accepted deployment has a plan once the host's inputs are bound.
     // One that has none is refused, never served without what it lacks.
@@ -91,8 +91,8 @@ pub(crate) fn compile_source(
     let source = config::source::select(&mut get_var).map_err(StartupFailure::Configuration)?;
     let (bundle, directory, ledger) = match source {
         config::source::SelectedSource::Environment => {
-            return config::compile(get_var)
-                .map(config::into_config)
+            return config::compile(&mut get_var)
+                .map(|plan| config::from_environment(plan, get_var))
                 .map_err(StartupFailure::Configuration);
         }
         config::source::SelectedSource::Bundle(mount) => {
@@ -110,6 +110,7 @@ pub(crate) fn compile_source(
             (bundle, bound, Some((directory, ledger, revision)))
         }
     };
+    let host_inputs = HostInputs::beside_bundle(&mut get_var);
     let refused = |refusal| match refusal {
         BindRefusal::Bundle(diagnostics) => StartupFailure::Bundle(diagnostics),
         BindRefusal::Bootstrap(error) => StartupFailure::Configuration(error),
@@ -148,6 +149,7 @@ pub(crate) fn compile_source(
         }
     };
     config.bundle = Some(authority.ok_or_else(unavailable)?);
+    config.host_inputs = host_inputs.into();
     Ok(config)
 }
 
