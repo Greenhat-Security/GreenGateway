@@ -1,6 +1,5 @@
 - main:
   - region "Policy Studio":
-    - paragraph: Policy
     - heading "Policy Studio" [level=2]
     - text: Draft saved
     - navigation "Rules workspace":
@@ -16,7 +15,6 @@
         - /url: /admin/policy/history
     - status
     - region "Your drafts":
-      - paragraph: Workspace
       - heading "Your drafts" [level=3]
       - text: 1 of 8
       - paragraph: Drafts are kept on the gateway, visible only to you, and expire 24 hours after their last save. Editing one changes nothing live; only publishing does.
@@ -24,9 +22,9 @@
         - listitem:
           - code: pd_dddddddddddddddddddddddddddddddd
           - text: Open Revision 2, saved
-          - time: 2026-10-28T09:30:00Z
+          - time: 2026-10-28 09:30:00 UTC
           - text: ", expires"
-          - time: 2026-10-29T09:30:00Z
+          - time: 2026-10-29 09:30:00 UTC
           - button "Open draft pd_dddddddddddddddddddddddddddddddd" [disabled]: Open now
       - button "New draft from live policy"
       - paragraph: Copies the live policy into a new draft pinned to its current revision.
@@ -62,7 +60,7 @@
         - code: "000000000000"
       - term: Expires
       - definition:
-        - time: 2026-10-29T09:30:00Z
+        - time: 2026-10-29 09:30:00 UTC
       - button "Save draft" [disabled]
       - button "Discard edits" [disabled]
       - button "Rebase onto live policy" [disabled]
@@ -152,7 +150,6 @@
         - button "Add rule"
       - complementary "Validation and changes":
         - region "Diagnostics":
-          - paragraph: Validation
           - heading "Diagnostics" [level=3]
           - status: Valid, with 1 risk.
           - list "Policy diagnostics":
@@ -171,6 +168,5 @@
             - code: sha256:workbench-source
           - button "Validate again"
         - region "Changes":
-          - paragraph: Compared with live
           - heading "Changes" [level=3]
           - paragraph: This candidate is the same as live revision "sha256:workbench-live".

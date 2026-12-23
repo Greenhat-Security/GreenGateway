@@ -536,8 +536,13 @@ async function assertThemeAndShellLayout(
   theme: 'light' | 'dark',
 ) {
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+  // A small screen keeps the sidebar in a drawer behind the menu button.
   await expect(
-    page.getByRole('navigation', { name: 'Admin sections' }),
+    page
+      .getByRole('navigation', { name: 'Admin sections' })
+      .or(page.getByRole('button', { name: 'Open menu' }))
+      .filter({ visible: true })
+      .first(),
   ).toBeVisible();
 
   const layout = await page.evaluate(() => {

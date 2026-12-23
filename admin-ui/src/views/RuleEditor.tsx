@@ -31,6 +31,7 @@ import {
   fetchTrafficEndpoints,
 } from '../lib/traffic';
 import { RuleWorkspaceNav } from './RuleWorkspaceNav';
+import { EventTime } from './EventTime';
 
 export const RULE_PREVIEW_DEBOUNCE_MS = 450;
 
@@ -517,7 +518,6 @@ export function RuleEditor() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Policy</p>
             <h2 id="rule-editor-heading">{heading}</h2>
           </div>
           <span className="result-count">
@@ -549,7 +549,6 @@ export function RuleEditor() {
                 aria-labelledby="rule-match-heading"
               >
                 <div className="section-heading">
-                  <p className="eyebrow">Matcher</p>
                   <h3 id="rule-match-heading">Request shape</h3>
                 </div>
 
@@ -666,7 +665,6 @@ export function RuleEditor() {
                 aria-labelledby="rule-principal-heading"
               >
                 <div className="section-heading">
-                  <p className="eyebrow">Principal</p>
                   <h3 id="rule-principal-heading">Caller constraints</h3>
                 </div>
 
@@ -744,7 +742,6 @@ export function RuleEditor() {
                 aria-labelledby="rule-action-heading"
               >
                 <div className="section-heading">
-                  <p className="eyebrow">Decision</p>
                   <h3 id="rule-action-heading">Action</h3>
                 </div>
                 <fieldset className="action-fieldset">
@@ -924,7 +921,6 @@ function RulePreviewPanel({
     <aside className="rule-preview-panel" aria-labelledby="rule-preview-heading">
       <div className="section-heading logs-heading">
         <div>
-          <p className="eyebrow">Live preview</p>
           <h3 id="rule-preview-heading">Historical matches</h3>
         </div>
         <label className="rule-preview-window">
@@ -1090,9 +1086,7 @@ function PreviewResult({
                   <dd>{activeRuleLabel(sample)}</dd>
                 </div>
               </dl>
-              <time className="timestamp-cell" dateTime={sample.timestamp}>
-                {sample.timestamp}
-              </time>
+              <EventTime value={sample.timestamp} />
             </article>
           ))}
         </div>
@@ -1209,7 +1203,6 @@ function RuleLogicSummary({ rule }: { rule: PolicyRule }) {
       aria-labelledby="rule-logic-summary-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Policy logic</p>
         <h3 id="rule-logic-summary-heading">Rule logic</h3>
       </div>
       <div className="rule-summary-box">

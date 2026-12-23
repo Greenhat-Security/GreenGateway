@@ -24,6 +24,7 @@ import {
   type SuggestionMark,
 } from './model';
 import type { SuggestionFilter, SuggestionListHandle } from './useSuggestionList';
+import { EventTime } from '../../EventTime';
 
 // Where Review in draft writes the rule: a new draft copied from the live
 // policy, or the draft open in the Studio.
@@ -355,7 +356,6 @@ export function SuggestionsPanel({
     <section className="workbench-panel policy-studio-suggestions" aria-labelledby={headingId}>
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Discovery</p>
           <h3 id={headingId}>Suggestions</h3>
         </div>
         {canList && list.loadedAt !== null ? (
@@ -703,7 +703,7 @@ function SuggestionRow({
         <div>
           <dt>Revision</dt>
           <dd>
-            {suggestion.revision}, updated <time dateTime={suggestion.updated_at}>{suggestion.updated_at}</time>
+            {suggestion.revision}, updated <EventTime value={suggestion.updated_at} />
           </dd>
         </div>
       </dl>

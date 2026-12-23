@@ -1,0 +1,205 @@
+/* Design tokens. Tier 1 holds raw values, tier 2 gives them meaning per theme,
+   tier 3 names the few components that need a value of their own. Views use
+   tiers 2 and 3. Every text and background pair below meets WCAG AA (4.5:1). */
+:root {
+  /* Tier 1: brand green ramp */
+  --gh-ref-green-50: #eef8f0;
+  --gh-ref-green-100: #d8efdd;
+  --gh-ref-green-200: #b4dfbe;
+  --gh-ref-green-300: #82c893;
+  --gh-ref-green-400: #5fd184;
+  --gh-ref-green-500: #35b566;
+  --gh-ref-green-600: #0f8a3d;
+  --gh-ref-green-700: #0f7a35;
+  --gh-ref-green-800: #0b5f2c;
+  --gh-ref-green-900: #0b3b2c;
+  --gh-ref-green-950: #0b2118;
+
+  /* Tier 1: neutral ramp (green-tinted) */
+  --gh-ref-neutral-0: #ffffff;
+  --gh-ref-neutral-50: #f9fbf9;
+  --gh-ref-neutral-100: #f4f7f4;
+  --gh-ref-neutral-200: #e9efea;
+  --gh-ref-neutral-300: #d9e2da;
+  --gh-ref-neutral-400: #a8b9ad;
+  --gh-ref-neutral-500: #64756a;
+  --gh-ref-neutral-600: #4b5d52;
+  --gh-ref-neutral-700: #36473d;
+  --gh-ref-neutral-800: #22302a;
+  --gh-ref-neutral-900: #131d18;
+  --gh-ref-neutral-950: #0d1511;
+
+  /* Tier 1: support hues */
+  --gh-ref-blue-600: #2563eb;
+  --gh-ref-blue-50: #edf3fe;
+  --gh-ref-amber-600: #d97706;
+  --gh-ref-amber-50: #fef6e7;
+  --gh-ref-red-600: #dc2626;
+  --gh-ref-red-50: #fef2f2;
+
+  /* Tier 1: spacing (4px base) */
+  --gh-ref-space-1: 4px;
+  --gh-ref-space-2: 8px;
+  --gh-ref-space-3: 12px;
+  --gh-ref-space-4: 16px;
+  --gh-ref-space-5: 20px;
+  --gh-ref-space-6: 24px;
+  --gh-ref-space-8: 32px;
+  --gh-ref-space-12: 48px;
+  --gh-ref-space-16: 64px;
+
+  /* Tier 1: radius */
+  --gh-ref-radius-sm: 6px;
+  --gh-ref-radius-md: 8px;
+  --gh-ref-radius-lg: 12px;
+  --gh-ref-radius-full: 9999px;
+
+  /* Tier 1: font primitives */
+  --gh-ref-font-body:
+    "Segoe UI Variable Text", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --gh-ref-font-display:
+    "Segoe UI Variable Display", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --gh-ref-font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Courier New", monospace;
+
+  /* Tier 1: type scale */
+  --gh-type-h2: 26px;
+  --gh-lh-h2: 1.2;
+  --gh-type-h4: 20px;
+  --gh-lh-h4: 1.3;
+  --gh-type-h5: 16px;
+  --gh-lh-h5: 1.4;
+  --gh-type-body: 15px;
+  --gh-lh-body: 1.55;
+  --gh-type-body-sm: 14px;
+  --gh-lh-body-sm: 1.5;
+  --gh-type-caption: 12.5px;
+  --gh-lh-caption: 1.45;
+
+  /* Tier 1: motion */
+  --gh-ref-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --gh-ref-duration-fast: 100ms;
+  --gh-ref-duration-base: 150ms;
+  --gh-ref-duration-slow: 220ms;
+
+  /* Tier 2: semantic (light/default) */
+  color-scheme: light;
+  /* canvas: cards, tables and controls. surface: the page behind them.
+     raised: a quiet area inside a card, such as a table header. */
+  --gh-sys-bg-canvas: var(--gh-ref-neutral-0);
+  --gh-sys-bg-surface: var(--gh-ref-neutral-100);
+  --gh-sys-bg-raised: var(--gh-ref-neutral-50);
+  --gh-sys-bg-hover: var(--gh-ref-neutral-200);
+  --gh-sys-fg: var(--gh-ref-neutral-950);
+  --gh-sys-fg-muted: var(--gh-ref-neutral-600);
+  --gh-sys-fg-subtle: var(--gh-ref-neutral-500);
+  --gh-sys-primary: var(--gh-ref-green-700);
+  --gh-sys-primary-text: var(--gh-ref-green-700);
+  --gh-sys-primary-hover: var(--gh-ref-green-800);
+  --gh-sys-primary-pressed: var(--gh-ref-green-900);
+  --gh-sys-on-primary: #ffffff;
+  --gh-sys-primary-subtle: var(--gh-ref-green-50);
+  --gh-sys-success: var(--gh-ref-green-600);
+  --gh-sys-success-text: var(--gh-ref-green-800);
+  --gh-sys-success-subtle: #e3f4e7;
+  --gh-sys-info: var(--gh-ref-blue-600);
+  --gh-sys-info-subtle: var(--gh-ref-blue-50);
+  --gh-sys-warning: var(--gh-ref-amber-600);
+  --gh-sys-warning-text: #92400e;
+  --gh-sys-warning-subtle: var(--gh-ref-amber-50);
+  --gh-sys-danger: var(--gh-ref-red-600);
+  --gh-sys-danger-text: #b91c1c;
+  --gh-sys-danger-subtle: var(--gh-ref-red-50);
+  --gh-sys-border: var(--gh-ref-neutral-300);
+  --gh-sys-border-control: #b6c4b9;
+  --gh-sys-border-hover: var(--gh-ref-neutral-500);
+  --gh-sys-focus-ring: var(--gh-ref-green-600);
+  --gh-sys-shadow-1: 0 1px 2px rgba(13, 21, 17, 0.05);
+  --gh-sys-shadow-3: 0 6px 20px rgba(13, 21, 17, 0.1);
+  --gh-sys-shadow-4: 0 16px 48px rgba(13, 21, 17, 0.28);
+  --gh-sys-scrim: rgba(13, 21, 17, 0.5);
+
+  /* Tier 3: component */
+  --gh-comp-button-radius: var(--gh-ref-radius-sm);
+  --gh-comp-input-radius: var(--gh-ref-radius-sm);
+  --gh-comp-card-radius: 10px;
+  --gh-comp-control-h: 38px;
+  --gh-comp-table-row-hover: var(--gh-ref-neutral-50);
+  --gh-comp-event-json-bg: var(--gh-ref-neutral-950);
+
+  /* The sidebar is dark green in both themes. */
+  --gh-comp-sidebar-w: 236px;
+  --gh-comp-sidebar-bg: var(--gh-ref-green-950);
+  --gh-comp-sidebar-fg: #b7cbbf;
+  --gh-comp-sidebar-label: #86a092;
+  --gh-comp-sidebar-hover: rgba(255, 255, 255, 0.06);
+  --gh-comp-sidebar-active: rgba(95, 209, 132, 0.15);
+  --gh-comp-sidebar-accent: var(--gh-ref-green-400);
+  --gh-comp-topbar-h: 52px;
+
+  font-family: var(--gh-ref-font-body);
+  color: var(--gh-sys-fg);
+  background: var(--gh-sys-bg-surface);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --gh-sys-bg-canvas: #16211b;
+  --gh-sys-bg-surface: #0e1612;
+  --gh-sys-bg-raised: #1b2821;
+  --gh-sys-bg-hover: #24332b;
+  --gh-sys-fg: #e9f1eb;
+  --gh-sys-fg-muted: #aabcb0;
+  --gh-sys-fg-subtle: #91a598;
+  /* Dark text on a bright green: white on it would miss 4.5:1. */
+  --gh-sys-primary: var(--gh-ref-green-500);
+  --gh-sys-on-primary: #04150b;
+  --gh-sys-primary-text: var(--gh-ref-green-400);
+  --gh-sys-primary-hover: var(--gh-ref-green-400);
+  --gh-sys-primary-pressed: var(--gh-ref-green-300);
+  --gh-sys-primary-subtle: rgba(53, 181, 102, 0.13);
+  --gh-sys-success: var(--gh-ref-green-500);
+  --gh-sys-success-text: #7fdc9d;
+  --gh-sys-success-subtle: rgba(53, 181, 102, 0.16);
+  --gh-sys-info: #60a5fa;
+  --gh-sys-info-subtle: rgba(96, 165, 250, 0.12);
+  --gh-sys-warning: #f59e0b;
+  --gh-sys-warning-text: #fbbf24;
+  --gh-sys-warning-subtle: rgba(245, 158, 11, 0.13);
+  --gh-sys-danger: #f87171;
+  --gh-sys-danger-text: #fca5a5;
+  --gh-sys-danger-subtle: rgba(248, 113, 113, 0.13);
+  --gh-sys-border: #2a3a31;
+  --gh-sys-border-control: #47594e;
+  --gh-sys-border-hover: #7b9184;
+  --gh-sys-focus-ring: var(--gh-ref-green-400);
+  --gh-sys-shadow-1: none;
+  --gh-sys-shadow-3: 0 6px 20px rgba(0, 0, 0, 0.45);
+  --gh-sys-shadow-4: 0 16px 48px rgba(0, 0, 0, 0.6);
+  --gh-sys-scrim: rgba(0, 0, 0, 0.6);
+
+  --gh-comp-table-row-hover: #1b2821;
+  --gh-comp-event-json-bg: #08110b;
+  --gh-comp-sidebar-bg: #0a1510;
+}
+
+/* Fingers need more room than a mouse pointer. */
+@media (max-width: 959px), (pointer: coarse) {
+  :root {
+    --gh-comp-control-h: 44px;
+  }
+}
+
+/* Every transition takes its time from these tokens. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --gh-ref-duration-fast: 0ms;
+    --gh-ref-duration-base: 0ms;
+    --gh-ref-duration-slow: 0ms;
+  }
+}

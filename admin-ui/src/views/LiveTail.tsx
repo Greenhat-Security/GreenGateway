@@ -12,6 +12,8 @@ import {
   fetchPolicy,
   isAuthMethodName,
 } from '../lib/policy';
+import { Icon } from '../navigation';
+import { EventTime } from './EventTime';
 
 export const LIVE_TAIL_EVENT_LIMIT = 500;
 export const LIVE_TAIL_RECONNECT_DELAY_MS = 500;
@@ -207,7 +209,6 @@ export function LiveTail() {
       <section className="panel logs-panel" aria-labelledby="live-heading">
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Audit</p>
             <h2 id="live-heading">Live tail</h2>
           </div>
           <div className="live-summary">
@@ -217,11 +218,19 @@ export function LiveTail() {
               {connectionLabel(visibleConnectionState)}
             </span>
             <span className="result-count">{events.length} events</span>
+            <button
+              type="button"
+              className="primary-button"
+              onClick={togglePaused}
+            >
+              {isPaused ? 'Resume' : 'Pause'}
+            </button>
           </div>
         </div>
 
-        <div className="filter-form live-filter-form">
-          <div className="filter-grid live-filter-grid">
+        <div className="filter-form filter-bar">
+          <div className="filter-bar-body">
+          <div className="filter-grid">
             <label>
               Event type
               <input
@@ -246,13 +255,6 @@ export function LiveTail() {
           <div className="form-actions">
             <button
               type="button"
-              className="primary-button"
-              onClick={togglePaused}
-            >
-              {isPaused ? 'Resume' : 'Pause'}
-            </button>
-            <button
-              type="button"
               className="secondary-button"
               onClick={clearFilters}
               disabled={
@@ -262,6 +264,7 @@ export function LiveTail() {
             >
               Clear filters
             </button>
+          </div>
           </div>
         </div>
 
@@ -273,13 +276,13 @@ export function LiveTail() {
 
         {events.length > 0 ? (
           <div className="table-scroll">
-            <table className="logs-table">
+            <table className="logs-table stack-table">
               <thead>
                 <tr>
                   <th>
                     <span className="sr-only">Expand</span>
                   </th>
-                  <th>Timestamp</th>
+                  <th>Time (UTC)</th>
                   <th>Event type</th>
                   <th>Principal</th>
                   <th>Path</th>
@@ -294,9 +297,9 @@ export function LiveTail() {
                   return (
                     <Fragment key={event.event_id}>
                       <tr
-                        className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
+                        className={`event-row expandable-row ${index % 2 === 1 ? 'is-even' : ''}`}
                       >
-                        <td>
+                        <td className="expand-cell">
                           <button
                             type="button"
                             className="expand-button"
@@ -304,16 +307,20 @@ export function LiveTail() {
                             aria-label={`${isExpanded ? 'Collapse' : 'Expand'} event ${event.event_id}`}
                             onClick={() => toggleExpanded(event.event_id)}
                           >
-                            {isExpanded ? '-' : '+'}
+                            <Icon name="chevron" />
                           </button>
                         </td>
-                        <td>{event.timestamp}</td>
-                        <td>{event.event_type}</td>
-                        <td>{event.actor?.user_id ?? '-'}</td>
-                        <td>{displayPayloadField(event, 'path')}</td>
-                        <td>{displayPayloadField(event, 'status')}</td>
-                        <td>{event.request_id}</td>
-                        <td>
+                        <td data-label="Time (UTC)">
+                          <EventTime value={event.timestamp} precise />
+                        </td>
+                        <td data-label="Event type">{event.event_type}</td>
+                        <td data-label="Principal">{event.actor?.user_id ?? '-'}</td>
+                        <td data-label="Path">{displayPayloadField(event, 'path')}</td>
+                        <td data-label="Status">{displayPayloadField(event, 'status')}</td>
+                        <td data-label="Request ID">
+                          <code className="request-id">{event.request_id}</code>
+                        </td>
+                        <td data-label="Actions">
                           <div className="signal-actions">
                             <button
                               type="button"

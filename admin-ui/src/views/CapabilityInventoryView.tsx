@@ -20,6 +20,7 @@ import {
   getCapability,
   listCapabilityInventory,
 } from '../lib/capabilityInventory';
+import { FilterBar } from './FilterBar';
 
 type InventoryViewError = {
   kind:
@@ -235,7 +236,6 @@ export function CapabilityInventoryView() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Tools</p>
             <h2 id="capability-inventory-heading">Capability inventory</h2>
           </div>
           <span className="result-count">{resultCount}</span>
@@ -246,8 +246,8 @@ export function CapabilityInventoryView() {
           gateway&apos;s current connection, availability, and policy state.
         </p>
 
-        <form className="filter-form" onSubmit={applyFilters}>
-          <div className="filter-grid capability-filter-grid">
+        <FilterBar applied={appliedFilters} onSubmit={applyFilters}>
+          <div className="filter-grid">
             <label>
               Search
               <input
@@ -354,7 +354,7 @@ export function CapabilityInventoryView() {
               Clear
             </button>
           </div>
-        </form>
+        </FilterBar>
 
         <div
           className="sr-only capability-live-region"
@@ -388,7 +388,7 @@ export function CapabilityInventoryView() {
         {capabilities.length > 0 ? (
           <>
             <div className="table-scroll">
-              <table className="logs-table capability-table">
+              <table className="logs-table capability-table stack-table">
                 <thead>
                   <tr>
                     <th>Capability</th>
@@ -627,7 +627,6 @@ export function CapabilityDetail() {
       >
         <div className="section-heading logs-heading traffic-detail-heading">
           <div>
-            <p className="eyebrow">Capability</p>
             <h2 id="capability-detail-heading">{heading}</h2>
           </div>
           <div className="capability-actions">
@@ -690,7 +689,6 @@ function CapabilitySummarySection({
       aria-labelledby="capability-summary-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Runtime</p>
         <h3 id="capability-summary-heading">Summary</h3>
       </div>
 
@@ -816,7 +814,6 @@ function CapabilityProvenanceSection({
       aria-labelledby="capability-provenance-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Origin</p>
         <h3 id="capability-provenance-heading">Provenance</h3>
       </div>
       <dl className="traffic-metadata-grid">
@@ -893,7 +890,6 @@ function CapabilityMappingSection({
       aria-labelledby="capability-mapping-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Dispatch</p>
         <h3 id="capability-mapping-heading">Safe mapping</h3>
       </div>
       <dl className="traffic-metadata-grid">
@@ -972,13 +968,13 @@ function CapabilityMappingSection({
                   <tr
                     key={`${queryParam.arg_name}\n${queryParam.query_name}`}
                   >
-                    <td>
+                    <td data-label="Argument">
                       <code>{queryParam.arg_name}</code>
                     </td>
-                    <td>
+                    <td data-label="Query parameter">
                       <code>{queryParam.query_name}</code>
                     </td>
-                    <td>{queryParam.required ? 'Yes' : 'No'}</td>
+                    <td data-label="Required">{queryParam.required ? 'Yes' : 'No'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1005,10 +1001,9 @@ function CapabilitySchemaSection({
       aria-labelledby="capability-schema-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Contract</p>
         <h3 id="capability-schema-heading">Input JSON schema</h3>
       </div>
-      <pre className="signal-evidence capability-schema">
+      <pre className="capability-schema">
         {JSON.stringify(detail.input_json_schema, null, 2)}
       </pre>
     </section>
@@ -1037,7 +1032,7 @@ function SpecRow({
   );
 
   return (
-    <div>
+    <div className="spec-row">
       <dt>{label}</dt>
       <dd>{content}</dd>
     </div>

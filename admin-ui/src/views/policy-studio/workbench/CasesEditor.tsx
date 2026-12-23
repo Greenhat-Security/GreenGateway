@@ -54,7 +54,6 @@ export function CasesEditor({
     <section className="workbench-cases" aria-labelledby={headingId}>
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Synthetic cases</p>
           <h3 id={headingId}>Cases</h3>
         </div>
         <span className="result-count">

@@ -222,7 +222,6 @@ export function TestsPanel({
     <section className="workbench-panel" aria-labelledby={headingId}>
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Policy tests</p>
           <h3 id={headingId}>Test</h3>
         </div>
       </div>
@@ -342,7 +341,6 @@ function TestReportView({
     <section className="workbench-results" aria-labelledby={headingId}>
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Report</p>
           <h3 id={headingId}>Test report</h3>
         </div>
         <span className={`badge ${status.badge}`}>{status.label}</span>
@@ -388,7 +386,7 @@ function TestReportView({
         <p className="empty-state">Every case passed.</p>
       ) : (
         <div className="table-scroll">
-          <table className="logs-table workbench-table">
+          <table className="logs-table workbench-table stack-table">
             <caption className="sr-only">Policy test cases</caption>
             <thead>
               <tr>
@@ -420,15 +418,15 @@ function TestCaseRow({ entry }: { entry: PolicyTestCaseResult }) {
   const status = STATUS_TEXT[entry.status];
   return (
     <tr>
-      <th scope="row">
+      <th scope="row" data-label="Case">
         <code>{entry.id}</code>
       </th>
-      <td>{caseKindLabel(entry.kind)}</td>
-      <td>
+      <td data-label="Kind">{caseKindLabel(entry.kind)}</td>
+      <td data-label="Result">
         <span className={`badge ${status.badge}`}>{status.label}</span>
       </td>
-      <td>{describeOutcome(entry.expected)}</td>
-      <td>
+      <td data-label="Expected">{describeOutcome(entry.expected)}</td>
+      <td data-label="Answered">
         {entry.actual === null ? (
           <>
             Refused by the evaluator{entry.error ? <>: <code>{entry.error}</code></> : null}
@@ -445,7 +443,7 @@ function TestCaseRow({ entry }: { entry: PolicyTestCaseResult }) {
           </>
         )}
       </td>
-      <td>{entry.mismatches.length > 0 ? entry.mismatches.join(', ') : '—'}</td>
+      <td data-label="Did not hold">{entry.mismatches.length > 0 ? entry.mismatches.join(', ') : '—'}</td>
     </tr>
   );
 }

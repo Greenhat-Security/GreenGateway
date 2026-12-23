@@ -1,6 +1,7 @@
-import { useAdminIdentityVersion, useAdminUnauthenticated } from './lib/adminCapabilities';
+import { useAdminCapabilities, useAdminIdentityVersion, useAdminUnauthenticated } from './lib/adminCapabilities';
 import { adminIdentityChanged, adminNavigationChanged, subscribeAdminSession } from './lib/adminSession';
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   BrowserRouter,
   Link,
@@ -32,6 +33,7 @@ import {
   CapabilityDetail,
   CapabilityInventoryView,
 } from './views/CapabilityInventoryView';
+import { DASHBOARD, Icon, NAV_GROUPS, pageForPath, type NavItem } from './navigation';
 import { ClusterView } from './views/ClusterView';
 import { ConnectionDetail } from './views/ConnectionDetail';
 import { ConnectionEditor } from './views/ConnectionEditor';
@@ -58,6 +60,8 @@ import { TokensView } from './views/TokensView';
 import { ToolPlayground } from './views/ToolPlayground';
 
 const THEME_STORAGE_KEY = 'greengateway_admin_theme';
+// The sidebar's breakpoint in styles/shell.css.
+const WIDE_LAYOUT = '(min-width: 960px)';
 
 type ThemeName = 'light' | 'dark';
 
@@ -124,11 +128,44 @@ export function AdminShell() {
   );
   // One discovery answer for this page load, shared by the completion and the panel.
   const [authDiscovery] = useState(() => createAdminAuthDiscovery());
-  const pageTitle = pageTitleForPath(location.pathname);
+  const page = pageForPath(location.pathname);
+  const [navOpen, setNavOpen] = useState(false);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  // Closing by hand returns focus to the menu button; following a link leaves
+  // it to the new page.
+  const closeNav = useCallback((returnFocus: boolean) => {
+    // The button sits in the inert part of the page until this has rendered.
+    flushSync(() => setNavOpen(false));
+    if (returnFocus) menuButtonRef.current?.focus();
+  }, []);
+
+  useEffect(() => { setNavOpen(false); }, [location]);
+
+  // On a small screen the sidebar is a drawer over an inert page.
+  useEffect(() => {
+    if (!navOpen) return;
+    const sidebar = sidebarRef.current;
+    (sidebar?.querySelector<HTMLElement>('.nav-item.active') ??
+      sidebar?.querySelector<HTMLElement>('.nav-item'))?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeNav(true);
+    };
+    // The wide layout has no drawer to close, so it must not stay inert.
+    const wide = window.matchMedia?.(WIDE_LAYOUT);
+    const onWide = () => { if (wide?.matches) setNavOpen(false); };
+    document.addEventListener('keydown', onKeyDown);
+    wide?.addEventListener('change', onWide);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      wide?.removeEventListener('change', onWide);
+    };
+  }, [navOpen, closeNav]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorageOrNull()?.setItem(THEME_STORAGE_KEY, theme);
   }, [theme]);
 
   useEffect(() => {
@@ -141,103 +178,101 @@ export function AdminShell() {
   }, [authDiscovery]);
 
   function toggleTheme() {
-    setTheme((current) => (current === 'dark' ? 'light' : 'dark'));
+    const next = theme === 'dark' ? 'light' : 'dark';
+    localStorageOrNull()?.setItem(THEME_STORAGE_KEY, next);
+    setTheme(next);
+  }
+
+  // The hash belongs to sign-in completion, so the link must not change it.
+  function skipToContent(event: MouseEvent) {
+    event.preventDefault();
+    contentRef.current?.focus();
   }
 
   return (
-    <div className="admin-shell">
-      <aside className="sidebar" aria-label="Admin navigation">
-        <div className="logo" aria-label="GreenGateway admin">
-          <span className="logo-mark" aria-hidden="true">
-            GG
-          </span>
-          <span className="logo-word">GreenGateway</span>
-          <span className="logo-badge">GG</span>
+    <div className={navOpen ? 'admin-shell is-nav-open' : 'admin-shell'}>
+      <a className="skip-link" href="#content" onClick={skipToContent}>
+        Skip to content
+      </a>
+      <aside
+        className="sidebar"
+        id="admin-sidebar"
+        aria-label="Admin navigation"
+        ref={sidebarRef}
+      >
+        <div className="sidebar-head">
+          <div className="logo">
+            <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
+              <path d="M11 1.5 19.5 5v6c0 5-3.5 8-8.5 9.5C6 19 2.5 16 2.5 11V5Z" fill="currentColor" />
+              <path d="M6 11h9M11.5 7.5 15 11l-3.5 3.5" stroke="#0b2118" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>GreenGateway</span>
+          </div>
+          <button
+            type="button"
+            className="icon-button nav-close"
+            aria-label="Close menu"
+            onClick={() => closeNav(true)}
+          >
+            <Icon name="close" size={18} />
+          </button>
         </div>
 
         <nav className="nav-section" aria-label="Admin sections">
-          <p className="nav-label">Admin</p>
-          <NavLink to="/" end className={navItemClassName}>
-            Token/Dashboard
-          </NavLink>
-          <NavLink to="/logs" className={navItemClassName}>
-            Logs
-          </NavLink>
-          <NavLink to="/traffic" className={navItemClassName}>
-            Traffic
-          </NavLink>
-          <NavLink to="/rules" className={navItemClassName}>
-            Rules
-          </NavLink>
-          <NavLink to="/tokens" className={navItemClassName}>
-            Tokens
-          </NavLink>
-          <NavLink to="/connections" className={navItemClassName}>
-            Connections
-          </NavLink>
-          <NavLink to="/tools" end className={navItemClassName}>
-            Tool inventory
-          </NavLink>
-          <NavLink to="/tools/openapi" className={navItemClassName}>
-            OpenAPI tools
-          </NavLink>
-          <NavLink to="/mcp-clients" className={navItemClassName}>
-            MCP clients
-          </NavLink>
-          <NavLink to="/identities" className={navItemClassName}>
-            Identities
-          </NavLink>
-          <NavLink to="/policy/history" className={navItemClassName}>
-            History
-          </NavLink>
-          <NavLink to="/policy/shadow-review" className={navItemClassName}>
-            Shadow review
-          </NavLink>
-          <NavLink to="/signals" className={navItemClassName}>
-            Signals
-          </NavLink>
-          <NavLink to="/policy/rules/editor" className={navItemClassName}>
-            Rule editor
-          </NavLink>
-          <NavLink to="/policy/studio" className={navItemClassName}>
-            Policy Studio
-          </NavLink>
-          <NavLink to="/live" className={navItemClassName}>
-            Live
-          </NavLink>
-          <NavLink to="/cluster" className={navItemClassName}>
-            Cluster
-          </NavLink>
-          <NavLink to="/setup" className={navItemClassName}>
-            Setup Center
-          </NavLink>
-          <NavLink to="/status" className={navItemClassName}>
-            Status
-          </NavLink>
+          <div className="nav-group">
+            <SidebarLink item={DASHBOARD} />
+          </div>
+          {NAV_GROUPS.map((group) => (
+            <div className="nav-group" key={group.label}>
+              <p className="nav-label">{group.label}</p>
+              {group.items.map((item) => (
+                <SidebarLink item={item} key={item.to} />
+              ))}
+            </div>
+          ))}
         </nav>
+      </aside>
+      <button
+        type="button"
+        className="nav-scrim"
+        tabIndex={-1}
+        aria-label="Dismiss menu"
+        onClick={() => closeNav(true)}
+      />
 
-        <div className="sidebar-foot">
+      <div className="main" inert={navOpen}>
+        <header className="topbar">
           <button
             type="button"
-            className="theme-toggle"
+            className="icon-button nav-open"
+            aria-label="Open menu"
+            aria-expanded={navOpen}
+            aria-controls="admin-sidebar"
+            ref={menuButtonRef}
+            onClick={() => setNavOpen(true)}
+          >
+            <Icon name="menu" size={20} />
+          </button>
+          <div className="topbar-trail">
+            {page.group ? <p>{page.group}</p> : null}
+            <h1>{page.title}</h1>
+          </div>
+          {unauthenticated && location.pathname !== '/' ? (
+            <Link className="topbar-sign-in" to="/">
+              Go to sign-in
+            </Link>
+          ) : null}
+          <button
+            type="button"
+            className="icon-button"
             aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-            aria-pressed={theme === 'dark'}
             onClick={toggleTheme}
           >
-            <span>Theme</span>
-            <span className="theme-toggle-pill">
-              {theme === 'dark' ? 'Dark' : 'Light'}
-            </span>
+            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} />
           </button>
-        </div>
-      </aside>
-
-      <div className="main">
-        <header className="topbar">
-          <p className="eyebrow">Admin</p>
-          <h1>{pageTitle}</h1>
         </header>
 
+        <div className="main-content" id="content" tabIndex={-1} ref={contentRef}>
         {unauthenticated && location.pathname !== '/' ? <AdminSessionExpired /> : (
         <Routes key={location.pathname === '/' ? 'dashboard' : identityVersion}>
           <Route
@@ -278,8 +313,22 @@ export function AdminShell() {
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
         )}
+        </div>
       </div>
     </div>
+  );
+}
+
+function SidebarLink({ item }: { item: NavItem }) {
+  return (
+    <NavLink
+      to={item.to}
+      end={item.end}
+      className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}
+    >
+      <Icon name={item.icon} />
+      {item.label}
+    </NavLink>
   );
 }
 
@@ -292,89 +341,47 @@ function Dashboard({
   authCompletionStatus: string | null;
   authDiscovery: AdminAuthDiscoverySource;
 }) {
+  // Signed out, signing in is the only thing to do here, so it comes first.
+  // Keys keep both panels mounted when the order changes.
+  const { status } = useAdminCapabilities();
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => {
+    // A background check keeps the order it found.
+    if (status !== 'loading') setSignedIn(status === 'ready');
+  }, [status]);
+  const traffic = <TrafficOverview key="traffic" />;
+  const token = (
+    <TokenPanel
+      key="token"
+      authRefreshKey={authRefreshKey}
+      authCompletionStatus={authCompletionStatus}
+      authDiscovery={authDiscovery}
+    />
+  );
+
   return (
     <main className="content-grid page-content">
-      <TrafficOverview />
-      <TokenPanel
-        authRefreshKey={authRefreshKey}
-        authCompletionStatus={authCompletionStatus}
-        authDiscovery={authDiscovery}
-      />
+      {signedIn ? [traffic, token] : [token, traffic]}
 
-      <section className="panel" aria-labelledby="views-heading">
+      <section aria-labelledby="views-heading">
         <div className="section-heading">
-          <p className="eyebrow">Workspace</p>
           <h2 id="views-heading">Admin views</h2>
         </div>
-        <div className="view-links">
-          <Link to="/logs">
-            <span>Log explorer</span>
-            <small>Audit history and filters</small>
-          </Link>
-          <Link to="/traffic">
-            <span>Traffic inventory</span>
-            <small>Discovered endpoints and rule coverage</small>
-          </Link>
-          <Link to="/rules">
-            <span>Rulebase</span>
-            <small>Ordered zero trust rules, modes, and evidence</small>
-          </Link>
-          <Link to="/tokens">
-            <span>Tokens</span>
-            <small>Create, rotate, and revoke service tokens</small>
-          </Link>
-          <Link to="/connections">
-            <span>Connections</span>
-            <small>Configure, test, and refresh upstream connections</small>
-          </Link>
-          <Link to="/tools">
-            <span>Tool inventory</span>
-            <small>Review registered tools and connection health</small>
-          </Link>
-          <Link to="/tools/openapi">
-            <span>OpenAPI tools</span>
-            <small>Review OpenAPI tools before registration</small>
-          </Link>
-          <Link to="/identities">
-            <span>Identities</span>
-            <small>Users, bots, issuers, and auth methods</small>
-          </Link>
-          <Link to="/policy/history">
-            <span>Policy history</span>
-            <small>Version timeline and rollback</small>
-          </Link>
-          <Link to="/policy/shadow-review">
-            <span>Shadow review</span>
-            <small>Review would-deny events from shadow rules</small>
-          </Link>
-          <Link to="/signals">
-            <span>Signals</span>
-            <small>Discovery findings and review actions</small>
-          </Link>
-          <Link to="/policy/rules/editor">
-            <span>Rule editor</span>
-            <small>Create or edit one policy rule</small>
-          </Link>
-          <Link to="/policy/studio">
-            <span>Policy Studio</span>
-            <small>Edit the whole policy in a validated draft</small>
-          </Link>
-          <Link to="/live">
-            <span>Live tail</span>
-            <small>Streaming audit events</small>
-          </Link>
-          <Link to="/cluster">
-            <span>Cluster</span>
-            <small>Readiness, replicas, and background task health</small>
-          </Link>
-          <Link to="/setup">
-            <span>Setup Center</span>
-            <small>Production readiness and configuration revisions</small>
-          </Link>
-          <Link to="/status">
-            <span>Status</span>
-            <small>Gateway runtime and config</small>
-          </Link>
+        <div className="view-directory">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label}>
+              <h3>{group.label}</h3>
+              <div className="view-links">
+                {group.items.map((item) => (
+                  <Link to={item.to} key={item.to}>
+                    <Icon name={item.icon} />
+                    <span>{item.title}</span>
+                    <small>{item.description}</small>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
       </section>
     </main>
@@ -527,7 +534,6 @@ function TokenPanel({
   return (
     <section className="panel token-panel" aria-labelledby="token-heading">
       <div className="section-heading">
-        <p className="eyebrow">Authentication</p>
         <h2 id="token-heading">{cookieMode ? 'SSO session' : 'Bearer token'}</h2>
       </div>
       {cookieMode ? (
@@ -813,102 +819,19 @@ function NotFoundPage() {
     <main className="single-page page-content">
       <section className="panel narrow-panel" aria-labelledby="missing-heading">
         <div className="section-heading">
-          <p className="eyebrow">Not found</p>
           <h2 id="missing-heading">Admin route not found</h2>
         </div>
-        <p className="body-copy">Choose an admin view from the sidebar.</p>
+        <p className="body-copy">Choose an admin view from the menu.</p>
       </section>
     </main>
   );
 }
 
-function navItemClassName({ isActive }: { isActive: boolean }): string {
-  return isActive ? 'nav-item active' : 'nav-item';
-}
-
-function pageTitleForPath(pathname: string): string {
-  if (pathname === '/logs') {
-    return 'Log explorer';
-  }
-  if (pathname === '/traffic') {
-    return 'Traffic inventory';
-  }
-  if (pathname === '/traffic/detail') {
-    return 'Traffic detail';
-  }
-  if (pathname === '/rules') {
-    return 'Rulebase';
-  }
-  if (pathname === '/tokens') {
-    return 'Tokens';
-  }
-  if (pathname === '/connections') {
-    return 'Connections';
-  }
-  if (pathname === '/connections/new') {
-    return 'New connection';
-  }
-  if (/^\/connections\/[^/]+\/edit$/.test(pathname)) {
-    return 'Edit connection';
-  }
-  if (/^\/connections\/[^/]+$/.test(pathname)) {
-    return 'Connection details';
-  }
-  if (pathname === '/tools/openapi') {
-    return 'OpenAPI tools';
-  }
-  if (pathname === '/tools') {
-    return 'Tool inventory';
-  }
-  if (/^\/tools\/[^/]+\/playground$/.test(pathname)) {
-    return 'Tool playground';
-  }
-  if (/^\/tools\/[^/]+$/.test(pathname)) {
-    return 'Tool details';
-  }
-  if (pathname === '/identities') {
-    return 'Identity directory';
-  }
-  if (pathname === '/identities/detail') {
-    return 'Identity detail';
-  }
-  if (pathname === '/policy/history') {
-    return 'Policy history';
-  }
-  if (pathname === '/policy/shadow-review') {
-    return 'Shadow review';
-  }
-  if (pathname === '/signals') {
-    return 'Signals';
-  }
-  if (pathname === '/policy/rules/editor') {
-    return 'Rule editor';
-  }
-  if (pathname === '/policy/studio') {
-    return 'Policy Studio';
-  }
-  if (pathname === '/live') {
-    return 'Live tail';
-  }
-  if (pathname === '/cluster') {
-    return 'Cluster';
-  }
-  if (pathname === '/setup') {
-    return 'Setup Center';
-  }
-  if (pathname === '/status') {
-    return 'Status';
-  }
-  if (pathname === '/') {
-    return 'Token dashboard';
-  }
-
-  return 'Not found';
-}
-
 function readStoredTheme(): ThemeName {
   const storedTheme = localStorageOrNull()?.getItem(THEME_STORAGE_KEY);
-  return storedTheme === 'dark' ? 'dark' : 'light';
+  if (storedTheme === 'dark' || storedTheme === 'light') return storedTheme;
+  // Until the operator picks one, follow the device.
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
 function localStorageOrNull(): Storage | null {

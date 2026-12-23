@@ -433,7 +433,7 @@ async function signIn(
 }
 
 async function logOut(page: Page, gateway: Gateway, csrf: Cookie) {
-  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('link', { name: 'Token/Dashboard' }).click();
+  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('link', { name: 'Dashboard' }).click();
   const [loggedOut] = await Promise.all([
     page.waitForResponse((response) =>
       new URL(response.url()).pathname === apiPath(gateway, '/auth/logout') && response.request().method() === 'POST'),
@@ -698,7 +698,7 @@ async function expectNoCredentialInPage(page: Page, credentials: string[]) {
   }));
   expect(state.secureContext).toBe(true);
   expect(cookieNames(state.cookie).some((name) => name.startsWith(SESSION_COOKIE_PREFIX))).toBe(false);
-  expect(state.local.map(([key]) => key)).toEqual(['greengateway_admin_theme']);
+  expect(state.local.map(([key]) => key)).toEqual([]);
   expect(state.session).toEqual([]);
   expectNoCredentialIn(
     [state.cookie, state.html, state.location, JSON.stringify(state.local), ...state.resources],

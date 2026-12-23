@@ -174,7 +174,6 @@ export function PolicyHistoryView() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Policy</p>
             <h2 id="policy-history-heading">Policy version history</h2>
           </div>
           <span className="result-count">{resultCount}</span>

@@ -85,7 +85,6 @@ export function ConnectionCatalogImport({
     >
       <div className="section-heading logs-heading">
         <div>
-          <p className="eyebrow">Managed OpenAPI</p>
           <h3 id="connection-catalog-import-heading">Import a catalog</h3>
         </div>
       </div>
@@ -497,7 +496,7 @@ function CatalogImportWorkspace({
               ) : (
                 <>
                   <div className="table-scroll">
-                    <table className="logs-table">
+                    <table className="logs-table stack-table">
                       <thead>
                         <tr>
                           <th>Tool</th>
@@ -510,10 +509,10 @@ function CatalogImportWorkspace({
                             className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
                             key={row.name}
                           >
-                            <td>
+                            <td data-label="Tool">
                               <code>{row.name}</code>
                             </td>
-                            <td>
+                            <td data-label="Credential sent for">
                               {formatSchemes(
                                 row.confirmation.selected_scheme_names,
                               )}
@@ -617,7 +616,7 @@ function CatalogConversion({
         <p className="empty-state">The conversion reported no warnings.</p>
       ) : (
         <div className="table-scroll">
-          <table className="logs-table">
+          <table className="logs-table stack-table">
             <thead>
               <tr>
                 <th>Code</th>
@@ -632,12 +631,12 @@ function CatalogConversion({
                   className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
                   key={`${warning.code}:${index}`}
                 >
-                  <td>
+                  <td data-label="Code">
                     <code>{warning.code}</code>
                     <br />
                     <small>{warning.message}</small>
                   </td>
-                  <td>
+                  <td data-label="Operation">
                     {warning.method === undefined &&
                     warning.path_template === undefined ? (
                       '-'
@@ -649,8 +648,8 @@ function CatalogConversion({
                       </code>
                     )}
                   </td>
-                  <td>{warning.subject ? <code>{warning.subject}</code> : '-'}</td>
-                  <td>
+                  <td data-label="Subject">{warning.subject ? <code>{warning.subject}</code> : '-'}</td>
+                  <td data-label="Effect">
                     {warning.operation_omitted ? (
                       <span className="badge warning">Operation omitted</span>
                     ) : (
@@ -703,7 +702,7 @@ function CatalogToolTable({
   }
   return (
     <div className="table-scroll">
-      <table className="logs-table">
+      <table className="logs-table stack-table">
         <thead>
           <tr>
             <th>Select</th>
@@ -718,7 +717,7 @@ function CatalogToolTable({
               className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
               key={`${row.kind}:${row.name}`}
             >
-              <td>
+              <td data-label="Select">
                 <input
                   className="rule-checkbox"
                   type="checkbox"
@@ -728,7 +727,7 @@ function CatalogToolTable({
                   onChange={() => onToggle(row.name)}
                 />
               </td>
-              <td>
+              <td data-label="Tool">
                 <code className="endpoint-template">{row.name}</code>
                 {row.kind !== 'incompatible' ? (
                   <>
@@ -737,8 +736,8 @@ function CatalogToolTable({
                   </>
                 ) : null}
               </td>
-              <td>{methodCell(row)}</td>
-              <td>{bindingCell(row)}</td>
+              <td data-label="Method">{methodCell(row)}</td>
+              <td data-label="Binding">{bindingCell(row)}</td>
             </tr>
           ))}
         </tbody>
@@ -843,7 +842,7 @@ function CatalogSkippedOperations({
     <section aria-labelledby="connection-catalog-skipped-heading">
       <h4 id="connection-catalog-skipped-heading">Skipped operations</h4>
       <div className="table-scroll">
-        <table className="logs-table">
+        <table className="logs-table stack-table">
           <thead>
             <tr>
               <th>Operation</th>
@@ -856,7 +855,7 @@ function CatalogSkippedOperations({
                 className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
                 key={`${operation.method}:${operation.path_template}:${index}`}
               >
-                <td>
+                <td data-label="Operation">
                   <code>
                     {operation.method} {operation.path_template}
                   </code>
@@ -867,7 +866,7 @@ function CatalogSkippedOperations({
                     </>
                   ) : null}
                 </td>
-                <td>
+                <td data-label="Reason">
                   <code>{operation.reason}</code>
                   {operation.property_name ? (
                     <>
@@ -927,7 +926,6 @@ function CatalogRegisteredPanel({
     >
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Catalog import</p>
           <h4 id="connection-catalog-registered-heading">Catalog registered</h4>
         </div>
         <span className="result-count">

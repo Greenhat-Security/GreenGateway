@@ -198,7 +198,6 @@ export function SuggestionReview({
     <section className="policy-studio-suggestion-review" aria-labelledby={headingId}>
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Suggestion under review</p>
           <h3 id={headingId}>{targetText(suggestion.proposed_rule)}</h3>
         </div>
         <span className={`badge ${staleReason === null ? 'success' : 'warning'}`}>
