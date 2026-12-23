@@ -47,12 +47,12 @@
 //! be inferred from absence:
 //!
 //! * A mixed-version deployment of two *released* binaries —
-//!   no release tag ships cluster mode yet (v1.0.1 has no `postgres`
-//!   feature at all). `rolling_upgrade.rs` instead runs issue #426's
-//!   pinned pair: a prepared build and its successor, each built from its
+//!   only 2.0.0-rc.1 can join a cluster (v1.0.1 has no `postgres`
+//!   feature at all). `rolling_upgrade.rs` runs issue #426's
+//!   pinned pair: that release and its successor, each built from its
 //!   own pinned commit by `scripts/build_upgrade_pair.py` ([`pair`]). Its
 //!   other rows still substitute the *states* a newer version produces,
-//!   and a tripwire fails the day a cluster-capable release is tagged.
+//!   and a tripwire holds the pin to the newest cluster-capable release.
 //! * `performance.rs` is `#[ignore]`d by default and belongs to the
 //!   nightly workflow, not to the merge gate; the exception is its
 //!   documentation-coverage test, which needs no database and runs

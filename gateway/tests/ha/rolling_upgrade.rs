@@ -11,20 +11,21 @@
 //!
 //! ## The pinned pair (issue #426, PR 2)
 //!
-//! No release tag ships cluster mode yet: the newest, **v1.0.1**
-//! (2026-07-16), has no `storage/` directory and no `postgres` feature, so
-//! no released binary can join a PostgreSQL deployment. Two real binaries
-//! still can, built from pinned commits rather than tags.
+//! **2.0.0-rc.1** is the first release that can join a PostgreSQL
+//! deployment; v1.0.1 has no `storage/` directory and no `postgres`
+//! feature. Two real binaries run here, each built from a pinned commit.
 //! `rolling-upgrade-pair.json` names them: the *prepared* release, which
-//! implements the compatibility protocol, and its *successor*, which adds
-//! one change. The pin says which kind of change. A pin without a
+//! implements the compatibility protocol, and its *successor*, a later
+//! commit. The pin says what the successor adds. A pin without a
 //! `schema_step` names a pair at one schema point whose successor adds a
 //! registered operation and no migration, as the first qualified pair did:
 //! both served exactly schema 18, and its successor let a role carry a
 //! `description`, which is the operation `policy.role_descriptions`. The
-//! pair pinned today has a `schema_step` instead: a prepared release that
-//! approved migration 25 by its exact checksum, and its successor, the merge
-//! that applies it. `scripts/build_upgrade_pair.py` builds
+//! second had a `schema_step` instead: a prepared release that approved
+//! migration 25 by its exact checksum, and its successor, the merge that
+//! applies it. The pair pinned today says `same_contract`: it is 2.0.0-rc.1
+//! and the first commit after it, which adds neither an operation nor a
+//! migration. `scripts/build_upgrade_pair.py` builds
 //! each from its own commit and the release gate passes both to this suite
 //! ([`harness::pair`]), which verifies the commits and hashes before it
 //! runs either.
@@ -43,12 +44,11 @@
 //! contraction is exercised, and the gate they exercise judges live
 //! membership, not a durable fence.
 //!
-//! [`the_newest_release_tag_still_predates_cluster_mode`] is the tripwire
-//! that keeps the tag question honest. It reads the newest previous `v*`
-//! tag's own `gateway/Cargo.toml` (excluding the current commit) and
-//! **fails** the moment one carries the `postgres` feature: from then on the
-//! previous *release* is what a rollout upgrades from, and it belongs in
-//! the pinned pair.
+//! [`the_newest_cluster_capable_release_is_the_pinned_prepared_side`] is the
+//! tripwire that keeps the tag question honest. It reads the newest previous
+//! `v*` tag's own `gateway/Cargo.toml` (excluding the current commit) and
+//! **fails** when it carries the `postgres` feature and the pin does not
+//! start from its commit: that *release* is what a rollout upgrades from.
 //!
 //! Everything else here runs one binary against a deployment put into the
 //! states a rolling upgrade puts it in, with the *other* version's effects
@@ -72,8 +72,8 @@
 //!    A migration a release approved by its exact checksum leaves that
 //!    release's replicas serving instead: migration 25
 //!    (`catalog_change_evidence_actor_metadata`), which this binary applies
-//!    and its prepared release serves. The pair rows prove that with both
-//!    binaries: the pair pinned today is that one.
+//!    and its prepared release serves. The pair rows proved that with both
+//!    binaries while the pin named that pair.
 //! 2. **The static-configuration fingerprint.** PR 13 holds a replica
 //!    unready while any *live* member runs a different fingerprint, and
 //!    agreement is sticky once granted. So an incumbent keeps serving when
@@ -2255,8 +2255,8 @@ async fn start_mixed_pair(
 /// Two real binaries, each built from its own pinned commit
 /// (`gateway/tests/ha/rolling-upgrade-pair.json`): the prepared release,
 /// which implements the compatibility protocol, and its successor, which
-/// adds one change. Either that change is a gated operation and no
-/// migration, and both builds serve one schema point, or it crosses one
+/// adds at most one change. Either that change is a gated operation or
+/// nothing, and both builds serve one schema point, or it crosses one
 /// schema step: one additive migration the prepared release approved by its
 /// exact checksum before the successor applied it. Both run against one
 /// disposable database with the migration role and the no-DDL runtime role
@@ -2661,7 +2661,7 @@ async fn a_prepared_release_and_its_successor_serve_one_deployment() {
 ///    prepared member back, and the gate closes again while it is live.
 ///
 /// A pinned pair whose successor registers no new operation, because its
-/// one change is a schema step, gives this row nothing to gate: it records
+/// one change is a schema step or it adds nothing, gives this row nothing to gate: it records
 /// no evidence, and the evidence check requires that the published matrix
 /// name none for that pair.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2950,34 +2950,36 @@ async fn the_successors_new_operation_waits_for_every_prepared_member_to_leave()
 // The release-tag tripwire
 // =====================================================================
 
-/// **What the pinned pair stands in for, and the tripwire that ends it.**
+/// **The newest cluster-capable release is the pinned pair's prepared side.**
 ///
 /// The parent contract's mixed-version half asks for "the previous release
-/// tag's binary and the current one". No release tag ships cluster mode, so
-/// the pinned pair above is two builds of pinned commits instead, and
-/// everything a version range cannot catch — an old parser meeting a field
-/// it cannot read, a behaviour change inside one document version — is
-/// caught there by running both binaries' code. The single-binary rows
+/// tag's binary and the current one". Once a release can join a cluster, a
+/// rollout upgrades from it, so it is the binary whose code must meet the
+/// newer build's: everything a version range cannot catch, such as an old
+/// parser meeting a field it cannot read or a behaviour change inside one
+/// document version, is caught only by running both. The single-binary rows
 /// above still substitute a newer binary's *effects* (a ledger row, a
 /// document written straight to the authority, a changed setting), and say
 /// so where they do.
 ///
-/// This tripwire makes the tag substitution expire. A documented
-/// substitution is only honest while its reason holds. This reads the
-/// newest `v*` tag on a different commit's `gateway/Cargo.toml` and fails if
-/// it declares the `postgres` feature — because at that moment a previous
-/// *release* can join a cluster, and a rollout upgrades from it, so it is
-/// the binary the pinned pair's prepared side must be.
+/// This reads the newest `v*` tag on a different commit. If its
+/// `gateway/Cargo.toml` declares the `postgres` feature, the pin must name
+/// that tag's commit as its prepared side, so each release makes the next
+/// commit re-pin. A release that predates cluster mode can join no
+/// deployment and is not a side of any pair.
 /// Tags on HEAD name the current candidate, not a previous binary. This
-/// distinction lets the first cluster-capable release pass its own tag CI;
-/// subsequent commits still trip the guard until mixed-binary coverage exists.
+/// distinction lets a cluster-capable release pass its own tag CI;
+/// subsequent commits still trip the guard until the pin names it.
+///
+/// What it does not check is how far HEAD has moved past the pinned
+/// successor: a pair proves its two commits and no later one.
 ///
 /// It skips, loudly, when no tags are reachable: `actions/checkout@v4`
 /// fetches no tags at its default depth, so the CI gate must set
 /// `fetch-depth: 0` (or `fetch-tags: true`) for this to be live there. A
 /// skip that says so is evidence; a silent pass is not.
 #[tokio::test]
-async fn the_newest_release_tag_still_predates_cluster_mode() {
+async fn the_newest_cluster_capable_release_is_the_pinned_prepared_side() {
     let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("the gateway crate has a parent directory")
@@ -2996,7 +2998,7 @@ async fn the_newest_release_tag_still_predates_cluster_mode() {
             .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
     };
 
-    let Some(tags) = git(&["tag", "--list", "v*", "--sort=-v:refname"]) else {
+    let Some(tags) = git(&NEWEST_RELEASES_FIRST) else {
         eprintln!(
             "skipping: git is not available here, so the previous release tag cannot be \
              inspected"
@@ -3012,23 +3014,56 @@ async fn the_newest_release_tag_still_predates_cluster_mode() {
         );
         return;
     };
-
-    let Some(manifest) = git(&["show", &format!("{newest}:gateway/Cargo.toml")]) else {
-        eprintln!("skipping: {newest} carries no gateway/Cargo.toml to inspect");
-        return;
-    };
-
-    let ships_cluster_mode =
-        manifest.contains("dep:tokio-postgres") || manifest.contains("tokio-postgres = {");
-    assert!(
-        !ships_cluster_mode,
-        "release {newest} declares the PostgreSQL dependency, so a previous release's binary \
-         can now join a cluster, and a rollout upgrades from it. The pinned pair in \
-         gateway/tests/ha/rolling-upgrade-pair.json stands in for released binaries only while \
-         none can: pin {newest}'s commit as the prepared side (or show it is not an adjacent \
-         pair with the successor) and run the pair rows against it."
-    );
+    if let Err(problem) =
+        check_previous_release(&newest, &harness::pair::pinned_prepared_commit(), &git)
+    {
+        panic!("{problem}");
+    }
 }
+
+/// Whether the pin covers a rollout from `tag`: it names the tag's commit as
+/// the prepared side, or the tag's binary cannot join a cluster at all.
+fn check_previous_release(
+    tag: &str,
+    prepared: &str,
+    git: &impl Fn(&[&str]) -> Option<String>,
+) -> Result<(), String> {
+    let Some(manifest) = git(&["show", &format!("{tag}:gateway/Cargo.toml")]) else {
+        eprintln!("skipping: {tag} carries no gateway/Cargo.toml to inspect");
+        return Ok(());
+    };
+    if !manifest.contains("dep:tokio-postgres") && !manifest.contains("tokio-postgres = {") {
+        return Ok(());
+    }
+    let commit = git(&[
+        "rev-parse",
+        "--verify",
+        &format!("refs/tags/{tag}^{{commit}}"),
+    ])
+    .expect("release tags must resolve to commits");
+    if commit.trim() == prepared {
+        return Ok(());
+    }
+    Err(format!(
+        "release {tag} ({}) can join a cluster, so a rollout upgrades from it, but \
+         gateway/tests/ha/rolling-upgrade-pair.json pins {prepared} as the prepared side. Pin \
+         {tag}'s commit there with a later commit as the successor, publish the pair in \
+         docs/deployment/upgrade-support-matrix.json, and run the pair rows against it.",
+        commit.trim()
+    ))
+}
+
+/// Lists release tags, newest first. Without the suffix setting Git places
+/// `v2.0.0-rc.1` after `v2.0.0`, so a finished release would never replace
+/// its own candidate.
+const NEWEST_RELEASES_FIRST: [&str; 6] = [
+    "-c",
+    "versionsort.suffix=-rc.",
+    "tag",
+    "--list",
+    "v*",
+    "--sort=-v:refname",
+];
 
 fn previous_release_tag(tags: &str, git: &impl Fn(&[&str]) -> Option<String>) -> Option<String> {
     let head = git(&["rev-parse", "--verify", "HEAD"]).expect("resolve the checked commit");
@@ -3075,12 +3110,44 @@ fn previous_release_selection_excludes_candidate_tags_but_keeps_cluster_releases
     git(&["commit", "--allow-empty", "-m", "First cluster release"]);
     git(&["tag", "v2.0.0"]);
     git(&["tag", "-a", "v2.0.1", "-m", "Candidate alias"]);
-    let tags = git(&["tag", "--list", "v*", "--sort=-v:refname"]).unwrap();
+    let tags = git(&NEWEST_RELEASES_FIRST).unwrap();
     assert_eq!(previous_release_tag(&tags, &git).as_deref(), Some("v1.0.1"));
 
     // Once HEAD advances, the cluster release must become the previous
-    // binary again; its PostgreSQL manifest will still trip the guard above.
+    // binary again, and the guard above holds the pin to it.
     git(&["commit", "--allow-empty", "-m", "Next candidate"]);
     assert_eq!(previous_release_tag(&tags, &git).as_deref(), Some("v2.0.1"));
     assert_eq!(previous_release_tag("", &git), None);
+
+    // A finished release is newer than its own candidates.
+    git(&["tag", "v2.1.0-rc.2"]);
+    git(&["tag", "v2.1.0"]);
+    git(&["tag", "v2.1.0-rc.10"]);
+    git(&["commit", "--allow-empty", "-m", "After the release"]);
+    let tags = git(&NEWEST_RELEASES_FIRST).unwrap();
+    let order: Vec<&str> = tags.lines().take(3).collect();
+    assert_eq!(order, ["v2.1.0", "v2.1.0-rc.10", "v2.1.0-rc.2"]);
+    assert_eq!(previous_release_tag(&tags, &git).as_deref(), Some("v2.1.0"));
+}
+
+#[test]
+fn a_cluster_capable_release_must_be_the_pinned_prepared_side() {
+    const RELEASE: &str = "1111111111111111111111111111111111111111";
+    const OTHER: &str = "2222222222222222222222222222222222222222";
+    let git = |arguments: &[&str]| -> Option<String> {
+        match arguments {
+            ["show", "v1.0.1:gateway/Cargo.toml"] => Some("rusqlite = \"0.1\"\n".to_owned()),
+            ["show", _] => Some("tokio-postgres = { version = \"0.7\" }\n".to_owned()),
+            ["rev-parse", ..] => Some(format!("{RELEASE}\n")),
+            other => panic!("unexpected git call: {other:?}"),
+        }
+    };
+    assert_eq!(check_previous_release("v1.0.1", OTHER, &git), Ok(()));
+    assert_eq!(check_previous_release("v2.0.0", RELEASE, &git), Ok(()));
+    let problem = check_previous_release("v2.0.0", OTHER, &git)
+        .expect_err("a pin that starts from another commit does not cover the release");
+    assert!(
+        problem.contains("v2.0.0") && problem.contains(OTHER),
+        "{problem}"
+    );
 }
