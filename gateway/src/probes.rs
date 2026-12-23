@@ -51,19 +51,26 @@ pub(super) fn watch_mounted_bundle(config: &config::Config, lifecycle: &GatewayL
     }));
 }
 
-/// In ledger mode, publishes once a minute whether the newest revision waits
-/// for a restart, and whether the ledger can be read at all.
+/// In ledger mode, publishes at startup and then once a minute whether the
+/// newest revision waits for a restart, and whether the ledger can be read at
+/// all. The watch does not keep the ledger open: it ends with the gateway
+/// that serves from it.
 pub(super) fn watch_ledger(config: &config::Config, lifecycle: &GatewayLifecycle) {
     let Some(bundle) = config
         .bundle
-        .clone()
+        .as_ref()
         .filter(|bundle| bundle.source_mode() == admin_config::SourceMode::Ledger)
     else {
         return;
     };
+    publish_ledger(ledger_state(bundle));
+    let bundle = Arc::downgrade(bundle);
     let cancellation = lifecycle.background_cancellation();
     lifecycle.register_background_task(tokio::spawn(async move {
-        let mut interval = tokio::time::interval(CONFIGURATION_WATCH_INTERVAL);
+        let mut interval = tokio::time::interval_at(
+            tokio::time::Instant::now() + CONFIGURATION_WATCH_INTERVAL,
+            CONFIGURATION_WATCH_INTERVAL,
+        );
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
@@ -71,7 +78,9 @@ pub(super) fn watch_ledger(config: &config::Config, lifecycle: &GatewayLifecycle
                 _ = cancellation.cancelled() => break,
                 _ = interval.tick() => {}
             }
-            let bundle = Arc::clone(&bundle);
+            let Some(bundle) = bundle.upgrade() else {
+                break;
+            };
             let state = tokio::task::spawn_blocking(move || ledger_state(&bundle));
             publish_ledger(state.await.ok().flatten());
         }

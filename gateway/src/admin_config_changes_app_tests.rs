@@ -1468,3 +1468,16 @@ fn recorded_changes_are_counted_by_operation_and_result_and_nothing_else() {
     assert!(lines.contains("greengateway_config_restart_pending 1"));
     std::fs::remove_dir_all(root).expect("the directory is removed");
 }
+
+/// What a gateway leaves running does not hold its ledger open. Windows
+/// refuses to delete or replace a file that is, and no other platform says so.
+#[tokio::test]
+async fn a_dropped_gateway_closes_its_ledger() {
+    let (router, _events, root, authority) = served_ledger_router();
+    let (status, _, body) = Call::get(CONFIG_ADMIN_ROUTE, "").send(&router).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ledger = Arc::downgrade(&authority);
+    drop((router, authority));
+    assert_eq!(ledger.strong_count(), 0, "the ledger is still held");
+    std::fs::remove_dir_all(root).expect("the directory should be removed");
+}
