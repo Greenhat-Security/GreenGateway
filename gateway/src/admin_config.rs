@@ -1,11 +1,10 @@
-//! The configuration admin API (issue #242, ADR-0008), read-only so far.
+//! The reads of the configuration admin API (issue #242, ADR-0008).
+//! `admin_config_changes` holds the routes that take configuration.
 //!
 //! - `GET /v1{ADMIN_PREFIX}/config/capabilities` is the version handshake:
 //!   the `GatewayCapabilities` document `ggctl` reads before any
 //!   configuration operation, built by the shared `gateway-config` crate that
-//!   `ggctl` reads it with. It lists no accepted document and no enabled
-//!   operation, because nothing in this API accepts configuration yet; the
-//!   later #242 slices that add validate, plan and apply extend those lists.
+//!   `ggctl` reads it with.
 //! - `GET /v1{ADMIN_PREFIX}/config` reports where the configuration this
 //!   gateway serves came from, by digest, and the ledger's pointer.
 //! - `GET /v1{ADMIN_PREFIX}/config/revisions` and `.../revisions/{id}` read
@@ -14,7 +13,7 @@
 //! No answer holds a setting's value, a path or document content.
 use super::*;
 use gateway_config::{
-    capabilities::{GatewayCapabilities, SourceMode},
+    capabilities::GatewayCapabilities,
     ledger::{RevisionId, MAX_REVISION_PAGE},
     revisions::{
         report::{LedgerRecord, RevisionRecord},
@@ -22,6 +21,8 @@ use gateway_config::{
     },
     semantic_diff::SemanticDiff,
 };
+
+pub(super) use gateway_config::capabilities::SourceMode;
 
 /// Revisions on a page when the request names no `limit`.
 const DEFAULT_REVISION_PAGE: usize = 50;
@@ -34,8 +35,16 @@ fn authorize_read(
     let Some(Extension(principal)) = principal else {
         return Err(Box::new(unauthorized()));
     };
-    match authorized_status_state(state, &principal, ADMIN_CONFIG_READ_PERMISSION) {
-        Ok(_) => Ok(()),
+    authorize_config(state, &principal, ADMIN_CONFIG_READ_PERMISSION).map(drop)
+}
+
+pub(super) fn authorize_config<'a>(
+    state: &'a StatusAdminState,
+    principal: &auth::Principal,
+    permission: &str,
+) -> ResponseResult<&'a middleware::rbac::RbacState> {
+    match authorized_status_state(state, principal, permission) {
+        Ok(rbac) => Ok(rbac),
         Err(AdminReadAuthzError::NotConfigured) => Err(Box::new(config_rbac_not_configured())),
         Err(AdminReadAuthzError::Forbidden(permission)) => {
             Err(Box::new(admin_permission_denied_response(permission)))
@@ -43,7 +52,7 @@ fn authorize_read(
     }
 }
 
-fn no_store(body: impl Serialize) -> Response {
+pub(super) fn no_store(body: impl Serialize) -> Response {
     let mut response = Json(body).into_response();
     response
         .headers_mut()
@@ -61,13 +70,13 @@ pub(super) async fn config_capabilities_endpoint(
     if let Err(response) = authorize_read(&state, principal) {
         return *response;
     }
-    no_store(GatewayCapabilities::read_only(
+    no_store(GatewayCapabilities::serving(
         env!("CARGO_PKG_VERSION"),
         source_mode(&state),
     ))
 }
 
-fn source_mode(state: &StatusAdminState) -> SourceMode {
+pub(super) fn source_mode(state: &StatusAdminState) -> SourceMode {
     state
         .config
         .bundle
@@ -89,10 +98,10 @@ struct ConfigState {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ServedBundle {
-    api_version: &'static str,
-    source_digest: String,
-    semantic_digest: String,
+pub(super) struct ServedBundle {
+    pub(super) api_version: &'static str,
+    pub(super) source_digest: String,
+    pub(super) semantic_digest: String,
 }
 
 /// `GET /v1{ADMIN_PREFIX}/config`: `admin:config:read`. In ledger mode the
@@ -243,7 +252,7 @@ pub(super) async fn config_revision_endpoint(
 
 /// Runs `read` on the ledger off the async workers: it reads SQLite, waits
 /// for any other reader and may compile bundles. `None` outside ledger mode.
-async fn read_ledger<T: Send + 'static>(
+pub(super) async fn read_ledger<T: Send + 'static>(
     state: &StatusAdminState,
     read: impl FnOnce(&mut config::bundle::ConfigRevisions) -> Result<T, RevisionError> + Send + 'static,
 ) -> ResponseResult<Option<T>> {
@@ -256,24 +265,23 @@ async fn read_ledger<T: Send + 'static>(
     match outcome {
         Ok(None) => Ok(None),
         Ok(Some(Ok(value))) => Ok(Some(value)),
-        Ok(Some(Err(error))) => {
-            tracing::error!(
-                code = error.code(),
-                "the configuration ledger failed a read"
-            );
-            Err(Box::new(refused(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "the configuration ledger is unavailable",
-                error.code(),
-            )))
-        }
+        Ok(Some(Err(error))) => Err(Box::new(ledger_unavailable(&error))),
         Err(_) => Err(Box::new(internal_server_error(
             "the configuration ledger read did not finish",
         ))),
     }
 }
 
+pub(super) fn ledger_unavailable(error: &RevisionError) -> Response {
+    tracing::error!(code = error.code(), "the configuration ledger failed");
+    refused(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "the configuration ledger is unavailable",
+        error.code(),
+    )
+}
+
 /// A refusal with a stable `reason`.
-fn refused(status: StatusCode, error: &'static str, reason: &'static str) -> Response {
+pub(super) fn refused(status: StatusCode, error: &'static str, reason: &'static str) -> Response {
     (status, Json(json!({ "error": error, "reason": reason }))).into_response()
 }

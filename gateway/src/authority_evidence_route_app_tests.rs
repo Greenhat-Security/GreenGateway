@@ -24,6 +24,10 @@ enum Unkeyed {
     /// looked up and before the body is read: the route takes no request
     /// without a key, in any mode (issue #794).
     KeyRequired,
+    /// `409 config_source_read_only`: the route changes only a configuration
+    /// ledger (issue #242), and a ledger gateway refuses to start in required
+    /// mode, so no gateway serves both.
+    LedgerOnly,
 }
 
 /// The targets the routes with a path parameter name: each exists, so a
@@ -237,6 +241,12 @@ fn unkeyed_case(
             Some(suite_document()),
             policy_etag(),
         ),
+        ("POST", "/config/revisions" | "/config/rollback/{id}") => (
+            Unkeyed::LedgerOnly,
+            uri(&suffix.replace("{id}", "rev-missing")),
+            Some("{}".to_owned()),
+            Vec::new(),
+        ),
         (method, route) => panic!(
             "{method} {route} honours an Idempotency-Key but this test does not say what its unkeyed form gets in required mode; add it to `unkeyed_case`"
         ),
@@ -415,6 +425,7 @@ async fn required_mode_refuses_the_unkeyed_form_of_every_gated_keyed_route() {
     let stored_before = databases.map(|path| rows_by_table(path));
     let mut refused = Vec::new();
     let mut withdrawals = Vec::new();
+    let mut ledger_only = 0;
     for route in KEYED_ROUTES {
         let (expected, uri, body, headers) = unkeyed_case(route, &targets);
         let label = format!("{} {}", route.method, route.route);
@@ -437,6 +448,20 @@ async fn required_mode_refuses_the_unkeyed_form_of_every_gated_keyed_route() {
                     json!("Idempotency-Key must be one canonical lowercase UUIDv7"),
                     "{label}: {answer}"
                 );
+            }
+            Unkeyed::LedgerOnly => {
+                let (status, _, answer) = exchange(
+                    &router,
+                    route_request(route.method, &uri, admin.clone(), body, &headers),
+                )
+                .await;
+                assert_eq!(status, StatusCode::CONFLICT, "{label}: {answer}");
+                assert_eq!(
+                    answer["reason"],
+                    json!("config_source_read_only"),
+                    "{label}: {answer}"
+                );
+                ledger_only += 1;
             }
             Unkeyed::Refused(operation) => {
                 let (status, _, answer) = exchange(
@@ -489,5 +514,9 @@ async fn required_mode_refuses_the_unkeyed_form_of_every_gated_keyed_route() {
             "required_mode_admits_every_form_of_secret_delete",
         ]
     );
-    assert_eq!(refused.len() + withdrawals.len() + 1, KEYED_ROUTES.len());
+    assert_eq!(ledger_only, 2);
+    assert_eq!(
+        refused.len() + withdrawals.len() + ledger_only + 1,
+        KEYED_ROUTES.len()
+    );
 }

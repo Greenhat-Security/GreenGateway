@@ -15,7 +15,7 @@ use gateway_config::{
 use std::{collections::BTreeSet, time::SystemTime};
 
 /// Every component schema this family adds.
-pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 13] = [
+pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 27] = [
     "ConfigState",
     "ConfigServedBundle",
     "ConfigLedger",
@@ -29,6 +29,20 @@ pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 13] = [
     "ConfigEntryCounts",
     "ConfigError",
     "ConfigRefusal",
+    "ConfigBundleFiles",
+    "UnsupportedMediaType",
+    "ConfigValidateRequest",
+    "ConfigPlanFromBundleRequest",
+    "ConfigPlanFromRevisionRequest",
+    "ConfigPlanRequest",
+    "ConfigAcknowledgeRequest",
+    "ConfigStageRequest",
+    "ConfigRollbackRequest",
+    "ConfigValidation",
+    "ConfigDiagnostic",
+    "ConfigPlan",
+    "ConfigAcknowledgement",
+    "ConfigChangeResult",
 ];
 
 const READER: &str = "owner";
@@ -257,7 +271,7 @@ async fn other_modes_have_no_revisions() {
     }
 }
 
-/// The document lists exactly `GET` on each path, and each refuses a caller
+/// The document lists exactly the served methods on each path, and each refuses a caller
 /// without a principal, without the permission and without a policy with the
 /// documented body.
 #[tokio::test]
@@ -277,7 +291,10 @@ async fn the_config_reads_need_the_permission_and_serve_only_the_documented_meth
         CONFIG_REVISION_ADMIN_ROUTE,
     ] {
         let item = document["paths"][path].as_object().expect("a path item");
-        assert_eq!(item.keys().collect::<Vec<_>>(), ["get"], "{path}");
+        // Staging a revision posts to the collection.
+        let stages = path == CONFIG_REVISIONS_ADMIN_ROUTE;
+        let methods: &[&str] = if stages { &["get", "post"] } else { &["get"] };
+        assert_eq!(item.keys().collect::<Vec<_>>(), methods, "{path}");
         assert_eq!(
             item["get"]["x-greengateway-permission"],
             ADMIN_CONFIG_READ_PERMISSION
@@ -293,6 +310,9 @@ async fn the_config_reads_need_the_permission_and_serve_only_the_documented_meth
             assert_documented(path, expected, &json_body(response).await);
         }
         for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
+            if stages && method == Method::POST {
+                continue;
+            }
             let principal = Some(test_principal(&[READER]));
             let response = send_cluster_request(&router, method.clone(), &uri, principal).await;
             assert_eq!(
@@ -327,10 +347,15 @@ fn the_config_schemas_type_their_numbers() {
         }
     }
     let expected = [
+        "ConfigAcknowledgement.expiresAtMs",
+        "ConfigDiagnostic.column",
+        "ConfigDiagnostic.line",
         "ConfigEntryCounts.added",
         "ConfigEntryCounts.changed",
         "ConfigEntryCounts.removed",
         "ConfigLedger.revisions",
+        "ConfigPlan.createdAtMs",
+        "ConfigPlan.expiresAtMs",
         "ConfigRevisionPage.nextBefore",
         "ConfigRevisionRecord.recordedAtMs",
         "ConfigRevisionRecord.sequence",

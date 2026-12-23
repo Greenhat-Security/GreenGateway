@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
-import { NOT_AUTHORITY_CHANGES, OPERATIONS, QUALIFIED_PATHS, ROOT, SHARED_KEYED_ROUTES, readJson, schema, summary, validateEvent, validateInventory, validateSchema } from "./check-authority-evidence.mjs";
+import { LEDGER_KEYED_ROUTES, NOT_AUTHORITY_CHANGES, OPERATIONS, QUALIFIED_PATHS, ROOT, SHARED_KEYED_ROUTES, readJson, schema, summary, validateEvent, validateInventory, validateSchema } from "./check-authority-evidence.mjs";
 
 const inventory = () => readJson("docs/authority-evidence-inventory.json");
 const source = (path) => readFileSync(resolve(ROOT, path), "utf8");
@@ -254,6 +254,7 @@ test("a mutation endpoint in the policy draft, policy test and observability han
     ["admin_observability.rs", "rule_suggestion_bulk_accept_endpoint"],
     ["admin_observability.rs", "principal_bulk_revoke_endpoint"],
     ["admin_policy.rs", "policy_bulk_publish_endpoint"],
+    ["admin_config_changes.rs", "config_bulk_stage_endpoint"],
   ]) {
     assert.throws(() => validateInventory(inventory(), appending(file, `pub(super) async fn ${endpoint}(`)),
       new RegExp(`unreviewed mutation entrypoint gateway/src/${file}::${endpoint}`), endpoint);
@@ -272,6 +273,11 @@ test("a mutation endpoint in the policy draft, policy test and observability han
   // table, each entry with a reason; an exclusion must still exist, and an
   // endpoint cannot be both excluded and an inventory entry point.
   assert.deepEqual(Object.keys(NOT_AUTHORITY_CHANGES).sort(), [
+    "gateway/src/admin_config_changes.rs::config_acknowledgements_endpoint",
+    "gateway/src/admin_config_changes.rs::config_plans_endpoint",
+    "gateway/src/admin_config_changes.rs::config_rollback_endpoint",
+    "gateway/src/admin_config_changes.rs::config_stage_endpoint",
+    "gateway/src/admin_config_changes.rs::config_validate_endpoint",
     "gateway/src/admin_observability.rs::principal_delegated_tokens_revoke_endpoint",
     "gateway/src/admin_policy_drafts.rs::policy_draft_create_endpoint",
     "gateway/src/admin_policy_drafts.rs::policy_draft_delete_endpoint",
@@ -307,6 +313,15 @@ test("a keyed route shared by reviewed paths names only pairs that have one", ()
   // A reviewed path's own route is not shared.
   assert.throws(sharing({ ...SHARED_KEYED_ROUTES, "PUT /v1{ADMIN_PREFIX}/policy": ["policy.publish/postgres"] }),
     /shared keyed route PUT \/v1\{ADMIN_PREFIX\}\/policy is a reviewed path's own route/);
+});
+
+test("a route whose key the configuration ledger keeps is listed once", () => {
+  const STAGE = "POST /v1{ADMIN_PREFIX}/config/revisions";
+  assert.deepEqual(LEDGER_KEYED_ROUTES, [STAGE, "POST /v1{ADMIN_PREFIX}/config/rollback/{id}"]);
+  const listing = (routes) => () => validateInventory(inventory(), undefined, QUALIFIED_PATHS, SHARED_KEYED_ROUTES, routes);
+  assert.throws(listing([]), /honours POST \/v1\{ADMIN_PREFIX\}\/config\/revisions, which no reviewed qualified path names/);
+  assert.throws(listing([...LEDGER_KEYED_ROUTES, "POST /v1{ADMIN_PREFIX}/config/plans"]), /is not honoured by KEYED_ROUTES/);
+  assert.throws(listing([...LEDGER_KEYED_ROUTES, "PUT /v1{ADMIN_PREFIX}/policy"]), /is also a reviewed or shared route/);
 });
 
 test("the summary line is computed from the inventory", () => {

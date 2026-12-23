@@ -41,6 +41,15 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     ("/v1{ADMIN_PREFIX}/config", Documented),
     ("/v1{ADMIN_PREFIX}/config/revisions", Documented),
     ("/v1{ADMIN_PREFIX}/config/revisions/{id}", Documented),
+    ("/v1{ADMIN_PREFIX}/config/validate", Documented),
+    ("/v1{ADMIN_PREFIX}/config/plans", Documented),
+    ("/v1{ADMIN_PREFIX}/config/plans/{id}", Documented),
+    (
+        "/v1{ADMIN_PREFIX}/config/plans/{id}/acknowledgements",
+        Documented,
+    ),
+    ("/v1{ADMIN_PREFIX}/config/rollback/{id}", Documented),
+    ("/v1{ADMIN_PREFIX}/config/operations/{id}", Documented),
     // Audit.
     ("/v1{ADMIN_PREFIX}/audit", Documented),
     ("/v1{ADMIN_PREFIX}/events/stream", Documented),
@@ -314,6 +323,12 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         config_capabilities_route,
         config_revisions_route,
         config_revision_route,
+        config_validate_route,
+        config_plans_route,
+        config_plan_route,
+        config_acknowledgements_route,
+        config_rollback_route,
+        config_operation_route,
         mcp_client_configs_route,
         cluster_route,
         cluster_replicas_route,
@@ -399,6 +414,15 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         ("config_capabilities_route", config_capabilities_route),
         ("config_revisions_route", config_revisions_route),
         ("config_revision_route", config_revision_route),
+        ("config_validate_route", config_validate_route),
+        ("config_plans_route", config_plans_route),
+        ("config_plan_route", config_plan_route),
+        (
+            "config_acknowledgements_route",
+            config_acknowledgements_route,
+        ),
+        ("config_rollback_route", config_rollback_route),
+        ("config_operation_route", config_operation_route),
         ("mcp_client_configs_route", mcp_client_configs_route),
         ("cluster_route", cluster_route),
         ("cluster_replicas_route", cluster_replicas_route),
@@ -1150,11 +1174,13 @@ const MUTATION_SECURITY: &str =
 
 /// The tags whose mutations must set `MUTATION_SECURITY`: the service-token
 /// routes, the legacy tool-registration routes (spec s19f, owner decision
-/// 2) and the observability routes (spec s19g, owner decision 2). Every
+/// 2), the observability routes (spec s19g, owner decision 2) and the
+/// configuration routes. Every
 /// other operation, the reads under these tags included, inherits the
 /// document's security. A later family with mutations adds its own narrow
 /// exception.
-const MUTATION_SECURITY_TAGS: [&str; 3] = ["Tokens", "ToolsImport", "Observability"];
+const MUTATION_SECURITY_TAGS: [&str; 4] =
+    ["Tokens", "ToolsImport", "Observability", "Configuration"];
 
 /// The methods that change state, and so need the CSRF schemes when a
 /// session cookie authenticates them.
@@ -1241,6 +1267,9 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
     // its entries.
     ("#/components/schemas/ConfigRevisionRecord", "rollbackOf"),
     ("#/components/schemas/ConfigChange", "entries"),
+    ("#/components/schemas/ConfigPlan", "rollbackOf"),
+    // Only an invalid candidate has diagnostics.
+    ("#/components/schemas/ConfigError", "diagnostics"),
     ("#/components/schemas/ServiceTokenRecord", "expires_at"),
     ("#/components/schemas/ServiceTokenRecord", "last_used_at"),
     ("#/components/schemas/ServiceTokenRecord", "revoked_at"),
@@ -1335,6 +1364,10 @@ const OBSERVABILITY_OPTIONAL_SCHEMAS: [&str; 10] = [
 /// undeclared fields and requires every field it declares, so a body that
 /// omits a field fails as surely as one that adds a field. The only
 /// exceptions are the `OPTIONAL_MEMBERS` at their own schema.
+/// The object schemas whose member names the caller chooses, so only their
+/// values are typed.
+const OPEN_MAPS: [&str; 1] = ["#/components/schemas/ConfigBundleFiles"];
+
 fn check_object_schemas_are_closed(value: &Value, at: &str) -> Result<(), String> {
     match value {
         Value::Object(object) => {
@@ -1343,7 +1376,14 @@ fn check_object_schemas_are_closed(value: &Value, at: &str) -> Result<(), String
                 Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind == "object"),
                 _ => false,
             };
-            if is_object_type || object.get("properties").is_some_and(Value::is_object) {
+            if OPEN_MAPS.contains(&at) {
+                // A map from any name to one closed type of value.
+                if object.get("properties").is_some()
+                    || object.get("additionalProperties") != Some(&json!({"type": "string"}))
+                {
+                    return Err(format!("the map at {at} must hold only typed values"));
+                }
+            } else if is_object_type || object.get("properties").is_some_and(Value::is_object) {
                 if object.get("additionalProperties") != Some(&Value::Bool(false)) {
                     return Err(format!(
                         "the object schema at {at} must set additionalProperties: false"

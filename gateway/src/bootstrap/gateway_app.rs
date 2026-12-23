@@ -1178,6 +1178,7 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
         process_started_at,
         proxy: proxy_state.clone(),
         lifecycle: lifecycle.clone(),
+        audit: audit_log.clone(),
     };
     // The cluster status API (issue #241, PR 14). Both modes serve it:
     // standalone has no authority to read, so it gets no source and

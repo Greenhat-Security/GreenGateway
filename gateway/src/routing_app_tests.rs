@@ -613,6 +613,24 @@ fn admin_routes_keep_default_api_prefix_and_remap_custom_api_under_v1() {
         default_routes.config_revision_route,
         CONFIG_REVISION_ADMIN_ROUTE
     );
+    assert_eq!(
+        default_routes.config_validate_route,
+        CONFIG_VALIDATE_ADMIN_ROUTE
+    );
+    assert_eq!(default_routes.config_plans_route, CONFIG_PLANS_ADMIN_ROUTE);
+    assert_eq!(default_routes.config_plan_route, CONFIG_PLAN_ADMIN_ROUTE);
+    assert_eq!(
+        default_routes.config_acknowledgements_route,
+        CONFIG_ACKNOWLEDGEMENTS_ADMIN_ROUTE
+    );
+    assert_eq!(
+        default_routes.config_rollback_route,
+        CONFIG_ROLLBACK_ADMIN_ROUTE
+    );
+    assert_eq!(
+        default_routes.config_operation_route,
+        CONFIG_OPERATION_ADMIN_ROUTE
+    );
     assert_eq!(default_routes.cluster_route, CLUSTER_ADMIN_ROUTE);
     assert_eq!(
         default_routes.cluster_replicas_route,
@@ -772,6 +790,24 @@ fn admin_routes_keep_default_api_prefix_and_remap_custom_api_under_v1() {
     assert_eq!(
         custom_routes.config_revision_route,
         "/v1/ops/config/revisions/{id}"
+    );
+    assert_eq!(
+        custom_routes.config_validate_route,
+        "/v1/ops/config/validate"
+    );
+    assert_eq!(custom_routes.config_plans_route, "/v1/ops/config/plans");
+    assert_eq!(custom_routes.config_plan_route, "/v1/ops/config/plans/{id}");
+    assert_eq!(
+        custom_routes.config_acknowledgements_route,
+        "/v1/ops/config/plans/{id}/acknowledgements"
+    );
+    assert_eq!(
+        custom_routes.config_rollback_route,
+        "/v1/ops/config/rollback/{id}"
+    );
+    assert_eq!(
+        custom_routes.config_operation_route,
+        "/v1/ops/config/operations/{id}"
     );
     assert_eq!(custom_routes.cluster_route, "/v1/ops/cluster");
     assert_eq!(

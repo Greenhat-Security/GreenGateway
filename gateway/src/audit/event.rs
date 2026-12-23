@@ -159,6 +159,11 @@ pub const CONNECTION_SECRET_RESOLUTION_FAILED: &str = "connection.secret_resolut
 pub const CONNECTION_UNSAFE_METHOD_REJECTED: &str = "connection.unsafe_method_rejected";
 /// A gateway started serving a configuration bundle (issue #242).
 pub const CONFIG_ACTIVATED: &str = "config.activated";
+/// A new revision became the ledger's desired one through the admin API
+/// (issue #242): opaque IDs, section names and codes, never a value.
+pub const CONFIG_REVISION_STAGED: &str = "config.revision_staged";
+/// The same, for a revision that restores an earlier one's content.
+pub const CONFIG_ROLLED_BACK: &str = "config.rolled_back";
 pub const GATEWAY_READY: &str = "gateway.ready";
 pub const GATEWAY_SHUTDOWN_STARTED: &str = "gateway.shutdown_started";
 pub const GATEWAY_SHUTDOWN_COMPLETED: &str = "gateway.shutdown_completed";

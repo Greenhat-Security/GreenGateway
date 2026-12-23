@@ -2,6 +2,7 @@
 //! #242; ADR-0008, "Resource ownership"): the bundle's policy decides, its
 //! documents are readable, and no route can change them.
 use super::*;
+use gateway_config::revisions::ADMIN_CONFIG_WRITE;
 use gateway_config::{
     bundle::{
         read_bundle_files, sha256_pin, FileName, ProductionBundle, ProductionValidators,
@@ -27,6 +28,8 @@ pub(super) fn policy() -> String {
         "roles": {
             "owner": {"permissions": [
                 ADMIN_CONFIG_READ_PERMISSION,
+                ADMIN_CONFIG_VALIDATE_PERMISSION,
+                ADMIN_CONFIG_WRITE,
                 ADMIN_STATUS_READ_PERMISSION,
                 ADMIN_POLICY_READ_PERMISSION,
                 ADMIN_POLICY_WRITE_PERMISSION,
@@ -34,6 +37,12 @@ pub(super) fn policy() -> String {
                 ADMIN_SUGGESTIONS_WRITE_PERMISSION,
                 ADMIN_TOOLS_READ_PERMISSION,
                 ADMIN_TOOLS_WRITE_PERMISSION
+            ]},
+            "stager": {"permissions": [
+                ADMIN_CONFIG_READ_PERMISSION,
+                ADMIN_CONFIG_VALIDATE_PERMISSION,
+                ADMIN_CONFIG_WRITE,
+                ADMIN_STATUS_READ_PERMISSION
             ]},
             "viewer": {"permissions": [ADMIN_STATUS_READ_PERMISSION]}
         },
@@ -262,7 +271,7 @@ async fn bundled_documents_are_served_and_the_source_is_reported() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         capabilities::read(body.to_string().as_bytes()),
-        Ok(GatewayCapabilities::read_only(
+        Ok(GatewayCapabilities::serving(
             env!("CARGO_PKG_VERSION"),
             SourceMode::Bundle
         ))

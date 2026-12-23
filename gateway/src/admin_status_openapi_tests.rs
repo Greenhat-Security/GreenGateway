@@ -44,8 +44,9 @@ const STATUS_FAMILY_SCHEMAS: [&str; 16] = [
 /// The permissions `ADMIN_PERMISSIONS` names that `/capabilities` never
 /// lists. The schema's `permissions` description says so, and test 4 fails
 /// when that stops being true.
-const PERMISSIONS_CAPABILITIES_OMIT: [&str; 4] = [
+const PERMISSIONS_CAPABILITIES_OMIT: [&str; 5] = [
     "admin:config:read",
+    "admin:config:validate",
     "admin:config:write",
     "admin:config:secrets:write",
     "admin:tools:approvals:review",

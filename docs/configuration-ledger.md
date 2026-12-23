@@ -14,8 +14,9 @@ check and recover one ([Offline commands](#offline-commands)), and the
 conditional plan, apply, history and rollback service over it
 ([Plans and conditional apply](#plans-and-conditional-apply),
 `gateway_config::revisions`). The admin API [reads its state and
-history](configuration.md#configuration-state); no admin route or `ggctl
-plan`/`apply` command changes it yet. Environment and bundle modes read no ledger.
+history](configuration.md#configuration-state) and [plans, stages and rolls back
+revisions](configuration.md#configuration-changes), which the next start
+activates; no `ggctl plan` or `apply` command does yet. Environment and bundle modes read no ledger.
 
 ## Starting from the ledger
 
@@ -389,7 +390,6 @@ it does not compile.
 
 ## Not yet
 
-Publishing a live revision's runtime snapshot, the admin routes and `ggctl
-plan`, `apply`, `history` and `rollback` that will change the ledger online,
-online activation of a staged revision, delivery of the revisions' own evidence
+Publishing a live revision's runtime snapshot, the `ggctl plan`, `apply`,
+`history` and `rollback` that will use the admin routes, online activation of a staged revision, delivery of the revisions' own evidence
 to the audit pipeline, protected status, and pruning are later #242 slices.

@@ -289,11 +289,35 @@ pub(super) fn add_admin_api_routes(
                 .route(routes.admin.config_route.as_str(), get(config_endpoint))
                 .route(
                     routes.admin.config_revisions_route.as_str(),
-                    get(config_revisions_endpoint),
+                    get(config_revisions_endpoint).post(config_stage_endpoint),
                 )
                 .route(
                     routes.admin.config_revision_route.as_str(),
                     get(config_revision_endpoint),
+                )
+                .route(
+                    routes.admin.config_validate_route.as_str(),
+                    post(config_validate_endpoint),
+                )
+                .route(
+                    routes.admin.config_plans_route.as_str(),
+                    post(config_plans_endpoint),
+                )
+                .route(
+                    routes.admin.config_plan_route.as_str(),
+                    get(config_plan_endpoint),
+                )
+                .route(
+                    routes.admin.config_acknowledgements_route.as_str(),
+                    post(config_acknowledgements_endpoint),
+                )
+                .route(
+                    routes.admin.config_rollback_route.as_str(),
+                    post(config_rollback_endpoint),
+                )
+                .route(
+                    routes.admin.config_operation_route.as_str(),
+                    get(config_operation_endpoint),
                 )
                 .route(
                     routes.admin.mcp_client_configs_route.as_str(),
@@ -709,6 +733,16 @@ pub(super) const KEYED_ROUTE_PREFIX: &str = "/v1{ADMIN_PREFIX}";
 /// authority evidence checker (`scripts/check-authority-evidence.mjs`) holds
 /// this table and its `QUALIFIED_PATHS` to the same methods and routes.
 pub(super) const KEYED_ROUTES: &[KeyedRoute] = &[
+    // Configuration revisions (issue #242): the key is kept in the revision's
+    // own ledger record, not in the authority event journal.
+    KeyedRoute {
+        method: "POST",
+        route: "/v1{ADMIN_PREFIX}/config/revisions",
+    },
+    KeyedRoute {
+        method: "POST",
+        route: "/v1{ADMIN_PREFIX}/config/rollback/{id}",
+    },
     // Keyed service-token revocation (issue #765).
     KeyedRoute {
         method: "POST",

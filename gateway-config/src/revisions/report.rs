@@ -8,7 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::{Applied, Plan};
 use crate::ledger::{LedgerState, Operation, RevisionSummary};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// One revision.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -91,6 +93,110 @@ impl LedgerRecord {
             desired: RevisionRecord::of(&state.desired),
             active: state.active.as_ref().map(|id| id.as_str().to_owned()),
             restart_pending: state.restart_pending(),
+        }
+    }
+}
+
+/// A plan, as its creator sees it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlanRecord {
+    pub id: String,
+    /// `apply` or `rollback`.
+    pub operation: String,
+    /// The revision a rollback plan restores; absent for an apply plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_of: Option<String>,
+    /// The revision the plan was made against, and the `If-Match` a change
+    /// under it must send.
+    pub base: String,
+    pub base_etag: String,
+    pub source_digest: String,
+    pub semantic_digest: String,
+    /// The redacted semantic diff, in the form `ggctl diff` reports.
+    pub diff: serde_json::Value,
+    pub risk_codes: Vec<String>,
+    /// Whether the admin API can acknowledge every risk code; when not, the
+    /// change goes through the deployment channel.
+    pub acknowledgeable_online: bool,
+    pub changed_sections: Vec<String>,
+    pub required_permissions: Vec<String>,
+    /// `live` or `restart`; `null` when the plan changes nothing.
+    pub activation: Option<String>,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+    pub acknowledgement: Option<AcknowledgementRecord>,
+}
+
+/// An acknowledgement of a plan's risk codes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AcknowledgementRecord {
+    pub risk_codes: Vec<String>,
+    pub expires_at_ms: u64,
+}
+
+impl PlanRecord {
+    /// Fails only if the diff had no JSON form.
+    pub fn of(plan: &Plan) -> serde_json::Result<Self> {
+        let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        Ok(Self {
+            id: plan.id.as_str().to_owned(),
+            operation: plan.operation.as_str().to_owned(),
+            rollback_of: match &plan.operation {
+                Operation::Rollback { target } => Some(target.as_str().to_owned()),
+                Operation::Seed | Operation::Apply => None,
+            },
+            base: plan.base.as_str().to_owned(),
+            base_etag: plan.base_etag.clone(),
+            source_digest: plan.source_digest.clone(),
+            semantic_digest: plan.semantic_digest.clone(),
+            diff: serde_json::to_value(&plan.diff)?,
+            risk_codes: plan.risk_codes.clone(),
+            acknowledgeable_online: plan.acknowledgeable_online(),
+            changed_sections: owned(&plan.changed_sections),
+            required_permissions: owned(&plan.required_permissions),
+            activation: plan.activation.map(|class| class.as_str().to_owned()),
+            created_at_ms: epoch_ms(plan.created_at),
+            expires_at_ms: epoch_ms(plan.expires_at),
+            acknowledgement: plan.acknowledgement.as_ref().map(|acknowledgement| {
+                AcknowledgementRecord {
+                    risk_codes: acknowledgement.risk_codes.clone(),
+                    expires_at_ms: epoch_ms(acknowledgement.expires_at),
+                }
+            }),
+        })
+    }
+}
+
+/// Milliseconds since the Unix epoch, 0 for a time before it.
+fn epoch_ms(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+/// What a change recorded, and where the ledger's pointer is now.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppliedRecord {
+    pub revision: RevisionRecord,
+    /// The answer repeats an earlier request's; nothing new was recorded.
+    pub replayed: bool,
+    pub desired: bool,
+    pub active: bool,
+    pub restart_pending: bool,
+}
+
+impl AppliedRecord {
+    pub fn of(applied: &Applied) -> Self {
+        Self {
+            revision: RevisionRecord::of(&applied.revision),
+            replayed: applied.replayed,
+            desired: applied.desired,
+            active: applied.active,
+            restart_pending: applied.restart_pending,
         }
     }
 }
