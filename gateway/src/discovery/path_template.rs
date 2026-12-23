@@ -223,6 +223,16 @@ impl PathTemplateLearner {
     }
 }
 
+/// The length of the longest template `path` can ever get: each segment as
+/// it is, or as the placeholder that may replace it once learned.
+pub(crate) fn longest_template_bytes(path: &str) -> usize {
+    split_path(path)
+        .iter()
+        .map(|segment| 1 + segment.len().max(PARAM_PLACEHOLDER.len()))
+        .sum::<usize>()
+        .max(1)
+}
+
 pub fn template_stateless(path: &str) -> String {
     template_stateless_segments(&split_path(path))
 }

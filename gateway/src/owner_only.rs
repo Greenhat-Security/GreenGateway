@@ -6,7 +6,7 @@
 //! readable by every account of the host.
 
 use std::{
-    fs::{DirBuilder, OpenOptions},
+    fs::OpenOptions,
     io,
     path::{Path, PathBuf},
 };
@@ -28,9 +28,11 @@ pub(crate) fn options() -> OpenOptions {
 
 /// Creates `path`, and any missing parent, as a directory that is `0700` on
 /// Unix. What is written inside it is out of reach of the host's other
-/// accounts whatever its own mode.
+/// accounts whatever its own mode. Only the import, which writes to
+/// PostgreSQL, needs one.
+#[cfg(any(feature = "postgres", test))]
 pub(crate) fn create_directory(path: &Path) -> io::Result<()> {
-    let mut builder = DirBuilder::new();
+    let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
     {

@@ -26,7 +26,7 @@
 //! and no DSN-derived material cross the error boundary; failures classify
 //! into PR 2's `RepositoryErrorKind` vocabulary.
 
-use std::{sync::LazyLock, time::Duration};
+use std::{borrow::Cow, sync::LazyLock, time::Duration};
 
 use async_trait::async_trait;
 use futures_util::TryStreamExt;
@@ -510,7 +510,7 @@ impl PostgresAuditEventStore {
 
         for event in events {
             event_ids.push(event.event_id.clone());
-            event_types.push(event.event_type.clone());
+            event_types.push(storable_text(&event.event_type));
             occurred_at.push(event.timestamp.clone());
             instance_ids.push(
                 self.identity
@@ -518,17 +518,19 @@ impl PostgresAuditEventStore {
             );
             boot_ids.push(self.identity.map(|identity| identity.boot_id.to_string()));
             schema_versions.push(event.schema_version.clone());
-            request_ids.push(event.request_id.clone());
-            source_ips.push(event.source_ip.clone());
-            user_agents.push(event.user_agent.clone());
-            actor_user_ids.push(event.actor.as_ref().map(|actor| actor.user_id.clone()));
-            actor_issuers.push(event.actor.as_ref().and_then(|actor| actor.issuer.clone()));
-            actor_auth_modes.push(event.actor.as_ref().map(|actor| actor.auth_mode.clone()));
+            request_ids.push(storable_text(&event.request_id));
+            source_ips.push(storable_text(&event.source_ip));
+            user_agents.push(event.user_agent.as_deref().map(storable_text));
+            let actor = event.actor.as_ref();
+            actor_user_ids.push(actor.and_then(|actor| indexable_text(&actor.user_id)));
+            actor_issuers.push(actor.and_then(|actor| indexable_text(actor.issuer.as_deref()?)));
+            actor_auth_modes.push(actor.and_then(|actor| indexable_text(&actor.auth_mode)));
             actor_jsons.push(
-                event
-                    .actor
-                    .as_ref()
-                    .map(serde_json::to_string)
+                actor
+                    .map(|actor| {
+                        let actor = serde_json::to_value(actor)?;
+                        serde_json::to_string(storable_json(&actor).as_ref())
+                    })
                     .transpose()
                     .map_err(|_| {
                         RepositoryError::new(RepositoryErrorKind::InvalidData, "audit_event_insert")
@@ -539,14 +541,14 @@ impl PostgresAuditEventStore {
                     .payload
                     .get("method")
                     .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned),
+                    .and_then(indexable_text),
             );
             payload_paths.push(
                 event
                     .payload
                     .get("path")
                     .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned),
+                    .and_then(indexable_text),
             );
             payload_statuses.push(payload_status(&event.payload));
             payload_rule_ids.push(
@@ -554,11 +556,13 @@ impl PostgresAuditEventStore {
                     .payload
                     .get("matched_rule_id")
                     .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned),
+                    .and_then(indexable_text),
             );
-            payload_jsons.push(serde_json::to_string(&event.payload).map_err(|_| {
-                RepositoryError::new(RepositoryErrorKind::InvalidData, "audit_event_insert")
-            })?);
+            payload_jsons.push(
+                serde_json::to_string(storable_json(&event.payload).as_ref()).map_err(|_| {
+                    RepositoryError::new(RepositoryErrorKind::InvalidData, "audit_event_insert")
+                })?,
+            );
         }
 
         // One transaction: the advisory lock (released at commit or
@@ -694,6 +698,89 @@ impl PostgresAuditEventStore {
             }
         }
     }
+}
+
+/// The longest value stored in an indexed text column. PostgreSQL refuses a
+/// B-tree entry over 2,704 bytes, and with it the whole statement.
+const MAX_INDEXED_TEXT_BYTES: usize = 2_600;
+
+/// The longest text, and the largest exponent, of a JSON number kept as a
+/// number. PostgreSQL's `numeric`, which `jsonb` holds numbers in, refuses
+/// more than 131,072 digits before the point or 16,383 after it.
+const MAX_JSON_NUMBER_BYTES: usize = 1_000;
+const MAX_JSON_NUMBER_EXPONENT: u32 = 1_000;
+
+/// `text` as a PostgreSQL text column can hold it: a NUL, which it refuses,
+/// becomes U+FFFD.
+///
+/// This and the two functions below exist because a batch is one statement.
+/// A single value the database refuses would fail every record in the batch,
+/// and callers choose some of these values: a path, a method, a tool name.
+fn storable_text(text: &str) -> String {
+    text.replace('\0', "\u{fffd}")
+}
+
+/// `text` for an indexed column, or `None` when it is too long for the
+/// index. The complete value stays in the row's JSON, which is what the
+/// audit API returns; only filtering on the column does not find it. It is
+/// left out, not shortened, because a shortened path is a different path.
+fn indexable_text(text: &str) -> Option<String> {
+    let text = storable_text(text);
+    (text.len() <= MAX_INDEXED_TEXT_BYTES).then_some(text)
+}
+
+/// `value` as a `jsonb` column can hold it: NULs as in [`storable_text`], in
+/// keys too, and a number `numeric` has no room for as a string of its text.
+fn storable_json(value: &serde_json::Value) -> Cow<'_, serde_json::Value> {
+    if json_is_storable(value) {
+        Cow::Borrowed(value)
+    } else {
+        Cow::Owned(rewrite_json(value))
+    }
+}
+
+fn json_is_storable(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::Null | Value::Bool(_) => true,
+        Value::Number(number) => number_is_storable(number),
+        Value::String(text) => !text.contains('\0'),
+        Value::Array(items) => items.iter().all(json_is_storable),
+        Value::Object(members) => members
+            .iter()
+            .all(|(key, value)| !key.contains('\0') && json_is_storable(value)),
+    }
+}
+
+fn rewrite_json(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Null | Value::Bool(_) => value.clone(),
+        Value::Number(number) if number_is_storable(number) => value.clone(),
+        Value::Number(number) => Value::String(number.to_string()),
+        Value::String(text) => Value::String(storable_text(text)),
+        Value::Array(items) => Value::Array(items.iter().map(rewrite_json).collect()),
+        Value::Object(members) => Value::Object(
+            members
+                .iter()
+                .map(|(key, value)| (storable_text(key), rewrite_json(value)))
+                .collect(),
+        ),
+    }
+}
+
+fn number_is_storable(number: &serde_json::Number) -> bool {
+    if number.is_i64() || number.is_u64() {
+        return true;
+    }
+    let text = number.to_string();
+    let exponent = text
+        .split_once(['e', 'E'])
+        .map_or("0", |(_, digits)| digits);
+    text.len() <= MAX_JSON_NUMBER_BYTES
+        && exponent
+            .parse::<i32>()
+            .is_ok_and(|exponent| exponent.unsigned_abs() <= MAX_JSON_NUMBER_EXPONENT)
 }
 
 /// Decode one scanned `http.request_observed` row into the shape the
@@ -1016,6 +1103,28 @@ fn classify_query(error: tokio_postgres::Error, operation: &'static str) -> Repo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn values_the_database_refuses_are_rewritten_and_others_are_left_alone() {
+        let ordinary = serde_json::json!({"path": "/a", "n": [1, -2, 1.5, 1e300], "x": null});
+        assert!(matches!(storable_json(&ordinary), Cow::Borrowed(_)));
+
+        let hostile: serde_json::Value = serde_json::from_str(
+            r#"{"a\u0000b": ["c\u0000", 1e200000, 1e-200000, 1e99999999999, 7]}"#,
+        )
+        .expect("the document parses");
+        let stored = storable_json(&hostile).into_owned();
+        assert_eq!(stored["a\u{fffd}b"][0], "c\u{fffd}");
+        for index in 1..=3 {
+            assert!(stored["a\u{fffd}b"][index].is_string(), "{stored}");
+        }
+        assert_eq!(stored["a\u{fffd}b"][4], 7);
+
+        let longest = "p".repeat(MAX_INDEXED_TEXT_BYTES);
+        assert_eq!(indexable_text(&longest), Some(longest.clone()));
+        assert_eq!(indexable_text(&format!("{longest}p")), None);
+        assert_eq!(indexable_text("a\0"), Some("a\u{fffd}".to_owned()));
+    }
 
     #[test]
     fn the_stream_lock_key_is_stable_and_positive() {

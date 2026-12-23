@@ -7305,9 +7305,9 @@
         "capability-import-or-glob"
       ],
       "scope": "gateway::admin_tokens::token_change_to_completion#1",
-      "sha256": "af00846ffa19d78a50f6a4834338d7cc8e9e7bff9b1be1225c0aadfc787834cd",
+      "sha256": "b24a1354ee6d3b73904fde6bc4fa4a1aa4514579a384adaf78a69fef4c140002",
       "owner": "GreenGateway authority evidence maintainers",
-      "purpose": "Runs a service-token issue or rotation on its own Tokio task so a client disconnect cannot separate the store commit from its audit event and validator-cache invalidation (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, which holds back a successful answer from a request an abandoned-client test runs, so the test can drop it after its commit; release builds compile no such await."
+      "purpose": "Runs a service-token issue, rotation or revocation on its own Tokio task so a client disconnect cannot separate the store commit from its audit event and validator-cache invalidation (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, which holds back a successful answer from a request an abandoned-client test runs, so the test can drop it after its commit; release builds compile no such await."
     },
     {
       "file": "gateway/src/main.rs",
@@ -13833,7 +13833,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_audit::impl  PostgresAuditEventStore::insert_events_on#1",
-      "sha256": "58810b9d1c1f20e9ee9dca67236e20400e24c839e289c13bb3a17972b664342d",
+      "sha256": "d25c87e6bbb4883a3b94e92557108dc29dcbf4bcf38c92e65277a0d3bd76f263",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
@@ -16789,7 +16789,7 @@
         "capability-import-or-glob"
       ],
       "scope": "gateway::owner_only::create_directory#1",
-      "sha256": "52ec79602321e3011391586acf1e710efd79f37e2dd98ffed9dda1a20118827f",
+      "sha256": "b9072274ca729aab97f424b421d8396ff9010fc3dac6570f41d97725cb0ef0b0",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed for #44: imports DirBuilderExt to create the import snapshot directory with mode 0700 on Unix. Local filesystem only; it adds no network or process capability."
     },

@@ -2586,6 +2586,60 @@ async fn an_admitted_token_rotation_finishes_after_its_client_goes_away() {
     );
 }
 
+/// A revocation runs to completion once admitted, even when its client goes
+/// away while the store is committing it, as a rotation does: it is audited,
+/// and this process stops accepting the token from its cache at once.
+#[tokio::test]
+async fn an_admitted_token_revocation_finishes_after_its_client_goes_away() {
+    let token_db = TempDb::new("token-revocation-abandoned");
+    let created = self_rotating_token(&token_db);
+    let policy = TempPolicyFile::new(&service_token_policy_document());
+    let capture = audit::sink::tests::CaptureSink::new();
+    let audit_log = audit::AuditLog::new(Arc::new(capture.clone()) as Arc<dyn audit::AuditSink>);
+    let router = bearer_token_router(&token_db, &policy, audit_log);
+    let revoked = created.plaintext_token.clone();
+    assert_eq!(
+        authenticated_principal_probe(&router, &revoked)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+
+    let path = token_db.path.clone();
+    let request = Request::builder()
+        .method(Method::DELETE)
+        .uri(format!("{TOKENS_ADMIN_ROUTE}/{}", created.record.id))
+        .header(header::AUTHORIZATION, format!("Bearer {revoked}"))
+        .body(Body::empty())
+        .expect("the request builds");
+    super::authority_evidence_app_tests::abandon_once_committed(&router, request, move || {
+        token_evidence(&path)
+            .iter()
+            .any(|(_, action, _)| action == "service_token.revoke")
+    })
+    .await
+    .expect("the change was answered before its commit was observed, so nothing was abandoned");
+
+    let started = Instant::now();
+    while token_changes(&capture, "token_revoked") == 0
+        && started.elapsed() < Duration::from_secs(5)
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        token_changes(&capture, "token_revoked"),
+        1,
+        "the revocation was audited once, though nobody waited for its response"
+    );
+    assert_eq!(
+        authenticated_principal_probe(&router, &revoked)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED,
+        "the revocation dropped the token from this process's cache"
+    );
+}
+
 /// Under `required`, a request is validated and the evidence gate asked
 /// before anything is read or admitted: a malformed `expires_at` is `400`
 /// (keyed or not, never `409 authority_evidence_unsupported`), and an
