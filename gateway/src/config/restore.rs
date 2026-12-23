@@ -21,8 +21,7 @@
 //!   nothing is served from a state directory whose marker something other
 //!   than a restore wrote until an operator looks.
 //!
-//! Bundle mode calls this from activation (`bootstrap::stages`); ledger mode
-//! is a later #242 slice, which will too.
+//! Bundle and ledger mode call this from activation (`bootstrap::stages`).
 
 use std::fmt;
 

@@ -533,8 +533,8 @@ async fn tools_openapi_register(state: ToolAdminState, request: AxumRequest) -> 
     {
         return tool_admin_authz_error_response(error);
     }
-    if state.bundle.is_some() {
-        return resource_managed_by_bundle();
+    if let Some(owner) = &state.bundle {
+        return resource_managed_by(owner);
     }
     let authority = match tools_authority(&state) {
         Ok(authority) => authority,
@@ -584,7 +584,7 @@ async fn tools_openapi_register(state: ToolAdminState, request: AxumRequest) -> 
     // no process-local lock across its awaits.
     match &authority {
         // Refused above, before the request body was read.
-        ToolsAuthority::Bundle(_) => resource_managed_by_bundle(),
+        ToolsAuthority::Bundle(owner, _) => resource_managed_by(owner),
         ToolsAuthority::File(tools_file) => {
             // Standalone: the write guard spans the local read-modify-write
             // (there is no authority to serialize it). Validate, write the
@@ -991,8 +991,10 @@ pub(super) fn tools_authority(state: &ToolAdminState) -> Result<ToolsAuthority<'
     if let Some(tools_file) = state.tools_file.as_deref() {
         return Ok(ToolsAuthority::File(tools_file));
     }
-    if let Some(tools) = state.bundle.as_ref().and_then(|bundle| bundle.tools()) {
-        return Ok(ToolsAuthority::Bundle(tools));
+    if let Some(owner) = state.bundle.as_deref() {
+        if let Some(tools) = owner.tools() {
+            return Ok(ToolsAuthority::Bundle(owner, tools));
+        }
     }
     #[cfg(feature = "postgres")]
     if let Some(control_plane) = state.tool_control_plane.as_ref() {
@@ -1009,7 +1011,7 @@ pub(super) async fn current_tools_document(
     authority: &ToolsAuthority<'_>,
 ) -> Result<(Value, ToolsFileAdminDocument, String), Box<Response>> {
     match authority {
-        ToolsAuthority::Bundle(tools) => {
+        ToolsAuthority::Bundle(_, tools) => {
             let unreadable = |error: serde_json::Error| {
                 tracing::error!(error = %error, "failed to present the bundle's tools document");
                 Box::new(internal_server_error("tools document read failed"))

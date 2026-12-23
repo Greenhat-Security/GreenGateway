@@ -1,5 +1,5 @@
 //! Selects the configuration authority before compiling any of its inputs
-//! (ADR-0008). Ledger activation is still unavailable.
+//! (ADR-0008).
 
 use std::env::VarError;
 
@@ -74,11 +74,13 @@ enum Mode {
     Ledger,
 }
 
-/// The authority selected for a native serving boot. Ledger activation is
-/// unavailable. Locators have no Debug representation.
+/// The authority selected for a native serving boot. Locators have no Debug
+/// representation.
 pub enum SelectedSource {
     Environment,
     Bundle(MountedBundle),
+    /// The state directory whose revision ledger holds the configuration.
+    Ledger(std::path::PathBuf),
 }
 
 pub struct MountedBundle {
@@ -127,7 +129,7 @@ pub fn compile_selected(
 ) -> Result<ConfigPlan, ConfigError> {
     match select(&mut get_var)? {
         SelectedSource::Environment => compile(get_var),
-        SelectedSource::Bundle(_) => Err(mode_unavailable()),
+        SelectedSource::Bundle(_) | SelectedSource::Ledger(_) => Err(mode_unavailable()),
     }
 }
 
@@ -192,13 +194,14 @@ pub fn select(
     if !refused.is_empty() {
         return Err(source_error(&refused));
     }
-    if let Some(directory) = directory {
-        Ok(SelectedSource::Bundle(MountedBundle {
+    match (directory, state_directory) {
+        (Some(directory), state_directory) => Ok(SelectedSource::Bundle(MountedBundle {
             directory,
             state_directory,
-        }))
-    } else {
-        Err(mode_unavailable())
+        })),
+        (None, Some(state_directory)) => Ok(SelectedSource::Ledger(state_directory)),
+        // Each mode's required locator is held above.
+        (None, None) => Err(mode_unavailable()),
     }
 }
 
@@ -301,6 +304,16 @@ mod tests {
                 )]
             );
         }
+        // The environment-only compiler reads neither; serving selects both.
+        let selected = select(|name| match name {
+            GATEWAY_CONFIG_SOURCE => Ok("ledger".to_owned()),
+            GATEWAY_STATE_DIR => Ok("state".to_owned()),
+            _ => Err(VarError::NotPresent),
+        });
+        assert!(matches!(
+            selected,
+            Ok(SelectedSource::Ledger(path)) if path == std::path::Path::new("state")
+        ));
         assert_eq!(
             refusals(&[
                 (GATEWAY_CONFIG_SOURCE, "ledger"),

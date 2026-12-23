@@ -1,8 +1,16 @@
-//! The configuration this process runs with: the environment's, or a mounted
-//! bundle's (issue #242; ADR-0008, "Source modes"). Serving and the one-shot
-//! commands read it the same way, so a command works on the deployment the
-//! gateway serves.
+//! The configuration this process runs with: the environment's, a mounted
+//! bundle's, or a ledger revision's (issue #242; ADR-0008, "Source modes").
+//! Serving and the one-shot commands read it the same way, so a command works
+//! on the deployment the gateway serves.
 use super::*;
+use gateway_config::{
+    bundle::{
+        read_bundle, read_bundle_files, BundleReport, ProductionBundle, ProductionValidators,
+        ReadOptions,
+    },
+    ledger::{Corruption, LedgerError, RevisionId, RevisionLedger},
+    state_dir::StateDirectory,
+};
 
 /// Why serving startup stopped.
 #[derive(Debug)]
@@ -15,6 +23,8 @@ pub(crate) enum StartupFailure {
     /// The pinned bundle failed the same reader as the offline tools.
     Bundle(Vec<gateway_config::bundle::BundleDiagnostic>),
     StateDirectory(gateway_config::state_dir::StateDirError),
+    /// The revision ledger is missing, damaged or not this build's.
+    Ledger(LedgerError),
     /// Preflight, activation or serving failed.
     Stage(Box<dyn std::error::Error>),
 }
@@ -36,6 +46,7 @@ impl std::fmt::Display for StartupFailure {
                 Ok(())
             }
             Self::StateDirectory(error) => write!(formatter, "{}: {error}", error.code()),
+            Self::Ledger(error) => write!(formatter, "{}: {error}", error.code()),
             Self::Stage(error) => write!(formatter, "{error}"),
         }
     }
@@ -72,42 +83,37 @@ pub(crate) fn compile_source(
     mut get_var: impl FnMut(&str) -> Result<String, std::env::VarError>,
     references: SecretReferences,
 ) -> Result<config::Config, StartupFailure> {
-    use gateway_config::bundle::{read_bundle, BindRefusal, ProductionValidators, ReadOptions};
+    use gateway_config::bundle::BindRefusal;
 
-    let mount = match config::source::select(&mut get_var).map_err(StartupFailure::Configuration)? {
+    // Every accepted deployment has a plan once the host's inputs are bound.
+    // One that has none is refused, never served without what it lacks.
+    let unavailable = || StartupFailure::Configuration(config::source::mode_unavailable());
+    let source = config::source::select(&mut get_var).map_err(StartupFailure::Configuration)?;
+    let (bundle, directory, ledger) = match source {
         config::source::SelectedSource::Environment => {
             return config::compile(get_var)
                 .map(config::into_config)
                 .map_err(StartupFailure::Configuration);
         }
-        config::source::SelectedSource::Bundle(mount) => mount,
+        config::source::SelectedSource::Bundle(mount) => {
+            let (bundle, directory) = mounted_bundle(&mount)?;
+            (bundle, directory, None)
+        }
+        config::source::SelectedSource::Ledger(path) => {
+            let (bundle, directory, ledger, revision) = desired_revision(&path)?;
+            // PostgreSQL is a cluster's authority, never beside a ledger.
+            if bundle.deployment.cluster {
+                return Err(unavailable());
+            }
+            let stores = !bundle.deployment.standalone_stores.is_empty();
+            let bound = stores.then(|| directory.clone());
+            (bundle, bound, Some((directory, ledger, revision)))
+        }
     };
-    let report = read_bundle(
-        &mount.directory,
-        ReadOptions::default(),
-        &ProductionValidators,
-    );
-    let Some(bundle) = report.bundle else {
-        return Err(StartupFailure::Bundle(report.diagnostics));
-    };
-    for warning in report.diagnostics {
-        tracing::warn!(code = warning.code.as_str(), "configuration bundle warning");
-    }
-    let directory = mount
-        .state_directory(!bundle.deployment.standalone_stores.is_empty())
-        .map_err(StartupFailure::Configuration)?
-        .map(|path| {
-            gateway_config::state_dir::StateDirectory::acquire_for_bundle(path, &mount.directory)
-        })
-        .transpose()
-        .map_err(StartupFailure::StateDirectory)?;
     let refused = |refusal| match refusal {
         BindRefusal::Bundle(diagnostics) => StartupFailure::Bundle(diagnostics),
         BindRefusal::Bootstrap(error) => StartupFailure::Configuration(error),
     };
-    // Every accepted deployment has a plan once the host's inputs are bound.
-    // One that has none is refused, never served without what it lacks.
-    let unavailable = || StartupFailure::Configuration(config::source::mode_unavailable());
     let (plan, directory) = match references {
         SecretReferences::Read => {
             let mut provider = None;
@@ -135,9 +141,76 @@ pub(crate) fn compile_source(
         ),
     };
     let mut config = config::into_config(plan);
-    config.bundle =
-        Some(config::bundle::BundleAuthority::new(bundle, directory).ok_or_else(unavailable)?);
+    let authority = match ledger {
+        None => config::bundle::BundleAuthority::new(bundle, directory),
+        Some((directory, ledger, revision)) => {
+            config::bundle::BundleAuthority::from_ledger(bundle, directory, ledger, revision)
+        }
+    };
+    config.bundle = Some(authority.ok_or_else(unavailable)?);
     Ok(config)
+}
+
+/// Reads the mounted bundle, and locks the state directory it needs.
+fn mounted_bundle(
+    mount: &config::source::MountedBundle,
+) -> Result<(ProductionBundle, Option<StateDirectory>), StartupFailure> {
+    let bundle = accepted(read_bundle(
+        &mount.directory,
+        ReadOptions::default(),
+        &ProductionValidators,
+    ))?;
+    let directory = mount
+        .state_directory(!bundle.deployment.standalone_stores.is_empty())
+        .map_err(StartupFailure::Configuration)?
+        .map(|path| StateDirectory::acquire_for_bundle(path, &mount.directory))
+        .transpose()
+        .map_err(StartupFailure::StateDirectory)?;
+    Ok((bundle, directory))
+}
+
+/// Locks the state directory at `path`, verifies its whole ledger, and
+/// compiles the content of the desired revision again. There is no fallback
+/// to the active revision: the desired one may be a tightening.
+fn desired_revision(
+    path: &std::path::Path,
+) -> Result<(ProductionBundle, StateDirectory, RevisionLedger, RevisionId), StartupFailure> {
+    let directory = StateDirectory::acquire(path).map_err(StartupFailure::StateDirectory)?;
+    let mut ledger = RevisionLedger::open(&directory).map_err(StartupFailure::Ledger)?;
+    let revision = ledger
+        .state()
+        .map_err(StartupFailure::Ledger)?
+        .desired
+        .revision;
+    let stored = ledger
+        .revision(&revision)
+        .map_err(StartupFailure::Ledger)?
+        .ok_or(StartupFailure::Ledger(LedgerError::Corrupt(
+            Corruption::Pointer,
+        )))?;
+    let files = stored
+        .files
+        .into_iter()
+        .map(|file| (file.name, file.bytes))
+        .collect();
+    let bundle = accepted(read_bundle_files(
+        files,
+        ReadOptions::default(),
+        &ProductionValidators,
+    ))?;
+    Ok((bundle, directory, ledger, revision))
+}
+
+fn accepted(
+    report: BundleReport<rbac::Policy, Vec<tools::definitions::ToolDefinition>>,
+) -> Result<ProductionBundle, StartupFailure> {
+    let Some(bundle) = report.bundle else {
+        return Err(StartupFailure::Bundle(report.diagnostics));
+    };
+    for warning in report.diagnostics {
+        tracing::warn!(code = warning.code.as_str(), "configuration bundle warning");
+    }
+    Ok(bundle)
 }
 
 /// Reads the secrets a bundle's deployment references, from the operator

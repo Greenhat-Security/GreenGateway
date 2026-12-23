@@ -15,7 +15,8 @@ use std::{
 };
 
 use gateway_config::{
-    bundle::{init, sha256_pin, FileRole, Profile},
+    bundle::{init, read_bundle, sha256_pin, FileRole, ProductionValidators, Profile, ReadOptions},
+    ledger::{LedgerActor, RevisionLedger, RevisionSummary, LEDGER_FILE_NAME},
     state_dir::StateDirectory,
 };
 
@@ -170,6 +171,31 @@ impl Fixture {
         )
     }
 
+    /// A ledger whose first revision is the bundle as it is now.
+    fn seed_ledger(&self) -> RevisionSummary {
+        let bundle = read_bundle(
+            &self.bundle(),
+            ReadOptions { strict: true },
+            &ProductionValidators,
+        )
+        .bundle
+        .expect("the scaffold is valid");
+        let held = StateDirectory::acquire(&self.state()).expect("the directory is free");
+        let actor = LedgerActor::system("test-seed").expect("a system actor");
+        let (_, seed) = RevisionLedger::seed(&held, &bundle, actor, std::time::SystemTime::now())
+            .expect("a seed");
+        seed
+    }
+
+    /// The gateway on the state directory's ledger, and nothing else.
+    fn start_from_ledger(&self) -> Gateway {
+        self.spawn(
+            self.command(&[("GATEWAY_CONFIG_SOURCE", "ledger")])
+                .env_remove("GATEWAY_CONFIG_BUNDLE")
+                .env("GATEWAY_STATE_DIR", self.state()),
+        )
+    }
+
     fn spawn(&self, command: &mut Command) -> Gateway {
         Gateway(
             command
@@ -310,13 +336,7 @@ fn the_binary_serves_a_scaffolded_bundle_and_records_what_it_activated() {
         "{refused}"
     );
 
-    let signalled = Command::new("kill")
-        .args(["-TERM", &gateway.0.id().to_string()])
-        .status()
-        .expect("kill should run");
-    assert!(signalled.success());
-    let status = wait_for_exit(&mut gateway);
-    assert!(status.success(), "{status}: {}", stderr(&mut gateway));
+    stop(&mut gateway);
 
     StateDirectory::acquire(&fixture.state()).expect("the lock is released");
     let events = event_types(&fixture.state());
@@ -339,6 +359,94 @@ fn the_binary_serves_a_scaffolded_bundle_and_records_what_it_activated() {
     let text = stderr(&mut gateway);
     assert!(text.contains("bundle.digest_mismatch"), "{text}");
     assert!(!text.contains("tamper-canary"), "{text}");
+}
+
+fn stop(gateway: &mut Gateway) {
+    let signalled = Command::new("kill")
+        .args(["-TERM", &gateway.0.id().to_string()])
+        .status()
+        .expect("kill should run");
+    assert!(signalled.success());
+    let status = wait_for_exit(gateway);
+    assert!(status.success(), "{status}: {}", stderr(gateway));
+}
+
+/// Ledger mode: the desired revision is served and recorded active, and a
+/// state directory without a sound ledger starts nothing.
+#[test]
+fn the_binary_serves_a_ledgers_desired_revision_and_refuses_a_damaged_ledger() {
+    let fixture = Fixture::new();
+    let address = free_address();
+    fixture.write_bundle(&address, "");
+    let mut gateway = fixture.start_from_ledger();
+    assert!(!wait_for_exit(&mut gateway).success());
+    let text = stderr(&mut gateway);
+    assert!(text.contains("ledger.missing"), "{text}");
+
+    let seed = fixture.seed_ledger();
+    // The ledger holds the configuration; the bundle it came from is gone.
+    fs::remove_dir_all(fixture.bundle()).expect("the bundle should be removed");
+
+    let mut gateway = fixture.start_from_ledger();
+    wait_until_live(&mut gateway, &address);
+    assert!(StateDirectory::acquire(&fixture.state()).is_err());
+    let refused = status_line(&address, "/anything").expect("an answer");
+    assert!(
+        refused.contains(" 401") || refused.contains(" 403"),
+        "{refused}"
+    );
+    stop(&mut gateway);
+    let held = StateDirectory::acquire(&fixture.state()).expect("the lock is released");
+    let state = RevisionLedger::inspect(&held).expect("a sound ledger");
+    assert_eq!(state.active.as_ref(), Some(&seed.revision));
+    drop(held);
+    let store = rusqlite::Connection::open(fixture.state().join("audit.sqlite3"))
+        .expect("the audit store should open");
+    let payload: String = store
+        .query_row(
+            "SELECT payload_json FROM audit_events WHERE event_type = 'config.activated'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("one activation");
+    assert!(payload.contains(r#""source_mode":"ledger""#), "{payload}");
+    assert!(payload.contains(seed.revision.as_str()), "{payload}");
+    drop(store);
+
+    let ledger = fixture.state().join(LEDGER_FILE_NAME);
+    let mut bytes = fs::read(&ledger).expect("the ledger should read");
+    let middle = bytes.len() / 2;
+    bytes.truncate(middle);
+    fs::write(&ledger, bytes).expect("the ledger should be damaged");
+    let mut gateway = fixture.start_from_ledger();
+    assert!(!wait_for_exit(&mut gateway).success());
+    let text = stderr(&mut gateway);
+    assert!(text.contains("ledger."), "{text}");
+}
+
+/// PostgreSQL is a cluster's authority, so a ledger never starts one.
+#[cfg(feature = "postgres")]
+#[test]
+fn the_binary_refuses_a_ledger_whose_revision_is_a_clusters() {
+    let answers = init::read_answers(
+        b"apiVersion: greengateway.dev/v1alpha1\nkind: GatewayInitAnswers\nspec:\n  topology: cluster\n",
+        init::AnswersSyntax::Yaml,
+    )
+    .expect("the answers are valid");
+    let fixture = Fixture::new();
+    fixture.write_scaffold(
+        &answers,
+        &free_address(),
+        "    postgres:\n      tls_mode: loopback-dev\n  cluster:\n    deployment_id: ledger-test\n",
+    );
+    fixture.seed_ledger();
+    let mut gateway = fixture.start_from_ledger();
+    assert!(!wait_for_exit(&mut gateway).success());
+    let text = stderr(&mut gateway);
+    assert!(text.contains("source.mode_unavailable"), "{text}");
+    let held = StateDirectory::acquire(&fixture.state()).expect("the lock is released");
+    let state = RevisionLedger::inspect(&held).expect("a sound ledger");
+    assert_eq!(state.active, None);
 }
 
 /// A cluster bundle on a real database: the migration command runs with none
