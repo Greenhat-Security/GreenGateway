@@ -647,6 +647,10 @@ pub(super) struct StatusAdminState {
     pub(super) lifecycle: GatewayLifecycle,
     pub(super) audit: audit::AuditLog,
     pub(super) diagnostics: Arc<Diagnostics>,
+    /// The policy and tools APIs' own state: a configuration change that takes
+    /// effect at once passes their checks and is installed as they install.
+    pub(super) policy: PolicyAdminState,
+    pub(super) tools: ToolAdminState,
 }
 
 /// The cluster status API's state (issue #241, PR 14).

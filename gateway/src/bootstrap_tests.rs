@@ -373,8 +373,29 @@ fn mounted_bundles_are_checked_before_any_startup_stage() {
     refused_tls(&[]);
     refused_tls(&tls_paths[..1]);
     assert!(!certificate.exists() && !private_key.exists());
+    write(
+        "  listeners:\n    public:\n      tls: required\n  limits:\n    max_body_bytes: 1048575\n",
+        true,
+    );
     // The declared TLS paths reach activation without the files being opened.
-    serves(false, &tls_paths, nothing_to_check());
+    let config = serves(false, &tls_paths, nothing_to_check());
+    // `GET /config` names what supplied each setting.
+    let supplied = |source| {
+        config
+            .sources
+            .iter()
+            .filter(|provenance| provenance.source == source)
+            .map(|provenance| provenance.setting)
+            .collect::<Vec<_>>()
+    };
+    use gateway_config::compiler::stage::Source;
+    let host = supplied(Source::Bootstrap);
+    assert!(
+        tls_paths.iter().all(|(name, _)| host.contains(name)),
+        "{host:?}"
+    );
+    assert_eq!(supplied(Source::Bundle), ["MAX_BODY_SIZE"]);
+    assert!(supplied(Source::Environment).is_empty());
 
     write("  state:\n    stores: [\"audit\"]\n", true);
     source_reason(false, "GATEWAY_STATE_DIR: source.missing_selector");

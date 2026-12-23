@@ -49,7 +49,7 @@ const SOURCE_MODES: Record<SourceMode, { label: string; change: string }> = {
   ledger: {
     label: 'Configuration ledger',
     change:
-      'Choose a bundle’s files to check them, review what would change, and record a new revision. The running gateway keeps its configuration until you restart it.',
+      'Choose a bundle’s files to check them, review what would change, and record a new revision. A change of the policy alone, or of the tools alone, can take effect at once; any other does when you restart the gateway.',
   },
 };
 
@@ -142,7 +142,7 @@ const STEPS: { id: Step; label: string }[] = [
  * ledger mode, recording and rolling back revisions. Readiness and every
  * offered action come from the gateway's own answer. Nothing is prefilled or
  * stored in the browser, server text renders as text, and nothing here can
- * restart a gateway, so it always says that the operator must.
+ * restart a gateway, so it says when the operator must.
  */
 export function SetupCenterView() {
   const capabilities = useAdminCapabilities();
@@ -281,15 +281,15 @@ export function SetupCenterView() {
     void act('Planning the rollback', async () => setPlan(await planRollback(revision)));
   }
 
-  function record() {
+  function record(stageOnly: boolean) {
     if (!plan) return;
-    void act('Recording the revision', async () => {
+    void act(stageOnly ? 'Recording the revision' : 'Applying the change', async () => {
       const ready =
         plan.riskCodes.length > 0 && plan.acknowledgement === null ? await acknowledgePlan(plan) : plan;
       setPlan(ready);
-      const key = intent.current.keyFor(ready.id);
+      const key = intent.current.keyFor(`${ready.id} ${stageOnly}`);
       try {
-        const recorded = await recordPlan(ready, files, key);
+        const recorded = await recordPlan(ready, files, key, stageOnly);
         intent.current.settle();
         setResult(recorded);
       } catch (error) {
@@ -429,6 +429,11 @@ export function SetupCenterView() {
                       This plan is good until <Time ms={plan.expiresAtMs} />. Recording it needs:{' '}
                       <span className="endpoint-template">{plan.requiredPermissions.join(', ')}</span>.
                     </p>
+                    <p>
+                      {plan.activation === 'live'
+                        ? 'The gateway can apply this change while it runs, or record it for its next restart.'
+                        : 'This change takes effect when you restart the gateway.'}
+                    </p>
                     {!mayRecord ? (
                       <p>Your session cannot record changes (admin:config:write).</p>
                     ) : !plan.acknowledgeableOnline ? (
@@ -465,11 +470,21 @@ export function SetupCenterView() {
                           </fieldset>
                         ) : null}
                         <div className="token-row">
+                          {plan.activation === 'live' ? (
+                            <button
+                              type="button"
+                              className="primary-button"
+                              disabled={busy !== null || !allAccepted}
+                              onClick={() => record(false)}
+                            >
+                              {plan.operation === 'rollback' ? 'Roll back now' : 'Apply now'}
+                            </button>
+                          ) : null}
                           <button
                             type="button"
-                            className="primary-button"
+                            className={plan.activation === 'live' ? 'secondary-button' : 'primary-button'}
                             disabled={busy !== null || !allAccepted}
-                            onClick={record}
+                            onClick={() => record(true)}
                           >
                             {plan.operation === 'rollback' ? 'Record rollback' : 'Record revision'}
                           </button>
@@ -592,8 +607,16 @@ export function SetupCenterView() {
   );
 }
 
+const SETTING_SOURCES: Record<string, string> = {
+  environment: 'The process environment',
+  bundle: 'The mounted bundle',
+  ledger: 'The active revision',
+  profile: 'The bundle’s deployment profile',
+  bootstrap: 'A host input beside the bundle',
+};
+
 function SourceFacts({ state }: { state: ConfigState }) {
-  const { bundle, drift, ledger } = state;
+  const { bundle, drift, ledger, settings } = state;
   return (
     <>
       <dl className="mcp-clients-facts">
@@ -630,6 +653,30 @@ function SourceFacts({ state }: { state: ConfigState }) {
         <div className="alert warning" role="status">
           <RestartNeeded />
         </div>
+      ) : null}
+      {settings.length > 0 ? (
+        <details>
+          <summary>Settings that differ from their defaults ({settings.length})</summary>
+          <table className="tokens-table">
+            <caption className="visually-hidden">Where each setting came from</caption>
+            <thead>
+              <tr>
+                <th scope="col">Setting</th>
+                <th scope="col">Set by</th>
+              </tr>
+            </thead>
+            <tbody>
+              {settings.map(({ setting, source }) => (
+                <tr key={setting}>
+                  <th scope="row" className="endpoint-template">
+                    {setting}
+                  </th>
+                  <td>{SETTING_SOURCES[source] ?? source}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
       ) : null}
     </>
   );

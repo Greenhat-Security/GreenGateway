@@ -36,13 +36,15 @@ describe('SetupCenterView', () => {
   it('shows the checklist and offers no change the gateway does not offer', async () => {
     const gateway = fakeGateway({
       status: setupStatus('environment', {}),
-      state: { sourceMode: 'environment', bundle: null, drift: null, ledger: null },
+      state: { sourceMode: 'environment', bundle: null, drift: null, ledger: null, settings: [{ setting: 'UPSTREAM_ROUTES', source: 'environment' }] },
       revisions: [],
     });
     renderView(gateway);
 
     const checks = await screen.findByRole('list', { name: 'Readiness checks' });
     expect(within(checks).getByText('Sign-in is required')).toBeTruthy();
+    const row = screen.getByText('UPSTREAM_ROUTES').closest('tr');
+    expect(row?.textContent).toContain('The process environment');
     expect(within(checks).getByText('Set CSRF_ENABLED=true.')).toBeTruthy();
     expect(within(checks).getByText('Not checked')).toBeTruthy();
     expect(within(checks).getByText('new_check')).toBeTruthy();
@@ -65,6 +67,7 @@ describe('SetupCenterView', () => {
         bundle: { apiVersion: 'greengateway.dev/v1alpha1', sourceDigest: DIGEST, semanticDigest: DIGEST },
         drift: 'changed',
         ledger: null,
+        settings: [],
       },
       revisions: [],
     });
@@ -107,9 +110,21 @@ describe('SetupCenterView', () => {
     const [acknowledged] = gateway.sent('/config/plans/plan-1/acknowledgements');
     expect(acknowledged.body).toEqual({ riskCodes: [RISK] });
     const [stored] = gateway.sent('/config/revisions');
-    expect(stored.body).toEqual({ planId: 'plan-1', files: { 'bundle.yaml': '\uFEFFapiVersion: x\n' } });
+    expect(stored.body).toEqual({ planId: 'plan-1', stageOnly: true, files: { 'bundle.yaml': '\uFEFFapiVersion: x\n' } });
     expect(stored.headers.get('if-match')).toBe('"rev-2"');
     expect(stored.headers.get('idempotency-key')).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('applies a change of one document at once when the plan allows it', async () => {
+    const gateway = fakeGateway({ plan: plan({ riskCodes: [], activation: 'live' }), live: true });
+    renderView(gateway);
+    await chooseBundle();
+    fireEvent.click(screen.getByRole('button', { name: 'Check and compare' }));
+    expect(await screen.findByRole('button', { name: 'Record revision' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply now' }));
+    await screen.findByRole('heading', { name: 'Revision 3 is recorded' });
+    expect(screen.getByText('It is active now.')).toBeTruthy();
+    expect(gateway.sent('/config/revisions')[0].body).toMatchObject({ stageOnly: false });
   });
 
   it('repeats an unanswered record under the same key', async () => {
@@ -206,7 +221,7 @@ describe('SetupCenterView', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Record rollback' }));
     await screen.findByRole('heading', { name: 'Revision 3 is recorded' });
     expect(gateway.sent('/config/plans')[0].body).toEqual({ rollbackTo: 'rev-1' });
-    expect(gateway.sent('/config/rollback/rev-1')[0].body).toEqual({ planId: 'plan-1' });
+    expect(gateway.sent('/config/rollback/rev-1')[0].body).toEqual({ planId: 'plan-1', stageOnly: true });
     expect(screen.queryByRole('button', { name: 'Roll back to revision 2' })).toBeNull();
   });
 
@@ -349,6 +364,7 @@ function fakeGateway({
     bundle: { apiVersion: 'greengateway.dev/v1alpha1', sourceDigest: DIGEST, semanticDigest: DIGEST },
     drift: null,
     ledger: { revisions: 2, desired: revision(2), active: 'rev-2', restartPending: false },
+    settings: [],
   },
   revisions = [revision(2), revision(1)],
   plan: planned = plan(),
@@ -358,6 +374,7 @@ function fakeGateway({
     diagnostics: [],
   },
   recordAnswers = [],
+  live = false,
 }: {
   permissions?: string[];
   status?: SetupStatus;
@@ -366,6 +383,7 @@ function fakeGateway({
   plan?: ConfigPlan;
   validation?: unknown;
   recordAnswers?: number[];
+  live?: boolean;
 } = {}) {
   const calls: Sent[] = [];
   const refusals = [...recordAnswers];
@@ -379,7 +397,7 @@ function fakeGateway({
       if (refused !== undefined) {
         return json(refused, { error: 'refused', reason: REFUSALS[refused] });
       }
-      return json(201, { revision: revision(3), replayed: false, desired: true, active: false, restartPending: true });
+      return json(201, { revision: revision(3), replayed: false, desired: true, active: live, restartPending: !live });
     };
     switch (`${method} ${pathname}`) {
       case 'GET /v1/admin/capabilities':

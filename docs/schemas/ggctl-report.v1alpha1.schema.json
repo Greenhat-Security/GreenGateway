@@ -1016,7 +1016,8 @@
             "sourceMode",
             "bundle",
             "drift",
-            "ledger"
+            "ledger",
+            "settings"
           ],
           "properties": {
             "sourceMode": {
@@ -1068,6 +1069,23 @@
                   "type": "null"
                 }
               ]
+            },
+            "settings": {
+              "description": "Every setting that does not have its default, and what supplied it, never its value; empty when the gateway does not report it.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["setting", "source"],
+                "properties": {
+                  "setting": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "enum": ["environment", "bundle", "ledger", "profile", "bootstrap"]
+                  }
+                }
+              }
             }
           }
         }

@@ -151,6 +151,7 @@ async fn policy_put(state: PolicyAdminState, request: AxumRequest) -> Response {
             parts: &parts,
             principal: &principal,
             caller: caller.as_ref(),
+            planned: None,
         },
         storage::DocumentAction::PolicyPublish,
         &before_policy,
@@ -299,6 +300,7 @@ async fn policy_rollback(
             parts: &parts,
             principal: &principal,
             caller: caller.as_ref(),
+            planned: None,
         },
         storage::DocumentAction::PolicyRollback,
         &before_policy,
@@ -746,6 +748,7 @@ async fn policy_rule_patch(
             parts: &parts,
             principal: &principal,
             caller: caller.as_ref(),
+            planned: None,
         },
         storage::DocumentAction::PolicyRuleUpdate,
         &before_policy,
@@ -846,6 +849,7 @@ async fn policy_rule_delete(
             parts: &parts,
             principal: &principal,
             caller: caller.as_ref(),
+            planned: None,
         },
         storage::DocumentAction::PolicyRuleDelete,
         &before_policy,
@@ -944,6 +948,7 @@ async fn policy_rules_order_put(state: PolicyAdminState, request: AxumRequest) -
             parts: &parts,
             principal: &principal,
             caller: caller.as_ref(),
+            planned: None,
         },
         storage::DocumentAction::PolicyRuleReorder,
         &before_policy,
@@ -2401,6 +2406,7 @@ pub(super) async fn create_policy_rule(
             parts,
             principal,
             caller,
+            planned: None,
         },
         storage::DocumentAction::PolicyRuleCreate,
         &prepared.before_policy,
@@ -3157,7 +3163,9 @@ pub(super) async fn commit_policy_mutation(
         };
     }
 
-    if let Some(owner) = &context.state.bundle {
+    if let Some(planned) = context.planned {
+        record_planned_policy(&context, planned).await?;
+    } else if let Some(owner) = &context.state.bundle {
         record_policy_edit(&context, owner, candidate).await?;
     } else {
         write_policy_file(&context, candidate)?;
@@ -3260,6 +3268,7 @@ async fn record_policy_edit(
         context.parts,
         context.principal,
         &edit,
+        None,
     );
     Ok(())
 }

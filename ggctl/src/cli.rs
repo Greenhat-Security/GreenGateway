@@ -533,11 +533,18 @@ const LIMIT: OptionSpec = OptionSpec {
     repeatable: false,
     help: "the most revisions to list, 1 to 1000 (default 20)",
 };
+const STAGE_ONLY: OptionSpec = OptionSpec {
+    name: "--stage-only",
+    value: None,
+    repeatable: false,
+    help:
+        "only record the change: the gateway serves it once it restarts, even when it could at once",
+};
 const CHANGE_WAIT: OptionSpec = OptionSpec {
     name: "--wait",
     value: None,
     repeatable: false,
-    help: "poll until the gateway serves the recorded revision, for at most 10 minutes; it needs a restart for that",
+    help: "poll until the gateway serves the recorded revision, for at most 10 minutes",
 };
 const BACKUP_OUTPUT: OptionSpec = OptionSpec {
     name: "--output",
@@ -993,8 +1000,9 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
             "Records BUNDLE, which must be what --plan planned, as the gateway's desired \
              revision, if --if-match is still its current one. Every risk code of the plan must \
              be named with --acknowledge; when they are not, nothing is sent and the plan is \
-             reported. The gateway keeps serving its active revision until it restarts, and \
-             --wait polls until it serves the new one. ggctl restarts nothing.",
+             reported. The gateway serves a change of the policy alone, or of the tools alone, at \
+             once, unless --stage-only is given. It serves any other once it restarts, and --wait \
+             polls until then. ggctl restarts nothing.",
             "The change is sent once. Running the same command again answers with the revision \
              already recorded. Needs admin:config:read, admin:config:write and every permission \
              the plan names. Exits 0 when recorded, 3 for an invalid bundle or a risk that is \
@@ -1007,6 +1015,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
             PLAN_ID,
             IF_MATCH,
             CHANGE_ACKNOWLEDGE,
+            STAGE_ONLY,
             CHANGE_WAIT,
             CA_FILE,
             TOKEN_STDIN,
@@ -1102,6 +1111,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
             PLAN_ID,
             IF_MATCH,
             CHANGE_ACKNOWLEDGE,
+            STAGE_ONLY,
             CHANGE_WAIT,
             CA_FILE,
             TOKEN_STDIN,

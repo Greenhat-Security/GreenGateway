@@ -2696,6 +2696,7 @@ mod tests {
 
     fn test_config() -> config::Config {
         config::Config {
+            sources: std::sync::Arc::new([]),
             listen_addr: "127.0.0.1:0"
                 .parse::<SocketAddr>()
                 .expect("test listen address should parse"),

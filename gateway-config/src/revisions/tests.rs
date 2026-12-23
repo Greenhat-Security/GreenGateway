@@ -196,6 +196,22 @@ fn code<T: fmt::Debug>(result: Result<T, RevisionError>) -> &'static str {
     }
 }
 
+/// An apply answers from what it committed, without reading the ledger back,
+/// so a read that fails afterwards cannot turn a recorded change into a
+/// refusal. What it says must be what the ledger holds.
+fn assert_as_recorded(
+    service: &mut RevisionService<PublishedSchemasCompiler>,
+    key: &str,
+    applied: &Applied,
+) {
+    let read = service.operation(key).expect("read").expect("recorded");
+    assert_eq!(read.revision.revision, applied.revision.revision);
+    assert_eq!(
+        (read.desired, read.active, read.restart_pending),
+        (applied.desired, applied.active, applied.restart_pending)
+    );
+}
+
 fn revisions(service: &mut RevisionService<PublishedSchemasCompiler>) -> u64 {
     service.state().expect("state").revisions
 }
@@ -239,6 +255,8 @@ fn a_plan_reports_the_change_and_its_apply_records_a_live_revision() {
             at(20),
         )
         .expect("apply");
+    assert!(applied.active);
+    assert_as_recorded(&mut service, "apply-1", &applied);
     assert!(!applied.replayed);
     assert!(applied.desired && applied.active && !applied.restart_pending);
     let revision = &applied.revision;
@@ -742,6 +760,7 @@ fn a_live_change_staged_only_leaves_the_active_revision() {
         .expect("staged");
     assert_eq!(staged.revision.activation, ActivationClass::Live);
     assert!(staged.desired && !staged.active && staged.restart_pending);
+    assert_as_recorded(&mut service, "stage", &staged);
     assert_eq!(service.state().expect("state").active, Some(seed.revision));
 }
 
@@ -1567,5 +1586,40 @@ fn errors_are_stable_and_value_free() {
         assert!(codes.insert(code), "{code} is used twice");
         let text = error.to_string();
         assert!(!text.is_empty() && !text.contains(CANARY));
+    }
+}
+
+// --- where a setting came from --------------------------------------------------------
+
+#[test]
+fn a_setting_names_its_source_and_a_default_is_left_out() {
+    use crate::{
+        capabilities::SourceMode,
+        compiler::stage::{Provenance, Source},
+        revisions::report::SettingSourceRecord,
+    };
+    let named = |source, mode| {
+        let provenance = Provenance {
+            setting: "UPSTREAM_ROUTES",
+            source,
+        };
+        SettingSourceRecord::of(&provenance, mode).map(|record| {
+            assert_eq!(record.setting, "UPSTREAM_ROUTES");
+            record.source
+        })
+    };
+    for (source, mode, expected) in [
+        (Source::Default, SourceMode::Bundle, None),
+        (
+            Source::Environment,
+            SourceMode::Environment,
+            Some("environment"),
+        ),
+        (Source::Bundle, SourceMode::Bundle, Some("bundle")),
+        (Source::Bundle, SourceMode::Ledger, Some("ledger")),
+        (Source::Profile, SourceMode::Ledger, Some("profile")),
+        (Source::Bootstrap, SourceMode::Bundle, Some("bootstrap")),
+    ] {
+        assert_eq!(named(source, mode).as_deref(), expected);
     }
 }

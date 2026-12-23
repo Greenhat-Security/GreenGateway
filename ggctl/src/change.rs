@@ -25,7 +25,10 @@ use std::{
 
 use gateway_config::{
     bundle::ProductionBundle,
-    capabilities::{OPERATION_PLAN, OPERATION_ROLLBACK, OPERATION_STAGE},
+    capabilities::{
+        GatewayCapabilities, OPERATION_ACTIVATE, OPERATION_PLAN, OPERATION_ROLLBACK,
+        OPERATION_STAGE,
+    },
     ledger::{PlanId, RevisionId},
     revisions::report::{
         AppliedRecord, PlanRecord, RevisionPageRecord, RevisionRecord, StateRecord,
@@ -145,6 +148,12 @@ impl From<Code> for Refused {
 }
 
 impl Refused {
+    fn reason_is(&self, reason: &str) -> bool {
+        self.refusal
+            .as_ref()
+            .is_some_and(|refusal| refusal.reason.as_deref() == Some(reason))
+    }
+
     /// An answer that is not the request's result.
     pub(crate) fn of(reply: &Reply) -> Self {
         let code = match reply.status {
@@ -217,9 +226,11 @@ pub(crate) async fn post(
 pub(crate) async fn require_operation(
     client: &AdminClient,
     operation: &str,
-) -> Result<(), Refused> {
+) -> Result<GatewayCapabilities, Refused> {
     match remote::handshake(client).await? {
-        Handshake::Compatible(capabilities) if capabilities.supports_operation(operation) => Ok(()),
+        Handshake::Compatible(capabilities) if capabilities.supports_operation(operation) => {
+            Ok(capabilities)
+        }
         Handshake::Compatible(_) => Err(Code::OperationUnavailable.into()),
         Handshake::Incompatible { reason, .. } => Err(reason.into()),
     }
@@ -343,11 +354,25 @@ async fn make_plan(client: &AdminClient, subject: &Subject) -> Result<PlanRecord
     answer(&reply)
 }
 
+/// The activation class of a change a gateway can serve without a restart.
+const LIVE: &str = "live";
+const IDEMPOTENCY_CONFLICT: &str = "apply.idempotency_conflict";
+
+/// When the gateway is asked to serve the change.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Timing {
+    AtOnce,
+    NextStart,
+    /// The gateway is too old to be asked: it waits for its next start.
+    Unstated,
+}
+
 /// What `apply` and `rollback` were asked to record.
 struct Change {
     plan: PlanId,
     if_match: String,
     acknowledged: Vec<String>,
+    stage_only: bool,
     wait: bool,
 }
 
@@ -375,6 +400,7 @@ impl Change {
             plan,
             if_match: if_match.to_owned(),
             acknowledged,
+            stage_only: invocation.flag("--stage-only").is_some(),
             wait: invocation.flag("--wait").is_some(),
         })
     }
@@ -386,7 +412,7 @@ impl Change {
 }
 
 /// `ggctl apply BUNDLE --server URL --if-match ETAG --plan PLAN_ID
-/// [--acknowledge RISK_CODE]... [--wait]`.
+/// [--acknowledge RISK_CODE]... [--stage-only] [--wait]`.
 pub(crate) fn apply(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
     let Some((_, path)) = invocation.positional(0) else {
         return report::error(io, Diagnostic::new(Code::MissingArgument));
@@ -412,7 +438,7 @@ pub(crate) fn apply(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
 }
 
 /// `ggctl rollback REVISION --server URL --if-match ETAG --plan PLAN_ID
-/// [--acknowledge RISK_CODE]... [--wait]`.
+/// [--acknowledge RISK_CODE]... [--stage-only] [--wait]`.
 pub(crate) fn rollback(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
     let Some((position, revision)) = invocation.positional(0) else {
         return report::error(io, Diagnostic::new(Code::MissingArgument));
@@ -484,7 +510,15 @@ async fn record(
         Subject::Bundle { .. } => OPERATION_STAGE,
         Subject::Rollback(_) => OPERATION_ROLLBACK,
     };
-    require_operation(client, operation).await?;
+    let capabilities = require_operation(client, operation).await?;
+    let mut timing = if !capabilities.supports_operation(OPERATION_ACTIVATE) {
+        Timing::Unstated
+    } else if change.stage_only {
+        Timing::NextStart
+    } else {
+        Timing::AtOnce
+    };
+    let mut known = true;
     let plan_path = format!("{PLANS_PATH}/{}", change.plan.as_str());
     let reply = client
         .exchange(&Exchange::get(&plan_path, MAX_ANSWER_BYTES))
@@ -494,13 +528,27 @@ async fn record(
             let plan: PlanRecord = answer(&reply)?;
             let plan = result.plan.insert(plan);
             acknowledge(client, &plan_path, plan, &change.acknowledged).await?;
+            // Any other change can only wait for a restart.
+            if timing == Timing::AtOnce && plan.activation.as_deref() != Some(LIVE) {
+                timing = Timing::NextStart;
+            }
         }
         // A plan is gone once it was used, so an earlier run may have
         // recorded this change; the gateway answers for its key.
-        404 => {}
+        404 => known = false,
         _ => return Err(Refused::of(&reply)),
     }
-    let applied = result.change.insert(send(client, change, subject).await?);
+    let sent = match send(client, change, subject, timing).await {
+        // Without the plan, how the earlier run asked is not known. The key
+        // recorded the other way: nothing was written, and that way answers.
+        Err(refused)
+            if !known && timing == Timing::AtOnce && refused.reason_is(IDEMPOTENCY_CONFLICT) =>
+        {
+            send(client, change, subject, Timing::NextStart).await?
+        }
+        sent => sent?,
+    };
+    let applied = result.change.insert(sent);
     if change.wait && !applied.active {
         wait(client, applied).await?;
     }
@@ -542,9 +590,10 @@ async fn send(
     client: &AdminClient,
     change: &Change,
     subject: &Subject,
+    timing: Timing,
 ) -> Result<AppliedRecord, Refused> {
     let plan = change.plan.as_str();
-    let (path, body) = match subject {
+    let (path, mut body) = match subject {
         Subject::Bundle { files, .. } => (
             REVISIONS_PATH.to_owned(),
             json!({ "planId": plan, "files": files }),
@@ -554,6 +603,11 @@ async fn send(
             json!({ "planId": plan }),
         ),
     };
+    match timing {
+        Timing::Unstated => {}
+        Timing::NextStart => body["stageOnly"] = true.into(),
+        Timing::AtOnce => body["stageOnly"] = false.into(),
+    }
     let key = change.idempotency_key();
     let headers = [
         ("if-match", change.if_match.as_str()),
@@ -891,6 +945,23 @@ fn write_status(result: &StatusResult, out: &mut dyn Write) -> io::Result<()> {
         )?,
         _ => {}
     }
+    for (source, supplied) in [
+        ("environment", "the environment"),
+        ("bundle", "the bundle"),
+        ("ledger", "the active revision"),
+        ("profile", "the bundle's profile"),
+        ("bootstrap", "host inputs beside the bundle"),
+    ] {
+        let settings: Vec<&str> = state
+            .settings
+            .iter()
+            .filter(|setting| setting.source == source)
+            .map(|setting| setting.setting.as_str())
+            .collect();
+        if !settings.is_empty() {
+            writeln!(out, "set by {supplied}: {}", settings.join(", "))?;
+        }
+    }
     let Some(ledger) = &state.ledger else {
         return Ok(());
     };
@@ -953,6 +1024,7 @@ mod tests {
             plan: plan.clone(),
             if_match: "\"sha256:0\"".to_owned(),
             acknowledged: Vec::new(),
+            stage_only: false,
             wait: false,
         };
         let key = change.idempotency_key();

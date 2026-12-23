@@ -219,8 +219,9 @@ bootstrap locator supplied it. Environment mode records only `Default` and
 value that means unset is `Default` and a blank value that clears a list is
 `Environment`. Both fields are fixed text chosen by the gateway, so
 provenance cannot carry a value or a locator however it is printed.
-`ConfigPlan::provenance` returns every input's record in inventory order, but
-no report or admin API carries it yet; only tests read it.
+`ConfigPlan::provenance` returns every input's record in inventory order.
+`GET /config` reports the ones that are not `Default`, and `ggctl status` and
+the Setup Center show them.
 
 The gateway's `config::into_config` consumes the plan and returns the legacy
 `Config` that startup and the one-shot commands build from. It moves every
@@ -577,9 +578,8 @@ environment configuration: it is value-free by construction and names the
 setting, how it was set, and the rule. `ggctl --env` reports it with stable
 codes and rule names (see [Rules](#rules)), located by the line of the
 setting's effective assignment. Provenance is recorded per
-input and is what a status or Setup Center view needs to explain where a
-field came from; `ConfigPlan::provenance` returns it, and no report or admin
-API carries it yet.
+input, and explains where a field came from in `GET /config`, `ggctl status`
+and the Setup Center.
 
 ### The field catalog
 

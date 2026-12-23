@@ -92,6 +92,8 @@ mod admin_config;
 use admin_config::*;
 mod admin_config_changes;
 use admin_config_changes::*;
+mod admin_config_activation;
+use admin_config_activation::*;
 mod admin_config_exports;
 use admin_config_exports::*;
 mod admin_setup;

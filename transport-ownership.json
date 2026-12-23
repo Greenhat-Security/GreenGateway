@@ -17676,6 +17676,16 @@
       "purpose": "Reviewed for #242 PR 16 (ggctl deploy render): sets the Unix mode of a rendered directory (0755) or file (0644) through PermissionsExt before the staging directory is renamed into place; the files hold no secret and the container's account reads them. Local filesystem only; no network or process capability."
     },
     {
+      "file": "gateway/src/admin_config_activation.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::admin_config_activation::use super :: *#1",
+      "sha256": "5d9f812e6d6973f484fcf6f9205e773ecbb4503112229f85e702d7904367395b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
       "file": "gateway/src/admin_config_exports.rs",
       "reasons": [
         "capability-import-or-glob"
@@ -17702,6 +17712,16 @@
       ],
       "scope": "gateway::admin_setup::use super :: *#1",
       "sha256": "5d9f812e6d6973f484fcf6f9205e773ecbb4503112229f85e702d7904367395b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/main.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::use admin_config_activation :: *#1",
+      "sha256": "33371e68c40b03104c4688a2289b8bbbaf4f6a888098e7b3bde720359e609e62",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     },

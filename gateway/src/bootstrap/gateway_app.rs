@@ -1174,17 +1174,6 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
     );
     let protected_resource_metadata =
         auth::protected_resource::ProtectedResourceMetadataConfig::from_config(&config);
-    let status_state = StatusAdminState {
-        config: config.clone(),
-        rbac: rbac_status,
-        rbac_state: rbac_state.clone(),
-        egress_allowed_hosts_count,
-        process_started_at,
-        proxy: proxy_state.clone(),
-        lifecycle: lifecycle.clone(),
-        audit: audit_log.clone(),
-        diagnostics: Arc::new(Diagnostics::new(Arc::clone(&egress_client))),
-    };
     // The cluster status API (issue #241, PR 14). Both modes serve it:
     // standalone has no authority to read, so it gets no source and
     // reports this process as the whole deployment.
@@ -1339,6 +1328,19 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
         tools_resource,
         #[cfg(feature = "postgres")]
         membership: build_overrides.pg_membership.clone(),
+    };
+    let status_state = StatusAdminState {
+        config: config.clone(),
+        rbac: rbac_status,
+        rbac_state: rbac_state.clone(),
+        egress_allowed_hosts_count,
+        process_started_at,
+        proxy: proxy_state.clone(),
+        lifecycle: lifecycle.clone(),
+        audit: audit_log.clone(),
+        diagnostics: Arc::new(Diagnostics::new(Arc::clone(&egress_client))),
+        policy: policy_admin_state.clone(),
+        tools: tool_admin_state.clone(),
     };
     let schema_admin_state = SchemaAdminState {
         coverage: schema_coverage,

@@ -9,14 +9,16 @@ use super::cluster_app_tests::{
 };
 use super::*;
 use gateway_config::{
+    compiler::stage::{Provenance, Source},
     ledger::{LedgerActor, PlanId},
     revisions::{ApplyRequest, PlanSubject},
 };
 use std::{collections::BTreeSet, time::SystemTime};
 
 /// Every component schema this family adds.
-pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 37] = [
+pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 38] = [
     "ConfigState",
+    "ConfigSettingSource",
     "ConfigServedBundle",
     "ConfigLedger",
     "ConfigRevisionRecord",
@@ -134,7 +136,12 @@ fn stage_second_revision(authority: &config::bundle::BundleAuthority) -> String 
 
 #[tokio::test]
 async fn ledger_mode_reports_the_pointer_and_pages_through_the_history() {
-    let (config, root) = ledger_config();
+    let (mut config, root) = ledger_config();
+    config.sources = [Source::Bundle, Source::Profile, Source::Default]
+        .into_iter()
+        .zip(["UPSTREAM_ROUTES", "AUTH_ENABLED", "MAX_BODY_SIZE"])
+        .map(|(source, setting)| Provenance { setting, source })
+        .collect();
     let authority = config.bundle.clone().expect("a ledger");
     let router = status_router(config, Instant::now());
 
@@ -147,6 +154,13 @@ async fn ledger_mode_reports_the_pointer_and_pages_through_the_history() {
         .expect("active")
         .to_owned();
     assert_eq!(body["ledger"]["desired"]["revision"], json!(seed));
+    assert_eq!(
+        body["settings"],
+        json!([
+            {"setting": "UPSTREAM_ROUTES", "source": "ledger"},
+            {"setting": "AUTH_ENABLED", "source": "profile"},
+        ])
+    );
     let digest = body["bundle"]["semanticDigest"].clone();
     let before = get(&router, CONFIG_ADMIN_ROUTE, Some(READER))
         .await

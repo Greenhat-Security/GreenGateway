@@ -973,6 +973,9 @@ pub(super) struct PolicyMutationCommitContext<'a, 'guard> {
     /// `admit_keyed_document_change` (issue #425); `None` for an unkeyed
     /// request.
     pub(super) caller: Option<&'a authority_events::caller_operation::CallerOperation>,
+    /// The configuration change whose policy this is, when the ledger records
+    /// a planned change instead of an edit (issue #242).
+    pub(super) planned: Option<&'a PlannedActivation>,
 }
 
 pub(super) enum PolicyAdminAuthzError {

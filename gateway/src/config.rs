@@ -295,6 +295,9 @@ pub struct Config {
     /// names of host inputs and, in environment mode, the deployment document
     /// this configuration is. No secret value and no host path.
     pub host_inputs: std::sync::Arc<gateway_config::bundle::export::HostInputs>,
+    /// Where each setting came from, for `GET /config`: names and sources,
+    /// never a value. Not part of the static-configuration fingerprint.
+    pub sources: std::sync::Arc<[gateway_config::compiler::stage::Provenance]>,
 }
 
 impl Config {
@@ -488,6 +491,7 @@ pub(crate) fn from_environment(
 /// Every domain plan is destructured field by field, so a setting the
 /// compiler adds does not build until it is carried here.
 pub(crate) fn into_config(plan: ConfigPlan) -> Config {
+    let sources = plan.provenance().into();
     let ConfigPlan {
         listeners,
         identity,
@@ -766,6 +770,7 @@ pub(crate) fn into_config(plan: ConfigPlan) -> Config {
         deployment_id,
         database: database.into_settings(),
         bundle: None,
+        sources,
         host_inputs: Default::default(),
     }
 }

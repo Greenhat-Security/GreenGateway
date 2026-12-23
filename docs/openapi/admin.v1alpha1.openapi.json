@@ -336,7 +336,7 @@
           "Configuration"
         ],
         "summary": "Get where the served configuration came from",
-        "description": "Requires admin:config:read. Reports the source mode, the digests of the bundle this gateway serves and, in ledger mode, the ledger's pointer. It holds no setting's value, path or document content. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "description": "Requires admin:config:read. Reports the source mode, the digests of the bundle this gateway serves and, in ledger mode, the ledger's pointer, and what supplied each setting that does not have its default. It holds no setting's value, path or document content. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
         "x-greengateway-permission": "admin:config:read",
         "responses": {
           "200": {
@@ -384,7 +384,13 @@
                     },
                     "active": "rev-00000000000000000000000000000000",
                     "restartPending": false
-                  }
+                  },
+                  "settings": [
+                    {
+                      "setting": "UPSTREAM_ROUTES",
+                      "source": "ledger"
+                    }
+                  ]
                 }
               }
             }
@@ -499,7 +505,7 @@
           "Configuration"
         ],
         "summary": "Record a planned bundle as the desired revision",
-        "description": "Requires admin:config:write. Also requires every permission the plan names. The bundle is compiled again and must still be what the plan described. The running gateway keeps serving the active revision; the next start activates this one. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
+        "description": "Requires admin:config:write. Also requires every permission the plan names. The bundle is compiled again and must still be what the plan described. The running gateway keeps serving the active revision and the next start activates this one, unless `stageOnly` is false: then a change of the policy alone, or of the tools alone, passes the checks its own admin API makes and is served at once. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
         "x-greengateway-permission": "admin:config:write",
         "security": [
           {
@@ -1404,7 +1410,7 @@
           "Configuration"
         ],
         "summary": "Record an earlier revision's content again",
-        "description": "Requires admin:config:write. Also requires every permission the plan names. Records a new revision with the content of the one named, under a plan made with `rollbackTo`. The running gateway keeps serving the active revision; the next start activates this one. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
+        "description": "Requires admin:config:write. Also requires every permission the plan names. Records a new revision with the content of the one named, under a plan made with `rollbackTo`. The running gateway keeps serving the active revision and the next start activates this one, unless `stageOnly` is false: then a change of the policy alone, or of the tools alone, passes the checks its own admin API makes and is served at once. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
         "x-greengateway-permission": "admin:config:write",
         "security": [
           {
@@ -14322,7 +14328,8 @@
           "sourceMode",
           "bundle",
           "drift",
-          "ledger"
+          "ledger",
+          "settings"
         ],
         "properties": {
           "sourceMode": {
@@ -14363,6 +14370,39 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "settings": {
+            "description": "Every setting that does not have its default, and what supplied it.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigSettingSource"
+            }
+          }
+        }
+      },
+      "ConfigSettingSource": {
+        "description": "What supplied one setting, never its value.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "setting",
+          "source"
+        ],
+        "properties": {
+          "setting": {
+            "description": "The setting's environment variable name.",
+            "type": "string"
+          },
+          "source": {
+            "description": "`environment`, `bundle`, `ledger`, `profile` (the bundle's deployment profile) or `bootstrap` (a host input beside a bundle).",
+            "type": "string",
+            "enum": [
+              "environment",
+              "bundle",
+              "ledger",
+              "profile",
+              "bootstrap"
             ]
           }
         }
@@ -14803,6 +14843,26 @@
             "items": {
               "$ref": "#/components/schemas/ConfigDiagnostic"
             }
+          },
+          "checks": {
+            "description": "Only with `apply.policy_refused`: what `PUT /policy` answers for the same policy.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AdminError"
+              },
+              {
+                "$ref": "#/components/schemas/AdminReasonedError"
+              },
+              {
+                "$ref": "#/components/schemas/PolicyErrors"
+              },
+              {
+                "$ref": "#/components/schemas/PolicyPublicationRefused"
+              },
+              {
+                "$ref": "#/components/schemas/PolicyRequiredTestsRefused"
+              }
+            ]
           }
         }
       },
@@ -14900,6 +14960,11 @@
           },
           "files": {
             "$ref": "#/components/schemas/ConfigBundleFiles"
+          },
+          "stageOnly": {
+            "description": "Omitted or true: record the revision for the next start and keep serving the active one. False: serve it at once, which only a plan whose `activation` is `live` can; any other is refused with `apply.restart_required`. A staged policy is not run against the stored policy tests, even with POLICY_TESTS_REQUIRED.",
+            "type": "boolean",
+            "default": true
           }
         }
       },
@@ -14914,6 +14979,11 @@
           "planId": {
             "description": "The ID of a live plan of yours.",
             "type": "string"
+          },
+          "stageOnly": {
+            "description": "Omitted or true: record the revision for the next start and keep serving the active one. False: serve it at once, which only a plan whose `activation` is `live` can; any other is refused with `apply.restart_required`. A staged policy is not run against the stored policy tests, even with POLICY_TESTS_REQUIRED.",
+            "type": "boolean",
+            "default": true
           }
         }
       },

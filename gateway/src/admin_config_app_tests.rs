@@ -254,3 +254,33 @@ async fn the_policy_ggctl_init_writes_admits_only_its_bound_operator() {
         }
     }
 }
+
+/// The settings a gateway did not leave at their defaults, by name and source.
+#[tokio::test]
+async fn the_state_names_what_supplied_each_setting_and_no_value() {
+    let config = config::Config::from_env_vars(|name| match name {
+        "MAX_BODY_SIZE" => Ok("123457".to_owned()),
+        "ADMIN_PREFIX" => Ok("/admin".to_owned()),
+        _ => Err(std::env::VarError::NotPresent),
+    })
+    .expect("the environment compiles");
+    let named = |mode| -> Vec<Value> {
+        config
+            .sources
+            .iter()
+            .filter_map(|provenance| {
+                gateway_config::revisions::report::SettingSourceRecord::of(provenance, mode)
+            })
+            .map(|record| json!(record))
+            .collect()
+    };
+    let expected = |source: &str| {
+        vec![
+            json!({"setting": "ADMIN_PREFIX", "source": source}),
+            json!({"setting": "MAX_BODY_SIZE", "source": source}),
+        ]
+    };
+    let mut observed = named(gateway_config::capabilities::SourceMode::Environment);
+    observed.sort_by_key(ToString::to_string);
+    assert_eq!(observed, expected("environment"));
+}

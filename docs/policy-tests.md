@@ -11,9 +11,12 @@ cases in slice 12). A deployment can also keep one suite beside its policy, as
 a versioned resource with a strong ETag (`GET`/`PUT
 /v1{ADMIN_PREFIX}/policy/tests`), and a run or an
 [evidence package](policy-evidence.md) can name that stored suite instead of
-carrying one. With `POLICY_TESTS_REQUIRED=true` no policy change is activated
-unless the stored suite passes against it
-([below](#requiring-the-stored-suite-before-activation)).
+carrying one. With `POLICY_TESTS_REQUIRED=true` no policy change takes effect in
+a running gateway unless the stored suite passes against it
+([below](#requiring-the-stored-suite-before-activation)). A policy a gateway
+*starts* with is not tested: neither a bundle's or a policy file's, nor a
+[configuration change recorded for the next
+start](configuration.md#configuration-activation).
 
 Every case is decided by the same compiled policy evaluator the gateway uses
 for live traffic (`gateway/src/policy_eval`): the runner builds the same typed

@@ -1222,6 +1222,9 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
     ("#/components/schemas/ConfigPlan", "rollbackOf"),
     // Only an invalid candidate has diagnostics.
     ("#/components/schemas/ConfigError", "diagnostics"),
+    ("#/components/schemas/ConfigError", "checks"),
+    ("#/components/schemas/ConfigStageRequest", "stageOnly"),
+    ("#/components/schemas/ConfigRollbackRequest", "stageOnly"),
     // Optional in the request, defaulting to a plain export.
     ("#/components/schemas/ConfigExportRequest", "template"),
     ("#/components/schemas/DiagnosticsRequest", "checks"),

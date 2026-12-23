@@ -40,8 +40,8 @@ use gateway_config::{
     capabilities::SourceMode,
     ledger::{LedgerActor, RevisionId, RevisionLedger, RevisionSummary},
     revisions::{
-        bundle_semantic_digest, edits::EditedResource, ProductionCompiler, RevisionError,
-        RevisionService,
+        bundle_semantic_digest, edits::EditedResource, Applied, ApplyRequest, ApplyStep,
+        PreparedApply, ProductionCompiler, RevisionError, RevisionService,
     },
     state_dir::StateDirectory,
 };
@@ -51,7 +51,8 @@ use crate::{audit, rbac::Policy, tools::definitions::ToolDefinition};
 
 /// The bundle a gateway serves, and the resources it owns.
 pub struct BundleAuthority {
-    /// Replaced only by [`Self::edit`], under the ledger's lock.
+    /// Replaced only by [`Self::edit`] and [`Self::activate_apply`], under
+    /// the ledger's lock.
     served: ArcSwap<ServedBundle>,
     state_directory: Option<StateDirectory>,
     owns_resources: bool,
@@ -109,6 +110,10 @@ pub(crate) struct ServedBundle {
     /// Its files, exactly as read.
     files: Vec<SourceFile>,
 }
+
+/// A planned change every check of the ledger passed, not yet recorded.
+pub(crate) type ProductionApply = PreparedApply<Policy, Vec<ToolDefinition>>;
+pub(crate) type ProductionApplyStep = ApplyStep<Policy, Vec<ToolDefinition>>;
 
 /// The plans and revisions of the ledger a gateway serves from.
 pub(crate) type ConfigRevisions = RevisionService<ProductionCompiler>;
@@ -266,6 +271,44 @@ impl BundleAuthority {
         let served = Arc::new(served);
         self.served.store(Arc::clone(&served));
         Ok(Some(RecordedEdit { served, revision }))
+    }
+
+    /// Everything a planned change is checked for before it is recorded.
+    /// Blocking, as [`Self::edit`] is.
+    pub(crate) fn prepare_apply(
+        &self,
+        request: ApplyRequest,
+        permitted: impl Fn(&str) -> bool,
+        now: SystemTime,
+    ) -> Result<ProductionApplyStep, RevisionError> {
+        self.revisions()
+            .ok_or(RevisionError::BaseInvalid)?
+            .prepare_apply(request, permitted, now)
+    }
+
+    /// Records a prepared change as the active revision, and answers with
+    /// what is served from now on; without it when another request recorded
+    /// the same change in between. The caller holds what [`Self::edit`]'s
+    /// caller holds, and installs the returned document next.
+    ///
+    /// Blocking, as [`Self::edit`] is.
+    pub(crate) fn activate_apply(
+        &self,
+        prepared: ProductionApply,
+        now: SystemTime,
+    ) -> Result<(Applied, Option<Arc<ServedBundle>>), RevisionError> {
+        let mut ledger = self.revisions().ok_or(RevisionError::BaseInvalid)?;
+        let digest = prepared.semantic_digest().to_owned();
+        let mut served = ServedBundle::of(prepared.bundle(), digest, None)
+            .ok_or(RevisionError::NotNormalizable)?;
+        let applied = ledger.commit_apply(prepared, now)?;
+        if applied.replayed {
+            return Ok((applied, None));
+        }
+        served.revision = Some(applied.revision.revision.clone());
+        let served = Arc::new(served);
+        self.served.store(Arc::clone(&served));
+        Ok((applied, Some(served)))
     }
 
     /// The configured bundle: the desired revision of a ledger, with its ID,

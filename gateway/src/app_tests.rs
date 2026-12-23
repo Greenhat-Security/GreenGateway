@@ -182,6 +182,7 @@ fn test_config(cors_allow_origins: Vec<&str>) -> config::Config {
         policy_file: None,
         tools_file: None,
         bundle: None,
+        sources: Arc::new([]),
         host_inputs: Default::default(),
         policy_history_sqlite_path: None,
         policy_tests_required: false,

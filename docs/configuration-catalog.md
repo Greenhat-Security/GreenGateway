@@ -10,7 +10,7 @@ In environment mode the gateway reads every field from the environment, and a fi
 
 In bundle and ledger modes a bootstrap input stays in the environment beside the bundle. Any other field whose variable is present in the environment, even with an empty value, refuses startup with `source.conflicting_environment`. There is no precedence rule: the environment never overrides the bundle, and the bundle never overrides the environment.
 
-Provenance is recorded per field as one of these source kinds, never as a value or a locator. No report shows it yet; see [the plan](architecture/configuration-compiler.md#the-plan).
+Provenance is recorded per field as one of these source kinds, never as a value or a locator. `GET /v1{ADMIN_PREFIX}/config`, `ggctl status` and the Setup Center show it for every field that does not have its default ([configuration state](configuration.md#configuration-state)).
 
 | Source kind | Where the value came from |
 | --- | --- |
@@ -20,9 +20,9 @@ Provenance is recorded per field as one of these source kinds, never as a value 
 | `Profile` | The selected bundle profile supplied its default. |
 | `Bootstrap` | A validated host bootstrap locator supplied this setting. |
 
-[ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md) also names `ledger` and `store` source kinds, which the compiler does not record yet; `Profile` is the compiler's own kind for a profile default and has no ADR counterpart.
+[ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md) also names `ledger`, which those reports show in place of `Bundle` in ledger mode, and `store`, which no field has. `Profile` is the compiler's own kind for a profile default and has no ADR counterpart.
 
-Bundle and ledger serving are not available yet: no release can start from a bundle, and [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md), which defines both modes, is still Proposed.
+A gateway starts [from a mounted bundle](configuration-bundles.md) or [from its ledger](configuration-ledger.md#starting-from-the-ledger) when `GATEWAY_CONFIG_SOURCE` says so; [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md) defines both modes.
 
 ## Reload classes
 

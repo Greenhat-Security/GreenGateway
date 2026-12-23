@@ -44,6 +44,9 @@ pub const OPERATION_PLAN: &str = "plan";
 /// Record a planned bundle as the desired revision (`POST
 /// /config/revisions`).
 pub const OPERATION_STAGE: &str = "stage";
+/// Serve a planned change of one document at once: `stageOnly: false` on
+/// [`OPERATION_STAGE`] and [`OPERATION_ROLLBACK`].
+pub const OPERATION_ACTIVATE: &str = "activate";
 /// Record an earlier revision's content as the desired one (`POST
 /// /config/rollback/{id}`).
 pub const OPERATION_ROLLBACK: &str = "rollback";
@@ -135,6 +138,7 @@ impl GatewayCapabilities {
                 OPERATION_PLAN,
                 OPERATION_STAGE,
                 OPERATION_ROLLBACK,
+                OPERATION_ACTIVATE,
             ],
         };
         Self {
@@ -365,7 +369,12 @@ mod tests {
         assert_eq!(read_value(&serialized), Ok(capabilities.clone()));
         assert!(capabilities.accepts_document(API_VERSION_V1ALPHA1, BUNDLE_KIND));
         // Only a ledger can be planned against and changed.
-        for operation in [OPERATION_PLAN, OPERATION_STAGE, OPERATION_ROLLBACK] {
+        for operation in [
+            OPERATION_PLAN,
+            OPERATION_STAGE,
+            OPERATION_ACTIVATE,
+            OPERATION_ROLLBACK,
+        ] {
             assert!(!capabilities.supports_operation(operation));
             let ledger = GatewayCapabilities::serving("1.0.1", SourceMode::Ledger);
             assert!(ledger.supports_operation(operation));
