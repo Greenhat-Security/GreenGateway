@@ -3585,8 +3585,11 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
             Some("AdminError"),
         );
         assert_eq!(answer.body, json!({"error": message}), "POST {path}");
-        // The purge sets no-store only once it has run.
-        assert_eq!(answer.cache_control, None, "POST {path} 400");
+        assert_eq!(
+            answer.cache_control.as_deref(),
+            Some("no-store"),
+            "POST {path} 400"
+        );
     }
     for (path, message) in [
         (REVIEW, "invalid traffic endpoint review request body"),
@@ -3601,7 +3604,11 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
             Some("AdminError"),
         );
         assert_eq!(answer.body, json!({"error": message}), "POST {path}");
-        assert_eq!(answer.cache_control, None, "POST {path} 400");
+        assert_eq!(
+            answer.cache_control.as_deref(),
+            Some("no-store"),
+            "POST {path} 400"
+        );
     }
 
     // 415: a bodyless transition still needs an allowed Content-Type.
@@ -3670,7 +3677,8 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
     assert_eq!(answer.body["reason"], json!("review_revision_mismatch"));
     // The purge refused where no purge runtime exists: a direct handler
     // call, because standalone mode always builds the runtime; it is sent
-    // before the body is read and without Cache-Control.
+    // before the body is read. The handler sets no Cache-Control here; the
+    // router adds it.
     let answer = direct_purge(cluster_purge_state(None)).await;
     assert_mutation_answer(
         &document,
@@ -3716,7 +3724,11 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
             StatusCode::PAYLOAD_TOO_LARGE,
             None,
         );
-        assert_eq!(answer.cache_control, None, "POST {path} 413");
+        assert_eq!(
+            answer.cache_control.as_deref(),
+            Some("no-store"),
+            "POST {path} 413"
+        );
         let answer = post(
             &router,
             path,
@@ -3732,7 +3744,11 @@ async fn the_admin_openapi_observability_mutations_match_the_router() {
             StatusCode::PAYLOAD_TOO_LARGE,
             None,
         );
-        assert_eq!(answer.cache_control, None, "POST {path} 413");
+        assert_eq!(
+            answer.cache_control.as_deref(),
+            Some("no-store"),
+            "POST {path} 413"
+        );
     }
 
     // The request pipeline answers before the CSRF check: a keyed cookie
@@ -3993,7 +4009,10 @@ async fn the_admin_openapi_observability_mutation_schemas_accept_every_body_the_
         StatusCode::CONFLICT,
         Some("AdminError"),
     );
-    assert_eq!(early.cache_control, None, "the early 409 is not no-store");
+    assert_eq!(
+        early.cache_control, None,
+        "the early 409 leaves it to the router"
+    );
     seen.push((PURGE, StatusCode::CONFLICT, "AdminError", early.body));
     let recorded = direct_purge(cluster_purge_state(Some(Ok(7)))).await;
     assert_mutation_answer(&document, PURGE, &recorded, StatusCode::OK, None);
@@ -4056,35 +4075,25 @@ async fn the_admin_openapi_observability_mutation_schemas_accept_every_body_the_
         seen.push((PURGE, status, "DelegatedTokenPurgeNotRecorded", answer.body));
     }
 
-    // What the document declares for Cache-Control on each purge answer
-    // matches what the handler sends: the always-present NoStore on the
-    // 200, the optional inline header on the 409 and 503 (sent with the
-    // not-recorded answer only, never the early 409 or the gate's 503),
-    // and none on any answer given before the purge runs.
-    assert_eq!(
-        documented_purge_cache_control(&document, "200"),
-        json!({"$ref": "#/components/headers/NoStore"})
-    );
+    // The document lists Cache-Control on each purge answer whose handler
+    // sets it: the 200, and the not-recorded 409 and 503. The others get it
+    // from the admin API's own layer.
+    for status in ["200", "409", "503"] {
+        assert_eq!(
+            documented_purge_cache_control(&document, status),
+            json!({"$ref": "#/components/headers/NoStore"}),
+            "POST {PURGE} {status}"
+        );
+    }
     assert_eq!(
         document["components"]["headers"]["NoStore"]["schema"]["const"].as_str(),
         purged.cache_control.as_deref()
     );
-    for status in ["409", "503"] {
-        assert_eq!(
-            documented_purge_cache_control(&document, status),
-            json!({
-                "description": "Sent with the not-recorded answer only.",
-                "required": false,
-                "schema": {"type": "string", "const": "no-store"}
-            }),
-            "POST {PURGE} {status}"
-        );
-    }
     for status in ["400", "401", "403", "404", "413"] {
         assert_eq!(
             documented_purge_cache_control(&document, status),
             Value::Null,
-            "POST {PURGE} {status} declares no Cache-Control"
+            "POST {PURGE} {status} lists no Cache-Control"
         );
     }
 

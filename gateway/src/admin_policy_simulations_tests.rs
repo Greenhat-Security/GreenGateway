@@ -499,6 +499,97 @@ async fn simulation_capabilities_report_the_request_limit_enforced_by_this_gatew
     }
 }
 
+/// `gateway_routing` gives a case the target a live request with its path and
+/// host gets, and the answer says which: a route, an MCP alias, or none for a
+/// path the gateway serves itself or no route takes.
+#[tokio::test]
+async fn a_simulation_derives_a_request_s_routing_from_this_gateway() {
+    let upstream: std::net::SocketAddr = "127.0.0.1:9".parse().expect("address");
+    let mut config = routing_proxy_config(vec![
+        path_route("/orders", upstream),
+        host_path_route("api.example.test", "/orders", upstream),
+    ]);
+    config.gateway_public_url = Some("https://gateway.example.test/tenant".to_owned());
+    let alias = auth::protected_resource::mcp_route_paths(&config)
+        .into_iter()
+        .find(|path| path != "/mcp")
+        .expect("the public URL adds an MCP alias");
+    let harness = harness_with_config(config);
+    let etag = current_etag(&harness).await;
+    let request = |id: &str, path: &str, host: Option<&str>| {
+        let mut request =
+            json!({ "method": "GET", "path": path, "target": { "kind": "gateway_routing" } });
+        if let Some(host) = host {
+            request["host"] = json!(host);
+        }
+        json!({ "id": id, "kind": "http", "principal": caller(), "request": request })
+    };
+    // Denies only a request that no upstream route takes.
+    let edits = json!({ "source": "edits", "edits": [{
+        "op": "insert", "section": "rules", "position": 0,
+        "value": {
+            "id": "unproxied", "methods": ["GET"], "path": "/orders/**", "action": "deny",
+            "dispatch": { "kind": "contextless" }
+        }
+    }] });
+    let mut stated = request("stated", "/orders/7", None);
+    stated["request"]
+        .as_object_mut()
+        .expect("object")
+        .remove("target");
+    let body = simulation(
+        &etag,
+        edits,
+        json!([
+            request("path-route", "/orders/7", None),
+            request("host-route", "/orders/7", Some("api.example.test")),
+            request("host-route-case", "/orders/7", Some("API.Example.Test")),
+            request("unrouted", "/elsewhere", None),
+            request(
+                "gateway-owned",
+                "/v1/admin/policy",
+                Some("api.example.test")
+            ),
+            request("mcp-alias", &alias, None),
+            stated,
+        ]),
+    );
+    let response = simulate_request(&harness, simulator(), body.to_string()).await;
+    let status = response.status();
+    let report = json_body(response).await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    let cases = cases_by_id(&report);
+
+    let path_route = &cases["path-route"]["routing"];
+    assert_eq!(path_route["target"], json!("proxy_dispatch"));
+    assert_eq!(path_route["route_path_prefix"], json!("/orders"));
+    assert_eq!(path_route["route_host"], Value::Null);
+    let host_route = &cases["host-route"]["routing"];
+    assert_eq!(host_route["route_host"], json!("api.example.test"));
+    assert_ne!(host_route["route_id"], path_route["route_id"]);
+    // As a live request's, a case's host selects a route whatever its case.
+    assert_eq!(&cases["host-route-case"]["routing"], host_route);
+    for id in ["unrouted", "gateway-owned"] {
+        assert_eq!(
+            cases[id]["routing"],
+            json!({ "target": "contextless" }),
+            "{id}"
+        );
+    }
+    assert_eq!(
+        cases["mcp-alias"]["routing"],
+        json!({ "target": "mcp_alias", "canonical_path": "/mcp" })
+    );
+    // The derived target is what is evaluated: the contextless rule takes
+    // the request whose target is left out, and not the one that is proxied.
+    let matched = |id: &str| cases[id]["results"][0]["candidate"]["matched"]["id"].clone();
+    assert_eq!(matched("stated"), json!("unproxied"));
+    assert_ne!(matched("path-route"), json!("unproxied"));
+    assert!(cases["stated"].get("routing").is_none());
+    // The route is named, not where it leads.
+    assert!(!report.to_string().contains("127.0.0.1"), "{report}");
+}
+
 #[tokio::test]
 async fn a_simulation_is_pinned_to_the_active_policy_it_was_written_against() {
     let harness = harness();

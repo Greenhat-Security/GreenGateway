@@ -536,12 +536,6 @@ fn is_lower_hex(value: &str, length: usize) -> bool {
             .all(|character| matches!(character, '0'..='9' | 'a'..='f'))
 }
 
-fn is_uuid_v4(value: &str) -> bool {
-    uuid::Uuid::parse_str(value).is_ok_and(|parsed| {
-        parsed.get_version_num() == 4 && parsed.hyphenated().to_string() == value
-    })
-}
-
 /// Asserts that `description` states the cookie as `documented` and that
 /// `cookie`'s attributes are the documented ones, with `fills` put in for
 /// their placeholders and `appended` added. Only attributes are printed.
@@ -1784,7 +1778,7 @@ async fn the_admin_openapi_sign_in_cookies_and_redirects_match_the_document() {
             "the binding cookie",
         );
         let csrf = cookie_named(&cookies, CSRF_COOKIE).expect("the CSRF cookie");
-        assert!(is_uuid_v4(cookie_value(csrf)), "{which} CSRF value");
+        assert!(is_lower_hex(cookie_value(csrf), 64), "{which} CSRF value");
         assert_cookie(
             &login_cookies,
             CSRF_MINTED,
@@ -1821,7 +1815,7 @@ async fn the_admin_openapi_sign_in_cookies_and_redirects_match_the_document() {
         let cookies = answer.set_cookies();
         assert_eq!(cookies.len(), 1, "{which}: only the CSRF cookie");
         let csrf = cookie_named(&cookies, CSRF_COOKIE).expect("the CSRF cookie");
-        assert!(is_uuid_v4(cookie_value(csrf)), "{which} CSRF value");
+        assert!(is_lower_hex(cookie_value(csrf), 64), "{which} CSRF value");
         assert_cookie(
             &refused_query,
             CSRF_MINTED,
@@ -2005,7 +1999,7 @@ async fn the_admin_openapi_sign_in_cookies_and_redirects_match_the_document() {
             } else {
                 assert_eq!(minted.len(), 1, "{what}: the CSRF cookie is minted");
                 assert!(
-                    is_uuid_v4(cookie_value(minted[0])),
+                    is_lower_hex(cookie_value(minted[0]), 64),
                     "{what}: the CSRF value"
                 );
                 let description =

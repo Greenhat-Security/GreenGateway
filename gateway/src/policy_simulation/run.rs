@@ -39,7 +39,7 @@ use crate::{
             case_facts, evaluation_error_code, http_context, limitation_code, logical_code,
             rate_context, step_codes, tool_case_facts, tool_context, tool_limitation_code,
         },
-        suite::{CaseContext, EgressCase, StepOutcome, SyntheticCase},
+        suite::{CaseContext, EgressCase, StepOutcome, SyntheticCase, SyntheticTarget},
         synthetic::{
             egress_limitation, egress_reason, evaluate_egress, run_sequence, EgressAnswer,
             SequenceRun, SyntheticResources, MISSING_EGRESS_CONTROLS,
@@ -367,6 +367,11 @@ pub(crate) fn simulate(
         entry.insert("id".to_owned(), json!(case.id));
         entry.insert("pointer".to_owned(), json!(case.pointer));
         entry.insert("kind".to_owned(), json!(case.context.kind().as_str()));
+        if let CaseContext::Http { request, .. } = &case.context {
+            if let SyntheticTarget::GatewayRouting(target) = &request.target {
+                entry.insert("routing".to_owned(), routing_view(target.as_deref()));
+            }
+        }
         entry.insert("results".to_owned(), Value::Array(results));
         if candidate_keys.len() > 1 {
             // Whether promoting every shadow changes this case's answer.
@@ -415,6 +420,24 @@ pub(crate) fn simulate(
         candidate_egress_controls_digest,
         candidate_egress,
     })
+}
+
+/// What this gateway's configuration made of a `gateway_routing` target. The
+/// upstream's origin is left out: the route is named, not where it leads.
+fn routing_view(target: Option<&SyntheticTarget>) -> Value {
+    match target {
+        Some(SyntheticTarget::Contextless) => json!({ "target": "contextless" }),
+        Some(SyntheticTarget::McpAlias { canonical_path }) => {
+            json!({ "target": "mcp_alias", "canonical_path": canonical_path })
+        }
+        Some(SyntheticTarget::ProxyDispatch(facts)) => json!({
+            "target": "proxy_dispatch",
+            "route_id": facts.route_id,
+            "route_host": facts.route_host,
+            "route_path_prefix": facts.route_path_prefix,
+        }),
+        Some(SyntheticTarget::GatewayRouting(_)) | None => json!({ "target": "unknown" }),
+    }
 }
 
 fn evaluate_case(

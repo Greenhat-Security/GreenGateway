@@ -415,6 +415,7 @@ pub(super) async fn proxy_fallback(
     );
 
     let mut response = proxy.forward_request(request, &source_ip).await;
+    discard_admin_cookies(response.headers_mut());
     // Proxy bodies are data, not trusted code on the gateway/admin origin.
     // A second enforced policy intersects with the upstream's policy.
     response.headers_mut().append(
@@ -422,6 +423,45 @@ pub(super) async fn proxy_fallback(
         HeaderValue::from_static("sandbox; frame-ancestors 'none'"),
     );
     response
+}
+
+/// Removes any upstream `Set-Cookie` that names one of the admin console's own
+/// cookies. A browser files an upstream's cookies under the gateway's host, so
+/// an upstream could otherwise sign an operator in to a session of its choosing
+/// or end the one they have. Every other cookie passes unchanged.
+fn discard_admin_cookies(headers: &mut HeaderMap) {
+    if !headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .any(names_admin_cookie)
+    {
+        return;
+    }
+    let kept = headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter(|value| !names_admin_cookie(value))
+        .cloned()
+        .collect::<Vec<_>>();
+    headers.remove(header::SET_COOKIE);
+    for value in kept {
+        headers.append(header::SET_COOKIE, value);
+    }
+    tracing::warn!("an upstream tried to set an admin console cookie; it was removed");
+}
+
+/// Reads the name as loosely as a browser may: leading white space is skipped,
+/// and so is a leading `=`, because a nameless cookie whose value is
+/// `name=value` comes back in the `Cookie` header as that pair.
+fn names_admin_cookie(value: &HeaderValue) -> bool {
+    let value = value.as_bytes();
+    let start = value
+        .iter()
+        .position(|byte| !matches!(byte, b' ' | b'\t' | b'='))
+        .unwrap_or(value.len());
+    let name = &value[start..];
+    let name = name.strip_prefix(b"__Host-").unwrap_or(name);
+    name.starts_with(ADMIN_COOKIE_NAMESPACE.as_bytes())
 }
 
 pub(super) fn payload_too_large(max_body_size: usize) -> Response {
@@ -570,6 +610,34 @@ mod storage_readiness_tests {
         assert!(
             !db.0.exists(),
             "a missing security store must never be recreated by the probe"
+        );
+    }
+}
+
+#[cfg(test)]
+mod admin_cookie_tests {
+    use super::*;
+
+    #[test]
+    fn an_upstream_cannot_set_an_admin_console_cookie() {
+        let mut headers = HeaderMap::new();
+        for value in [
+            "session=app; Path=/",
+            "__Host-ggw-admin-session-0011223344556677=chosen; Path=/; Secure",
+            " \t__Host-ggw-admin-login-0011223344556677=chosen; Path=/; Secure",
+            "ggw-admin-login-0011223344556677=; Max-Age=0",
+            "=__Host-ggw-admin-session-0011223344556677=chosen",
+            "theme=ggw-admin-",
+        ] {
+            headers.append(header::SET_COOKIE, HeaderValue::from_static(value));
+        }
+        discard_admin_cookies(&mut headers);
+        assert_eq!(
+            headers
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .collect::<Vec<_>>(),
+            ["session=app; Path=/", "theme=ggw-admin-"]
         );
     }
 }

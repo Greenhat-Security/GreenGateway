@@ -63,6 +63,12 @@ pub(super) fn admin_ui_html_response(
                 header::CONTENT_SECURITY_POLICY,
                 HeaderValue::from_static(ADMIN_UI_CONTENT_SECURITY_POLICY),
             ),
+            // The console opens no window and expects none to open it, so no
+            // other page may keep a handle on it.
+            (
+                HeaderName::from_static("cross-origin-opener-policy"),
+                HeaderValue::from_static("same-origin"),
+            ),
             (
                 HeaderName::from_static("permissions-policy"),
                 HeaderValue::from_static(middleware::headers::PERMISSIONS_POLICY),

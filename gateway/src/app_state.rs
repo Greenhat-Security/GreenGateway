@@ -3,6 +3,11 @@ use super::*;
 
 pub(super) const REQUEST_COUNTER: &str = "gateway_http_requests";
 pub(super) const REQUEST_ID_HEADER: &str = "x-request-id";
+/// What the name of every cookie the admin console issues starts with, after
+/// any `__Host-` prefix.
+pub(super) const ADMIN_COOKIE_NAMESPACE: &str = "ggw-admin-";
+/// The longest `x-request-id` the gateway takes from a caller.
+pub(super) const MAX_REQUEST_ID_BYTES: usize = 128;
 #[cfg(test)]
 pub(super) const X_FORWARDED_FOR_HEADER: HeaderName = HeaderName::from_static("x-forwarded-for");
 #[cfg(test)]
@@ -307,6 +312,23 @@ pub(super) struct AppState {
 pub(super) struct ProxyDispatchState {
     pub(super) classifier: Option<ProxyClassifier>,
     pub(super) routes: GatewayRoutes,
+}
+
+impl ProxyDispatchState {
+    /// The upstream route a request with this path and bare host takes; `None`
+    /// for one the gateway serves itself.
+    pub(super) fn observation_context(
+        &self,
+        path: &str,
+        request_host: Option<&str>,
+    ) -> Option<upstream_route::ProxyRouteObservationContext> {
+        if self.routes.is_gateway_owned_path(path) {
+            return None;
+        }
+        self.classifier
+            .as_ref()?
+            .observation_context_for(path, request_host)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -796,7 +818,7 @@ impl AdminAuthState {
             ""
         };
         let namespace = hex::encode(Sha256::digest(self.admin_prefix.as_bytes()));
-        format!("{prefix}ggw-admin-login-{}", &namespace[..16])
+        format!("{prefix}{ADMIN_COOKIE_NAMESPACE}login-{}", &namespace[..16])
     }
 
     pub(super) fn browser_binding(&self, headers: &HeaderMap) -> Option<String> {
@@ -935,6 +957,8 @@ pub(super) struct PrincipalAdminState {
 #[derive(Clone)]
 pub(super) struct AdminApiStates {
     pub(super) replay_jobs: Arc<PolicyReplayJobs>,
+    /// The data plane's route classification, which a simulation reads.
+    pub(super) proxy_dispatch: ProxyDispatchState,
     pub(super) audit: AuditAdminState,
     pub(super) auth: Option<AdminAuthState>,
     pub(super) status: StatusAdminState,

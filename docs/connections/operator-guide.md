@@ -730,8 +730,9 @@ def verified_caller(method, request_target, body, headers):
 
 `remember_once` stands for the upstream's own replay cache. Key it on `sub` and
 `jti` together: `jti` is the gateway request ID, which a client may supply
-itself in `X-Request-Id`, so it is not guaranteed unique per call, and two
-callers can send the same one. Keyed on both, a repeat can only be the same
+itself in `X-Request-Id` (1 to 128 letters, digits and `-_.:/+=`; the gateway
+replaces anything else with an ID of its own), so it is not guaranteed unique
+per call, and two callers can send the same one. Keyed on both, a repeat can only be the same
 caller's, and a client that reuses an ID sees its own second call rejected.
 Compare `path` with the request target before any proxy in front of the
 upstream rewrote it. Ordinary assertions expire at `iat` plus

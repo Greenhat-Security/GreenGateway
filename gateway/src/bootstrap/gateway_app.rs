@@ -1449,6 +1449,7 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
     replay_jobs.start_retention(&app_state.lifecycle);
     let admin_api_states = AdminApiStates {
         replay_jobs: Arc::new(replay_jobs),
+        proxy_dispatch: middleware_stack.proxy_dispatch_state.clone(),
         audit: audit_admin_state,
         auth: admin_auth_state,
         status: status_state,

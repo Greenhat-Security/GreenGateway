@@ -711,6 +711,7 @@ fn emit_policy_simulation_run(
 pub(super) async fn policy_simulations_endpoint(
     State(state): State<PolicyAdminState>,
     Extension(limiter): Extension<Arc<PolicyEvaluationLimiter>>,
+    Extension(routing): Extension<ProxyDispatchState>,
     request: AxumRequest,
 ) -> Response {
     record_request(POLICY_SIMULATIONS_ADMIN_ROUTE);
@@ -728,7 +729,10 @@ pub(super) async fn policy_simulations_endpoint(
         return admin_permission_denied_response(ADMIN_POLICY_SIMULATE_PERMISSION.to_owned());
     }
     let started = Instant::now();
-    let response = simulate_authorized(&state, rbac_state, &limiter, &principal, parts, body).await;
+    let response = simulate_authorized(
+        &state, &routing, rbac_state, &limiter, &principal, parts, body,
+    )
+    .await;
     let outcome = match response.status() {
         StatusCode::OK => "completed",
         StatusCode::TOO_MANY_REQUESTS => "busy",
@@ -742,8 +746,49 @@ pub(super) async fn policy_simulations_endpoint(
     response
 }
 
+/// Fills in each `gateway_routing` target from this gateway's configuration,
+/// with the classification a live request with the case's path and host gets
+/// (`routing::proxy_dispatch_context_middleware` and the RBAC adapter).
+/// Nothing is resolved, selected or contacted.
+fn derive_gateway_routing(
+    cases: &mut [policy_testing::suite::SyntheticCase],
+    routing: &ProxyDispatchState,
+    rbac_state: &middleware::rbac::RbacState,
+) {
+    use policy_testing::suite::{CaseContext, SyntheticTarget};
+    for case in cases {
+        let CaseContext::Http { request, .. } = &mut case.context else {
+            continue;
+        };
+        if !matches!(request.target, SyntheticTarget::GatewayRouting(_)) {
+            continue;
+        }
+        let canonical_path = rbac_state.policy_path_for_request(&request.path);
+        let target = if canonical_path != request.path {
+            SyntheticTarget::McpAlias {
+                canonical_path: canonical_path.to_owned(),
+            }
+        } else {
+            // A live request's host reaches route matching in lower case.
+            let host = request.host.as_deref().map(str::to_ascii_lowercase);
+            routing
+                .observation_context(&request.path, host.as_deref())
+                .map_or(SyntheticTarget::Contextless, |facts| {
+                    SyntheticTarget::ProxyDispatch(policy_eval::DispatchFacts {
+                        route_id: facts.route_id,
+                        route_host: facts.route_host,
+                        route_path_prefix: facts.route_path_prefix,
+                        upstream_origin: facts.upstream_origin,
+                    })
+                })
+        };
+        request.target = SyntheticTarget::GatewayRouting(Some(Box::new(target)));
+    }
+}
+
 async fn simulate_authorized(
     state: &PolicyAdminState,
+    routing: &ProxyDispatchState,
     rbac_state: &middleware::rbac::RbacState,
     limiter: &Arc<PolicyEvaluationLimiter>,
     principal: &auth::Principal,
@@ -781,7 +826,7 @@ async fn simulate_authorized(
             "policy_simulation_request_invalid",
         );
     };
-    let simulation = match parse_request(&body, &document) {
+    let mut simulation = match parse_request(&body, &document) {
         Ok(simulation) => simulation,
         Err(diagnostics) => return simulation_invalid(&diagnostics),
     };
@@ -852,6 +897,7 @@ async fn simulate_authorized(
         rbac::policy_resources::PolicyResourceSnapshot::of(&rbac_state.policy_resource_view());
     let resources = synthetic_resources(rbac_state);
     let resource_binding = resources.binding();
+    derive_gateway_routing(&mut simulation.cases, routing, rbac_state);
     let simulation = Arc::new(simulation);
     let evaluated = Arc::clone(&simulation);
     // The blocking thread owns the slot, so a request dropped mid-evaluation

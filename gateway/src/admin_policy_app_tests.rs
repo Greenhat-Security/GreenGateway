@@ -6033,9 +6033,15 @@ mod cluster_policy_tests {
             )
             .route(
                 POLICY_SIMULATIONS_ADMIN_ROUTE,
-                post(policy_simulations_endpoint).layer(Extension(Arc::new(
-                    PolicyEvaluationLimiter::new(MAX_CONCURRENT_POLICY_SIMULATIONS),
-                ))),
+                post(policy_simulations_endpoint).layer((
+                    Extension(Arc::new(PolicyEvaluationLimiter::new(
+                        MAX_CONCURRENT_POLICY_SIMULATIONS,
+                    ))),
+                    Extension(ProxyDispatchState {
+                        classifier: None,
+                        routes: GatewayRoutes::from_config(&test_config(Vec::new())),
+                    }),
+                )),
             )
             .route(
                 POLICY_TESTS_ADMIN_ROUTE,

@@ -1055,7 +1055,7 @@ impl RbacState {
             .collect()
     }
 
-    fn policy_path_for_request<'a>(&'a self, path: &'a str) -> &'a str {
+    pub(crate) fn policy_path_for_request<'a>(&'a self, path: &'a str) -> &'a str {
         if path != protected_resource::MCP_RESOURCE_PATH && self.is_mcp_route_path(path) {
             protected_resource::MCP_RESOURCE_PATH
         } else {
