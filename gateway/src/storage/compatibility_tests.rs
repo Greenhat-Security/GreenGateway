@@ -40,7 +40,7 @@ fn this_binary_advertises_a_bounded_canonical_set_it_recognizes() {
     assert_eq!(
         rendered,
         "caller_operation_keys,delegated_token_purges,managed_http_mutation_v1,openapi_discovery_catalogs,openapi_repeated_query,openapi_swagger2_catalogs,\
-         operation_requirements,policy_document_v1,policy_role_descriptions,\
+         operation_requirements,policy_document_v1,policy_element_metadata,policy_role_descriptions,\
          policy_rule_conditions,policy_tool_argument_conditions"
     );
     let recognized = RecognizedCapabilities::parse(&rendered);
@@ -59,6 +59,7 @@ fn this_binary_advertises_a_bounded_canonical_set_it_recognizes() {
             "openapi_swagger2_catalogs",
             "operation_requirements",
             "policy_document_v1",
+            "policy_element_metadata",
             "policy_role_descriptions",
             "policy_rule_conditions",
             "policy_tool_argument_conditions"
@@ -323,6 +324,7 @@ mod gate_tests {
                 POLICY_DOCUMENT_V1,
                 POLICY_RULE_CONDITIONS,
                 POLICY_TOOL_ARGUMENT_CONDITIONS,
+                POLICY_ELEMENT_METADATA,
                 MANAGED_HTTP_MUTATION_V1,
                 CALLER_OPERATION_KEYS
             ],
@@ -338,6 +340,17 @@ mod gate_tests {
                 capability: Capability::CallerOperationKeys,
                 backfill: Backfill::NotRequired,
                 activation: Activation::DurableFence,
+            }
+        );
+        assert_eq!(
+            POLICY_ELEMENT_METADATA,
+            OperationRequirement {
+                operation: "policy.element_metadata",
+                minimum_schema: 17,
+                document_format: Some(1),
+                capability: Capability::PolicyElementMetadata,
+                backfill: Backfill::NotRequired,
+                activation: Activation::LiveMembers,
             }
         );
         assert_eq!(
@@ -897,6 +910,62 @@ mod gate_tests {
             ),
             Ok(OperationAdmission { live_members: 2 })
         );
+    }
+
+    /// Issue #243's element metadata against a mixed roster. A member of the
+    /// build that enforced every condition leaf before the member existed
+    /// admits a v1 document without metadata, and holds one with it until it
+    /// has left; a member of this build admits both.
+    #[test]
+    fn policy_element_metadata_waits_for_every_member_built_before_the_member() {
+        const EARLIER: &str = "delegated_token_purges,openapi_discovery_catalogs,\
+                               openapi_swagger2_catalogs,operation_requirements,\
+                               policy_document_v1,policy_role_descriptions,\
+                               policy_rule_conditions,policy_tool_argument_conditions";
+        let current_set = advertisement(BINARY_CAPABILITIES).expect("the shipped set fits");
+        let reads = |instance_id: Uuid, live: bool, capabilities: &str| MemberAdvertisement {
+            document_version: (0, 1),
+            ..member(instance_id, live, capabilities)
+        };
+        let shipped = BinaryContract::shipped();
+        let current = reads(OWN, true, &current_set);
+        let earlier = reads(PEER, true, EARLIER);
+        assert_eq!(
+            gate(
+                &POLICY_ELEMENT_METADATA,
+                &shipped,
+                OWN,
+                &[current.clone(), earlier.clone()]
+            ),
+            Err(OperationRefusal::MembersLackRequirement {
+                lacking: vec![PEER],
+                live: 2
+            })
+        );
+        assert_eq!(
+            gate(
+                &POLICY_DOCUMENT_V1,
+                &shipped,
+                OWN,
+                &[current.clone(), earlier]
+            ),
+            Ok(OperationAdmission { live_members: 2 }),
+            "the earlier member still admits a v1 document without metadata"
+        );
+        for (peer, live_members) in [
+            (reads(PEER, false, EARLIER), 1),
+            (reads(PEER, true, &current_set), 2),
+        ] {
+            assert_eq!(
+                gate(
+                    &POLICY_ELEMENT_METADATA,
+                    &shipped,
+                    OWN,
+                    &[current.clone(), peer]
+                ),
+                Ok(OperationAdmission { live_members })
+            );
+        }
     }
 
     /// The one-shot gate (the standalone import) makes every decision the

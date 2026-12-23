@@ -87,6 +87,7 @@ every live member, draining members included, advertises:
 | `policy.document_v1` | `policy_document_v1`, with a document range reaching format 1 | is v1 |
 | `policy.rule_conditions` | `policy_rule_conditions` | is v1 and a rule carries `conditions` |
 | `policy.tool_argument_conditions` | `policy_tool_argument_conditions` | is v1 and a condition has a `tool_argument` leaf |
+| `policy.element_metadata` | `policy_element_metadata` | is v1 and a rule, route, rate override or identity mapping carries `metadata` |
 | `policy.role_descriptions` | `policy_role_descriptions` | gives a role a `description` (either format) |
 
 The [gated operations table](deployment/postgres.md#gated-operations) is the
@@ -111,13 +112,15 @@ operator reference. While a member lacks a capability:
 Verified by
 `gateway/src/storage/compatibility_tests.rs#policy_document_v1_waits_for_every_live_member_to_read_format_one`,
 `gateway/src/storage/compatibility_tests.rs#policy_rule_conditions_wait_for_every_member_built_before_enforced_conditions`,
-`gateway/src/storage/compatibility_tests.rs#policy_tool_argument_conditions_wait_for_every_member_built_before_the_leaf`
+`gateway/src/storage/compatibility_tests.rs#policy_tool_argument_conditions_wait_for_every_member_built_before_the_leaf`,
+`gateway/src/storage/compatibility_tests.rs#policy_element_metadata_waits_for_every_member_built_before_the_member`
 and `gateway/src/import/tests.rs#a_standalone_policy_v1_document_loads_live_or_in_history_and_is_gated`,
 which need no database, and, through the policy API against PostgreSQL (CI
 job `postgres-foundation-pg`),
 `gateway/src/admin_policy_app_tests.rs#cluster_policy_v1_documents_wait_for_every_live_member_to_read_them`,
 `gateway/src/admin_policy_app_tests.rs#cluster_policy_rule_conditions_wait_for_every_live_member`,
 `gateway/src/admin_policy_app_tests.rs#cluster_policy_tool_argument_conditions_wait_for_every_live_member`,
+`gateway/src/admin_policy_app_tests.rs#cluster_policy_element_metadata_waits_for_every_live_member`,
 `gateway/src/admin_policy_app_tests.rs#cluster_policy_role_descriptions_wait_for_every_live_member`
 and `gateway/src/import/tests.rs#a_policy_v1_import_with_rule_conditions_waits_for_every_live_member_to_enforce_them`.
 
@@ -214,9 +217,10 @@ binaries first therefore takes the gateway down.
      **documented, not tested** over a live v1 policy.
 
    The same holds for each gated feature: a build without
-   `policy_rule_conditions`, `policy_tool_argument_conditions` or
-   `policy_role_descriptions` needs a document without rule conditions,
-   without a `tool_argument` leaf, or without role descriptions active
+   `policy_rule_conditions`, `policy_tool_argument_conditions`,
+   `policy_element_metadata` or `policy_role_descriptions` needs a document
+   without rule conditions, without a `tool_argument` leaf, without element
+   metadata, or without role descriptions active
    before it starts, as the
    [rollback cutoff](deployment/postgres.md#the-rollback-cutoff) table says.
 2. Then roll back the release. In cluster mode, history versions the older

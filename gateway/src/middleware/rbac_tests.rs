@@ -232,6 +232,7 @@ fn a_tool_eligibility_snapshot_taken_before_an_install_answers_every_tool_from_i
     }
     before.rules.push(Rule {
         id: Some("deny-denied-before".to_owned()),
+        metadata: None,
         enabled: true,
         methods: Vec::new(),
         path: String::new(),
@@ -2793,6 +2794,7 @@ fn host_route(methods: &[&str], hosts: &[&str], path_prefix: &str, permission: &
 fn direct_rule(id: Option<&str>, methods: &[&str], path: &str, action: RuleAction) -> Rule {
     Rule {
         id: id.map(str::to_owned),
+        metadata: None,
         enabled: true,
         methods: methods.iter().map(|method| (*method).to_owned()).collect(),
         path: path.to_owned(),
@@ -2812,6 +2814,7 @@ fn route_with_enforcement(
 ) -> RouteRule {
     RouteRule {
         id: None,
+        metadata: None,
         methods: methods.iter().map(|method| (*method).to_owned()).collect(),
         hosts: Vec::new(),
         path_prefix: path_prefix.to_owned(),
@@ -2843,6 +2846,7 @@ fn tool_eligibility_state(
     if let Some(action) = rule_action {
         policy.rules.push(Rule {
             id: Some("reports-export-rule".to_owned()),
+            metadata: None,
             enabled: true,
             methods: Vec::new(),
             path: String::new(),
@@ -3160,6 +3164,7 @@ async fn evaluating_a_policy_emits_no_audit_events() {
     );
     policy.rate_limits = vec![crate::rbac::policy::RateLimitRule {
         id: None,
+        metadata: None,
         principal: PrincipalMatcher::default(),
         methods: Vec::new(),
         path: Some("/data/**".to_owned()),
@@ -3726,6 +3731,7 @@ fn rule_action_for(effect: PolicyEffect, logical: LogicalDecision) -> Option<Rul
 fn tool_rule(id: &str, tool_name: Option<&str>, path: &str, action: RuleAction) -> Rule {
     Rule {
         id: Some(id.to_owned()),
+        metadata: None,
         enabled: true,
         methods: Vec::new(),
         path: path.to_owned(),

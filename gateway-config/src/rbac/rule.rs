@@ -7,6 +7,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::conditions::Condition;
+use super::element_metadata::ElementMetadata;
 
 pub const AUTH_METHOD_BEARER_TOKEN: &str = "bearer_token";
 pub const AUTH_METHOD_SESSION_COOKIE: &str = "session_cookie";
@@ -157,6 +158,11 @@ pub struct Rule {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// Name, description, owner, status and tags for the people who maintain
+    /// the policy (`super::element_metadata`). Never evaluated. Policy v1
+    /// only: a 0.x document that sets it is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<ElementMetadata>,
     /// Whether this rule participates in live evaluation. Omitted legacy rules
     /// default to enabled.
     #[serde(default = "default_rule_enabled")]

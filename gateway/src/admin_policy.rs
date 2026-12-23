@@ -3240,7 +3240,9 @@ pub(super) async fn commit_policy_mutation(
 /// conditions refuses it the same way, and one whose conditions contain a
 /// `tool_argument` leaf is also `policy.tool_argument_conditions`
 /// (`policy_tool_argument_conditions`), which a member that enforces only
-/// the other leaves refuses. A document asks for each operation
+/// the other leaves refuses. One in which a rule, route, rate override or
+/// identity mapping carries `metadata` is also `policy.element_metadata`
+/// (`policy_element_metadata`). A document asks for each operation
 /// it performs. The gate reads the roster for every such write, logs and
 /// audits each refusal (`cluster.operation_refused`), and the refused write
 /// commits nothing.
@@ -3329,6 +3331,9 @@ fn policy_document_operations(
         }
         if candidate.uses_tool_argument_conditions() {
             operations.push(&storage::compatibility::POLICY_TOOL_ARGUMENT_CONDITIONS);
+        }
+        if candidate.uses_element_metadata() {
+            operations.push(&storage::compatibility::POLICY_ELEMENT_METADATA);
         }
     }
     if candidate.uses_role_descriptions() {

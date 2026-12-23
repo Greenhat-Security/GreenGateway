@@ -154,6 +154,11 @@ pub(crate) enum Capability {
     /// member without it refuses such a document, so [`POLICY_DOCUMENT_V1`]
     /// waits for it.
     PolicyDocumentV1,
+    /// The member reads, validates and serves a policy v1 document whose
+    /// rules, routes, rate overrides or identity mappings carry `metadata`
+    /// (issue #243). A member without it refuses such a document, so
+    /// [`POLICY_ELEMENT_METADATA`] waits for it.
+    PolicyElementMetadata,
     /// The member reads, validates and serves a policy document whose roles
     /// carry a `description` (issue #426, PR 2). A member without it refuses
     /// such a document, so [`POLICY_ROLE_DESCRIPTIONS`] waits for it.
@@ -174,7 +179,7 @@ pub(crate) enum Capability {
 
 impl Capability {
     /// Every capability, in name order.
-    pub(crate) const KNOWN: [Self; 11] = [
+    pub(crate) const KNOWN: [Self; 12] = [
         Self::CallerOperationKeys,
         Self::DelegatedTokenPurges,
         Self::ManagedHttpMutationV1,
@@ -183,6 +188,7 @@ impl Capability {
         Self::OpenApiSwagger2Catalogs,
         Self::OperationRequirements,
         Self::PolicyDocumentV1,
+        Self::PolicyElementMetadata,
         Self::PolicyRoleDescriptions,
         Self::PolicyRuleConditions,
         Self::PolicyToolArgumentConditions,
@@ -198,6 +204,7 @@ impl Capability {
             Self::OpenApiSwagger2Catalogs => "openapi_swagger2_catalogs",
             Self::OperationRequirements => "operation_requirements",
             Self::PolicyDocumentV1 => "policy_document_v1",
+            Self::PolicyElementMetadata => "policy_element_metadata",
             Self::PolicyRoleDescriptions => "policy_role_descriptions",
             Self::PolicyRuleConditions => "policy_rule_conditions",
             Self::PolicyToolArgumentConditions => "policy_tool_argument_conditions",
@@ -221,6 +228,7 @@ pub(crate) const BINARY_CAPABILITIES: &[Capability] = &[
     Capability::OpenApiSwagger2Catalogs,
     Capability::OperationRequirements,
     Capability::PolicyDocumentV1,
+    Capability::PolicyElementMetadata,
     Capability::PolicyRoleDescriptions,
     Capability::PolicyRuleConditions,
     Capability::PolicyToolArgumentConditions,
@@ -304,7 +312,8 @@ pub(crate) use gate::{
     OperationAdmission, OperationRefusal, OperationRequirement, CALLER_OPERATION_KEYS,
     DELEGATED_TOKEN_PURGES, MANAGED_HTTP_MUTATION_V1, OPENAPI_DISCOVERY_CATALOGS,
     OPENAPI_REPEATED_QUERY, OPENAPI_SWAGGER2_CATALOGS, OPERATION_REQUIREMENTS, POLICY_DOCUMENT_V1,
-    POLICY_ROLE_DESCRIPTIONS, POLICY_RULE_CONDITIONS, POLICY_TOOL_ARGUMENT_CONDITIONS,
+    POLICY_ELEMENT_METADATA, POLICY_ROLE_DESCRIPTIONS, POLICY_RULE_CONDITIONS,
+    POLICY_TOOL_ARGUMENT_CONDITIONS,
 };
 
 #[cfg(feature = "postgres")]
@@ -555,6 +564,27 @@ mod gate {
         activation: Activation::LiveMembers,
     };
 
+    /// Committing a policy v1 document in which any rule, route, rate
+    /// override or identity mapping carries `metadata` (issue #243): through
+    /// the same writes as [`POLICY_DOCUMENT_V1`], which such a commit also
+    /// asks first.
+    ///
+    /// A gateway that serves format 1 but predates the member refuses the
+    /// whole document (`unknown_member`); none reads it without the member.
+    /// That fails closed, never a misreading, so live-roster agreement is
+    /// enough ([`Activation::LiveMembers`]) and the durable fence is not
+    /// raised. The document lives in the policy tables, so no schema object
+    /// is added, and `minimum_schema` is 17 for the same reason as
+    /// [`POLICY_ROLE_DESCRIPTIONS`].
+    pub(crate) const POLICY_ELEMENT_METADATA: OperationRequirement = OperationRequirement {
+        operation: "policy.element_metadata",
+        minimum_schema: 17,
+        document_format: Some(1),
+        capability: Capability::PolicyElementMetadata,
+        backfill: Backfill::NotRequired,
+        activation: Activation::LiveMembers,
+    };
+
     /// Opting into per-mutation approval changes what may send on a Connection.
     /// Returning replicas must understand that requirement even after every
     /// enrolled Connection has since been removed.
@@ -609,6 +639,7 @@ mod gate {
         POLICY_DOCUMENT_V1,
         POLICY_RULE_CONDITIONS,
         POLICY_TOOL_ARGUMENT_CONDITIONS,
+        POLICY_ELEMENT_METADATA,
         MANAGED_HTTP_MUTATION_V1,
         CALLER_OPERATION_KEYS,
     ];

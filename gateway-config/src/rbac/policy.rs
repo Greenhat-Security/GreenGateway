@@ -22,6 +22,7 @@ use serde_json::Value;
 use url::Url;
 
 use super::conditions::{canonicalize_condition_issuers, validate_condition, ConditionTarget};
+use super::element_metadata::{validate_element_metadata, ElementMetadata};
 use super::identity_mappings::{
     canonicalize_identity_mapping_issuers, validate_identity_mappings, IdentityMapping,
 };
@@ -171,6 +172,11 @@ pub struct RouteRule {
     /// routes and rate overrides; a 0.x document must omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// Name, description, owner, status and tags for the people who maintain
+    /// the policy (`super::element_metadata`). Never evaluated. Policy v1
+    /// only: a 0.x document that sets it is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<ElementMetadata>,
     /// HTTP methods this rule matches. Empty or ["*"] matches any method.
     #[serde(default)]
     pub methods: Vec<String>,
@@ -229,6 +235,11 @@ pub struct RateLimitRule {
     /// routes and rate overrides; a 0.x document must omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// Name, description, owner, status and tags for the people who maintain
+    /// the policy (`super::element_metadata`). Never evaluated. Policy v1
+    /// only: a 0.x document that sets it is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<ElementMetadata>,
     /// Optional principal constraints. Empty or omitted means any principal,
     /// authenticated or not.
     #[serde(default)]
@@ -368,6 +379,22 @@ impl Policy {
         })
     }
 
+    /// Whether any rule, route, rate override or identity mapping carries
+    /// `metadata`, which a gateway that serves policy v1 but predates the
+    /// member refuses. Cluster-mode writers ask the operation gate before
+    /// committing such a document (the gateway's
+    /// `storage::compatibility::POLICY_ELEMENT_METADATA`).
+    pub fn uses_element_metadata(&self) -> bool {
+        self.rules.iter().any(|rule| rule.metadata.is_some())
+            || self.routes.iter().any(|route| route.metadata.is_some())
+            || self.rate_limits.iter().any(|rule| rule.metadata.is_some())
+            || self
+                .identity_mappings
+                .iter()
+                .flatten()
+                .any(|mapping| mapping.metadata.is_some())
+    }
+
     /// Whether this is a policy v1 document (document format 1), which a
     /// gateway that does not serve format 1 in cluster mode refuses.
     /// Cluster-mode writers ask the operation gate before committing one
@@ -492,7 +519,8 @@ pub(super) enum V0Rejection {
 }
 
 /// A 0.x document cannot carry the ids policy v1 adds to routes and rate
-/// overrides, nor its identity mappings or rule conditions. Refusing them
+/// overrides, nor its identity mappings, rule conditions or element
+/// metadata. Refusing them
 /// keeps a 0.x document's meaning the same in every gateway that accepts it,
 /// a release that predates v1 included: that one refuses an id or a condition
 /// outright, and ignores `identity_mappings` -- which this release therefore
@@ -523,6 +551,32 @@ fn validate_v0_has_no_v1_members(policy: &Policy) -> Result<(), PolicyIssue> {
             ),
         ));
     }
+    let with_metadata = [
+        (
+            "routes",
+            policy.routes.iter().position(|r| r.metadata.is_some()),
+        ),
+        (
+            "rules",
+            policy.rules.iter().position(|r| r.metadata.is_some()),
+        ),
+        (
+            "rate_limits",
+            policy.rate_limits.iter().position(|r| r.metadata.is_some()),
+        ),
+    ];
+    for (section, position) in with_metadata {
+        if let Some(index) = position {
+            return Err(PolicyIssue::new(
+                IssueCode::MemberRequiresV1,
+                format!("/{section}/{index}/metadata"),
+                format!(
+                    "{section}[{index}].metadata requires schema_version \"{}\"",
+                    policy_document::POLICY_V1_SCHEMA_VERSION
+                ),
+            ));
+        }
+    }
     if let Some(route_index) = policy.routes.iter().position(|route| route.id.is_some()) {
         return Err(PolicyIssue::new(
             IssueCode::MemberRequiresV1,
@@ -550,6 +604,11 @@ fn validate_v0_has_no_v1_members(policy: &Policy) -> Result<(), PolicyIssue> {
 
 fn validate_routes(routes: &[RouteRule]) -> Result<(), PolicyIssue> {
     for (route_index, route) in routes.iter().enumerate() {
+        validate_element_metadata(
+            route.metadata.as_ref(),
+            &format!("/routes/{route_index}"),
+            &format!("routes[{route_index}]"),
+        )?;
         if !route.path_prefix.starts_with('/') {
             return Err(PolicyIssue::new(
                 IssueCode::PathNotAbsolute,
@@ -754,6 +813,11 @@ fn validate_rules(rules: &[Rule]) -> Result<(), PolicyIssue> {
             &format!("rules[{rule_index}].principal"),
             &format!("{pointer}/principal"),
         )?;
+        validate_element_metadata(
+            rule.metadata.as_ref(),
+            &pointer,
+            &format!("rules[{rule_index}]"),
+        )?;
         if let Some(conditions) = rule.conditions.as_ref() {
             let target = if has_tool_name {
                 ConditionTarget::ToolName
@@ -920,6 +984,11 @@ fn default_tool_policy_max_concurrent() -> u32 {
 fn validate_rate_limits(rate_limits: &[RateLimitRule]) -> Result<(), PolicyIssue> {
     for (rule_index, rule) in rate_limits.iter().enumerate() {
         let pointer = format!("/rate_limits/{rule_index}");
+        validate_element_metadata(
+            rule.metadata.as_ref(),
+            &pointer,
+            &format!("rate_limits[{rule_index}]"),
+        )?;
         if !rule.requests_per_second.is_finite() || rule.requests_per_second <= 0.0 {
             return Err(PolicyIssue::new(
                 IssueCode::RateLimitRateInvalid,

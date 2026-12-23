@@ -4871,6 +4871,7 @@ async fn policy_rule_preview_moderate_scale_completes_under_two_seconds() {
     let request = PolicyRulePreviewRequest {
         rule: rbac::Rule {
             id: None,
+            metadata: None,
             enabled: true,
             methods: vec!["GET".to_owned()],
             path: "/load/{id}".to_owned(),
@@ -7113,6 +7114,146 @@ mod cluster_policy_tests {
             .expect("the deployment is initialized");
         assert!(active.policy.uses_tool_argument_conditions());
         assert_eq!(refusals().len(), 1, "the admitted write is not refused");
+    }
+
+    /// A live replica of the build before element metadata: every capability
+    /// this build advertises but `policy_element_metadata`.
+    async fn insert_pre_metadata_member(
+        pool: &deadpool_postgres::Pool,
+        deployment: &str,
+    ) -> uuid::Uuid {
+        let member = uuid::Uuid::new_v4();
+        let (schema_min, schema_max) = migrations::schema_version_range();
+        let capabilities = storage::compatibility::advertisement(
+            &storage::compatibility::BINARY_CAPABILITIES
+                .iter()
+                .copied()
+                .filter(|capability| {
+                    *capability != storage::compatibility::Capability::PolicyElementMetadata
+                })
+                .collect::<Vec<_>>(),
+        )
+        .expect("the set fits the column");
+        pool.get()
+            .await
+            .expect("client")
+            .execute(
+                "INSERT INTO greengateway.cluster_members
+                     (deployment_id, instance_id, boot_id, binary_version,
+                      schema_version_min, schema_version_max,
+                      document_version_min, document_version_max, fingerprint,
+                      capabilities)
+                 VALUES ($1, $2::text::uuid, $3::text::uuid, 'pre-metadata', $4, $5, 0, 1,
+                         repeat('d', 64), $6)",
+                &[
+                    &deployment,
+                    &member.to_string(),
+                    &uuid::Uuid::new_v4().to_string(),
+                    &schema_min,
+                    &schema_max,
+                    &capabilities,
+                ],
+            )
+            .await
+            .expect("a pre-metadata member row inserts");
+        member
+    }
+
+    /// Issue #243's element metadata through the policy API in cluster mode:
+    /// refused with `409 capability_not_advertised` while a replica that
+    /// predates the member is live, writing no version, and committed and
+    /// served back once that replica has left. The same document without the
+    /// metadata is committed throughout.
+    #[tokio::test]
+    async fn cluster_policy_element_metadata_waits_for_every_live_member() {
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let database = create_test_database(&admin_dsn).await;
+        let (store, pool) = migrated_policy_foundation(&database.dsn).await;
+        let seeded = initialize(&store, "metadata-gate-init").await;
+        let deployment = "deploy-cluster-policy-metadata";
+        let membership = registered_replica(&pool, deployment).await;
+        let older = insert_pre_metadata_member(&pool, deployment).await;
+        let capture = audit::sink::tests::CaptureSink::new();
+        let (router, rbac_state) = cluster_policy_router_with(
+            store.clone(),
+            Some(membership),
+            audit::AuditLog::new(Arc::new(capture.clone())),
+        );
+        rbac_state
+            .install_revision_snapshot(seeded.policy.clone(), seeded.security_revision)
+            .await
+            .expect("the authority's revision should install");
+        let before = policy_version_count(&pool).await;
+        let document = |id: &str, metadata: Option<Value>| {
+            let mut document: Value =
+                serde_json::from_str(&cluster_tool_argument_policy_json(id)).expect("fixture");
+            if let Some(metadata) = metadata {
+                document["rules"][0]["metadata"] = metadata;
+            }
+            document.to_string()
+        };
+        let metadata = json!({ "owner": "platform", "status": "active", "tags": ["soc2:cc6.1"] });
+        let put = |etag: String, body: String| {
+            let router = router.clone();
+            async move {
+                router
+                    .oneshot(admin_request(
+                        Method::PUT,
+                        POLICY_ADMIN_ROUTE,
+                        Some((&etag, &body)),
+                    ))
+                    .await
+                    .expect("PUT should complete")
+            }
+        };
+
+        let (status, body) = refusal_of(
+            put(
+                seeded.etag.clone(),
+                document("metadata-held", Some(metadata.clone())),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["reason"], "capability_not_advertised");
+        assert!(!body.to_string().contains(&older.to_string()));
+        assert_eq!(policy_version_count(&pool).await, before);
+
+        let plain = put(seeded.etag.clone(), document("metadata-free", None)).await;
+        assert_eq!(plain.status(), StatusCode::OK);
+        let etag = plain
+            .headers()
+            .get(header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .expect("ETag header")
+            .to_owned();
+
+        let refusals = || {
+            capture
+                .events()
+                .into_iter()
+                .filter(|event| event.event_type == "cluster.operation_refused")
+                .collect::<Vec<_>>()
+        };
+        let started = std::time::Instant::now();
+        while refusals().is_empty() && started.elapsed() < Duration::from_secs(5) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let refused = refusals();
+        assert_eq!(refused.len(), 1, "one refused write, one audit event");
+        assert_eq!(refused[0].payload["operation"], "policy.element_metadata");
+        assert_eq!(refused[0].payload["capability"], "policy_element_metadata");
+
+        backdate_member(&pool, older).await;
+        let admitted = put(etag, document("metadata-admitted", Some(metadata.clone()))).await;
+        assert_eq!(admitted.status(), StatusCode::OK);
+        let (_, served) = refusal_of(admitted).await;
+        assert_eq!(served["rules"][0]["metadata"], metadata, "{served}");
+        assert_eq!(policy_version_count(&pool).await, before + 2);
     }
 
     const MAPPED_ISSUER: &str = "https://idp.example.test";

@@ -247,6 +247,19 @@ impl StandaloneSource {
                 .any(conditioned)
     }
 
+    /// Whether the import writes a policy v1 document whose elements carry
+    /// `metadata` to the cluster, active or in history: the gated operation
+    /// `policy.element_metadata`, which preflight asks the target's live
+    /// roster for as well.
+    pub(crate) fn writes_policy_element_metadata(&self) -> bool {
+        self.policy.uses_element_metadata()
+            || self
+                .history
+                .iter()
+                .filter_map(|version| version.policy.as_ref())
+                .any(Policy::uses_element_metadata)
+    }
+
     /// Whether the import writes a policy v1 document whose conditions
     /// contain a `tool_argument` leaf to the cluster, active or in history:
     /// the gated operation `policy.tool_argument_conditions`, which preflight

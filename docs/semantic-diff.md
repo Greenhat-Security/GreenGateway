@@ -46,6 +46,11 @@ and withholds the mapping contents. Reordering mappings or their list members
 preserves the role grants and adds no risk. An omitted list uses claimed roles. A
 present, empty list enables mapped roles and grants none through mappings.
 
+The `metadata` of a policy v1 rule, route, rate override or identity mapping
+decides nothing, so a change to it on an element both policies hold is reported
+once, as the neutral `policy.element_metadata`, with its text withheld. The
+section the element sits in is reported only when something else in it changed.
+
 `diff(a, a)` is empty for every configuration, and so is the diff of a policy
 against its reordering or its spelled-out defaults: a seeded property test
 holds both for generated policies, and fixed tests for environment

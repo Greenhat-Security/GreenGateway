@@ -2517,6 +2517,7 @@ fn rule_suggestion_for_endpoint(
     if let Some(tool_name) = tool_name_from_mcp_endpoint(method, endpoint_template) {
         Rule {
             id: None,
+            metadata: None,
             enabled: true,
             methods: Vec::new(),
             path: String::new(),
@@ -2529,6 +2530,7 @@ fn rule_suggestion_for_endpoint(
     } else {
         Rule {
             id: None,
+            metadata: None,
             enabled: true,
             methods: vec![method.to_owned()],
             path: endpoint_template.to_owned(),
@@ -3147,6 +3149,7 @@ mod tests {
         );
         covered_policy.routes.push(crate::rbac::RouteRule {
             id: None,
+            metadata: None,
             methods: vec!["GET".to_owned()],
             hosts: vec!["api.example.test".to_owned()],
             path_prefix: "/invoices".to_owned(),
@@ -3610,6 +3613,7 @@ mod tests {
         let mut policy = empty_policy();
         policy.rules.push(Rule {
             id: Some("existing-reader-allow".to_owned()),
+            metadata: None,
             enabled: true,
             methods: vec!["GET".to_owned()],
             path: "/invoices/{id}".to_owned(),
@@ -3869,6 +3873,7 @@ mod tests {
         let mut policy = empty_policy();
         policy.rules.push(Rule {
             id: Some("shadow-alice".to_owned()),
+            metadata: None,
             enabled: true,
             methods: vec!["GET".to_owned()],
             path: "/invoices/{id}".to_owned(),

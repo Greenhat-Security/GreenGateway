@@ -1795,6 +1795,7 @@ mod tests {
             policy.rules = (0..count)
                 .map(|index| Rule {
                     id: Some(format!("rule-{index}")),
+                    metadata: None,
                     enabled: true,
                     methods: vec!["GET".to_owned()],
                     path: format!("/large/{index}"),
@@ -2453,6 +2454,7 @@ mod tests {
             routes: vec![
                 RouteRule {
                     id: None,
+                    metadata: None,
                     methods: vec!["GET".to_owned(), "HEAD".to_owned()],
                     hosts: Vec::new(),
                     path_prefix: "/data".to_owned(),
@@ -2461,6 +2463,7 @@ mod tests {
                 },
                 RouteRule {
                     id: None,
+                    metadata: None,
                     methods: Vec::new(),
                     hosts: Vec::new(),
                     path_prefix: "/reports".to_owned(),
@@ -2472,6 +2475,7 @@ mod tests {
             egress: EgressPolicy::default(),
             rate_limits: vec![RateLimitRule {
                 id: None,
+                metadata: None,
                 principal: PrincipalMatcher {
                     roles: vec!["admin".to_owned()],
                     issuers: Vec::new(),

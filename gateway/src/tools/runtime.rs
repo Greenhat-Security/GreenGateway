@@ -4976,6 +4976,7 @@ mod tests {
     fn tool_rule(id: Option<&str>, tool_name: &str, roles: &[&str], action: RuleAction) -> Rule {
         Rule {
             id: id.map(str::to_owned),
+            metadata: None,
             enabled: true,
             methods: Vec::new(),
             path: String::new(),

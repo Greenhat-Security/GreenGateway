@@ -8,6 +8,8 @@
 //!   vocabulary, the structured diagnostics and the canonical digests;
 //! - [`rule`], [`conditions`] and [`identity_mappings`]: direct rules, their
 //!   typed conditions and the identity mappings, with their validation;
+//! - [`element_metadata`]: the name, description, owner, status and tags a v1
+//!   element may carry for its maintainers;
 //! - `path_pattern`: the capture-segment grammar a rule path is checked
 //!   against.
 //!
@@ -17,6 +19,7 @@
 //! gateway, whose `rbac` modules re-export these.
 
 pub mod conditions;
+pub mod element_metadata;
 pub mod identity_mappings;
 mod path_pattern;
 pub mod policy;

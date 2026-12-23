@@ -3902,3 +3902,19 @@ textarea:focus-visible {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.studio-metadata {
+  grid-column: 1 / -1;
+}
+
+.studio-metadata > summary {
+  cursor: pointer;
+}
+
+.studio-metadata > .studio-element-fields {
+  margin-block-start: var(--gh-ref-space-3);
+}
+
+.studio-metadata > .studio-element-fields > .rule-hint {
+  grid-column: 1 / -1;
+}

@@ -8,6 +8,7 @@ import {
   IdentityMappingsSection,
   RateLimitsSection,
   RolesSection,
+  RoutesSection,
   RulesSection,
   ToolsSection,
   type FieldRegistrar,
@@ -44,6 +45,65 @@ describe('policy studio section editors', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Use claimed roles' }));
     expect(latest()).toEqual(initial);
+  });
+
+  it.each([
+    ['rules', RulesSection, { id: 'one', path: '/x', action: 'deny' }],
+    ['routes', RoutesSection, { id: 'one', path_prefix: '/', permission: 'p' }],
+    ['rate_limits', RateLimitsSection, { id: 'one', requests_per_second: 1, burst: 1 }],
+    ['identity_mappings', IdentityMappingsSection, { id: 'one', issuer: 'i', grant_roles: ['r'] }],
+  ] as const)('edits the metadata of an element of %s and removes it when emptied', (member, section, element) => {
+    const initial = { schema_version: '1.0.0', roles: { r: {} }, [member]: [element] };
+    const latest = renderSection(section, initial);
+    const group = within(
+      screen.getByText('Name, owner and tags').closest('details') as HTMLElement,
+    );
+    fireEvent.change(group.getByLabelText('Owner'), { target: { value: 'platform' } });
+    fireEvent.change(group.getByLabelText('Status'), { target: { value: 'deprecated' } });
+    fireEvent.change(group.getByLabelText('Tags'), { target: { value: 'soc2:cc6.1' } });
+    fireEvent.keyDown(group.getByLabelText('Tags'), { key: 'Enter' });
+    expect(latest()).toEqual({
+      ...initial,
+      [member]: [
+        { ...element, metadata: { owner: 'platform', status: 'deprecated', tags: ['soc2:cc6.1'] } },
+      ],
+    });
+
+    fireEvent.change(group.getByLabelText('Owner'), { target: { value: '' } });
+    fireEvent.change(group.getByLabelText('Status'), { target: { value: '' } });
+    fireEvent.click(group.getByRole('button', { name: /soc2:cc6\.1/ }));
+    expect(latest()).toEqual(initial);
+  });
+
+  it('leaves metadata it cannot show to Source and offers none for a 0.x policy', () => {
+    const rule = { id: 'one', path: '/x', action: 'deny', metadata: { owner: 7 } };
+    renderSection(RulesSection, { schema_version: '1.0.0', rules: [rule] });
+    expect(screen.queryByText('Name, owner and tags')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Edit /rules/0/metadata in Source' })).toBeTruthy();
+    cleanup();
+    renderSection(RulesSection, {
+      schema_version: '0.1.0',
+      rules: [{ id: 'one', path: '/x', action: 'deny' }],
+    });
+    expect(screen.queryByText('Name, owner and tags')).toBeNull();
+  });
+
+  it('opens the metadata of an element with a problem in it, so the problem can take focus', () => {
+    const rule = { id: 'one', path: '/x', action: 'deny', metadata: { name: ' ' } };
+    renderSection(RulesSection, { schema_version: '1.0.0', rules: [rule] }, [
+      {
+        code: 'element_metadata_invalid',
+        severity: 'error',
+        pointer: '/rules/0/metadata/name',
+        element_id: 'one',
+        message: 'metadata problem',
+        remediation: 'fix it',
+        blocks: ['publication'],
+      } as unknown as PolicyDiagnostic,
+    ]);
+    const details = screen.getByText('Name, owner and tags').closest('details');
+    expect(details?.open).toBe(true);
+    expect(screen.getAllByText(/metadata problem/)).toHaveLength(1);
   });
 
   it('edits issuer-bound matchers and granted roles without dropping other draft fields', () => {

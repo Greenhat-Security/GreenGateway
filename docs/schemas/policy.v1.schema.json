@@ -83,6 +83,52 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
       "description": "Stable identifier: 1 to 64 ASCII letters, digits, \".\", \"_\" or \"-\", starting with a letter or digit (the syntax of UPSTREAM_ROUTES[].id). Unique across rules, routes, rate_limits and identity_mappings; the gateway enforces the uniqueness. It names the element in diagnostics, audit attribution and evidence, so it survives reordering."
     },
+    "element_metadata": {
+      "type": "object",
+      "description": "What the element is called, what it is for, who owns it, where it is in its life, and the operator's own evidence and control tags, for the people who maintain the policy. It is never evaluated: it grants, restricts and disables nothing. Do not put secrets or personal data here; it is part of the policy document.",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "At most 128 UTF-8 bytes, not blank, no control characters. JSON Schema counts characters, so maxLength is the looser bound.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^(?=[\\s\\S]*\\S)[^\u0000-\u001f\u007f-\u009f]*$"
+        },
+        "description": {
+          "type": "string",
+          "description": "At most 512 UTF-8 bytes, not blank, no control characters.",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^(?=[\\s\\S]*\\S)[^\u0000-\u001f\u007f-\u009f]*$"
+        },
+        "owner": {
+          "type": "string",
+          "description": "The team or role answerable for the element. At most 128 UTF-8 bytes, not blank, no control characters.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^(?=[\\s\\S]*\\S)[^\u0000-\u001f\u007f-\u009f]*$"
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "active",
+            "deprecated"
+          ],
+          "description": "Where the element is in its life. It never changes what the element does: a deprecated rule applies until it is disabled or removed."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Operator-defined evidence and control tags, such as soc2:cc6.1.",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$"
+          }
+        }
+      }
+    },
     "enforcement_mode": {
       "enum": [
         "enforce",
@@ -139,6 +185,9 @@
       "properties": {
         "id": {
           "$ref": "#/$defs/element_id"
+        },
+        "metadata": {
+          "$ref": "#/$defs/element_metadata"
         },
         "methods": {
           "type": "array",
@@ -362,6 +411,9 @@
         "id": {
           "$ref": "#/$defs/element_id"
         },
+        "metadata": {
+          "$ref": "#/$defs/element_metadata"
+        },
         "enabled": {
           "type": "boolean",
           "default": true,
@@ -413,6 +465,9 @@
       "properties": {
         "id": {
           "$ref": "#/$defs/element_id"
+        },
+        "metadata": {
+          "$ref": "#/$defs/element_metadata"
         },
         "issuer": {
           "type": "string",
@@ -803,6 +858,9 @@
       "properties": {
         "id": {
           "$ref": "#/$defs/element_id"
+        },
+        "metadata": {
+          "$ref": "#/$defs/element_metadata"
         },
         "principal": {
           "$ref": "#/$defs/principal_matcher",

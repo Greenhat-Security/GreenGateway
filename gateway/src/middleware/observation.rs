@@ -3383,6 +3383,7 @@ paths:
     fn route(methods: &[&str], path_prefix: &str, permission: &str) -> RouteRule {
         RouteRule {
             id: None,
+            metadata: None,
             methods: methods.iter().map(|method| (*method).to_owned()).collect(),
             hosts: Vec::new(),
             path_prefix: path_prefix.to_owned(),
@@ -3394,6 +3395,7 @@ paths:
     fn direct_rule(id: Option<&str>, methods: &[&str], path: &str, action: RuleAction) -> Rule {
         Rule {
             id: id.map(str::to_owned),
+            metadata: None,
             enabled: true,
             methods: methods.iter().map(|method| (*method).to_owned()).collect(),
             path: path.to_owned(),

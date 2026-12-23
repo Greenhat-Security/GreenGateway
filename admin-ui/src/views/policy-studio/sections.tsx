@@ -404,7 +404,8 @@ export function IdentityMappingsSection({
         if (malformed) return <ShapeNotice key={index} member={pointer} />;
         return (
           <ElementCard key={index} title={id || `Mapping ${index + 1}`} pointer={pointer}
-            diagnostics={diagnostics} register={register} covered={['id', 'issuer', ...lists].map(fieldPointer)}
+            diagnostics={diagnostics} register={register} covered={['id', 'issuer', ...lists].map(fieldPointer)
+              .concat(metadataPointers(document, mapping, pointer))}
             tools={
               <button type="button" className="rule-danger-button" disabled={disabled}
                 aria-label={`Remove mapping ${id || index + 1}`} onClick={() => list.remove(index)}>
@@ -428,6 +429,16 @@ export function IdentityMappingsSection({
                   ? { ...mapping, grant_roles: values }
                   : optionalList(mapping, field.member, values))} />
             ))}
+            <MetadataFields
+              key={`metadata-${pointer}`}
+              document={document}
+              element={mapping}
+              pointer={pointer}
+              disabled={disabled}
+              diagnostics={diagnostics}
+              register={register}
+              onChange={(next) => list.replace(index, next)}
+            />
           </ElementCard>
         );
       })}
@@ -478,9 +489,9 @@ export function RoutesSection({
             pointer={pointer}
             diagnostics={diagnostics}
             register={register}
-            covered={['id', 'path_prefix', 'permission', 'methods', 'hosts', 'enforcement_mode'].map(
-              (member) => pointerTo('routes', index, member),
-            )}
+            covered={['id', 'path_prefix', 'permission', 'methods', 'hosts', 'enforcement_mode']
+              .map((member) => pointerTo('routes', index, member))
+              .concat(metadataPointers(document, route, pointer))}
             tools={
               <OrderTools
                 label={label}
@@ -571,6 +582,16 @@ export function RoutesSection({
                 )
               }
             />
+            <MetadataFields
+              key={`metadata-${pointer}`}
+              document={document}
+              element={route}
+              pointer={pointer}
+              disabled={disabled}
+              diagnostics={diagnostics}
+              register={register}
+              onChange={update}
+            />
           </ElementCard>
         );
       })}
@@ -651,7 +672,9 @@ export function RulesSection({
               'principal',
               ...(isPolicyV1(document) ? ['conditions'] : []),
               'action',
-            ].map((member) => pointerTo('rules', index, member))}
+            ]
+              .map((member) => pointerTo('rules', index, member))
+              .concat(metadataPointers(document, rule, pointer))}
             tools={
               <OrderTools
                 label={label}
@@ -806,6 +829,16 @@ export function RulesSection({
               diagnostics={diagnostics}
               register={register}
               onChange={(next) => update({ ...rule, action: next })}
+            />
+            <MetadataFields
+              key={`metadata-${pointer}`}
+              document={document}
+              element={rule}
+              pointer={pointer}
+              disabled={disabled}
+              diagnostics={diagnostics}
+              register={register}
+              onChange={update}
             />
           </ElementCard>
         );
@@ -1154,7 +1187,9 @@ export function RateLimitsSection({
               'principal',
               'requests_per_second',
               'burst',
-            ].map((member) => pointerTo('rate_limits', index, member))}
+            ]
+              .map((member) => pointerTo('rate_limits', index, member))
+              .concat(metadataPointers(document, override, pointer))}
             tools={
               <OrderTools
                 label={label}
@@ -1233,6 +1268,16 @@ export function RateLimitsSection({
               diagnostics={diagnostics}
               register={register}
               onChange={(next) => update(withMember(override, 'burst', next))}
+            />
+            <MetadataFields
+              key={`metadata-${pointer}`}
+              document={document}
+              element={override}
+              pointer={pointer}
+              disabled={disabled}
+              diagnostics={diagnostics}
+              register={register}
+              onChange={update}
             />
           </ElementCard>
         );
@@ -1451,6 +1496,135 @@ function PrincipalFields({
         onChange={(values) => onChange({ ...principal, principal_ids: values })}
       />
     </fieldset>
+  );
+}
+
+const METADATA_STATUSES = [
+  { value: '', label: 'Not set' },
+  { value: 'proposed', label: 'Proposed' },
+  { value: 'active', label: 'Active' },
+  { value: 'deprecated', label: 'Deprecated' },
+] as const;
+const METADATA_TEXT = ['name', 'description', 'owner', 'status'] as const;
+const MAX_METADATA_TAGS = 16;
+
+// Whether the fields can show the whole value. Anything else is left to
+// Source, so an edit here never drops what it could not show.
+function metadataIsEditable(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!isJsonObject(value)) return false;
+  return (
+    METADATA_TEXT.every(
+      (member) => value[member] === undefined || typeof value[member] === 'string',
+    ) &&
+    (value.tags === undefined ||
+      (Array.isArray(value.tags) && value.tags.every((tag) => typeof tag === 'string')))
+  );
+}
+
+// The members of a policy v1 element's metadata that MetadataFields shows,
+// for the card's `covered` list.
+function metadataPointers(document: JsonObject, element: JsonObject, pointer: string): string[] {
+  return isPolicyV1(document) && metadataIsEditable(element.metadata)
+    ? [...METADATA_TEXT, 'tags'].map((member) => `${pointer}/metadata/${member}`)
+    : [];
+}
+
+// What people call an element, what it is for, who owns it, and the
+// operator's tags. The gateway never evaluates any of it.
+function MetadataFields({
+  document,
+  element,
+  pointer,
+  disabled,
+  diagnostics,
+  register,
+  onChange,
+}: {
+  document: JsonObject;
+  element: JsonObject;
+  pointer: string;
+  disabled: boolean;
+  diagnostics: readonly PolicyDiagnostic[];
+  register: FieldRegistrar;
+  onChange: (next: JsonObject) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  if (!isPolicyV1(document)) return null;
+  const location = `${pointer}/metadata`;
+  if (!metadataIsEditable(element.metadata)) return <ShapeNotice member={location} />;
+  const metadata = isJsonObject(element.metadata) ? element.metadata : {};
+  const text = (member: string) => {
+    const value = metadata[member];
+    return typeof value === 'string' ? value : '';
+  };
+  const update = (member: string, value: string | string[]) => {
+    const next = withMember(metadata, member, value.length === 0 ? undefined : value);
+    onChange(withMember(element, 'metadata', Object.keys(next).length === 0 ? undefined : next));
+  };
+  const fields = { disabled, diagnostics, register };
+  // A problem has to be reachable from the diagnostics list, which moves
+  // focus to the field: a closed disclosure cannot take it.
+  const hasProblems = diagnosticsWithin(diagnostics, location).length > 0;
+  const summary = [text('name'), text('owner'), text('status')].filter(Boolean).join(' · ');
+  return (
+    <details
+      className="studio-metadata"
+      open={open || hasProblems}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        Name, owner and tags
+        {summary ? <span className="rule-hint"> {summary}</span> : null}
+      </summary>
+      <div className="studio-element-fields">
+        <p className="rule-hint">
+          For the people who maintain this policy. None of it changes what the policy does.
+        </p>
+        <TextField
+          {...fields}
+          label="Name"
+          pointer={`${location}/name`}
+          value={text('name')}
+          placeholder="Block bulk exports"
+          onChange={(value) => update('name', value)}
+        />
+        <TextField
+          {...fields}
+          label="Description"
+          pointer={`${location}/description`}
+          value={text('description')}
+          onChange={(value) => update('description', value)}
+        />
+        <TextField
+          {...fields}
+          label="Owner"
+          pointer={`${location}/owner`}
+          value={text('owner')}
+          placeholder="platform-security"
+          hint="A team or role. Everyone who can read the policy sees it."
+          onChange={(value) => update('owner', value)}
+        />
+        <SelectField
+          {...fields}
+          label="Status"
+          pointer={`${location}/status`}
+          value={text('status')}
+          options={METADATA_STATUSES}
+          onChange={(value) => update('status', value)}
+        />
+        <TokenListField
+          {...fields}
+          label="Tags"
+          pointer={`${location}/tags`}
+          values={stringList(metadata.tags)}
+          placeholder="soc2:cc6.1"
+          emptyText="No tags"
+          maxValues={MAX_METADATA_TAGS}
+          onChange={(values) => update('tags', values)}
+        />
+      </div>
+    </details>
   );
 }
 

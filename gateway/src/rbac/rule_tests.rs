@@ -140,6 +140,7 @@ fn principal_matcher_separates_colliding_subjects_and_roles_by_issuer() {
 fn rule_matcher_supports_method_wildcards() {
     let rule = Rule {
         id: None,
+        metadata: None,
         enabled: true,
         methods: vec!["GET".to_owned(), "HEAD".to_owned()],
         path: "/data".to_owned(),
@@ -156,6 +157,7 @@ fn rule_matcher_supports_method_wildcards() {
 
     let wildcard_rule = Rule {
         id: None,
+        metadata: None,
         enabled: true,
         methods: vec!["*".to_owned()],
         path: "/data".to_owned(),
@@ -173,6 +175,7 @@ fn rule_matcher_supports_method_wildcards() {
 fn rule_matcher_supports_literals_globs_and_params() {
     let user_item = Rule {
         id: None,
+        metadata: None,
         enabled: true,
         methods: Vec::new(),
         path: "/api/users/{id}".to_owned(),
@@ -184,6 +187,7 @@ fn rule_matcher_supports_literals_globs_and_params() {
     };
     let one_asset_segment = Rule {
         id: None,
+        metadata: None,
         enabled: true,
         methods: Vec::new(),
         path: "/assets/*".to_owned(),
@@ -195,6 +199,7 @@ fn rule_matcher_supports_literals_globs_and_params() {
     };
     let any_admin_depth = Rule {
         id: None,
+        metadata: None,
         enabled: true,
         methods: Vec::new(),
         path: "/admin/**".to_owned(),
@@ -217,6 +222,7 @@ fn rule_matcher_supports_literals_globs_and_params() {
 fn rule_matcher_is_anchored_to_whole_path() {
     let rule = Rule {
         id: None,
+        metadata: None,
         enabled: true,
         methods: Vec::new(),
         path: "/api/users/{id}".to_owned(),

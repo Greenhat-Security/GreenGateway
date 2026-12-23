@@ -4,6 +4,7 @@ use std::{
     path::PathBuf,
 };
 
+use gateway_config::rbac::element_metadata::{ElementMetadata, LifecycleStatus};
 use jsonschema::Validator;
 use serde_json::{json, Value};
 
@@ -1136,8 +1137,16 @@ fn the_member_vocabularies_match_the_parser() {
     // Every member the gateway writes for a fully populated element is in its
     // v1 vocabulary, and nothing else is: a field added to a struct without
     // its vocabulary entry fails here rather than being refused in v1.
+    let metadata = ElementMetadata {
+        name: Some("n".to_owned()),
+        description: Some("d".to_owned()),
+        owner: Some("o".to_owned()),
+        status: Some(LifecycleStatus::Active),
+        tags: vec!["t".to_owned()],
+    };
     let rule = Rule {
         id: Some("x".to_owned()),
+        metadata: Some(metadata.clone()),
         enabled: false,
         methods: vec!["GET".to_owned()],
         path: "/x".to_owned(),
@@ -1154,6 +1163,7 @@ fn the_member_vocabularies_match_the_parser() {
     };
     let mapping = IdentityMapping {
         id: "m".to_owned(),
+        metadata: Some(metadata.clone()),
         issuer: "i".to_owned(),
         auth_methods: vec!["bearer_token".to_owned()],
         subjects: vec!["s".to_owned()],
@@ -1198,6 +1208,7 @@ fn the_member_vocabularies_match_the_parser() {
     dispatch.route_id = Some("r".to_owned());
     let route = RouteRule {
         id: Some("r".to_owned()),
+        metadata: Some(metadata.clone()),
         methods: vec!["GET".to_owned()],
         hosts: vec!["a.test".to_owned()],
         path_prefix: "/".to_owned(),
@@ -1206,6 +1217,7 @@ fn the_member_vocabularies_match_the_parser() {
     };
     let rate_limit = RateLimitRule {
         id: Some("l".to_owned()),
+        metadata: Some(metadata.clone()),
         principal: full_principal(),
         methods: vec!["GET".to_owned()],
         path: Some("/".to_owned()),
@@ -1232,6 +1244,7 @@ fn the_member_vocabularies_match_the_parser() {
         ports: vec![443],
     };
     for (value, members) in [
+        (serde_json::to_value(&metadata), &ELEMENT_METADATA_MEMBERS),
         (serde_json::to_value(&rule), &RULE_MEMBERS),
         (serde_json::to_value(&dispatch), &DISPATCH_MEMBERS),
         (serde_json::to_value(full_principal()), &PRINCIPAL_MEMBERS),
@@ -1343,6 +1356,7 @@ fn the_published_v1_schema_matches_the_member_vocabularies() {
     let schema = published_v1_schema();
     let definitions = &schema["$defs"];
     for (definition, members, required) in [
+        ("element_metadata", &ELEMENT_METADATA_MEMBERS, vec![]),
         ("rule", &RULE_MEMBERS, vec!["id", "action"]),
         ("rule_dispatch_matcher", &DISPATCH_MEMBERS, vec!["kind"]),
         ("principal_matcher", &PRINCIPAL_MEMBERS, vec![]),
@@ -1937,6 +1951,140 @@ fn the_published_v1_schema_describes_the_typed_matchers_the_gateway_reads() {
             !inspection.is_valid() && !inspection.diagnostics().is_empty(),
             "the gateway should refuse {name} for itself: {:?}",
             inspection.diagnostics()
+        );
+    }
+}
+
+/// Every kind of identified element with full metadata.
+fn document_with_metadata() -> Value {
+    let metadata = json!({
+        "name": "Block exports",
+        "description": "Keeps bulk exports inside the reporting team.",
+        "owner": "platform-security",
+        "status": "deprecated",
+        "tags": ["soc2:cc6.1", "ticket/OPS-12"]
+    });
+    json!({
+        "schema_version": "1.0.0",
+        "roles": { "r": {} },
+        "identity_mappings": [
+            { "id": "m", "metadata": metadata, "issuer": "i", "grant_roles": ["r"] }
+        ],
+        "routes": [
+            { "id": "route", "metadata": metadata, "path_prefix": "/", "permission": "p" }
+        ],
+        "rules": [
+            { "id": "rule", "metadata": metadata, "path": "/exports", "action": "deny" }
+        ],
+        "rate_limits": [
+            { "id": "limit", "metadata": metadata, "requests_per_second": 1, "burst": 1 }
+        ]
+    })
+}
+
+const METADATA_SECTIONS: [&str; 4] = ["identity_mappings", "routes", "rules", "rate_limits"];
+
+#[test]
+fn element_metadata_round_trips_on_every_identified_element() {
+    let document = document_with_metadata();
+    let policy = parse_v1(&document).expect("policy");
+    assert!(policy.uses_element_metadata());
+    let written = serde_json::to_value(&policy).expect("serialize");
+    for section in METADATA_SECTIONS {
+        assert_eq!(
+            written[section][0]["metadata"], document[section][0]["metadata"],
+            "{section}"
+        );
+        // Any one of them is enough to make the document need the capability.
+        let mut one = document_with_metadata();
+        for other in METADATA_SECTIONS.iter().filter(|other| **other != section) {
+            one[*other] = json!([]);
+        }
+        assert!(parse_v1(&one).expect("policy").uses_element_metadata());
+    }
+
+    let mut plain = document;
+    for section in METADATA_SECTIONS {
+        plain[section][0]
+            .as_object_mut()
+            .expect("element")
+            .remove("metadata");
+    }
+    let plain = parse_v1(&plain).expect("policy");
+    assert!(!plain.uses_element_metadata());
+    assert!(!serde_json::to_string(&plain)
+        .expect("serialize")
+        .contains("metadata"));
+}
+
+#[test]
+fn invalid_element_metadata_is_located_and_the_schema_agrees() {
+    let schema = v1_schema_validator();
+    assert!(schema.is_valid(&document_with_metadata()));
+    let too_many: Vec<String> = (0..17).map(|index| format!("t{index}")).collect();
+    for (member, value, pointer) in [
+        ("name", json!(" "), "name"),
+        ("name", json!("x".repeat(129)), "name"),
+        ("name", json!("a\u{1b}[31m"), "name"),
+        ("description", json!("x".repeat(513)), "description"),
+        ("owner", json!(""), "owner"),
+        ("owner", json!("x".repeat(129)), "owner"),
+        ("tags", json!(too_many), "tags"),
+        ("tags", json!(["ok", "has space"]), "tags/1"),
+        ("tags", json!([":leading"]), "tags/0"),
+        ("tags", json!(["x".repeat(65)]), "tags/0"),
+        ("tags", json!(["a", "b", "a"]), "tags/2"),
+    ] {
+        for section in METADATA_SECTIONS {
+            let mut document = document_with_metadata();
+            document[section][0]["metadata"][member] = value.clone();
+            assert_eq!(
+                codes_and_pointers(&inspect(&document)),
+                vec![(
+                    "element_metadata_invalid",
+                    format!("/{section}/0/metadata/{pointer}")
+                )],
+                "{section} {member}"
+            );
+            assert!(!schema.is_valid(&document), "{section} {member} {value}");
+        }
+    }
+    // A bound counts bytes, which JSON Schema cannot.
+    let mut bytes = document_with_metadata();
+    bytes["rules"][0]["metadata"]["name"] = json!("\u{e9}".repeat(65));
+    assert!(parse_v1(&bytes).is_err());
+    bytes["rules"][0]["metadata"]["name"] = json!("\u{e9}".repeat(64));
+    assert!(parse_v1(&bytes).is_ok());
+
+    for (member, value) in [
+        ("status", json!("retired")),
+        ("priority", json!(1)),
+        ("tags", json!("one")),
+    ] {
+        let mut document = document_with_metadata();
+        document["rules"][0]["metadata"][member] = value;
+        assert!(parse_v1(&document).is_err(), "{member}");
+        assert!(!schema.is_valid(&document), "{member}");
+    }
+}
+
+#[test]
+fn a_0x_document_cannot_carry_element_metadata() {
+    for (section, element) in [
+        ("routes", json!({ "path_prefix": "/", "permission": "p" })),
+        ("rules", json!({ "path": "/x", "action": "deny" })),
+        (
+            "rate_limits",
+            json!({ "requests_per_second": 1, "burst": 1 }),
+        ),
+    ] {
+        let mut document = json!({ "schema_version": "0.1.0" });
+        document[section] = json!([element]);
+        assert!(Policy::validate_json_value(document.clone()).is_ok());
+        document[section][0]["metadata"] = json!({ "name": "n" });
+        assert_eq!(
+            codes_and_pointers(&inspect(&document)),
+            vec![("member_requires_v1", format!("/{section}/0/metadata"))]
         );
     }
 }

@@ -973,6 +973,7 @@ fn fact_needs_name_exactly_the_scopes_and_claims_a_policy_reads() {
 
     let mapping = |scopes: &[&str]| crate::rbac::identity_mappings::IdentityMapping {
         id: "m".to_owned(),
+        metadata: None,
         issuer: ISSUER.to_owned(),
         auth_methods: Vec::new(),
         subjects: Vec::new(),
