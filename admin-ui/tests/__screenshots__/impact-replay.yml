@@ -1,0 +1,255 @@
+- main:
+  - region "Policy Studio":
+    - paragraph: Policy
+    - heading "Policy Studio" [level=2]
+    - text: Draft saved
+    - navigation "Rules workspace":
+      - link "Rulebase":
+        - /url: /admin/rules
+      - link "Builder":
+        - /url: /admin/policy/rules/editor
+      - link "Studio":
+        - /url: /admin/policy/studio
+      - link "Shadow review":
+        - /url: /admin/policy/shadow-review
+      - link "History":
+        - /url: /admin/policy/history
+    - status
+    - region "Your drafts":
+      - paragraph: Workspace
+      - heading "Your drafts" [level=3]
+      - text: 1 of 8
+      - paragraph: Drafts are kept on the gateway, visible only to you, and expire 24 hours after their last save. Editing one changes nothing live; only publishing does.
+      - list "Your policy drafts":
+        - listitem:
+          - code: pd_dddddddddddddddddddddddddddddddd
+          - text: Open Revision 2, saved
+          - time: 2026-10-28T09:30:00Z
+          - text: ", expires"
+          - time: 2026-10-29T09:30:00Z
+          - button "Open draft pd_dddddddddddddddddddddddddddddddd" [disabled]: Open now
+      - button "New draft from live policy"
+      - paragraph: Copies the live policy into a new draft pinned to its current revision.
+    - tablist "Policy Studio views":
+      - tab "Edit"
+      - tab "Suggestions"
+      - tab "Simulate"
+      - tab "Test"
+      - tab "Impact" [selected]
+      - tab "Optimize"
+      - tab "Evidence"
+    - group "Candidate":
+      - text: Candidate
+      - radio "The open draft Draft pd_dddddddddddddddddddddddddddddddd, revision 2." [checked]
+      - text: The open draft Draft pd_dddddddddddddddddddddddddddddddd, revision 2.
+      - radio "The live policy The policy the gateway enforces now, unchanged."
+      - text: The live policy The policy the gateway enforces now, unchanged.
+      - paragraph: Runs are pinned to live revision "sha256:workbench-live"; a candidate is sent as written and never stored.
+    - tabpanel "Impact":
+      - region "Impact":
+        - paragraph: Historical replay
+        - heading "Impact" [level=3]
+        - paragraph: "Decides a window of the retained audit records again under the live policy or the candidate, through the gateway’s own evaluator, as a bounded job. It reads the audit log and nothing else: no policy, bucket, tool permit or upstream is touched."
+        - note:
+          - heading "What a replay can and cannot show" [level=3]
+          - paragraph: The gateway evaluates retained records under the pinned base and candidate. A shadow deny can forward a request, so compare both policy decisions and forwarding changes. These counts cover only records the audit log retained for this window.
+        - group "Replay window":
+          - text: Replay window Records from
+          - combobox "Records from":
+            - option "The last hour"
+            - option "The last 24 hours" [selected]
+            - option "The last 7 days"
+            - option "A window I set"
+          - paragraph: Audit timestamps in [from, to). A window covers at most 31 days.
+          - text: Record bound
+          - textbox "Record bound":
+            - /placeholder: "100000"
+          - paragraph: The most records the job reads, up to 100000. Empty means 100000. A scan the bound stops is an incomplete result.
+        - button "Start replay"
+        - region "Replay jobs started here":
+          - list:
+            - listitem:
+              - button "rpl_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ✓ Completed":
+                - code: rpl_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+                - text: ✓ Completed
+        - article "Job rpl_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":
+          - paragraph: Replay job
+          - heading "Job rpl_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" [level=3]:
+            - text: Job
+            - code: rpl_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+          - status: ✓ Completed
+          - paragraph:
+            - text: "Candidate: draft pd_dddddddddddddddddddddddddddddddd, revision 2. Pinned to live revision"
+            - code: "\"sha256:workbench-live\""
+            - text: ; the candidate would be revision
+            - code: "\"sha256:workbench-inline\""
+            - text: .
+          - term: Window
+          - definition: 2026-10-27T10:00:00Z to 2026-10-28T10:00:00Z
+          - term: Records the cutoff selected
+          - definition: "412"
+          - term: Record bound
+          - definition: "100000"
+          - term: Read so far
+          - definition: 412 of 412
+          - region "Replay result":
+            - paragraph: ✓ Complete Every record the cutoff selected was read and classified. Complete describes the scan, not the policy.
+            - region "Pinned policy comparison":
+              - heading "Pinned policy comparison" [level=4]
+              - table "Changes from the pinned base to the candidate":
+                - caption: Changes from the pinned base to the candidate
+                - rowgroup:
+                  - row "Measure HTTP Tools":
+                    - columnheader "Measure"
+                    - columnheader "HTTP"
+                    - columnheader "Tools"
+                - rowgroup:
+                  - row "Compared 372 8":
+                    - rowheader "Compared"
+                    - cell "372"
+                    - cell "8"
+                  - row "Newly allowed 2 1":
+                    - rowheader "Newly allowed"
+                    - cell "2"
+                    - cell "1"
+                  - row "Newly denied 4 0":
+                    - rowheader "Newly denied"
+                    - cell "4"
+                    - cell "0"
+                  - row "Newly forwarded 7 1":
+                    - rowheader "Newly forwarded"
+                    - cell "7"
+                    - cell "1"
+                  - row "Newly blocked 4 0":
+                    - rowheader "Newly blocked"
+                    - cell "4"
+                    - cell "0"
+                  - row "Only enforcement changed 5 0":
+                    - rowheader "Only enforcement changed"
+                    - cell "5"
+                    - cell "0"
+                  - row "Only attribution changed 0 0":
+                    - rowheader "Only attribution changed"
+                    - cell "0"
+                    - cell "0"
+                  - row "Unchanged allow 338 7":
+                    - rowheader "Unchanged allow"
+                    - cell "338"
+                    - cell "7"
+                  - row "Unchanged deny 23 0":
+                    - rowheader "Unchanged deny"
+                    - cell "23"
+                    - cell "0"
+                  - row "Indeterminate 0 0":
+                    - rowheader "Indeterminate"
+                    - cell "0"
+                    - cell "0"
+                  - row "Unsupported context 0 0":
+                    - rowheader "Unsupported context"
+                    - cell "0"
+                    - cell "0"
+            - heading "Records read" [level=4]
+            - term: Selected by the cutoff
+            - definition: "412"
+            - term: Read
+            - definition: "412"
+            - term: Replayable
+            - definition: "380"
+            - term: Duplicates of a replayed decision
+            - definition: "20"
+            - term: Not decided by policy
+            - definition: "12"
+            - term: Unsupported
+            - definition: "0"
+            - term: Malformed
+            - definition: "0"
+            - term: Not a request record
+            - definition: "0"
+            - term: Unreadable
+            - definition: "0"
+            - term: Oversized
+            - definition: "0"
+            - group: Records by adapter code
+            - region "HTTP decisions":
+              - heading "HTTP decisions" [level=4]
+              - term: Replayable
+              - definition: "372"
+              - term: Decided
+              - definition: "372"
+              - term: Undecided
+              - definition: "0"
+              - term: Refused
+              - definition: "0"
+              - table "HTTP decisions by outcome":
+                - caption: HTTP decisions by outcome
+                - rowgroup:
+                  - row "Decision Enforcement Effect Reason Records":
+                    - columnheader "Decision"
+                    - columnheader "Enforcement"
+                    - columnheader "Effect"
+                    - columnheader "Reason"
+                    - columnheader "Records"
+                - rowgroup:
+                  - row "✓ Allow not applicable → Would forward matched_rule 340":
+                    - cell "✓ Allow"
+                    - cell "not applicable"
+                    - cell "→ Would forward"
+                    - cell "matched_rule":
+                      - code: matched_rule
+                    - cell "340"
+                  - row "✕ Deny shadowed → Would forward matched_rule 22":
+                    - cell "✕ Deny"
+                    - cell "shadowed"
+                    - cell "→ Would forward"
+                    - cell "matched_rule":
+                      - code: matched_rule
+                    - cell "22"
+                  - row "✕ Deny enforced ■ Would block missing_principal 10":
+                    - cell "✕ Deny"
+                    - cell "enforced"
+                    - cell "■ Would block"
+                    - cell "missing_principal":
+                      - code: missing_principal
+                    - cell "10"
+            - region "Tool decisions":
+              - heading "Tool decisions" [level=4]
+              - term: Replayable
+              - definition: "8"
+              - term: Decided
+              - definition: "8"
+              - term: Undecided
+              - definition: "0"
+              - term: Refused
+              - definition: "0"
+              - table "Tool decisions by outcome":
+                - caption: Tool decisions by outcome
+                - rowgroup:
+                  - row "Decision Enforcement Effect Reason Records":
+                    - columnheader "Decision"
+                    - columnheader "Enforcement"
+                    - columnheader "Effect"
+                    - columnheader "Reason"
+                    - columnheader "Records"
+                - rowgroup:
+                  - row "✓ Allow not applicable → Would forward allowed 8":
+                    - cell "✓ Allow"
+                    - cell "not applicable"
+                    - cell "→ Would forward"
+                    - cell "allowed":
+                      - code: allowed
+                    - cell "8"
+            - heading "Rate-limit selection" [level=4]
+            - term: An override selected
+            - definition: "0"
+            - term: No override
+            - definition: "372"
+            - term: Undecided
+            - definition: "0"
+            - term: Refused
+            - definition: "0"
+            - paragraph: Which override would govern each request, never whether its bucket had capacity.
+            - paragraph:
+              - text: "Not replayed: authentication, request admission, rate capacity, tool leases, egress, transport, upstream. Result digest"
+              - code: sha256:workbench-result
+              - text: .
+          - button "Discard replay"
