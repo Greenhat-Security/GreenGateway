@@ -121,3 +121,47 @@ test.describe('Policy Studio baselines (#243 item 22)', () => {
     await expectReadsLikeBaseline(page, 'optimize');
   });
 });
+
+// TEMPORARY: say where a CI render differs.
+test.afterEach(async ({ page }, info) => {
+  const file = (suffix: string) => info.attachments.find((a) => a.name.endsWith(suffix) && a.path)?.path;
+  const [expected, actual] = [file('-expected.png'), file('-actual.png')];
+  if (!expected || !actual) return;
+  const { readFileSync } = await import('node:fs');
+  const url = (p: string) => `data:image/png;base64,${readFileSync(p).toString('base64')}`;
+  await page.goto('about:blank');
+  const report = await page.evaluate(async ([a, b]) => {
+    const load = async (src: string) => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      return context.getImageData(0, 0, image.width, image.height);
+    };
+    const [x, y] = [await load(a), await load(b)];
+    const cells: Record<string, number> = {};
+    const levels: Record<string, number> = {};
+    for (let i = 0; i < x.data.length; i += 4) {
+      const d = Math.max(...[0, 1, 2].map((c) => Math.abs(x.data[i + c] - y.data[i + c])));
+      if (d === 0) continue;
+      levels[Math.floor(d / 32)] = (levels[Math.floor(d / 32)] ?? 0) + 1;
+      if (d < 48) continue;
+      const p = i / 4;
+      const key = `${Math.floor((p % x.width) / 40) * 40},${Math.floor(Math.floor(p / x.width) / 20) * 20}`;
+      cells[key] = (cells[key] ?? 0) + 1;
+    }
+    const top = Object.entries(cells).sort((l, r) => r[1] - l[1]).slice(0, 60);
+    const [cx, cy] = top[0]?.[0].split(',').map(Number) ?? [0, 0];
+    const rows = (image: ImageData) =>
+      Array.from({ length: 20 }, (_, r) =>
+        Array.from({ length: 40 }, (_, c) => ' .:-=+*#%@'[9 - Math.floor(image.data[((cy + r) * image.width + cx + c) * 4] / 25.6)] ?? ' ').join(''),
+      );
+    return { levels, top, expected: rows(x), actual: rows(y) };
+  }, [url(expected), url(actual)] as const);
+  console.log(`VISUAL ${info.title} ${JSON.stringify(report.levels)} ${report.top.map(([k, n]) => `${k}:${n}`).join(' ')}`);
+  report.expected.forEach((row, i) => console.log(`VISUAL |${row}|${report.actual[i]}|`));
+});
