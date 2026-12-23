@@ -19,7 +19,9 @@ pub(super) async fn policy_get_endpoint(
         Err(error) => return policy_admin_authz_error_response(error),
     };
 
-    let can_write = rbac_state.principal_has_permission(principal, ADMIN_POLICY_WRITE_PERMISSION);
+    // A mounted bundle is its policy's only writer, whatever the caller holds.
+    let can_write = state.bundle.is_none()
+        && rbac_state.principal_has_permission(principal, ADMIN_POLICY_WRITE_PERMISSION);
 
     // Cluster mode serves the authoritative active document (ETag already
     // verified against the document body by `active()`), not the local

@@ -84,6 +84,11 @@ fn bundle_router() -> Router {
 }
 
 async fn call(router: &Router, method: Method, uri: &str, role: &str) -> (StatusCode, Value) {
+    let response = respond(router, method, uri, role).await;
+    (response.status(), json_body(response).await)
+}
+
+async fn respond(router: &Router, method: Method, uri: &str, role: &str) -> Response {
     let mut request = Request::builder()
         .method(method)
         .uri(uri)
@@ -93,12 +98,11 @@ async fn call(router: &Router, method: Method, uri: &str, role: &str) -> (Status
         .body(Body::from("{}"))
         .expect("request should build");
     request.extensions_mut().insert(test_principal(&[role]));
-    let response = router
+    router
         .clone()
         .oneshot(request)
         .await
-        .expect("request should complete");
-    (response.status(), json_body(response).await)
+        .expect("request should complete")
 }
 
 #[tokio::test]
@@ -135,8 +139,11 @@ async fn every_write_to_a_bundled_resource_is_refused_after_authorization() {
 #[tokio::test]
 async fn bundled_documents_are_served_and_the_source_is_reported() {
     let router = bundle_router();
-    let (status, body) = call(&router, Method::GET, "/v1/admin/policy", "owner").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let response = respond(&router, Method::GET, "/v1/admin/policy", "owner").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    // The admin UI offers edits by this header, and the bundle allows none.
+    assert_eq!(response.headers()["x-greengateway-policy-write"], "false");
+    let body = json_body(response).await;
     assert!(body.to_string().contains("bundled-policy"), "{body}");
     let (status, body) = call(&router, Method::GET, "/v1/admin/tools", "owner").await;
     assert_eq!(status, StatusCode::OK, "{body}");
