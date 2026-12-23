@@ -78,9 +78,11 @@
 //! client-certificate label when client certificates are enabled; reported
 //! once per entry and issuer), and a role's `admin:` grant that neither an
 //! admin API route (`ADMIN_PERMISSIONS`) nor a route of the policy checks
-//! (`admin_permission_unknown`). Risks block nothing either; they name an
-//! exposure the publisher should know about -- a permissive default, global
-//! shadow enforcement, a wildcard grant -- and a publication records them.
+//! (`admin_permission_unknown`). Risks name an exposure the publisher
+//! should know about -- a permissive default, global shadow enforcement, a
+//! wildcard grant. They block nothing here and a publication records them;
+//! publishing a draft that carries any needs them acknowledged
+//! (`admin_policy_risks`).
 //!
 //! ## What is not checked
 //!
@@ -665,6 +667,14 @@ impl ResourceValidation {
     /// The codes of the findings that block publication, sorted and unique.
     pub(crate) fn blocking_codes(&self) -> Vec<&'static str> {
         self.codes(|diagnostic| diagnostic.blocks.publication)
+    }
+
+    /// The diagnostics of the risks found.
+    pub(crate) fn risks(&self) -> impl Iterator<Item = &PolicyDiagnostic> {
+        self.findings
+            .iter()
+            .map(|finding| &finding.diagnostic)
+            .filter(|diagnostic| diagnostic.severity == DiagnosticSeverity::Risk)
     }
 
     /// The codes of the risks found, sorted and unique.

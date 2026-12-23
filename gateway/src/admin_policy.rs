@@ -411,15 +411,28 @@ pub(super) async fn policy_validate_endpoint(
     // lockout and risk checks a publication runs, as the replacement of
     // the policy the authority holds now, for this caller.
     let mut resource_snapshot = None;
+    let mut risk_acknowledgement = None;
     if inspection.policy().is_some() {
         let live = match authoritative_policy(&state, rbac_state).await {
             Ok(live) => live,
             Err(response) => return *response,
         };
         let review = inspection.policy().map(|candidate| {
-            review_policy_resources(rbac_state, &parts, principal, &live, candidate)
+            let review = review_policy_resources(rbac_state, &parts, principal, &live, candidate);
+            let live_etag = policy_etag(&live).map_err(|error| {
+                tracing::error!(error = %error, "failed to compute the live policy ETag");
+                Box::new(internal_server_error("policy ETag computation failed"))
+            })?;
+            let now = OffsetDateTime::now_utc();
+            RiskAcknowledgement::of(&review, principal, &live_etag, candidate, now)
+                .map(|acknowledgement| (review, acknowledgement))
         });
         if let Some(review) = review {
+            let (review, acknowledgement) = match review {
+                Ok(review) => review,
+                Err(response) => return *response,
+            };
+            risk_acknowledgement = acknowledgement;
             let (findings, snapshot) = review.into_parts();
             for finding in findings {
                 inspection.record_finding(finding.diagnostic, finding.detail);
@@ -443,6 +456,7 @@ pub(super) async fn policy_validate_endpoint(
             source_digest: inspection.source_digest(),
             semantic_digest: inspection.semantic_digest(),
             resource_snapshot: resource_snapshot.as_ref(),
+            risk_acknowledgement: risk_acknowledgement.filter(|_| inspection.is_valid()),
         }),
     )
         .into_response()
@@ -2472,6 +2486,9 @@ pub(super) struct PublicationRequest<'a> {
 pub(super) struct PublicationReview {
     pub(super) resource_snapshot_digest: Option<String>,
     pub(super) risks: Vec<&'static str>,
+    /// Whether the publisher acknowledged exactly those risks
+    /// ([`RiskGate`]).
+    pub(super) risks_acknowledged: bool,
     pub(super) required_tests: Option<RequiredTestsPassed>,
 }
 
@@ -2540,9 +2557,21 @@ pub(super) fn admit_policy_resources(
         }
     }
     if !review.blocks_publication() {
+        let mut risks_acknowledged = false;
+        if let Some(gate) = request.parts.extensions.get::<RiskGate>() {
+            let now = OffsetDateTime::now_utc();
+            let current =
+                RiskAcknowledgement::of(&review, request.principal, live_etag, candidate, now)?;
+            if let Err(refusal) = gate.admit(current.as_ref(), now) {
+                refuse(&[refusal.code]);
+                return Err(refusal.response);
+            }
+            risks_acknowledged = current.is_some();
+        }
         return Ok(PublicationReview {
             resource_snapshot_digest: review.snapshot().digest().map(str::to_owned),
             risks: review.risk_codes(),
+            risks_acknowledged,
             required_tests: None,
         });
     }

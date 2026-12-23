@@ -33,6 +33,8 @@ import {
   POLICY_DRAFTS_UNAVAILABLE_REASON,
   POLICY_ETAG_MISMATCH_REASON,
   POLICY_DRAFT_RESOURCES_STALE_REASON,
+  POLICY_RISKS_UNACKNOWLEDGED_REASON,
+  POLICY_RISK_ACKNOWLEDGEMENT_STALE_REASON,
   RESOURCE_SNAPSHOT_STALE_REASON,
   convertPolicySource,
   createPolicyDraft,
@@ -1045,6 +1047,8 @@ export function PolicyStudioView() {
         accepted === null
           ? null
           : { id: accepted.suggestion.id, revision: accepted.suggestion.revision },
+        // The confirmation listed these risks, so confirming acknowledged them.
+        review.inspection.risk_acknowledgement,
       );
       const warnings: string[] = [];
       const others = bindings.filter(
@@ -1448,6 +1452,20 @@ export function PolicyStudioView() {
           title: 'Resources changed since validation',
           message:
             'The tools, Connections, configuration or egress controls this draft was validated against have changed, so it was not published and nothing changed. It is being validated again; review the diagnostics before publishing.',
+          tone: 'warning',
+        },
+      });
+    } else if (
+      reason === POLICY_RISKS_UNACKNOWLEDGED_REASON ||
+      reason === POLICY_RISK_ACKNOWLEDGEMENT_STALE_REASON
+    ) {
+      revalidate();
+      setProblem({
+        kind: 'alert',
+        alert: {
+          title: 'Review the risks again',
+          message:
+            'The gateway publishes a draft that carries risks only on a recent review of exactly those risks, and this one is out of date. Nothing was published and nothing changed. The draft is being validated again; review the publication and confirm it.',
           tone: 'warning',
         },
       });
@@ -3111,6 +3129,7 @@ function ConfirmationPanel({
               </li>
             ))}
           </ul>
+          <p>Confirming acknowledges {risks.length === 1 ? 'it' : 'them'} under your name.</p>
         </div>
       ) : null}
       <div className="rule-delete-confirmation">

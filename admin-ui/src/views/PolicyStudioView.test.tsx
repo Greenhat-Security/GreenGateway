@@ -303,11 +303,48 @@ describe('PolicyStudioView', () => {
     expect(gateway.live.policy).toMatchObject({ id: 'next' });
   });
 
+  it.each(['policy_risks_unacknowledged', 'policy_risk_acknowledgement_stale'])(
+    'asks for the risks to be reviewed again on %s, and publishes nothing by itself',
+    async (reason) => {
+      const gateway = fakeGateway();
+      gateway.validate = () =>
+        jsonResponse(200, { ...validInspection(), diagnostics: [allowDefaultRisk()] });
+      renderStudio(gateway);
+      await openDraft();
+      fireEvent.change(screen.getByLabelText('Policy id'), { target: { value: 'next' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+      await screen.findByText('Revision 2 saved. The live policy is unchanged.', undefined, WAIT);
+      const publish = screen.getByRole('button', { name: 'Publish draft' }) as HTMLButtonElement;
+      await waitFor(() => expect(publish.disabled).toBe(false), WAIT);
+      fireEvent.click(publish);
+      const validations = gateway.requests('POST', '/v1/admin/policy/validate').length;
+      gateway.publishRefusal = refusal(409, reason);
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm publish' }));
+
+      expect(await screen.findByText('Review the risks again', undefined, WAIT)).toBeTruthy();
+      await waitFor(
+        () =>
+          expect(gateway.requests('POST', '/v1/admin/policy/validate').length).toBeGreaterThan(
+            validations,
+          ),
+        WAIT,
+      );
+      expect(
+        gateway.requests('POST', `/v1/admin/policy/drafts/${DRAFT_ID}/publish`),
+      ).toHaveLength(1);
+    },
+  );
+
   it('names the risks a publication carries and validates again when resources moved', async () => {
     const gateway = fakeGateway();
+    const acknowledgement = {
+      risks: [{ code: 'default_action_allow', pointer: '/default_action' }],
+      issued_at: '2026-12-23T03:00:00Z',
+    };
     gateway.validate = () =>
       jsonResponse(200, {
         ...validInspection(),
+        risk_acknowledgement: acknowledgement,
         diagnostics: [
           diagnostic({
             code: 'default_action_allow',
@@ -333,6 +370,7 @@ describe('PolicyStudioView', () => {
     expect(
       within(confirmation).getByText(/Requests that no rule or route matches are allowed\./),
     ).toBeTruthy();
+    expect(within(confirmation).getByText('Confirming acknowledges it under your name.')).toBeTruthy();
 
     const validations = gateway.requests('POST', '/v1/admin/policy/validate').length;
     gateway.publishRefusal = refusal(409, 'resource_snapshot_stale');
@@ -341,6 +379,9 @@ describe('PolicyStudioView', () => {
     expect(
       await screen.findByText('Resources changed since validation', undefined, WAIT),
     ).toBeTruthy();
+    // What was confirmed is exactly what the gateway issued for that review.
+    const [sent] = gateway.requests('POST', `/v1/admin/policy/drafts/${DRAFT_ID}/publish`);
+    expect(JSON.parse(sent.body ?? '{}')).toEqual({ risk_acknowledgement: acknowledgement });
     await waitFor(
       () =>
         expect(gateway.requests('POST', '/v1/admin/policy/validate').length).toBeGreaterThan(
