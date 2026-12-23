@@ -9,6 +9,12 @@
 // analyzer's comparison bound. The added p95 and p99 and the added memory must
 // stay inside the budgets below.
 //
+// Before and after, with no gateway running, it offers the same rate to a
+// server that only commits a small SQLite transaction and answers, and then
+// keeps every core busy to see how much of them it gets. A machine that is
+// slow at either cannot measure the gateway: the run is void, whatever it
+// found, and is repeated. A void run never passes.
+//
 //   node scripts/policy-load-budget.mjs --gateway target/release/gateway --output report.json
 import { spawn } from 'node:child_process';
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
@@ -18,6 +24,7 @@ import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
+import { Worker } from 'node:worker_threads';
 
 // The budgets (docs/performance/policy-load.md). A change that cannot meet
 // one redesigns; it does not raise the number here.
@@ -28,6 +35,19 @@ const RUNNING_ANALYSES = 2;
 const PENDING_REPLAYS = 4;
 // 1,900 rules are 1.8 million pairs, inside the analyzer's 2 million.
 const CANDIDATE_RULES = 1_900;
+// The most a quiet request may take, p99: one budget's worth. Slower than
+// that, an added 25 ms no longer stands out, so the comparison proves nothing.
+const QUIET_P99_MS = 25;
+// The machine check: its slowest acceptable p99, and the most of its cores'
+// time that may go to anything else, another tenant of the host included.
+const MACHINE_P99_MS = 10;
+const MACHINE_LOST_CPU_PERCENT = 10;
+const MACHINE_SECONDS = 5;
+const MACHINE_CPU_SECONDS = 2;
+const ATTEMPTS = 3;
+const ATTEMPT_PAUSE_MS = 60_000;
+// The exit code when no attempt found the machine fit to measure on.
+const EXIT_INCONCLUSIVE = 3;
 
 const { values: options } = parseArgs({
   options: {
@@ -50,8 +70,9 @@ if (!(rate > 0) || !(seconds >= 5)) {
 
 const HOST = '127.0.0.1';
 const KEY_ID = 'policy-load';
-const root = mkdtempSync(path.join(realpathSync(tmpdir()), 'greengateway-policy-load-'));
-const auditPath = path.join(root, 'audit.sqlite');
+// Both set by each attempt, which starts from an empty directory.
+let root;
+let auditPath;
 const agent = new Agent({ keepAlive: true });
 const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const jwks = { keys: [{ ...publicKey.export({ format: 'jwk' }), alg: 'ES256', kid: KEY_ID, use: 'sig' }] };
@@ -179,7 +200,8 @@ async function start(upstreamPort) {
 }
 
 async function stop() {
-  if (!gateway || gateway.exitCode !== null) return;
+  // A process a signal ended has no exit code.
+  if (!gateway || gateway.exitCode !== null || gateway.signalCode !== null) return;
   const exited = new Promise((resolve) => gateway.once('exit', resolve));
   gateway.kill('SIGTERM');
   const kill = setTimeout(() => gateway.kill('SIGKILL'), 10_000);
@@ -259,12 +281,12 @@ function peakMemoryMiB() {
 }
 
 /**
- * Offers `rate` requests a second whatever the gateway does with them, and
+ * Offers `rate` requests a second whatever the server does with them, and
  * times each from when it was due, so a stall counts against every request it
  * held up.
  */
-async function measure(port, bearer) {
-  const total = rate * seconds;
+async function offer(port, duration, options) {
+  const total = Math.round(rate * duration);
   const latencies = [];
   const failures = {};
   const inFlight = [];
@@ -274,7 +296,7 @@ async function measure(port, bearer) {
     const wait = due - performance.now();
     if (wait > 0) await delay(wait);
     inFlight.push(
-      call(port, 'GET', `/work/${index % 100}`, { bearer }).then(
+      call(port, 'GET', `/work/${index % 100}`, options).then(
         ({ status }) => {
           if (status === 200) latencies.push(performance.now() - due);
           else failures[status] = (failures[status] ?? 0) + 1;
@@ -296,9 +318,78 @@ async function measure(port, bearer) {
     p95Ms: quantile(0.95),
     p99Ms: quantile(0.99),
     maxMs: latencies.at(-1),
-    peakRssMiB: peakMemoryMiB(),
   };
 }
+
+async function measure(port, bearer) {
+  return { ...(await offer(port, seconds, { bearer })), peakRssMiB: peakMemoryMiB() };
+}
+
+/**
+ * How fast this machine is without a gateway: the same rate over loopback to
+ * a server that commits one small transaction a request, with the journal
+ * settings of the gateway's audit store, then the time its cores lose. It
+ * needs what the gateway needs, free cores and a disk that answers, and runs
+ * none of its code.
+ */
+async function measureMachine() {
+  const database = new DatabaseSync(path.join(root, `machine-${randomUUID()}.sqlite`));
+  database.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; CREATE TABLE work (body TEXT)');
+  const insert = database.prepare('INSERT INTO work (body) VALUES (?)');
+  const row = 'x'.repeat(1_024);
+  const server = createServer((request, response) => {
+    request.resume();
+    insert.run(row);
+    response.writeHead(200, { 'Content-Length': 0 });
+    response.end();
+  });
+  try {
+    const requests = await offer(await listen(server), MACHINE_SECONDS);
+    return { ...requests, lostCpuPercent: await lostCpuPercent() };
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    database.close();
+  }
+}
+
+/**
+ * The share of every core's time that went to something else while one thread
+ * a core did nothing but read the clock: a gap of over a millisecond between
+ * two readings is time the thread was not running, whether this system or the
+ * host underneath it took the core away.
+ */
+async function lostCpuPercent() {
+  const spin = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    const started = performance.now();
+    let last = started;
+    let lost = 0;
+    while (last - started < workerData) {
+      const now = performance.now();
+      if (now - last > 1) lost += now - last;
+      last = now;
+    }
+    parentPort.postMessage((lost * 100) / (last - started));
+  `;
+  const shares = await Promise.all(
+    Array.from(
+      { length: availableParallelism() },
+      () =>
+        new Promise((resolve, reject) => {
+          const worker = new Worker(spin, { eval: true, workerData: MACHINE_CPU_SECONDS * 1_000 });
+          worker.once('message', resolve);
+          worker.once('error', reject);
+        }),
+    ),
+  );
+  return shares.reduce((sum, share) => sum + share, 0) / shares.length;
+}
+
+const machineIsSlow = (machine) =>
+  machine.served !== machine.offered ||
+  machine.p99Ms > MACHINE_P99_MS ||
+  machine.lostCpuPercent > MACHINE_LOST_CPU_PERCENT;
 
 /** Keeps every slot the gateway has for replays and analyses occupied. */
 function startLoad(port, policy, etag) {
@@ -395,10 +486,9 @@ function startLoad(port, policy, etag) {
   };
 }
 
-async function run() {
+async function measureGateway() {
   const policy = writePolicy();
-  const upstreamPort = await listen(upstream);
-  let port = await start(upstreamPort);
+  let port = await start(upstream.address().port);
   const bearer = token('caller');
   for (let index = 0; index < 200; index += 1) {
     const warm = await call(port, 'GET', `/work/${index}`, { bearer });
@@ -406,7 +496,7 @@ async function run() {
   }
   await stop();
   const auditRecords = fillAudit();
-  port = await start(upstreamPort);
+  port = await start(upstream.address().port);
   const current = await call(port, 'GET', '/v1/admin/policy', { bearer });
   if (current.status !== 200) throw new Error(`the policy read answered ${current.status}: ${current.text}`);
 
@@ -440,6 +530,12 @@ async function run() {
   for (const [name, phase] of Object.entries({ before, loaded, after })) {
     check(phase.served === phase.offered, `${name}: ${phase.offered - phase.served} requests were not served`);
   }
+  for (const [name, phase] of Object.entries({ before, after })) {
+    check(
+      phase.p99Ms <= QUIET_P99_MS,
+      `${name}: p99 was ${phase.p99Ms?.toFixed(1)} ms without any load, over ${QUIET_P99_MS}, too slow to compare with`,
+    );
+  }
   check(ready === 200, `readiness answered ${ready} under load`);
   check(auditRecords >= REPLAY_RECORDS, 'the audit store is not full');
   check(load.seen.analyses >= RUNNING_ANALYSES, 'too few analyses finished to call this a load');
@@ -452,12 +548,7 @@ async function run() {
   check(added.p99Ms <= BUDGET.addedP99Ms, `p99 grew by ${added.p99Ms.toFixed(1)} ms, over ${BUDGET.addedP99Ms}`);
   check(added.rssMiB <= BUDGET.addedRssMiB, `memory grew by ${added.rssMiB.toFixed(0)} MiB, over ${BUDGET.addedRssMiB}`);
   return {
-    schema_version: 1,
-    rate,
-    seconds,
-    cores: availableParallelism(),
     auditRecords,
-    budget: BUDGET,
     before,
     loaded,
     after,
@@ -467,18 +558,62 @@ async function run() {
   };
 }
 
+/** One measurement between two checks of the machine, in its own directory. */
+async function attempt() {
+  root = mkdtempSync(path.join(realpathSync(tmpdir()), 'greengateway-policy-load-'));
+  auditPath = path.join(root, 'audit.sqlite');
+  try {
+    const machine = { before: await measureMachine() };
+    if (machineIsSlow(machine.before)) return { inconclusive: true, machine };
+    const result = await measureGateway();
+    // Only a stopped gateway cannot be what slows the machine.
+    await stop();
+    machine.after = await measureMachine();
+    return { inconclusive: machineIsSlow(machine.after), machine, ...result };
+  } finally {
+    await stop();
+    rmSync(root, { force: true, recursive: true });
+  }
+}
+
+async function run() {
+  await listen(upstream);
+  const voided = [];
+  let result = await attempt();
+  while (result.inconclusive && voided.length + 1 < ATTEMPTS) {
+    voided.push(result);
+    console.error('This machine is too slow to measure on right now; trying again in a minute.');
+    await delay(ATTEMPT_PAUSE_MS);
+    result = await attempt();
+  }
+  if (result.inconclusive) {
+    result.problems = [
+      `inconclusive: with no gateway running, this machine was too slow in each of ${ATTEMPTS} attempts: over ${MACHINE_P99_MS} ms (p99) for a request that only commits a small transaction, or over ${MACHINE_LOST_CPU_PERCENT}% of its cores' time lost; nothing was learned about the gateway, so run it again on another machine`,
+      ...(result.problems ?? []),
+    ];
+  }
+  return {
+    schema_version: 2,
+    rate,
+    seconds,
+    cores: availableParallelism(),
+    budget: { ...BUDGET, quietP99Ms: QUIET_P99_MS, machineP99Ms: MACHINE_P99_MS, machineLostCpuPercent: MACHINE_LOST_CPU_PERCENT },
+    ...result,
+    voided,
+  };
+}
+
 try {
   const report = await run();
   writeFileSync(options.output, `${JSON.stringify(report, null, 2)}\n`);
   console.log(JSON.stringify(report, null, 2));
-  if (report.problems.length > 0) process.exitCode = 1;
+  if (report.inconclusive) process.exitCode = EXIT_INCONCLUSIVE;
+  else if (report.problems.length > 0) process.exitCode = 1;
 } catch (error) {
   console.error(error);
   process.exitCode = 1;
 } finally {
-  await stop();
   upstream.closeAllConnections();
   upstream.close();
   agent.destroy();
-  rmSync(root, { force: true, recursive: true });
 }

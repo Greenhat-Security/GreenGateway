@@ -43,6 +43,29 @@ The script also fails when any request was not answered `200`, when readiness
 was lost, when a replay failed, or when the load did not reach its bounds: an
 idle run cannot pass.
 
+## When the machine is the problem
+
+A shared runner can be slower than anything this measures, and comparing two
+slow runs can then fail a good gateway or pass a bad one. So the script checks
+the machine before the gateway starts and again after it has stopped:
+
+- the same request rate, to a server that only commits one small SQLite
+  transaction and answers: at most 10 ms at p99;
+- one thread a core that only reads the clock: at most 10% of the cores' time
+  lost to something else, the host's other tenants included.
+
+A run between checks that did not both hold is void, whatever it found. The
+script waits a minute and tries again, three times in all, and then exits `3`
+with a problem that starts with `inconclusive`. That fails the job too: a
+budget that was not measured has not been met. Run it again; do not read it as
+a regression, and do not raise a budget for it.
+
+The quiet runs have a limit of their own, 25 ms at p99. When they exceed it on
+a machine that passed both checks, the run fails with exit code `1`: something
+slowed the gateway without any load.
+
+The report holds every figure above, under `machine` and `voided`.
+
 ## Run it
 
 ```sh
