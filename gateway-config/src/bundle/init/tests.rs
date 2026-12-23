@@ -201,6 +201,8 @@ fn the_default_policy_has_no_role_and_the_operator_role_is_bound_and_least_privi
             },
             "routes": [
                 {"methods": ["GET"], "path_prefix": "/v1/admin/config", "permission": "admin:config:read"},
+                {"methods": ["GET"], "path_prefix": "/v1/admin/setup/status", "permission": "admin:config:read"},
+                {"methods": ["GET"], "path_prefix": "/v1/admin/openapi.json", "permission": "admin:config:read"},
                 {"methods": ["GET"], "path_prefix": "/v1/admin/status", "permission": "admin:status:read"}
             ]
         })

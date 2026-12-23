@@ -38,6 +38,41 @@
     },
     {
       "methods": ["GET"],
+      "path_prefix": "/v1/admin/setup/status",
+      "permission": "admin:config:read"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/openapi.json",
+      "permission": "admin:config:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/config/revisions",
+      "permission": "admin:config:write"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/config/rollback",
+      "permission": "admin:config:write"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/config/exports",
+      "permission": "admin:config:export"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/config",
+      "permission": "admin:config:validate"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/diagnostics",
+      "permission": "admin:diagnostics:run"
+    },
+    {
+      "methods": ["GET"],
       "path_prefix": "/v1/admin/mcp",
       "permission": "admin:mcp:clients:read"
     },
@@ -52,6 +87,11 @@
       "permission": "admin:connections:write"
     },
     {
+      "methods": ["GET", "POST", "PUT", "DELETE"],
+      "path_prefix": "/v1/admin/connection-secrets",
+      "permission": "admin:connections:secrets:write"
+    },
+    {
       "methods": ["GET"],
       "path_prefix": "/v1/admin/policy",
       "permission": "admin:policy:read"
@@ -59,6 +99,11 @@
     {
       "methods": ["POST"],
       "path_prefix": "/v1/admin/policy/validate",
+      "permission": "admin:policy:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/policy/rules/preview",
       "permission": "admin:policy:read"
     },
     {
@@ -127,9 +172,14 @@
       "permission": "admin:tools:write"
     },
     {
-      "methods": ["POST"],
+      "methods": ["POST", "PUT"],
       "path_prefix": "/v1/admin/tools/",
       "permission": "admin:tools:execute"
+    },
+    {
+      "methods": ["GET", "POST"],
+      "path_prefix": "/v1/admin/mutation-approvals",
+      "permission": "admin:tools:approvals:review"
     },
     {
       "methods": ["GET"],
@@ -140,6 +190,46 @@
       "methods": ["POST"],
       "path_prefix": "/v1/admin/traffic/endpoints/review",
       "permission": "admin:traffic:write"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/suggestions",
+      "permission": "admin:suggestions:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/suggestions",
+      "permission": "admin:suggestions:write"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/schema",
+      "permission": "admin:schema:read"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/principal",
+      "permission": "admin:principals:read"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/principals",
+      "permission": "admin:principals:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/principal/delegated-tokens/revoke",
+      "permission": "admin:principals:write"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/tokens",
+      "permission": "admin:tokens:read"
+    },
+    {
+      "methods": ["POST", "DELETE"],
+      "path_prefix": "/v1/admin/tokens",
+      "permission": "admin:tokens:write"
     },
     {
       "methods": ["GET", "POST"],

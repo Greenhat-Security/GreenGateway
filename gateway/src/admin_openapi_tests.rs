@@ -952,6 +952,50 @@ fn admin_openapi_documented_paths_match_the_ledger() {
     }
 }
 
+/// The development stack denies by default, so an admin route its policy leaves
+/// out answers `403` to everyone, the administrator included.
+#[test]
+fn the_development_policy_routes_every_admin_operation() {
+    let policy: Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../dev/policy.json"),
+        )
+        .expect("dev/policy.json is readable"),
+    )
+    .expect("dev/policy.json is JSON");
+    let rules = policy["routes"].as_array().expect("the policy has routes");
+    let mut missing = Vec::new();
+    for file in [ADMIN_DOCUMENT, CONNECTIONS_DOCUMENT, MCP_CLIENTS_DOCUMENT] {
+        let document = openapi_document(file);
+        for (path, item) in document["paths"].as_object().expect("paths") {
+            // The gateway answers these without a route rule.
+            if path == "/v1/admin/capabilities" || path.starts_with("/v1/admin/auth/") {
+                continue;
+            }
+            for method in item.as_object().expect("a path item").keys() {
+                if !HTTP_METHODS.contains(&method.as_str()) {
+                    continue;
+                }
+                let routed = rules.iter().any(|rule| {
+                    let prefix = rule["path_prefix"].as_str().expect("a prefix");
+                    rule["methods"]
+                        .as_array()
+                        .expect("methods")
+                        .contains(&json!(method.to_uppercase()))
+                        && crate::path_match::path_prefix_matches(path, prefix)
+                });
+                if !routed {
+                    missing.push(format!("{} {path}", method.to_uppercase()));
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "dev/policy.json routes none of {missing:#?}"
+    );
+}
+
 const HTTP_METHODS: [&str; 8] = [
     "get", "put", "post", "delete", "options", "head", "patch", "trace",
 ];
