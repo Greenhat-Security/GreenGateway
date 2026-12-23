@@ -1,7 +1,7 @@
 use std::{
     error::Error,
     fmt,
-    fs::{File, OpenOptions},
+    fs::File,
     io::{self, Write},
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
@@ -252,7 +252,7 @@ impl FileSink {
     fn write_locked(&self, file: &mut Option<File>, line: &str) -> io::Result<()> {
         if file.is_none() {
             *file = Some(
-                OpenOptions::new()
+                crate::owner_only::options()
                     .create(true)
                     .append(true)
                     .open(&self.path)?,

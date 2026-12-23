@@ -479,6 +479,9 @@ fn build_activated_gateway(
     overrides: GatewayAppBuildOverrides,
     process_started_at: Instant,
 ) -> Result<(GatewayApps, audit::AuditLog), Box<dyn std::error::Error>> {
+    if config.state_backend == config::StateBackend::Sqlite {
+        owner_only::create_missing_stores(&config);
+    }
     // Cluster mode's audit of record is the shared store (issue #11, PR 3):
     // the durable sink writes through the same store instance the SSE and
     // discovery readers were just handed, with this replica's identity on

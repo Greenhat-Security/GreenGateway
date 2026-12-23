@@ -673,6 +673,8 @@ docs/configuration.md
 docs/configuration-catalog.md
 ```
 
+For the keys, sensitive data, sessions, logs and outbound connections a security review asks about, see [docs/security-inventory.md](docs/security-inventory.md).
+
 To keep a configuration bundle in Git and check each change offline in CI with `ggctl`, see [docs/gitops.md](docs/gitops.md).
 
 Provider-specific auth recipes for Keycloak, Auth0, Microsoft Entra ID, and Okta live in:

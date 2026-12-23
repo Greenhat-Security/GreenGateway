@@ -202,7 +202,7 @@ impl PolicyReplayJobs {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut lock_path = path.canonicalize()?.into_os_string();
         lock_path.push(".policy-replays.lock");
-        let process_lock = std::fs::OpenOptions::new()
+        let process_lock = crate::owner_only::options()
             .read(true)
             .write(true)
             .create(true)

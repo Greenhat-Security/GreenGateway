@@ -151,7 +151,12 @@ pub(super) async fn grpc_endpoint(
         &state.client_ip_policy,
     );
 
-    proxy.handle_grpc_call(request, &source_ip).await
+    // A browser keeps cookies by host, not by port, so this listener's answers
+    // are held to the same rule as the others'.
+    let guard = AdminCookieGuard::new(&state.audit_log, &request, &source_ip);
+    let mut response = proxy.handle_grpc_call(request, &source_ip).await;
+    guard.apply(response.headers_mut());
+    response
 }
 
 pub(super) fn unified_router(

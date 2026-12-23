@@ -83,6 +83,20 @@ pub(crate) fn canonical_client_addr(
     }
 }
 
+/// The network a canonical client IP is counted under by per-client limits: the
+/// address itself for IPv4, its `/64` for IPv6. One IPv6 subscriber is given at
+/// least a `/64`, so counting single addresses would hand each caller 2^64
+/// separate allowances. Audit and policy keep the exact address.
+pub(crate) fn client_limit_key(client_ip: &str) -> String {
+    match client_ip.parse::<Ipv6Addr>() {
+        Ok(address) => {
+            let network = Ipv6Addr::from(u128::from(address) & !u128::from(u64::MAX));
+            format!("{network}/64")
+        }
+        Err(_) => client_ip.to_owned(),
+    }
+}
+
 pub fn request_id(headers: &HeaderMap, extensions: &Extensions) -> String {
     headers
         .get(crate::REQUEST_ID_HEADER)
@@ -525,5 +539,18 @@ mod tests {
         let extensions = Extensions::new();
 
         assert_eq!(request_id(&headers, &extensions), "unknown");
+    }
+
+    #[test]
+    fn per_client_limits_count_an_ipv6_subscriber_once() {
+        for (client_ip, expected) in [
+            ("203.0.113.7", "203.0.113.7"),
+            ("2001:db8:1:2::1", "2001:db8:1:2::/64"),
+            ("2001:db8:1:2:ffff:eeee:dddd:cccc", "2001:db8:1:2::/64"),
+            ("2001:db8:1:3::1", "2001:db8:1:3::/64"),
+            ("unknown", "unknown"),
+        ] {
+            assert_eq!(client_limit_key(client_ip), expected);
+        }
     }
 }
