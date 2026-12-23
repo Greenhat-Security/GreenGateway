@@ -122,17 +122,6 @@ impl PostgresPendingLoginStore {
         self
     }
 
-    /// Delete up to `limit` expired rows on the statement clock: the
-    /// maintenance singleton's bounded step (issue #241, PR 13). Every
-    /// admission also prunes a small batch inside its own transaction, so
-    /// this only matters for a deployment whose logins stopped arriving
-    /// with expired rows still on disk. Returns how many rows were removed.
-    #[allow(dead_code)] // the singleton runs `prune_expired_with`; this is the store-level surface for the CLI (PR 13, section 7)
-    pub async fn prune_expired(&self, limit: u32) -> Result<u64, RepositoryError> {
-        let client = self.pool.get().await.map_err(classify_pool_error)?;
-        Self::prune_expired_with(&client, limit).await
-    }
-
     /// [`Self::prune_expired`] without a store and over a connection the
     /// caller holds: the statement needs no keyring, so the singleton can
     /// run it whether or not an admin login provider is configured on this

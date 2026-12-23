@@ -191,10 +191,6 @@ pub(crate) enum PolicyAuthority {
     /// A source digest, not an invented persistent standalone revision.
     Standalone,
     /// The watermark supplied by the existing cluster admission mechanism.
-    #[cfg_attr(
-        all(not(test), not(feature = "postgres")),
-        expect(dead_code, reason = "cluster authority requires the postgres feature")
-    )]
     PostgreSql { security_revision: i64 },
 }
 
@@ -215,7 +211,7 @@ pub(crate) enum PolicyAuthority {
 pub(crate) enum PolicyDigest {
     /// Over the exact accepted source-document bytes.
     #[cfg_attr(
-        not(test),
+        all(not(test), feature = "postgres"),
         expect(
             dead_code,
             reason = "offline compilation and trace reuse remain outside the live HTTP adapter"
@@ -1229,7 +1225,7 @@ pub(crate) enum EvaluationError {
     InternalInvariant,
     TraceEncoding,
     #[cfg_attr(
-        not(test),
+        all(not(test), feature = "postgres"),
         expect(
             dead_code,
             reason = "offline compilation and trace reuse remain outside the live HTTP adapter"

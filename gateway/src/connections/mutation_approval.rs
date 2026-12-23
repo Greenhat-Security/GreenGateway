@@ -87,7 +87,6 @@ impl ApprovalPrincipal {
 /// Caller-owned identity for one keyed preparation. Only the bounded digest
 /// enters storage; the argument bytes and execution ETag never reach the
 /// receipt or journal projection.
-#[cfg_attr(not(feature = "postgres"), allow(dead_code))] // Only the PostgreSQL authority stores bindings.
 #[derive(Clone)]
 pub(crate) struct PrepareBinding {
     pub(crate) id: uuid::Uuid,

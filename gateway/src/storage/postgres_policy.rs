@@ -91,6 +91,7 @@ const OPERATION_REVISION: &str = "policy_revision_read";
 const OPERATION_COMMIT: &str = "policy_commit";
 const OPERATION_HISTORY_LIST: &str = "policy_history_list";
 const OPERATION_HISTORY_GET: &str = "policy_history_get";
+#[cfg(test)]
 const OPERATION_OUTBOX: &str = "policy_outbox_read";
 const OPERATION_POLICY_OVERLAY_LOCK: &str = "policy_overlay_advisory_lock";
 
@@ -137,8 +138,8 @@ pub(crate) async fn active_policy_tool_names_in(
 /// (later) notification consumers read these; the payload is identifiers
 /// and revisions only.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Read by the PR 7 store tests; the notification and
-                    // retention consumers that poll it in production arrive with #241 PR 13.
+// retention consumers that poll it in production arrive with #241 PR 13.
+#[cfg(test)]
 pub struct SecurityOutboxEntry {
     pub revision: i64,
     pub resource_type: String,
@@ -255,8 +256,8 @@ impl PostgresPolicyStore {
     /// Outbox entries after a revision, oldest-first. The durable half of
     /// reconciliation: correctness never depends on notifications, only on
     /// these rows plus the revision counter.
-    #[allow(dead_code)] // Exercised by the PR 7 store tests; the production
-                        // consumers (notification relay, retention) arrive with #241 PR 13.
+    // consumers (notification relay, retention) arrive with #241 PR 13.
+    #[cfg(test)]
     pub async fn outbox_after(
         &self,
         after_revision: i64,

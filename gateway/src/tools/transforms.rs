@@ -47,7 +47,6 @@ pub struct DeclaredResponseSchema {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // Stable seam consumed by issue #360 PR4 composite compilation.
 pub struct ResponseSchemaProjectionError {
     pub path: String,
     pub reason: String,
@@ -122,7 +121,6 @@ pub fn apply_response_transform(
     warnings
 }
 
-#[allow(dead_code)] // Stable seam consumed by issue #360 PR4 composite compilation.
 pub fn project_success_response_schemas(
     raw: &[DeclaredResponseSchema],
     transform: Option<&ToolTransform>,
@@ -363,7 +361,6 @@ fn join_pointer(base: &str, pointer: &JsonPointer) -> String {
     }
 }
 
-#[allow(dead_code)]
 fn project_selected_schema_objects(
     schema: &mut Value,
     segments: &[SelectorSegment],
@@ -431,7 +428,6 @@ fn project_selected_schema_objects(
     Ok(())
 }
 
-#[allow(dead_code)]
 fn project_object_schema(
     schema: &mut Value,
     transform: &ToolTransform,

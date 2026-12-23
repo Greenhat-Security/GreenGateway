@@ -1,5 +1,4 @@
 /// Authentication mechanism used to present a validated session credential.
-#[allow(dead_code)] // Auth middleware will construct this when session validation lands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthMethod {
     Cookie,
@@ -51,15 +50,12 @@ pub struct Principal {
     /// Optional identity-provider issuer used to disambiguate equal subjects across providers.
     pub issuer: Option<String>,
     /// User email address, normalized to lowercase when present.
-    #[allow(dead_code)] // RBAC and upstream policy rules will consume this identity field.
     pub email: Option<String>,
     /// Optional organization/tenant claim; per ADR-0002, org and role claims are rule-matching inputs, not isolation boundaries.
-    #[allow(dead_code)] // RBAC and upstream policy rules will consume this identity field.
     pub org_id: Option<String>,
     /// Role claims used by policy rules.
     pub roles: Vec<String>,
     /// Opaque session or credential identifier supplied by the validator.
-    #[allow(dead_code)]
     // Request policy and audit enrichment will consume this identifier later.
     pub session_id: String,
     /// Authentication mechanism used for this principal.

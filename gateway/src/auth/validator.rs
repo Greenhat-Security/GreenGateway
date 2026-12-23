@@ -4,7 +4,6 @@ use super::{client_certificate::VerifiedClientIdentity, Principal};
 
 /// Credential material extracted from an incoming request for validation.
 pub enum SessionCredential {
-    #[allow(dead_code)] // Cookie validators land after the bearer JWT path.
     Cookie(String),
     Bearer(String),
     /// An identity read out of a client certificate the TLS handshake already

@@ -407,7 +407,6 @@ impl PostgresFoundation {
     /// The pool later PRs' repositories acquire connections from. Unused in
     /// PR 3 itself: no repository exists yet, and the foundation's job here
     /// is to prove the pool works and keep it alive for the process.
-    #[allow(dead_code)]
     pub(crate) fn pool(&self) -> &Pool {
         &self.pool
     }

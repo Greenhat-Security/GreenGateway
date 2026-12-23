@@ -39,8 +39,10 @@ use crate::{
     },
 };
 
+#[cfg(test)]
+use super::control_plane::CatalogMutationGuard;
 use super::{
-    control_plane::{CatalogLifecycleError, CatalogMutationGuard, ConnectionControlPlane},
+    control_plane::{CatalogLifecycleError, ConnectionControlPlane},
     http::{
         caller_assertion_servable_on, credential_servable_on, AttestingLane, ConnectionHttpError,
         ConnectionHttpRuntime,
@@ -438,20 +440,13 @@ impl OpenApiConnectionCatalogRuntime {
         Self::new(catalogs)
     }
 
-    #[cfg(test)]
-    pub(crate) fn publish_for_test(
-        &self,
-        catalog: &StoredOpenApiCatalog,
-    ) -> Result<(), ConnectionStoreError> {
-        self.publish(catalog)
-    }
-
     /// The Connections whose catalogs this replica is currently serving.
     fn connection_ids(&self) -> Vec<ConnectionId> {
         self.state.load().keys().cloned().collect()
     }
 
     /// The catalog revision this replica currently serves for a Connection.
+    #[cfg(test)]
     fn current_revision(&self, connection_id: &ConnectionId) -> Option<u64> {
         self.state
             .load()
@@ -560,6 +555,7 @@ impl OpenApiConnectionCatalogRuntime {
 }
 
 impl OpenApiConnectionCatalogService {
+    #[cfg(test)]
     pub fn load(
         control_plane: ConnectionControlPlane,
         http: ConnectionHttpRuntime,
@@ -577,6 +573,7 @@ impl OpenApiConnectionCatalogService {
     /// [`crate::tools::definitions::LaneConflicts::EvictStale`], because its
     /// boot seeds are read one resource at a time and the gate's first pass
     /// reconciles them before a request is served.
+    #[cfg(test)]
     pub fn load_with(
         control_plane: ConnectionControlPlane,
         http: ConnectionHttpRuntime,
@@ -694,10 +691,6 @@ impl OpenApiConnectionCatalogService {
 
     pub fn set_source_authorizer(&self, authorizer: Arc<dyn SourceAuthorizer>) {
         let _ = self.source_authorizer.set(authorizer);
-    }
-
-    pub fn enum_source_runtime(&self) -> Option<EnumSourceRuntime> {
-        self.enum_source_runtime.clone()
     }
 
     #[cfg(test)]
@@ -931,6 +924,7 @@ impl OpenApiConnectionCatalogService {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn begin_connection_mutation(
         &self,
         connection_id: &ConnectionId,
@@ -1029,6 +1023,7 @@ impl OpenApiConnectionCatalogService {
     /// mutation. The document is canonicalised through its typed model before
     /// storage; a failed validation, compile, CAS, or authority write leaves
     /// both the overlay and the live registry lane unchanged.
+    #[cfg(test)]
     pub async fn put_overlay(
         &self,
         raw_connection_id: &str,
@@ -1046,6 +1041,7 @@ impl OpenApiConnectionCatalogService {
         .await
     }
 
+    #[cfg(test)]
     pub async fn put_overlay_with_options(
         &self,
         raw_connection_id: &str,
@@ -1066,6 +1062,7 @@ impl OpenApiConnectionCatalogService {
         .await
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn put_overlay_with_authorization(
         &self,
@@ -1283,6 +1280,7 @@ impl OpenApiConnectionCatalogService {
 
     /// Recompile the registered catalog without an overlay and delete the
     /// authoring document in the same authority transaction.
+    #[cfg(test)]
     pub async fn delete_overlay(
         &self,
         raw_connection_id: &str,
@@ -1411,6 +1409,7 @@ impl OpenApiConnectionCatalogService {
         }))
     }
 
+    #[cfg(test)]
     pub async fn preview(
         &self,
         raw_connection_id: &str,
@@ -1432,6 +1431,7 @@ impl OpenApiConnectionCatalogService {
         }
     }
 
+    #[cfg(test)]
     pub async fn preview_with_overlay(
         &self,
         raw_connection_id: &str,
@@ -1533,6 +1533,7 @@ impl OpenApiConnectionCatalogService {
         })
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn register(
         &self,
@@ -1563,6 +1564,7 @@ impl OpenApiConnectionCatalogService {
 
     /// [`Self::register`] for a caller that may hold the operation gate's
     /// admission to store a catalog generated from a converted document.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn register_with_admission(
         &self,
@@ -1722,6 +1724,7 @@ impl OpenApiConnectionCatalogService {
         .map_err(OpenApiPublishError::into_catalog)
     }
 
+    #[cfg(test)]
     pub async fn refresh(
         &self,
         raw_connection_id: &str,
@@ -1743,6 +1746,7 @@ impl OpenApiConnectionCatalogService {
     /// is fetched, so a caller without admission learns it from
     /// [`OpenApiCatalogError::ConvertedCatalogNeedsAdmission`] and, once
     /// admitted, refreshes again.
+    #[cfg(test)]
     pub async fn refresh_with_admission(
         &self,
         raw_connection_id: &str,
@@ -3407,6 +3411,7 @@ pub(crate) fn check_registration_spec(
 /// The publication an unkeyed call committed. Only a keyed call is answered
 /// from a receipt, so a receipt here is a store defect and is refused rather
 /// than taken for a publication.
+#[cfg(test)]
 fn committed_publication<T, E: From<OpenApiCatalogError>>(
     outcome: Result<CallerOutcome<T>, E>,
 ) -> Result<T, E> {

@@ -22,8 +22,10 @@ use crate::{
     },
 };
 
+#[cfg(test)]
+use super::control_plane::CatalogMutationGuard;
 use super::{
-    control_plane::{CatalogMutationGuard, CatalogRefreshGuard, ConnectionControlPlane},
+    control_plane::{CatalogRefreshGuard, ConnectionControlPlane},
     http::{ConnectionHttpError, ConnectionHttpRuntime},
     model::{ConnectionId, ConnectionKind, DiscoveryConfig},
     status::{ConnectionOperationalState, ConnectionStatusReason, SafeConnectionStatus},
@@ -44,8 +46,6 @@ struct ActiveMcpCatalog {
     catalog_revision: u64,
     refreshed_at: String,
     entry_count: usize,
-    resources: Arc<[StoredMcpResource]>,
-    resource_templates: Arc<[StoredMcpResourceTemplate]>,
 }
 
 #[derive(Clone)]
@@ -174,8 +174,6 @@ impl McpConnectionCatalogRuntime {
                         catalog_revision: catalog.catalog_revision,
                         refreshed_at: catalog.refreshed_at.clone(),
                         entry_count: catalog_total_count(catalog),
-                        resources: Arc::from(catalog.resources.clone()),
-                        resource_templates: Arc::from(catalog.resource_templates.clone()),
                     },
                 )
             })
@@ -201,8 +199,6 @@ impl McpConnectionCatalogRuntime {
                 catalog_revision: catalog.catalog_revision,
                 refreshed_at: catalog.refreshed_at.clone(),
                 entry_count: catalog_total_count(catalog),
-                resources: Arc::from(catalog.resources.clone()),
-                resource_templates: Arc::from(catalog.resource_templates.clone()),
             },
         );
     }
@@ -271,6 +267,7 @@ impl McpConnectionCatalogRuntime {
 }
 
 impl McpConnectionCatalogService {
+    #[cfg(test)]
     pub fn load(
         control_plane: ConnectionControlPlane,
         http: ConnectionHttpRuntime,
@@ -418,6 +415,7 @@ impl McpConnectionCatalogService {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn begin_connection_mutation(
         &self,
         connection_id: &ConnectionId,
@@ -481,6 +479,7 @@ impl McpConnectionCatalogService {
         stored.or_else(|| self.runtime.catalog_status(connection_id, current_etag))
     }
 
+    #[cfg(test)]
     pub async fn refresh(
         &self,
         raw_connection_id: &str,
@@ -1197,8 +1196,6 @@ mod tests {
                             catalog_revision: 1,
                             refreshed_at: "2026-07-28T00:00:00Z".to_owned(),
                             entry_count: 1,
-                            resources: Arc::from([]),
-                            resource_templates: Arc::from([]),
                         },
                     );
                 })

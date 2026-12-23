@@ -477,10 +477,6 @@ impl AzureKeyVaultSecretProvider {
         })
     }
 
-    pub fn alias_ids(&self) -> BTreeSet<String> {
-        self.aliases.keys().cloned().collect()
-    }
-
     fn identity_guard(&self) -> MutexGuard<'_, AzureIdentityState> {
         match self.identity.lock() {
             Ok(guard) => guard,

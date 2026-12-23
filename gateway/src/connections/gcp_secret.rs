@@ -371,10 +371,6 @@ impl GcpSecretManagerProvider {
         })
     }
 
-    pub fn alias_ids(&self) -> BTreeSet<String> {
-        self.aliases.keys().cloned().collect()
-    }
-
     fn identity_guard(&self) -> MutexGuard<'_, GcpIdentityState> {
         match self.identity.lock() {
             Ok(guard) => guard,
@@ -1459,13 +1455,6 @@ mod tests {
             self.requests()
                 .into_iter()
                 .filter(|request| request.url.starts_with(GCP_STS_TOKEN_URL))
-                .collect()
-        }
-
-        fn impersonations(&self) -> Vec<RecordedRequest> {
-            self.requests()
-                .into_iter()
-                .filter(|request| request.url.contains(":generateAccessToken"))
                 .collect()
         }
 

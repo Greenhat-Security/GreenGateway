@@ -121,7 +121,7 @@ bound retained idle sockets and detect dead peers. The implementation retains
 at most 128 exact-pinned clients process-wide, makes an entry ineligible after
 five minutes without a cache hit and removes it lazily on the next access to its
 shard, expires idle HTTP pool connections after 90 seconds, retains at most
-eight idle connections per host in each exact-pinned client, and configures a
+64 idle connections per host in each exact-pinned client, and configures a
 30-second TCP keepalive interval. Lazy entry removal cannot retain a live idle
 socket past the separate 90-second reqwest pool limit, and the hard 128-entry
 ceiling still bounds memory. These internal ceilings are deliberately not

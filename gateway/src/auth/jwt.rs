@@ -17,10 +17,9 @@ use tokio::{
     time::timeout,
 };
 
-use crate::{
-    config::{AuthProviderConfig, Config},
-    egress::EgressClient,
-};
+#[cfg(test)]
+use crate::config::Config;
+use crate::{config::AuthProviderConfig, egress::EgressClient};
 
 use super::{
     claims::{extract_roles, extract_scopes, extract_string_claim, extract_verified_claims},
@@ -93,7 +92,7 @@ pub struct JwtAuthConfig {
 }
 
 impl JwtAuthConfig {
-    #[allow(dead_code)] // Legacy single-provider constructor retained for compatibility tests and callers.
+    #[cfg(test)]
     pub fn from_config(config: &Config) -> Option<Self> {
         Some(Self {
             jwks_url: config.jwt_jwks_url.clone()?,
@@ -128,7 +127,6 @@ impl JwtAuthConfig {
 /// Revocation lookup abstraction for JWT `jti` values.
 ///
 /// A durable denylist can be plugged in later without changing the validator.
-#[allow(dead_code)] // Real revocation stores are added after the JWT validator component lands.
 #[async_trait::async_trait]
 pub trait RevocationStore: Send + Sync {
     async fn is_revoked(&self, jti: &str) -> Result<bool, AuthError>;
@@ -150,7 +148,6 @@ pub trait RevokedCredentialObserver: Send + Sync {
 }
 
 /// Revocation store that never revokes a token.
-#[allow(dead_code)] // Used as the default until a durable revocation store lands.
 #[derive(Debug)]
 pub struct NoopRevocationStore;
 
@@ -260,16 +257,7 @@ impl JwtValidator {
         normalize_configured_issuer(issuer)
     }
 
-    #[allow(dead_code)] // Future wiring can supply a real jti revocation store.
-    pub fn new_with_revocation(
-        cfg: JwtAuthConfig,
-        egress_client: Arc<EgressClient>,
-        revocation: Arc<dyn RevocationStore>,
-    ) -> Result<Self, AuthError> {
-        Self::with_keys(cfg, None, egress_client, revocation, HashMap::new())
-    }
-
-    #[allow(dead_code)] // Startup now builds JwtValidator instances from Config.auth_providers.
+    #[cfg(test)]
     pub fn from_config(
         config: &Config,
         egress_client: Arc<EgressClient>,
@@ -809,7 +797,7 @@ struct JwtClaims {
     iss: Option<String>,
     aud: Option<AudienceClaim>,
     email: Option<String>,
-    #[allow(dead_code)] // jsonwebtoken validates `exp`; GreenGateway does not read it directly.
+    #[allow(dead_code)] // Required in the token; jsonwebtoken checks its value.
     exp: Option<u64>,
     jti: Option<String>,
     #[serde(flatten)]

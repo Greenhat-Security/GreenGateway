@@ -333,6 +333,7 @@ impl PrincipalDirectory {
     /// [`PrincipalDirectory::observe`] path; this entry point exists for the
     /// repository contract and its tests, which must observe merged state
     /// immediately.
+    #[cfg(test)]
     pub fn record_observations(
         &self,
         observations: &[PrincipalObservation],

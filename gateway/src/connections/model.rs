@@ -521,10 +521,6 @@ impl TlsProfile {
             && self.client_certificate_id.is_none()
             && self.client_private_key_id.is_none()
     }
-
-    pub fn has_client_identity(&self) -> bool {
-        self.client_certificate_id.is_some() || self.client_private_key_id.is_some()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

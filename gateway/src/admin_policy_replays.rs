@@ -137,7 +137,6 @@ enum ReplayJobState {
     Failed,
     Cancelled,
     /// Work the current process cannot continue or return as a completed result.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
     Interrupted,
     Expired,
 }
@@ -523,7 +522,6 @@ pub(super) enum ReplayJobEvidenceRefusal {
     /// interrupted or expired, named by its state.
     Unfinished(&'static str),
     /// The cluster job store could not be read.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
     Unavailable,
 }
 

@@ -43,7 +43,6 @@ const AUTHZ_DENIED: &str = "authz.denied";
 const AUTHZ_WOULD_DENY: &str = "authz.would_deny";
 const MCP_TOOL_OBSERVATION_METHOD: &str = "MCP";
 
-#[allow(dead_code)] // Issue #32's tool registry and issue #33's MCP endpoint will invoke this.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolRuntimeToolConfig {
     pub enabled: bool,
@@ -54,14 +53,13 @@ pub struct ToolRuntimeToolConfig {
     pub max_concurrent: usize,
 }
 
-#[allow(dead_code)] // Issue #32's tool registry and issue #33's MCP endpoint will invoke this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DefaultToolPolicy {
     Deny,
+    #[cfg(test)]
     Allow,
 }
 
-#[allow(dead_code)] // Issue #32's tool registry and issue #33's MCP endpoint will invoke this.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolRuntimeConfig {
     pub max_queue: usize,
@@ -91,7 +89,6 @@ impl Default for ToolRuntimeConfig {
 }
 
 impl ToolRuntimeConfig {
-    #[allow(dead_code)] // Issue #32's tool registry and issue #33's MCP endpoint will invoke this.
     pub fn from_env_defaults(config: &Config) -> Self {
         Self {
             max_queue: config.tool_runtime_queue_depth,
@@ -133,7 +130,6 @@ impl ToolRuntimeConfig {
     }
 }
 
-#[allow(dead_code)] // Issue #32's tool registry and issue #33's MCP endpoint will invoke this.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ToolInvocationSource {
     Mcp,
@@ -152,7 +148,6 @@ impl ToolInvocationSource {
     }
 }
 
-#[allow(dead_code)] // Issue #32's tool registry and issue #33's MCP endpoint will invoke this.
 #[derive(Debug, Clone)]
 pub struct ToolInvocationContext {
     pub request_id: String,
@@ -213,7 +208,6 @@ impl Default for ToolInvocationContext {
     }
 }
 
-#[allow(dead_code)] // Issue #32's tool registry and issue #33's MCP endpoint will invoke this.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolRuntimeError {
     UnknownTool {
@@ -329,7 +323,6 @@ impl fmt::Display for ToolRuntimeError {
 
 impl Error for ToolRuntimeError {}
 
-#[allow(dead_code)] // Issue #32's tool registry and issue #33's MCP endpoint will invoke this.
 #[derive(Clone)]
 pub struct ToolRuntime {
     inner: Arc<ToolRuntimeInner>,
@@ -595,12 +588,12 @@ fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl ToolRuntime {
-    #[allow(dead_code)] // Issue #32's tool registry and issue #33's MCP endpoint will invoke this.
+    #[cfg(test)]
     pub fn new(config: ToolRuntimeConfig, audit: AuditLog) -> Self {
         Self::new_with_rbac_state(config, audit, None)
     }
 
-    #[allow(dead_code)] // Main runtime wiring uses this once RBAC is configured.
+    #[cfg(test)]
     pub(crate) fn new_with_rbac_state(
         config: ToolRuntimeConfig,
         audit: AuditLog,
@@ -641,22 +634,7 @@ impl ToolRuntime {
         }
     }
 
-    #[allow(dead_code)] // Issue #32's tool registry and issue #33's MCP endpoint will invoke this.
-    pub async fn execute<F, Fut, T>(
-        &self,
-        tool_name: &str,
-        cancel: CancellationToken,
-        work: F,
-    ) -> Result<T, ToolRuntimeError>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = T>,
-    {
-        self.execute_with_context(tool_name, ToolInvocationContext::default(), cancel, work)
-            .await
-    }
-
-    #[allow(dead_code)] // Issue #32's tool registry and issue #33's MCP endpoint will invoke this.
+    #[cfg(test)]
     pub async fn execute_with_context<F, Fut, T>(
         &self,
         tool_name: &str,
@@ -698,7 +676,7 @@ impl ToolRuntime {
         }
     }
 
-    #[allow(dead_code)] // Reached only through `execute_with_context`.
+    #[cfg(test)]
     async fn run_with_context<F, Fut, T>(
         &self,
         tool_name: &str,
@@ -775,49 +753,6 @@ impl ToolRuntime {
                 }
             }
         }
-    }
-
-    #[allow(dead_code)] // Issue #32's tool registry and issue #33's MCP endpoint will invoke this.
-    pub async fn execute_result<F, Fut, T, E>(
-        &self,
-        tool_name: &str,
-        cancel: CancellationToken,
-        work: F,
-    ) -> Result<T, ToolRuntimeError>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<T, E>>,
-        E: fmt::Display,
-    {
-        self.execute_result_with_context(tool_name, ToolInvocationContext::default(), cancel, work)
-            .await
-    }
-
-    #[allow(dead_code)] // Issue #32's tool registry and issue #33's MCP endpoint will invoke this.
-    pub async fn execute_result_with_context<F, Fut, T, E>(
-        &self,
-        tool_name: &str,
-        context: ToolInvocationContext,
-        cancel: CancellationToken,
-        work: F,
-    ) -> Result<T, ToolRuntimeError>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<T, E>>,
-        E: fmt::Display,
-    {
-        self.execute_result_with_context_and_reason(
-            tool_name,
-            context,
-            cancel,
-            move |_| work(),
-            |_| ToolWorkErrorDisposition::Failure {
-                reason: None,
-                details: None,
-                audit_problems: Vec::new(),
-            },
-        )
-        .await
     }
 
     pub(crate) async fn execute_result_with_context_and_reason<F, Fut, T, E, R>(
@@ -1592,6 +1527,7 @@ impl ToolRuntime {
             DefaultToolPolicy::Deny => Err(ToolRuntimeError::UnknownTool {
                 tool_name: tool_name.to_owned(),
             }),
+            #[cfg(test)]
             DefaultToolPolicy::Allow => Ok(ToolExecutionState {
                 config: ToolRuntimeToolConfig {
                     enabled: true,
@@ -2049,6 +1985,7 @@ fn auth_method_from_audit_mode(auth_mode: &str) -> Option<AuthMethod> {
 /// The argument stage of a call that brings none to admission: a task call,
 /// refused whatever its arguments, or work run without any. A tool-name rule
 /// that reads an argument leaves such a call undetermined, and refused.
+#[cfg(test)]
 fn no_arguments(_pointers: &[String]) -> Result<Fact<Value>, ToolRuntimeError> {
     Ok(Fact::Uncaptured)
 }

@@ -144,7 +144,7 @@ impl VerifiedClientIdentity {
         &self.fingerprint
     }
 
-    #[allow(dead_code)] // Read by tests and by future scheme-dependent policy.
+    #[cfg(test)]
     pub fn source(&self) -> ClientCertIdentitySource {
         self.source
     }

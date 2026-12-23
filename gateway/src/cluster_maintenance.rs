@@ -630,14 +630,13 @@ impl MaintenanceRunner {
     }
 
     /// Whether this replica holds the maintenance lease right now.
-    #[allow(dead_code)] // observed by the PostgreSQL tests and PR 14's status view
     pub(crate) fn is_leading(&self) -> bool {
         self.leading.load(Ordering::Acquire)
     }
 
     /// Passes that ran every job to the end (successes and recorded
     /// failures alike) since boot.
-    #[allow(dead_code)] // observed by the PostgreSQL tests and PR 14's status view
+    #[cfg(test)]
     pub(crate) fn passes_completed(&self) -> u64 {
         self.passes_completed.load(Ordering::Acquire)
     }

@@ -144,7 +144,7 @@ impl Migration {
     /// reviewed change: the descriptor names whom the raised fence keeps
     /// out, and `contraction::tests` pins every shipped one to a fence this
     /// build itself meets.
-    #[allow(dead_code)] // Used only by the contraction fixture: no shipped migration contracts.
+    #[cfg(test)]
     pub(super) fn contracting(mut self, contraction: Contraction) -> Self {
         self.contraction = Some(contraction);
         self

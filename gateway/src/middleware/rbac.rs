@@ -428,7 +428,6 @@ pub(crate) struct RbacPolicyState {
     /// snapshot is only installable at the revision of the authority that
     /// produced it, and [`RbacState::install_revision_snapshot`] refuses to
     /// regress it.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
     security_revision: i64,
     /// The identity this snapshot's decision facts name -- its ETag, semantic
     /// digest and element ids -- computed once per install from `compiled`'s

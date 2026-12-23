@@ -3179,7 +3179,6 @@ async fn a_delete_waits_for_an_in_flight_dependency_flush() {
                 boot: std::sync::Arc::new(ClusterConnectionsBoot {
                     mcp_catalogs: Vec::new(),
                     openapi_catalogs: Vec::new(),
-                    openapi_inventory_catalogs: Vec::new(),
                     openapi_overlays: Vec::new(),
                     enum_source_values: std::sync::Mutex::new(Some(Vec::new())),
                 }),
@@ -3278,7 +3277,6 @@ async fn delete_flushes_queued_dependency_guards_before_it_is_judged() {
                 boot: std::sync::Arc::new(ClusterConnectionsBoot {
                     mcp_catalogs: Vec::new(),
                     openapi_catalogs: Vec::new(),
-                    openapi_inventory_catalogs: Vec::new(),
                     openapi_overlays: Vec::new(),
                     enum_source_values: std::sync::Mutex::new(Some(Vec::new())),
                 }),
@@ -7055,7 +7053,6 @@ mod keyed_connection_changes {
                     boot: std::sync::Arc::new(ClusterConnectionsBoot {
                         mcp_catalogs: Vec::new(),
                         openapi_catalogs: Vec::new(),
-                        openapi_inventory_catalogs: Vec::new(),
                         openapi_overlays: Vec::new(),
                         enum_source_values: std::sync::Mutex::new(None),
                     }),

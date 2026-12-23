@@ -376,7 +376,6 @@ impl PostgresDiscoveryStore {
 
     /// The committed checkpoint, the fence it was committed under, and the
     /// running count of applied observations.
-    #[allow(dead_code)] // Read by the admin/health surfaces of the later PR 11 stages.
     pub async fn checkpoint(&self) -> Result<ProjectorCheckpoint, RepositoryError> {
         let client = self.pool.get().await.map_err(classify_pool_error)?;
         let row = client
@@ -421,7 +420,7 @@ impl PostgresDiscoveryStore {
     /// job (PR 13) deletes stream rows only below the checkpoint it reads
     /// through `AuditRetentionFloor`, which is inside this bound, so the
     /// projector can never find its next batch already trimmed.
-    #[allow(dead_code)] // The contract the retention floor satisfies.
+    #[cfg(test)]
     pub async fn minimum_retained_position(&self) -> Result<i64, RepositoryError> {
         Ok(self
             .checkpoint()

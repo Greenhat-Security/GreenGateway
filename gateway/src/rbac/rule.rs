@@ -41,7 +41,7 @@ impl PrincipalMatch for PrincipalMatcher {
 }
 
 /// Whether a direct [`Rule`] matches a request.
-#[allow(dead_code)]
+#[cfg(test)]
 pub trait RuleMatch {
     /// Returns true when this rule matches the request tuple.
     ///
@@ -50,7 +50,7 @@ pub trait RuleMatch {
     fn matches(&self, method: &str, path: &str, principal: Option<&Principal>) -> bool;
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 impl RuleMatch for Rule {
     fn matches(&self, method: &str, path: &str, principal: Option<&Principal>) -> bool {
         super::matcher::rule_matches(self, method, path, principal)

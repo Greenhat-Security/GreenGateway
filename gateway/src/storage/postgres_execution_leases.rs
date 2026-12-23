@@ -62,6 +62,7 @@ const ACQUIRE_SQL: &str = "INSERT INTO greengateway.execution_leases AS l
 const OPERATION_ACQUIRE: &str = "execution_lease_acquire";
 const OPERATION_RENEW: &str = "execution_lease_renew";
 const OPERATION_RELEASE: &str = "execution_lease_release";
+#[cfg(test)]
 const OPERATION_CHECK: &str = "execution_lease_check";
 const OPERATION_REAP: &str = "execution_lease_reap";
 
@@ -103,22 +104,6 @@ impl PostgresExecutionLeaseStore {
 
     fn ttl_secs(&self) -> f64 {
         self.ttl.as_secs_f64()
-    }
-
-    /// Delete up to `limit` lease rows of this deployment, in any scope,
-    /// whose expiry passed at least `grace` ago on the database clock. For
-    /// the maintenance singleton's reaper (issue #241, PR 13): acquisition
-    /// already reclaims an expired slot in place, so this is defensive
-    /// housekeeping for scopes nobody acquires in any more (a tool that was
-    /// removed, a renamed scope), never a correctness step. A live lease
-    /// (`expires_at > now()`) is never matched, and with `grace` of one TTL
-    /// a slot that merely lapsed a moment ago is left for acquisition to
-    /// take over with its history intact. Returns how many rows were
-    /// removed.
-    #[allow(dead_code)] // the singleton runs `reap_expired_with` on its session; this is the store-level surface, pinned by the contract tests
-    pub async fn reap_expired(&self, grace: Duration, limit: u32) -> Result<u64, RepositoryError> {
-        let client = checkout(&self.pool, CheckoutClass::Maintenance).await?;
-        self.reap_expired_with(&client, grace, limit).await
     }
 
     /// [`Self::reap_expired`] over a connection the caller holds: the
@@ -265,6 +250,7 @@ impl ExecutionLeaseStore for PostgresExecutionLeaseStore {
         .await
     }
 
+    #[cfg(test)]
     async fn is_current(&self, lease: &ExecutionLease) -> Result<bool, RepositoryError> {
         let holder = self.holder.to_string();
         let client = checkout(&self.pool, CheckoutClass::ExecutionLease).await?;

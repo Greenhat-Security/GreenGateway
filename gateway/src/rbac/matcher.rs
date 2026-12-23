@@ -1,6 +1,8 @@
 use crate::auth::Principal;
 
-use super::conditions::{CompiledCondition, PolicyFacts, Truth, UNCAPTURED_FACTS};
+#[cfg(test)]
+use super::conditions::UNCAPTURED_FACTS;
+use super::conditions::{CompiledCondition, PolicyFacts, Truth};
 use super::rule::{
     PrincipalMatch, PrincipalMatcher, Rule, RuleAction, RuleDispatchKind, RuleDispatchMatcher,
 };
@@ -360,6 +362,7 @@ fn first_match<'a>(rules: impl Iterator<Item = (&'a CompiledRule, Truth)>) -> Ru
     RuleScan::NoMatch
 }
 
+#[cfg(test)]
 pub(super) fn rule_matches(
     rule: &Rule,
     method: &str,

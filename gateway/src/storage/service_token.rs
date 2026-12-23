@@ -55,7 +55,7 @@ use super::{
 pub trait ServiceTokenStore: Send + Sync {
     // The admin handlers call the `_with_operation` forms; the unkeyed
     // wrappers serve the tests and any caller that binds no key.
-    #[allow(dead_code)]
+    #[cfg(test)]
     async fn create(
         &self,
         request: CreateTokenRequest,
@@ -126,7 +126,7 @@ pub trait ServiceTokenStore: Send + Sync {
         operation_id: Option<uuid::Uuid>,
     ) -> Result<Option<TokenRecord>, RepositoryError>;
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     async fn rotate(
         &self,
         id: &str,
@@ -154,10 +154,10 @@ pub trait ServiceTokenStore: Send + Sync {
 
     async fn verify(&self, plaintext_token: &str) -> Result<TokenVerification, RepositoryError>;
 
-    #[allow(dead_code)] // `verify` updates `last_used_at` in the same transaction; no
-                        // standalone admin endpoint touches usage independently. The method
-                        // stays in the contract for the PostgreSQL store (PR 9) and is covered
-                        // by the contract tests.
+    // standalone admin endpoint touches usage independently. The method
+    // stays in the contract for the PostgreSQL store (PR 9) and is covered
+    // by the contract tests.
+    #[cfg(test)]
     async fn touch_last_used(&self, id: &str) -> Result<Option<TokenRecord>, RepositoryError>;
 }
 
@@ -275,6 +275,7 @@ impl ServiceTokenStore for SqliteTokenStore {
         .await
     }
 
+    #[cfg(test)]
     async fn touch_last_used(&self, id: &str) -> Result<Option<TokenRecord>, RepositoryError> {
         let store = self.clone();
         let id = id.to_owned();

@@ -1021,7 +1021,6 @@ fn auto_seed_endpoint_host(
 #[derive(Debug)]
 pub struct EgressResponse {
     pub status: StatusCode,
-    #[allow(dead_code)] // Retained for callers that need upstream response headers.
     pub headers: HeaderMap,
     pub body: Vec<u8>,
 }

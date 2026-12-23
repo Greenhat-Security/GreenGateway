@@ -87,6 +87,7 @@ const OPERATION_GET: &str = "service_token_get";
 const OPERATION_REVOKE: &str = "service_token_revoke";
 const OPERATION_ROTATE: &str = "service_token_rotate";
 const OPERATION_VERIFY: &str = "service_token_verify";
+#[cfg(test)]
 const OPERATION_TOUCH: &str = "service_token_touch_last_used";
 const OPERATION_STATE_REVISION: &str = "service_token_state_revision_read";
 const OPERATION_CHANGE_EVIDENCE: &str = "service_token_change_evidence_append";
@@ -673,6 +674,7 @@ impl ServiceTokenStore for PostgresServiceTokenStore {
         }
     }
 
+    #[cfg(test)]
     async fn touch_last_used(&self, id: &str) -> Result<Option<TokenRecord>, RepositoryError> {
         let client = checkout(&self.pool, CheckoutClass::CredentialCheck).await?;
         let sql = format!(
@@ -1214,7 +1216,6 @@ fn map_helper_error(operation: &'static str, error: TokenStoreError) -> Reposito
 
 // Silence the unused-import lint on the one trait object we only name in
 // signatures.
-#[allow(dead_code)]
 fn _assert_to_sql(_: &dyn ToSql) {}
 
 /// The operation label the import's writes and read-backs classify under.

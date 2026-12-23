@@ -308,6 +308,7 @@ impl PostgresConnectionStore {
         }
     }
 
+    #[cfg(test)]
     pub async fn count(&self) -> Result<usize, ConnectionStoreError> {
         let client = self
             .pool
@@ -375,6 +376,7 @@ impl PostgresConnectionStore {
     /// transaction opens; a refused create writes no evidence, and a create
     /// whose evidence or journal row cannot be written -- the journal full
     /// included -- does not commit.
+    #[cfg(test)]
     pub async fn create(
         &self,
         candidate: ConnectionWrite,
@@ -545,6 +547,7 @@ impl PostgresConnectionStore {
     /// same operation ID (migration 28), each journaled. The evidence is
     /// required as for `create`. An identical candidate is a committed no-op
     /// that returns the current record unchanged and records nothing.
+    #[cfg(test)]
     pub async fn replace(
         &self,
         id: &ConnectionId,
@@ -759,6 +762,7 @@ impl PostgresConnectionStore {
     /// or failed delete writes no evidence, and a delete whose evidence or
     /// journal row cannot be written -- the journal full included -- does
     /// not commit.
+    #[cfg(test)]
     pub async fn delete(
         &self,
         id: &ConnectionId,
@@ -1148,6 +1152,7 @@ impl PostgresConnectionStore {
     /// a refused or failed replacement writes none, and a replacement whose
     /// evidence cannot be written or journaled does not commit. The catalog
     /// row itself keeps the actor's subject, as before.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn replace_mcp_catalog(
         &self,
@@ -1593,6 +1598,7 @@ impl PostgresConnectionStore {
         self.read_openapi_overlays(None).await
     }
 
+    #[cfg(test)]
     pub async fn openapi_overlay(
         &self,
         id: &ConnectionId,
@@ -1920,6 +1926,7 @@ impl PostgresConnectionStore {
     /// compare-and-swap (connection etag, spec revision, catalog revision)
     /// with digest revalidation, matching the SQLite store's semantics and
     /// adding the shared-state bumps in the same transaction.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn replace_openapi_catalog(
         &self,
@@ -1948,6 +1955,7 @@ impl PostgresConnectionStore {
         .await
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn replace_openapi_catalog_with_overlay(
         &self,
@@ -1988,6 +1996,7 @@ impl PostgresConnectionStore {
     /// the overlay: an overlay put is `catalog.overlay.replace`, an overlay
     /// delete `catalog.overlay.delete`, and anything else (no overlay change,
     /// or only refreshed source reports) `catalog.openapi.publish`.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn replace_openapi_catalog_with_overlay_and_enum_values(
         &self,
@@ -2766,6 +2775,7 @@ impl PostgresConnectionStore {
         Ok(revisions)
     }
 
+    #[cfg(test)]
     pub async fn status_history(
         &self,
         id: &ConnectionId,
@@ -2797,6 +2807,7 @@ impl PostgresConnectionStore {
 
     // ==== Dependencies (derived state: no security-revision bumps) ====
 
+    #[cfg(test)]
     pub async fn add_dependency(
         &self,
         id: &ConnectionId,
@@ -2867,31 +2878,6 @@ impl PostgresConnectionStore {
                 Err(error)
             }
         }
-    }
-
-    pub async fn remove_dependency(
-        &self,
-        id: &ConnectionId,
-        kind: ConnectionDependencyKind,
-        consumer_id: &str,
-    ) -> Result<(), ConnectionStoreError> {
-        validate_dependency_id(consumer_id)?;
-        let client = self
-            .pool
-            .get()
-            .await
-            .map_err(|_| pg_unavailable(OPERATION_DEPS))?;
-        client
-            .execute(
-                r#"
-                DELETE FROM greengateway.connection_dependencies
-                WHERE connection_id = $1::text::uuid AND consumer_kind = $2 AND consumer_id = $3
-                "#,
-                &[&id.as_str(), &kind.as_str(), &consumer_id],
-            )
-            .await
-            .map_err(|error| pg_error(OPERATION_DEPS, error))?;
-        Ok(())
     }
 
     pub async fn replace_dependencies_for_kind(
@@ -3151,7 +3137,6 @@ impl PostgresConnectionStore {
     /// drops the revision columns and ages `catalog_age_secs` forward on
     /// every read. A checksum computed over that could never equal the
     /// source's -- it changes with the clock. This returns the rows.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
     pub(crate) async fn exported_statuses(
         &self,
     ) -> Result<ExportedConnectionStatuses, ConnectionStoreError> {
@@ -3550,6 +3535,7 @@ impl PostgresConnectionStore {
         .await
     }
 
+    #[cfg(test)]
     pub fn maximum_connections(&self) -> usize {
         self.maximum_connections
     }
@@ -3636,7 +3622,6 @@ async fn validate_activity_rows(
 /// the SQLite store's `exported_status_rows` does; the bound is the same
 /// ceiling, so a table past it refuses rather than being silently
 /// truncated into an export that would then digest to the wrong value.
-#[cfg_attr(not(feature = "postgres"), allow(dead_code))]
 async fn exported_status_rows(
     client: &deadpool_postgres::Object,
     query: &'static str,
@@ -6591,10 +6576,6 @@ async fn import_enum_source_values(
     }
     Ok(())
 }
-
-// Referenced types kept for the future snapshot reconciler.
-#[allow(dead_code)]
-type ConnectionSnapshot = BTreeMap<ConnectionId, StoredConnection>;
 
 #[path = "pg_mutation_approvals.rs"]
 mod mutation_approvals;

@@ -71,7 +71,6 @@ use super::{
 /// demands a serving range reaching the migration's own version; this names
 /// what else it demands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Constructed only by the contraction fixture: no shipped migration contracts.
 pub(crate) struct Contraction {
     /// Capabilities every build that remains must implement: what the
     /// builds that no longer need the removed objects advertise. Empty when

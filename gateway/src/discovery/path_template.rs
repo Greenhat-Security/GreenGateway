@@ -73,6 +73,7 @@ pub struct PathTemplateLearner {
 }
 
 impl PathTemplateLearner {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -109,6 +110,7 @@ impl PathTemplateLearner {
         group.template(&segments)
     }
 
+    #[cfg(test)]
     pub fn template(&self, path: &str) -> String {
         let segments = split_path(path);
         if segments.is_empty() {

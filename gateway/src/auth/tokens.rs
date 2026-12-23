@@ -1,5 +1,3 @@
-#![allow(dead_code)] // Service-token storage is wired into admin APIs and validators in issue #39 PR2.
-
 use std::{
     error::Error,
     fmt,
@@ -253,6 +251,7 @@ pub(crate) fn test_revoke_operation_id(seed: u8) -> uuid::Uuid {
 pub trait TokenStore: Send + Sync {
     /// Issue a token on behalf of `actor`, who is recorded as the issue's
     /// evidence in the same transaction as the token row.
+    #[cfg(test)]
     fn create(
         &self,
         request: CreateTokenRequest,
@@ -302,6 +301,7 @@ pub trait TokenStore: Send + Sync {
     /// Rotate on behalf of `actor`, who is recorded as the change's
     /// evidence in the same transaction. Rotating a revoked token is a
     /// conflict and records nothing.
+    #[cfg(test)]
     fn rotate(
         &self,
         id: &str,
@@ -326,6 +326,7 @@ pub trait TokenStore: Send + Sync {
 
     fn verify(&self, plaintext_token: &str) -> Result<TokenVerification, TokenStoreError>;
 
+    #[cfg(test)]
     fn touch_last_used(&self, id: &str) -> Result<Option<TokenRecord>, TokenStoreError>;
 }
 
@@ -1192,6 +1193,7 @@ impl TokenStore for SqliteTokenStore {
         }))
     }
 
+    #[cfg(test)]
     fn touch_last_used(&self, id: &str) -> Result<Option<TokenRecord>, TokenStoreError> {
         let now = OffsetDateTime::now_utc();
         let last_used_at = format_timestamp_rfc3339(now)?;

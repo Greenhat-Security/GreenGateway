@@ -261,7 +261,6 @@ enum RequestBodyMode {
     #[default]
     Buffered,
     // Public route selection is wired by the stable route/pool PR that follows this one.
-    #[allow(dead_code)]
     Stream,
 }
 

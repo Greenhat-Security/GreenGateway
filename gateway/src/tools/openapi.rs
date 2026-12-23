@@ -1,10 +1,8 @@
-#![allow(dead_code)] // PR2 will wire this generator into an admin review workflow.
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
-    fmt, fs, io,
-    path::{Path, PathBuf},
+    fmt,
+    path::Path,
 };
 
 use http::HeaderName;
@@ -29,6 +27,7 @@ use super::{
     transforms::DeclaredResponseSchema,
 };
 
+#[cfg(test)]
 const TOOLS_FILE_SCHEMA_VERSION: &str = "0.1.0";
 const MAX_TOOL_NAME_LENGTH: usize = 128;
 const MAX_OPENAPI_REFERENCE_DEPTH: usize = 64;
@@ -266,6 +265,7 @@ impl OpenApiConversionWarningCode {
 }
 
 impl OpenApiToolGeneration {
+    #[cfg(test)]
     pub fn tools_file_value(&self) -> Value {
         tools_file_value(&self.definitions)
     }
@@ -640,10 +640,6 @@ pub enum OpenApiToolBindingError {
 
 #[derive(Debug)]
 pub enum OpenApiToolGenerationError {
-    Io {
-        path: PathBuf,
-        source: io::Error,
-    },
     Spec {
         source: OpenApiSpecError,
     },
@@ -987,13 +983,6 @@ impl GeneratedParameterLocation {
 impl fmt::Display for OpenApiToolGenerationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io { path, source } => {
-                write!(
-                    formatter,
-                    "failed to read OpenAPI spec {}: {source}",
-                    path.display()
-                )
-            }
             Self::Spec { source } => write!(formatter, "{source}"),
             Self::Json { source } => write!(formatter, "invalid OpenAPI JSON: {source}"),
             Self::Yaml { source } => write!(formatter, "invalid OpenAPI YAML: {source}"),
@@ -1089,7 +1078,6 @@ impl Error for OpenApiToolBindingError {}
 impl Error for OpenApiToolGenerationError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Io { source, .. } => Some(source),
             Self::Spec { source } => Some(source),
             Self::Json { source } => Some(source),
             Self::Yaml { source } => Some(source),
@@ -1105,17 +1093,6 @@ impl From<OpenApiSpecError> for OpenApiToolGenerationError {
     fn from(source: OpenApiSpecError) -> Self {
         Self::Spec { source }
     }
-}
-
-pub fn generate_tools_from_openapi_path(
-    path: impl AsRef<Path>,
-) -> Result<OpenApiToolGeneration, OpenApiToolGenerationError> {
-    let path = path.as_ref();
-    let contents = fs::read_to_string(path).map_err(|source| OpenApiToolGenerationError::Io {
-        path: path.to_owned(),
-        source,
-    })?;
-    generate_tools_from_openapi_str(&path.to_string_lossy(), &contents)
 }
 
 /// Generate tools from an OpenAPI 3.x document only.
@@ -1348,6 +1325,7 @@ fn generate_tools_from_document(
     })
 }
 
+#[cfg(test)]
 pub fn tools_file_value(definitions: &[ToolDefinition]) -> Value {
     json!({
         "schema_version": TOOLS_FILE_SCHEMA_VERSION,

@@ -281,7 +281,6 @@ pub struct MaintenanceJobRecord {
 
 /// How one run of a job ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[allow(dead_code)] // constructed by the maintenance singleton (PR 13, section 4) and its tests
 pub enum JobOutcome {
     Success { duration_ms: i64 },
     Failure { code: String, duration_ms: i64 },
@@ -875,13 +874,13 @@ fn fence_from_row(
 /// The maintenance singleton's surface: the stale sweep and the fenced
 /// job ledger. Section 4 of PR 13 (the leased maintenance runner) is the
 /// production caller; until it lands the contract tests are the only one.
-#[allow(dead_code)]
 impl PostgresMembershipStore {
     /// Delete up to `limit` rows whose heartbeat is at least `stale_window`
     /// old on the database clock, oldest first. For the maintenance
     /// singleton only; returns how many rows were removed. A draining
     /// member that stopped heartbeating is swept like any other -- the
     /// stamp is a courtesy to readers, not a reservation.
+    #[cfg(test)]
     pub async fn sweep_stale(
         &self,
         stale_window: Duration,

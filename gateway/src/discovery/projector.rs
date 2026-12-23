@@ -92,6 +92,7 @@ pub(crate) const PROJECTOR_ERROR_BATCH: &str = "batch";
 pub(crate) const PROJECTOR_ERROR_OBSERVATION_DROPPED: &str = "observation_dropped";
 
 /// The whole vocabulary of the `kind` label.
+#[cfg(test)]
 pub(crate) const PROJECTOR_ERROR_KINDS: [&str; 6] = [
     PROJECTOR_ERROR_LEASE,
     PROJECTOR_ERROR_CLAIM,
@@ -287,10 +288,6 @@ impl ProjectorTerm {
         })
     }
 
-    pub(crate) fn fence(&self) -> i64 {
-        self.fence
-    }
-
     /// The last stream position the store has committed for this term.
     pub(crate) fn committed_position(&self) -> i64 {
         self.committed
@@ -373,6 +370,7 @@ impl ProjectorTerm {
     /// Project until the stream after the checkpoint is empty. Returns the
     /// number of observations applied; `Ok(None)` means the term ended
     /// (fenced out or stopped) before catching up.
+    #[cfg(test)]
     pub(crate) async fn project_until_caught_up(
         &mut self,
         stop: &CancellationToken,

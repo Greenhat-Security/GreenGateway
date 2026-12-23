@@ -1,5 +1,8 @@
 // The async tool pipeline needs this solver depth on the pinned coverage compiler.
 #![recursion_limit = "256"]
+// Dead code is judged in the build that ships, which has PostgreSQL support.
+// Without it, everything only cluster mode calls is unused.
+#![cfg_attr(not(feature = "postgres"), allow(dead_code))]
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},

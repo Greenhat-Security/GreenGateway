@@ -121,14 +121,6 @@ impl AssertionAlgorithm {
         }
     }
 
-    /// JWK `alg`, and the value published in the JWKS.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Es256 => "ES256",
-            Self::Rs256 => "RS256",
-        }
-    }
-
     /// The other supported algorithm, for telling an operator which one a key actually is.
     fn other(self) -> Self {
         match self {
@@ -153,8 +145,6 @@ impl From<CallerAssertionAlgorithm> for AssertionAlgorithm {
 /// principal, so an operator cannot accidentally attest something a caller supplied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrincipalClaim {
-    /// The caller's stable identifier. Always present as `sub`; listing it is a no-op.
-    Subject,
     Email,
     Roles,
 }
@@ -171,7 +161,6 @@ impl From<CallerAssertionClaim> for PrincipalClaim {
 impl PrincipalClaim {
     fn claim_name(self) -> &'static str {
         match self {
-            Self::Subject => "sub",
             Self::Email => "email",
             Self::Roles => "roles",
         }
@@ -305,14 +294,6 @@ impl AssertionSigningKey {
             encoding,
             public_jwk,
         })
-    }
-
-    pub fn key_id(&self) -> &str {
-        &self.key_id
-    }
-
-    pub fn algorithm(&self) -> AssertionAlgorithm {
-        self.algorithm
     }
 
     /// The JWK published for this key: public members only, `kid` included.
@@ -550,6 +531,7 @@ impl JwksDocument {
         &self.etag
     }
 
+    #[cfg(test)]
     pub fn key_count(&self) -> usize {
         self.key_count
     }
@@ -885,8 +867,6 @@ fn sign_assertion(
 
     for claim in config.claims {
         match claim {
-            // Always emitted, scoped as `sub` and raw as `caller_sub`; listing it changes nothing.
-            PrincipalClaim::Subject => {}
             PrincipalClaim::Email => {
                 if let Some(email) = caller.email {
                     if !is_printable_claim(email, 320) {

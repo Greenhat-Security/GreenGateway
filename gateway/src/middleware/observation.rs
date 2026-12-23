@@ -53,7 +53,6 @@ const INFERRED_SCHEMA_CACHE_TTL: Duration = Duration::from_secs(5);
 /// Cluster mode refreshes its conformance snapshot on the same cadence the
 /// standalone cache expires on, so an endpoint's samples become visible to
 /// every replica within one window either way.
-#[cfg_attr(not(feature = "postgres"), allow(dead_code))] // Read by cluster startup.
 pub(crate) const CLUSTER_CONFORMANCE_REFRESH_INTERVAL: Duration = INFERRED_SCHEMA_CACHE_TTL;
 /// How many endpoints a replica tracks inferred schemas for in cluster
 /// mode: the endpoints its own traffic has asked about, bounded so one
@@ -631,7 +630,6 @@ impl SchemaConformanceState {
     /// Cluster mode: inferred schemas come from `cache`, which
     /// [`spawn_cluster_conformance_refresher`] keeps current from the
     /// PostgreSQL read store; the request path never queries the store.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // Wired by cluster startup.
     pub fn from_config_cluster(
         config: &Config,
         coverage: SchemaCoverage,
@@ -1078,7 +1076,6 @@ impl ObservedSnapshot {
 /// refresh now, then one every `interval` until the lifecycle's background
 /// cancellation fires. A refresh that fails is logged and the previous
 /// snapshot keeps serving; the request path is never blocked on it.
-#[cfg_attr(not(feature = "postgres"), allow(dead_code))] // Wired by cluster startup.
 pub(crate) fn spawn_cluster_conformance_refresher(
     lifecycle: &GatewayLifecycle,
     cache: Arc<ClusterConformanceCache>,

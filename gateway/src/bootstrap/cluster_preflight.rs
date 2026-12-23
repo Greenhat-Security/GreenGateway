@@ -156,24 +156,9 @@ pub(super) async fn preflight_cluster_authority(
                 .openapi_catalogs_with_overlays()
                 .await
                 .map_err(to_startup_error)?;
-            let openapi_inventory_catalogs = openapi_catalogs
-                .iter()
-                .map(
-                    |catalog| connections::store::StoredOpenApiInventoryCatalog {
-                        connection_id: catalog.connection_id.clone(),
-                        spec_revision: catalog.spec_revision,
-                        catalog_revision: catalog.catalog_revision,
-                        observed_etag: catalog.observed_etag.clone(),
-                        spec_digest: catalog.spec_digest.clone(),
-                        refreshed_at: catalog.refreshed_at.clone(),
-                        entries: catalog.entries.clone(),
-                    },
-                )
-                .collect();
             let boot = connections::managed_store::ClusterConnectionsBoot {
                 mcp_catalogs: store.mcp_catalogs().await.map_err(to_startup_error)?,
                 openapi_catalogs,
-                openapi_inventory_catalogs,
                 openapi_overlays,
                 enum_source_values: std::sync::Mutex::new(Some(
                     store.enum_source_values().await.map_err(to_startup_error)?,

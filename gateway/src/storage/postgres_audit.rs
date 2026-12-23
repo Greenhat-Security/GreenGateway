@@ -310,7 +310,7 @@ impl PostgresAuditEventStore {
     /// write one) has no position to protect and is judged by age alone.
     /// Oldest positions go first, so a bounded step always frees the
     /// stream's tail rather than a random slice of it.
-    #[allow(dead_code)] // the singleton runs `prune_older_than_with` on its session; this is the store-level surface, pinned by the contract tests
+    #[cfg(test)]
     pub async fn prune_older_than(
         &self,
         retention: std::time::Duration,

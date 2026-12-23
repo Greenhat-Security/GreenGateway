@@ -35,10 +35,9 @@ pub trait AuditEventStore: Send + Sync {
     /// Store a batch of events in one transaction. Re-inserting an
     /// `event_id` that already exists must leave exactly one stored row and
     /// succeed.
-    #[allow(dead_code)] // Production data-plane ingest stays on the sink's background flusher;
-                        // this method is the backend-neutral write contract the PostgreSQL
-                        // implementations (PR 5) and the import workflow satisfy, and the
-                        // contract tests exercise it.
+    // this method is the backend-neutral write contract the PostgreSQL
+    // implementations (PR 5) and the import workflow satisfy, and the
+    // contract tests exercise it.
     async fn insert_events(&self, events: &[AuditEvent]) -> Result<(), RepositoryError>;
 
     /// Query events newest-first, keyset-paginated through

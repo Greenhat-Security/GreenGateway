@@ -2,6 +2,17 @@
 members = ["gateway", "gateway-config", "ggctl"]
 resolver = "2"
 
+# The shipped programs are built once per release and run for months, so the
+# compiler gets to optimize across every crate at once. Against Cargo's
+# defaults this takes about a third off the gateway binary and about a tenth
+# off the processor time of a proxied request, for a build that takes about
+# twice as long. Stripping removes only symbol names: a panic still reports its
+# file and line.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
 [workspace.package]
 edition = "2021"
 license-file = "LICENSE"

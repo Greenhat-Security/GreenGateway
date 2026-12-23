@@ -663,14 +663,6 @@ pub fn endpoint_target_key(method: &str, endpoint_template: &str) -> String {
     format!("{method} {endpoint_template}")
 }
 
-pub fn principal_endpoint_target_key(
-    method: &str,
-    endpoint_template: &str,
-    principal: &str,
-) -> String {
-    format!("{method} {endpoint_template} {principal}")
-}
-
 pub fn principal_identity_endpoint_target_key(
     method: &str,
     endpoint_template: &str,

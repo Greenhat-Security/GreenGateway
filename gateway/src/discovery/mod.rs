@@ -1,7 +1,5 @@
 //! Discovery utilities for turning observed traffic into endpoint inventory.
 
-#![allow(dead_code)]
-
 pub mod aggregator;
 /// Cluster mode's rule-suggestion engine over the PostgreSQL read store,
 /// audit store, and lifecycle store (issue #241, PR 12); the planning

@@ -326,12 +326,13 @@ mod gate {
 
     /// Whether an operation depends on a backfill having completed.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    #[allow(dead_code)] // `Required` is constructed only by tests: no shipped operation needs a backfill.
     pub(crate) enum Backfill {
         /// The operation reads nothing a backfill must first produce.
         NotRequired,
         /// The operation needs the named backfill recorded verified in the
         /// backfill ledger (`schema_backfills`, migration 20).
+        #[allow(dead_code)]
+        // Constructed only by tests: no shipped operation needs a backfill.
         Required { name: &'static str },
     }
 

@@ -57,7 +57,6 @@ pub const POLICY_REPLAY_FAILED: &str = "policy.replay_failed";
 /// pinned policies or its checkpoint could not be rebuilt under this build's
 /// engine, or it was taken over too often. Records the job id, a stable
 /// reason and the records it had read; no result is ever published for it.
-#[cfg_attr(not(feature = "postgres"), allow(dead_code))]
 pub const POLICY_REPLAY_INTERRUPTED: &str = "policy.replay_interrupted";
 /// A policy evidence package was assembled (issue #243, slice 20). Records
 /// the `run_id` of the run it is stored as, the publication version or
