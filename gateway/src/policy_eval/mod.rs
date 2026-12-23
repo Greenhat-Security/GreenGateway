@@ -113,7 +113,9 @@
 
 pub(crate) mod analysis;
 #[cfg(test)]
-mod condition_properties;
+pub(crate) mod condition_properties;
+#[cfg(test)]
+mod decision_properties;
 pub(crate) mod egress;
 pub(crate) mod input;
 #[cfg(test)]
