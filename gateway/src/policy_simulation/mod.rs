@@ -40,6 +40,8 @@
 
 pub(crate) mod edits;
 pub(crate) mod request;
+#[cfg(test)]
+mod request_properties;
 pub(crate) mod run;
 #[cfg(test)]
 mod tests;

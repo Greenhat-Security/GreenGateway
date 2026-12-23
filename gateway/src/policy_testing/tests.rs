@@ -2857,3 +2857,36 @@ fn case_arguments_apply_only_to_invocations_and_are_bounded() {
     assert!(parse_suite(&refused_by_both).is_err());
     assert!(!validator.is_valid(&refused_by_both));
 }
+
+/// A stored suite and an evidence package must give the same answer on every
+/// gateway, so neither takes a target read from the one that runs it.
+#[test]
+fn a_target_read_from_this_gateway_is_refused_outside_a_simulation() {
+    use super::suite::{parse_portable_case, parse_synthetic_case, Diagnostics};
+    let mut case = json!({
+        "id": "derived", "kind": "http", "principal": "anonymous",
+        "request": {
+            "method": "GET", "path": "/orders/7", "target": { "kind": "gateway_routing" }
+        }
+    });
+    let mut diagnostics = Diagnostics::new();
+    assert!(parse_synthetic_case(&case, "/cases/0", &mut diagnostics).is_some());
+    assert!(diagnostics.is_empty());
+    assert!(parse_portable_case(&case, "/cases/0", &mut diagnostics).is_none());
+    let refused = serde_json::to_string(&diagnostics.diagnostics).expect("serializes");
+    assert!(
+        refused.contains("/cases/0/request/target/kind"),
+        "{refused}"
+    );
+
+    case["expect"] = json!({ "logical": "deny" });
+    let suite = json!({ "schema_version": "policy-tests.v1", "cases": [case] });
+    let Err(diagnostics) = parse_suite(&suite) else {
+        panic!("a suite must not read this gateway's routing");
+    };
+    let refused = serde_json::to_string(&diagnostics.diagnostics).expect("serializes");
+    assert!(
+        refused.contains("/cases/0/request/target/kind"),
+        "{refused}"
+    );
+}

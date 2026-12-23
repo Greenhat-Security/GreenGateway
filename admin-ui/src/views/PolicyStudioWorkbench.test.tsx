@@ -656,6 +656,34 @@ describe('Policy Studio workbench', () => {
     }
   });
 
+  it("simulates a case with the gateway's own routing and says what it was", async () => {
+    const gateway = fakeGateway();
+    renderStudio(gateway);
+    await openDraft();
+    openView('Simulate');
+    const panel = viewPanel('Simulate');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Add case' }));
+    fireEvent.change(within(panel).getByLabelText('Request path'), {
+      target: { value: '/billing/7' },
+    });
+    fireEvent.change(within(panel).getByLabelText('Target kind'), {
+      target: { value: 'gateway_routing' },
+    });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Run simulation' }));
+
+    expect(
+      await within(panel).findByText(
+        'Routing on this gateway: proxied by route billing-api (path prefix /billing).',
+        undefined,
+        WAIT,
+      ),
+    ).toBeTruthy();
+    const [request] = gateway.requests('POST', '/v1/admin/policy/simulations');
+    expect((JSON.parse(request.body ?? '{}') as { cases: unknown[] }).cases[0]).toMatchObject({
+      request: { method: 'GET', path: '/billing/7', target: { kind: 'gateway_routing' } },
+    });
+  });
+
   it('simulates the unsaved draft against the live revision and shows each answer as a waterfall', async () => {
     const gateway = fakeGateway();
     renderStudio(gateway);
@@ -1995,7 +2023,9 @@ function validInspection() {
 }
 
 function simulationResult(requestBody: string) {
-  const request = JSON.parse(requestBody) as { cases: Array<{ id: string; kind: string }> };
+  const request = JSON.parse(requestBody) as {
+    cases: Array<{ id: string; kind: string; request?: { target?: { kind: string } } }>;
+  };
   const http = (overrides: Record<string, unknown>) => ({
     lane: 'http',
     complete: true,
@@ -2025,6 +2055,16 @@ function simulationResult(requestBody: string) {
       id: entry.id,
       pointer: `/cases/${index}`,
       kind: entry.kind,
+      ...(entry.request?.target?.kind === 'gateway_routing'
+        ? {
+            routing: {
+              target: 'proxy_dispatch',
+              route_id: 'billing-api',
+              route_host: null,
+              route_path_prefix: '/billing',
+            },
+          }
+        : {}),
       results: [
         {
           projection: 'as_authored',
