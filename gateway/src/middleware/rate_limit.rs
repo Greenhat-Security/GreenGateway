@@ -2076,6 +2076,35 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn reloading_an_unchanged_policy_keeps_spent_policy_buckets() {
+        let policy = policy_with_rate_limits(vec![rate_limit_rule(
+            &[],
+            &["GET"],
+            Some("/reload"),
+            0.000_001,
+            1,
+        )]);
+        let file = TempPolicyFile::new(&policy_json(&policy));
+        let rate_limit_state =
+            test_state_with_rate_limits(100.0, 100, 100.0, 100, policy.rate_limits.clone());
+        let rbac_state = RbacState::new(policy, Vec::new(), false, test_audit_log())
+            .with_rate_limit_state(rate_limit_state.clone());
+        let router = test_router_with_policy_layer(rate_limit_state);
+
+        assert_eq!(
+            request_status(&router, Method::GET, "/reload", Some("user-a"), None).await,
+            StatusCode::OK
+        );
+        reload_policy_from_file(&rbac_state, file.path())
+            .await
+            .expect("an unchanged reload should succeed");
+        assert_eq!(
+            request_status(&router, Method::GET, "/reload", Some("user-a"), None).await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn concurrent_requests_complete_during_rate_limit_policy_swaps() {
         let old_policy = policy_with_rate_limits(vec![rate_limit_rule(
