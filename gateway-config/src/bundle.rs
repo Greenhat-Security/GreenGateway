@@ -58,6 +58,7 @@
 //! [`DeploymentDocument::offline_plan`].
 
 pub mod convert;
+mod deploy;
 mod diagnostic;
 mod document;
 pub mod init;
@@ -89,6 +90,7 @@ use crate::{
     tools::definitions::{definitions_from_json_value, ToolDefinition},
 };
 
+pub use deploy::{FlatEnvironment, HostNeeds, ListenerNeeds};
 pub use diagnostic::{BundleDiagnostic, Code, Pointer, Position, Severity};
 pub use document::{ApiVersion, Profile, POLICY_SCHEMA_VERSIONS, TOOLS_SCHEMA_VERSIONS};
 pub use resource::{MAX_RESOURCE_BYTES, POLICY_TOP_LEVEL_MEMBERS};

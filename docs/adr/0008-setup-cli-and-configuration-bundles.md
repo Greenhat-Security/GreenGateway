@@ -471,7 +471,7 @@ ggctl ledger rollback REVISION --state-dir DIR [--acknowledge RISK_CODE]...
 ggctl backup create --state-dir DIR --output FILE
 ggctl backup verify FILE
 ggctl backup restore FILE --state-dir DIR
-ggctl deploy render BUNDLE --target compose|kubernetes|cloudflare --output DIR
+ggctl deploy render BUNDLE --target compose|kubernetes|cloudflare [--image NAME@sha256:DIGEST] --output DIR
 ggctl mcp-config --server URL --client generic|claude-desktop|cursor|vscode
 ggctl policy lint FILE --server URL [--warnings-as-errors] [--format human|json|sarif]
 ggctl policy test SUITE --server URL [--candidate FILE | --draft ID --draft-etag ETAG] [--format human|json|junit]
@@ -637,7 +637,7 @@ The Setup Center (PR 13) is an authenticated admin UI route over a configured ga
 
 ### Deployment renderers
 
-`ggctl deploy render` (PR 16) writes deterministic files and never invokes Docker, `kubectl`, Wrangler, or a package manager. Output is plain YAML or JSON that Helm, Kustomize, Argo CD, Flux, or a human can consume unchanged.
+`ggctl deploy render` (PR 16) writes deterministic files and never invokes Docker, `kubectl`, Wrangler, or a package manager. Output is plain YAML or JSON that Helm, Kustomize, Argo CD, Flux, or a human can consume unchanged. `--image` pins the image by digest and is required except for Cloudflare, whose image is built from the repository.
 
 - **Kubernetes.** Immutable, digest-named ConfigMaps for the bundle in a read-only projected volume; secrets through Secret volumes, `envFrom` for the variables aliases name, or the Kubernetes Secrets API provider — never generated Secret literals; image pinned by digest; `runAsNonRoot`, user `10001`, read-only root filesystem, dropped capabilities, `RuntimeDefault` seccomp, and bounded resources; #239's startup, liveness, and readiness probes and termination grace. Standalone renders `replicas: 1`, a `Recreate` strategy, and a PersistentVolumeClaim for `GATEWAY_STATE_DIR`. Cluster renders no PVC, a separate migration Job running `gateway migrate up` under the DDL role, and application pods that never run production DDL.
 - **Compose.** A read-only bundle mount, a separate named state volume, user `10001:10001`, a read-only root filesystem with tmpfs, Compose secrets under `/run/secrets` through file aliases, an image pinned by digest, and `gateway healthcheck`.

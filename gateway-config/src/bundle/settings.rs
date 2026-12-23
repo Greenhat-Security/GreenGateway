@@ -413,7 +413,7 @@ pub(crate) enum SettingValue {
 impl SettingValue {
     /// A value the legacy stages can read without resolving a reference or
     /// flattening a structured document. Callers check field sensitivity.
-    fn public_input(&self) -> Option<String> {
+    pub(super) fn public_input(&self) -> Option<String> {
         Some(match self {
             Self::Boolean(value) => value.to_string(),
             Self::Integer(value) => value.to_string(),

@@ -1,6 +1,6 @@
 # Keeping a configuration bundle in Git
 
-**Status: alpha.** This page describes how to keep a [configuration bundle](configuration-bundles.md) in a Git repository and check every change to it offline in CI with [`ggctl`](ggctl.md), using only the commands `ggctl` has today. It is part of issue #242 and follows [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md), which is still Proposed. It covers authoring, review and drift checks; it does not cover planning, applying or rendering a deployment, which do not exist yet.
+**Status: alpha.** This page describes how to keep a [configuration bundle](configuration-bundles.md) in a Git repository and check every change to it offline in CI with [`ggctl`](ggctl.md), using only the commands `ggctl` has today. It is part of issue #242 and follows [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md), which is still Proposed. It covers authoring, review and drift checks; it does not cover [planning and applying](ggctl.md#plan-apply-and-rollback) a change to a running gateway or [rendering deployment files](ggctl.md#deploy-render).
 
 ## What the gateway does and does not do
 
@@ -8,7 +8,7 @@ The gateway never pulls from Git. It has no Git client, no repository polling an
 
 Git, review and delivery belong to your own tools: your repository host, your CI system and whatever delivers files to the host that runs the gateway. `ggctl` checks what they hold, offline, and reports through its exit code and a [JSON or SARIF report](ggctl.md#output-contract).
 
-A gateway takes its configuration from the [environment](configuration.md), from a mounted [bundle](configuration-bundles.md), or, on a standalone host, from its own [ledger](configuration-ledger.md). The pipeline below works the same for all three; [the last step](#optional-apply-through-a-standalone-gateways-ledger) is only for a ledger. Rendering deployment files is a later #242 slice.
+A gateway takes its configuration from the [environment](configuration.md), from a mounted [bundle](configuration-bundles.md), or, on a standalone host, from its own [ledger](configuration-ledger.md). The pipeline below works the same for all three; [the last step](#optional-apply-through-a-standalone-gateways-ledger) is only for a ledger. [`ggctl deploy render`](ggctl.md#deploy-render) writes the files that run a bundle on Docker Compose, Kubernetes or Cloudflare.
 
 The examples use one layout throughout. The bundle lives at `deploy/bundle` in the repository. CI checks the deployed revision out under `deployed/` and the proposed one under `candidate/`, so its paths are `deployed/deploy/bundle` and `candidate/deploy/bundle`.
 

@@ -198,6 +198,8 @@ To proxy gRPC through GreenGateway, run it somewhere the container is reached ov
 
 ## Manual Deploy
 
+To take the settings from a [configuration bundle](../configuration-bundles.md), run [`ggctl deploy render --target cloudflare`](../ggctl.md#deploy-render) first and follow the `README.md` it writes.
+
 ```sh
 node scripts/npm-script-policy.mjs install .
 npx --no-install wrangler login

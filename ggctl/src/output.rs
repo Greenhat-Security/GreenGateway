@@ -144,6 +144,67 @@ pub(crate) fn write_new_bundle(
     Ok(read)
 }
 
+/// One file of a new directory, by its `/`-separated path beneath it.
+pub(crate) struct NewFile {
+    pub(crate) path: String,
+    pub(crate) bytes: Vec<u8>,
+}
+
+impl NewFile {
+    pub(crate) fn new(path: impl Into<String>, bytes: impl Into<Vec<u8>>) -> Self {
+        Self {
+            path: path.into(),
+            bytes: bytes.into(),
+        }
+    }
+}
+
+/// Writes `files`, which hold no secret, as a new directory, whole or not at
+/// all, as a new bundle is written. On Unix everyone may read what is placed
+/// and only its owner may write it: a container mounts these files, and runs
+/// as another account.
+pub(crate) fn write_new_directory(destination: &Path, files: &[NewFile]) -> Result<(), WriteError> {
+    let found = destination_state(destination)?;
+    let staging = Staging::create(destination)?;
+    let mut directories = vec![staging.path.clone()];
+    for file in files {
+        let mut path = staging.path.clone();
+        let mut parts = file.path.split('/').peekable();
+        while let Some(part) = parts.next() {
+            path.push(part);
+            if parts.peek().is_some() && !directories.contains(&path) {
+                create_private_directory(&path).map_err(|_| WriteError::Unusable)?;
+                directories.push(path.clone());
+            }
+        }
+        write_file(&path, &file.bytes)?;
+        set_shared(&path, 0o644)?;
+    }
+    for directory in directories.iter().rev() {
+        set_shared(directory, 0o755)?;
+        sync_directory(directory)?;
+    }
+    if found == Destination::EmptyDirectory {
+        fs::remove_dir(destination).map_err(placement_error)?;
+    }
+    rename_into_place(&staging.path, destination)?;
+    staging.placed();
+    // As for a bundle: the directory is in place.
+    let _ = sync_directory(parent_of(destination));
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_shared(path: &Path, mode: u32) -> Result<(), WriteError> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(|_| WriteError::Permissions)
+}
+
+#[cfg(not(unix))]
+fn set_shared(_path: &Path, _mode: u32) -> Result<(), WriteError> {
+    Ok(())
+}
+
 /// Refuses a destination that holds anything.
 fn destination_state(destination: &Path) -> Result<Destination, WriteError> {
     let metadata = match fs::symlink_metadata(destination) {

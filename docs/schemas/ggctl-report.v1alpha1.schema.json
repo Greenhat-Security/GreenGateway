@@ -15,7 +15,7 @@
       "const": "GgctlReport"
     },
     "command": {
-      "enum": ["version", "schema", "init", "validate", "pin", "convert", "doctor", "diff", "plan", "apply", "status", "history", "rollback", "ledger seed", "ledger verify", "ledger rollback", "backup create", "backup verify", "backup restore", "policy lint", "policy test", "policy explain", "policy replay", "evidence verify"]
+      "enum": ["version", "schema", "init", "validate", "pin", "convert", "doctor", "diff", "plan", "apply", "status", "history", "rollback", "ledger seed", "ledger verify", "ledger rollback", "backup create", "backup verify", "backup restore", "deploy render", "policy lint", "policy test", "policy explain", "policy replay", "evidence verify"]
     },
     "exitCode": {
       "type": "integer",
@@ -190,6 +190,14 @@
     },
     {
       "if": {
+        "properties": {"command": {"const": "deploy render"}}
+      },
+      "then": {
+        "properties": {"result": {"$ref": "#/$defs/deployRenderResult"}}
+      }
+    },
+    {
+      "if": {
         "properties": {"command": {"const": "policy lint"}}
       },
       "then": {
@@ -238,7 +246,7 @@
         "code": {
           "description": "The stable family.reason code. docs/ggctl.md lists every ggctl code by family, docs/configuration-bundles.md every bundle reader code, and docs/archive-admission.md every archive admission code.",
           "type": "string",
-          "pattern": "^(usage|credential|trust|remote|input|change|policy|evidence|compat|schema|mcp|validate|doctor|diff|env|config|source|init|convert|pin|state_dir|ledger|backup|restore|output|internal|bundle|syntax|json|yaml|reference|secret|resource|profile|archive)\\.[a-z][a-z0-9_]*$"
+          "pattern": "^(usage|credential|trust|remote|input|change|render|policy|evidence|compat|schema|mcp|validate|doctor|diff|env|config|source|init|convert|pin|state_dir|ledger|backup|restore|output|internal|bundle|syntax|json|yaml|reference|secret|resource|profile|archive)\\.[a-z][a-z0-9_]*$"
         },
         "severity": {
           "enum": ["error", "warning", "info"]
@@ -1576,6 +1584,42 @@
           }
         },
         "diagnosticsTruncated": {"const": true}
+      }
+    },
+    "deployRenderResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "written", "files"],
+      "properties": {
+        "target": {
+          "enum": ["compose", "kubernetes", "cloudflare"]
+        },
+        "written": {
+          "description": "The files are at the --output directory.",
+          "type": "boolean"
+        },
+        "bundle": {
+          "description": "BUNDLE, once its manifest was read.",
+          "$ref": "#/$defs/bundle"
+        },
+        "files": {
+          "description": "The path of each file written, beneath --output and with / separators. Empty when nothing was written.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)?$"
+          }
+        },
+        "notProjectable": {
+          "description": "The deployment document path of each setting the target cannot serve as the bundle states it. Absent when there is none.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^/spec(/[a-z_]+)*$"
+          }
+        }
       }
     },
     "policyLintResult": {

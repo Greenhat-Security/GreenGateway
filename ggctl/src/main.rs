@@ -26,6 +26,7 @@ mod cli;
 mod completion;
 mod convert;
 mod credential;
+mod deploy;
 mod diagnostic;
 mod diff;
 mod doctor;

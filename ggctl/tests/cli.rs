@@ -238,7 +238,7 @@ fn every_command_has_a_manual_page_naming_every_option_its_help_lists() {
         .filter_map(|command| command.split_once(' ').map(|(family, _)| family))
         .collect();
     topics.dedup();
-    assert_eq!(topics, ["ledger", "backup", "policy", "evidence"]);
+    assert_eq!(topics, ["ledger", "backup", "deploy", "policy", "evidence"]);
     topics.extend(&commands);
     for command in topics {
         // A page is named by its words joined with hyphens, and roff escapes
@@ -3102,4 +3102,80 @@ fn a_change_with_bad_arguments_sends_nothing() {
         assert_eq!(ggctl(words, None).status.code(), Some(2), "{words:?}");
     }
     assert!(gateway.requests().is_empty());
+}
+
+#[test]
+fn deploy_render_writes_readable_files_and_echoes_no_path() {
+    let bundle = Bundle::new("{\"schema_version\": \"0.1.0\", \"default_action\": \"deny\"}\n");
+    let parent = Bundle::new("{\"schema_version\": \"0.1.0\"}\n");
+    let output_directory = parent.0.join("rendered");
+    let rendered = output_directory.to_str().expect("UTF-8");
+    let image = format!(
+        "registry.example.test/greengateway@sha256:{}",
+        "a".repeat(64)
+    );
+    let output = ggctl(
+        &[
+            "deploy",
+            "render",
+            bundle.path(),
+            "--target",
+            "compose",
+            "--image",
+            &image,
+            "--output",
+            rendered,
+            "--format",
+            "json",
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let found = report(&output);
+    assert_eq!(found["command"], "deploy render");
+    assert_eq!(found["result"]["written"], true);
+    assert_path_not_echoed(&output, rendered);
+    assert_path_not_echoed(&output, bundle.path());
+    let rendered_bundle = output_directory.join("bundle");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // The container's account, which is not this one, reads the bundle.
+        for (path, mode) in [
+            (output_directory.clone(), 0o755),
+            (rendered_bundle.clone(), 0o755),
+            (rendered_bundle.join("bundle.yaml"), 0o644),
+        ] {
+            let found = std::fs::metadata(&path).expect("metadata").permissions();
+            assert_eq!(found.mode() & 0o777, mode, "{}", path.display());
+        }
+    }
+    // What was rendered is the same bundle, ready to mount.
+    let output = ggctl(
+        &[
+            "validate",
+            rendered_bundle.to_str().expect("UTF-8"),
+            "--strict",
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+
+    // Rendering over it is refused.
+    let output = ggctl(
+        &[
+            "deploy",
+            "render",
+            bundle.path(),
+            "--target",
+            "kubernetes",
+            "--image",
+            &image,
+            "--output",
+            rendered,
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(5));
+    assert!(text(&output.stderr).contains("output.destination_exists"));
 }

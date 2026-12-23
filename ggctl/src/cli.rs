@@ -186,6 +186,7 @@ const COMMAND_NAMES: &[&str] = &[
     "backup create",
     "backup verify",
     "backup restore",
+    "deploy render",
     "policy lint",
     "policy test",
     "policy explain",
@@ -213,6 +214,7 @@ pub(crate) const HELP_TOPICS: &[&str] = &[
     "rollback",
     "ledger",
     "backup",
+    "deploy",
     "policy",
     "evidence",
     "mcp-config",
@@ -221,13 +223,15 @@ pub(crate) const HELP_TOPICS: &[&str] = &[
 ];
 const LEDGER_COMMANDS: &[&str] = &["seed", "verify", "rollback"];
 const BACKUP_COMMANDS: &[&str] = &["create", "verify", "restore"];
+const DEPLOY_COMMANDS: &[&str] = &["render"];
 const POLICY_COMMANDS: &[&str] = &["lint", "test", "explain", "replay"];
 const EVIDENCE_COMMANDS: &[&str] = &["verify"];
 /// The second word of every family's commands, once each, which
 /// `ggctl help FAMILY SUBCOMMAND` accepts; the family decides which of them
 /// it has.
 const SUBCOMMANDS: &[&str] = &[
-    "seed", "verify", "rollback", "create", "restore", "lint", "test", "explain", "replay",
+    "seed", "verify", "rollback", "create", "restore", "render", "lint", "test", "explain",
+    "replay",
 ];
 
 const FORMAT: OptionSpec = OptionSpec {
@@ -368,6 +372,24 @@ const OUTPUT: OptionSpec = OptionSpec {
     value: Some(("DIR", ValueKind::Path)),
     repeatable: false,
     help: "the bundle directory to create: it must not exist, or must be an empty directory",
+};
+const TARGET: OptionSpec = OptionSpec {
+    name: "--target",
+    value: Some(("TARGET", ValueKind::Choice(crate::deploy::TARGETS))),
+    repeatable: false,
+    help: "the platform to render for (required)",
+};
+const RENDER_OUTPUT: OptionSpec = OptionSpec {
+    name: "--output",
+    value: Some(("DIR", ValueKind::Path)),
+    repeatable: false,
+    help: "the directory to create (required): it must not exist, or must be an empty directory",
+};
+const IMAGE: OptionSpec = OptionSpec {
+    name: "--image",
+    value: Some(("IMAGE", ValueKind::Text)),
+    repeatable: false,
+    help: "the gateway image to run, pinned as NAME@sha256:DIGEST; required for compose and kubernetes, refused for cloudflare, whose image is built from the repository",
 };
 const ANSWERS: OptionSpec = OptionSpec {
     name: "--answers",
@@ -626,6 +648,17 @@ pub(crate) const FAMILIES: &[FamilySpec] = &[
         ],
         commands: BACKUP_COMMANDS,
         hint: "run `ggctl help backup` for the backup commands",
+    },
+    FamilySpec {
+        name: "deploy",
+        summary: "Render the files a platform runs a configuration bundle with",
+        description: &[
+            "Writes files for Docker Compose, Kubernetes or a Cloudflare Worker from a bundle, \
+             and the steps to apply them. ggctl deploys nothing: it calls no platform tool and \
+             makes no network request.",
+        ],
+        commands: DEPLOY_COMMANDS,
+        hint: "run `ggctl help deploy` for the deploy commands",
     },
     FamilySpec {
         name: "policy",
@@ -1109,6 +1142,27 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         arguments: &[ARCHIVE],
         options: &[RESTORE_STATE_DIR, REPLACE_EXISTING_STATE, FORMAT],
         run: crate::backup::restore,
+    },
+    CommandSpec {
+        name: "deploy render",
+        summary: "Render a bundle's Compose, Kubernetes or Cloudflare deployment files",
+        description: &[
+            "Reads the bundle in the directory BUNDLE as validate --strict does and writes a \
+             new directory with the files the platform needs to run it and a README.md with the \
+             steps, always the same bytes for the same bundle, target and image. No secret is \
+             written: README.md names each file the operator supplies.",
+            "compose and kubernetes mount the bundle read-only and pin --image by digest. \
+             cloudflare has nowhere to mount a bundle, so its settings become Worker variables; \
+             a setting that cannot be one, such as a secret reference or an admin listener of \
+             its own, is refused and never dropped.",
+            "It deploys nothing, makes no network request and reads no environment variable. \
+             Exits 0 when written, 3 for an invalid bundle or one the target cannot serve, 5 \
+             when --output is not empty, and 1 when the bundle could not be read or the files \
+             could not be written.",
+        ],
+        arguments: &[BUNDLE],
+        options: &[TARGET, IMAGE, RENDER_OUTPUT, FORMAT],
+        run: crate::deploy::render,
     },
     CommandSpec {
         name: "policy lint",
