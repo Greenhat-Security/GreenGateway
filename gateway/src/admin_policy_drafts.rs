@@ -364,7 +364,10 @@ fn authorized_draft_store<'a>(
 )> {
     let rbac_state = authorized_policy_state(state, principal, permission)
         .map_err(|error| Box::new(policy_admin_authz_error_response(error)))?;
-    if !policy_authority_configured(state) {
+    // A draft exists to be published, which a bundle-owned policy never is.
+    if permission == ADMIN_POLICY_WRITE_PERMISSION {
+        require_writable_policy(state)?;
+    } else if !policy_authority_configured(state) {
         return Err(Box::new(policy_not_configured()));
     }
     let Some(store) = state.draft_store.as_ref() else {

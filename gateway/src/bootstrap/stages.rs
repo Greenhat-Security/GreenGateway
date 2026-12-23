@@ -106,7 +106,9 @@ impl ServingFailure {
 /// Source selection checks for competing environment settings before any I/O.
 /// Environment mode hands the shared compiler only the environment reader and
 /// passes its result to every stage. Bundle mode reads one pinned generation,
-/// checks its standalone state requirements and stops before activation.
+/// locks the state directory its standalone stores need, compiles it with the
+/// host's bootstrap inputs and passes that result, with the policy and tools
+/// documents only the bundle may change, to the same stages.
 ///
 /// Under `AUTHORITY_EVIDENCE_DURABILITY=required` startup stops after the
 /// compiler and before preflight: nothing evidences the activation of the
@@ -122,12 +124,14 @@ pub(crate) async fn start_serving<S: StartupStages>(
     mut get_var: impl FnMut(&str) -> Result<String, std::env::VarError>,
 ) -> Result<(), StartupFailure> {
     let selected = config::source::select(&mut get_var).map_err(StartupFailure::Configuration)?;
-    let plan = match selected {
+    let config = match selected {
         config::source::SelectedSource::Environment => {
-            config::compile(get_var).map_err(StartupFailure::Configuration)?
+            config::into_config(config::compile(get_var).map_err(StartupFailure::Configuration)?)
         }
         config::source::SelectedSource::Bundle(mount) => {
-            use gateway_config::bundle::{read_bundle, ProductionValidators, ReadOptions};
+            use gateway_config::bundle::{
+                read_bundle, BindRefusal, ProductionValidators, ReadOptions,
+            };
             let report = read_bundle(
                 &mount.directory,
                 ReadOptions::default(),
@@ -151,23 +155,34 @@ pub(crate) async fn start_serving<S: StartupStages>(
                 })
                 .transpose()
                 .map_err(StartupFailure::StateDirectory)?;
-            let _mounted_plan = bundle
+            // A deployment whose plan needs what this build does not bind yet,
+            // a secret reference or PostgreSQL, is refused, never served
+            // without it.
+            let unavailable = || StartupFailure::Configuration(config::source::mode_unavailable());
+            let (plan, directory) = bundle
                 .bind_mounted(directory, get_var)
-                .map_err(StartupFailure::Bundle)?;
-            // Activation must install the validated resources as read-only
-            // authorities before the gateway can serve this configuration.
-            return Err(StartupFailure::Configuration(
-                config::source::mode_unavailable(),
-            ));
+                .map_err(|refusal| match refusal {
+                    BindRefusal::Bundle(diagnostics) => StartupFailure::Bundle(diagnostics),
+                    BindRefusal::Bootstrap(error) => StartupFailure::Configuration(error),
+                })?
+                .ok_or_else(unavailable)?
+                .into_parts();
+            let mut config = config::into_config(plan);
+            config.bundle = Some(
+                config::bundle::BundleAuthority::new(bundle, directory).ok_or_else(unavailable)?,
+            );
+            config
         }
     };
-    let config = config::into_config(plan);
+    // Held until serving has ended, and with it the lock on the state
+    // directory every standalone store of a bundle lives in.
+    let _bundle = config.bundle.clone();
     // Required authority evidence refuses to start until the activation of
     // this configuration can be proven durably recorded (issue #425, owner
     // decision 2 of 2026-11-19; the proof is issue #242's). The check comes
     // after the compiler, so its refusals are reported first, and before
     // preflight, so nothing is connected, migrated, published or seeded.
-    // Bundle mode stops above; bundle serving must pass this check too.
+    // It covers a mounted bundle's configuration the same way.
     if let Some(refusal) = crate::authority_events::required::startup_refusal(&config) {
         return Err(StartupFailure::AuthorityEvidence(refusal));
     }
@@ -318,6 +333,7 @@ impl StartupStages for ProcessStartup {
         let shutdown_config = ShutdownConfig::from_config(&config);
         let shutdown_budget = Duration::from_millis(config.shutdown_timeout_ms);
         let lifecycle = GatewayLifecycle::new();
+        let bundle = config.bundle.clone();
         let overrides = GatewayAppBuildOverrides {
             lifecycle: Some(lifecycle.clone()),
             ha_identity: ha_foundation
@@ -418,6 +434,17 @@ impl StartupStages for ProcessStartup {
             }
             apps
         };
+        if let Some(bundle) = bundle {
+            // The first start from a restored state directory records the
+            // restore before anything is served from it.
+            if let Some(directory) = bundle.state_directory() {
+                if let Err(error) = config::restore::record_restore(directory, &audit_log).await {
+                    stop_unserved_gateway(&lifecycle, shutdown_budget).await;
+                    return Err(Box::new(error));
+                }
+            }
+            lifecycle.announce_configuration(bundle.activated_event());
+        }
         Ok(ActivatedGateway {
             apps,
             listen,

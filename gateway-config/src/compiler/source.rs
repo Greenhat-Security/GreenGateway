@@ -1,5 +1,5 @@
 //! Selects the configuration authority before compiling any of its inputs
-//! (ADR-0008). Bundle and ledger activation are still unavailable.
+//! (ADR-0008). Ledger activation is still unavailable.
 
 use std::env::VarError;
 
@@ -97,6 +97,15 @@ impl MountedBundle {
             (path, _) => Ok(path),
         }
     }
+}
+
+/// Bootstrap inputs that hold no text the compiler can read.
+pub(crate) fn invalid_bootstrap(settings: &[&'static str]) -> ConfigError {
+    let refused: Vec<_> = settings
+        .iter()
+        .map(|&setting| (setting, SourceRefusal::InvalidSelector))
+        .collect();
+    source_error(&refused)
 }
 
 pub fn mode_unavailable() -> ConfigError {

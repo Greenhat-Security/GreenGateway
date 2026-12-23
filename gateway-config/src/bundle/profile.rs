@@ -21,7 +21,7 @@
 
 use super::{
     diagnostic::{BundleDiagnostic, Code, Pointer},
-    document::{member, Profile},
+    document::{member, Manifest, Profile, ResourceSource},
     settings::{at_setting, SettingValue, Settings},
     source::FileName,
     syntax::{Node, Value},
@@ -219,6 +219,41 @@ fn provider_transports(
                 ));
             }
         }
+    }
+}
+
+/// Refuses a standalone manifest that leaves a resource without a writer. A
+/// standalone gateway keeps no policy or tools store of its own, so
+/// `source: server` names an authority that does not exist there, and a
+/// profile that requires a deny-by-default policy is not met by none.
+pub(crate) fn resource_authority(
+    rules: &ProfileRules,
+    cluster: bool,
+    manifest: &Manifest,
+    diagnostics: &mut Vec<BundleDiagnostic>,
+) {
+    if cluster {
+        return;
+    }
+    let resources = Pointer::root().member("spec").member("resources");
+    let file = FileName::manifest();
+    for (name, source) in [("policy", &manifest.policy), ("tools", &manifest.tools)] {
+        if matches!(source, Some(ResourceSource::Server)) {
+            diagnostics.push(BundleDiagnostic::at(
+                Code::SourceUnsupported,
+                &file,
+                resources.member(name).member("source"),
+                None,
+            ));
+        }
+    }
+    if manifest.policy.is_none() && rules.profile != Profile::Development {
+        diagnostics.push(rules.diagnostic(BundleDiagnostic::at(
+            Code::PolicyDefaultAllow,
+            &file,
+            resources,
+            None,
+        )));
     }
 }
 

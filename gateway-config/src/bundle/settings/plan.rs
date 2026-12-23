@@ -19,8 +19,11 @@ use super::{
     STORES_PATH,
 };
 use crate::{
-    bundle::{syntax::Node, value::SecretReference, BundleDiagnostic, Code, FileName, Profile},
-    catalog::{self, Field, Sensitivity},
+    bundle::{
+        syntax::Node, value::SecretReference, BindRefusal, BundleDiagnostic, Code, FileName,
+        Profile,
+    },
+    catalog::{self, BundleMapping, Field, Sensitivity},
     compiler::{self, plan::SecretSlots, ConfigPlan},
     state_dir::StateDirectory,
 };
@@ -54,6 +57,42 @@ impl Compiled {
     }
 }
 
+/// Whether `name` is a bootstrap input no deployment setting asks for: every
+/// one but the listener mounts, which their listeners' settings call for.
+fn is_host_input(name: &str) -> bool {
+    super::listeners::mount_path(name).is_none()
+        && catalog::field(name)
+            .is_some_and(|field| matches!(field.bundle, BundleMapping::Bootstrap(_)))
+}
+
+/// Every bootstrap input the host sets beside a bundle, other than the
+/// listener mounts `listener_bootstrap` pairs with the deployment's
+/// listeners. The compiler decides what each is worth: one this deployment
+/// would never read is refused there, as it is in the environment.
+pub(in crate::bundle) fn host_bootstrap(
+    mut get_var: impl FnMut(&str) -> Result<String, VarError>,
+) -> Result<BTreeMap<&'static str, String>, compiler::ConfigError> {
+    let mut bound = BTreeMap::new();
+    let mut refused = Vec::new();
+    for field in catalog::FIELDS
+        .iter()
+        .filter(|field| is_host_input(field.environment))
+    {
+        match get_var(field.environment) {
+            Ok(value) => {
+                bound.insert(field.environment, value);
+            }
+            Err(VarError::NotPresent) => {}
+            Err(VarError::NotUnicode(_)) => refused.push(field.environment),
+        }
+    }
+    if refused.is_empty() {
+        Ok(bound)
+    } else {
+        Err(compiler::source::invalid_bootstrap(&refused))
+    }
+}
+
 impl Settings {
     pub(in crate::bundle) fn compile_plan(
         &self,
@@ -62,8 +101,8 @@ impl Settings {
         document: &Node,
         file: &FileName,
         bound_stores: Option<(&StateDirectory, &[StandaloneStore])>,
-        listener_bootstrap: Option<BTreeMap<&'static str, String>>,
-    ) -> Result<Option<Compiled>, Vec<BundleDiagnostic>> {
+        host_bootstrap: Option<BTreeMap<&'static str, String>>,
+    ) -> Result<Option<Compiled>, BindRefusal> {
         let Some(CompilerInputs {
             values: mut inputs,
             slots,
@@ -71,7 +110,7 @@ impl Settings {
             bootstrap,
             development_listen_default,
             login_placed,
-        }) = self.compiler_inputs(profile, document, file, bound_stores, listener_bootstrap)?
+        }) = self.compiler_inputs(profile, document, file, bound_stores, host_bootstrap)?
         else {
             return Ok(None);
         };
@@ -112,10 +151,23 @@ impl Settings {
                 if error.diagnostics().is_empty() {
                     refuse(None);
                 }
-                for issue in error.diagnostics() {
+                // A host input with no document setting of its own is reported
+                // by its variable: no place in the bundle is at fault.
+                let (host, document): (Vec<_>, Vec<_>) =
+                    error.diagnostics().iter().partition(|issue| {
+                        issue
+                            .variable
+                            .is_some_and(|name| bootstrap.contains(name) && is_host_input(name))
+                    });
+                for issue in document {
                     refuse(issue.variable.and_then(catalog::field));
                 }
-                return Err(diagnostics);
+                if diagnostics.is_empty() && !host.is_empty() {
+                    return Err(BindRefusal::Bootstrap(
+                        compiler::ConfigError::from_diagnostics(host.into_iter().cloned()),
+                    ));
+                }
+                return Err(diagnostics.into());
             }
         };
         if diagnostics.is_empty() {
@@ -125,7 +177,7 @@ impl Settings {
                 references,
             }))
         } else {
-            Err(diagnostics)
+            Err(diagnostics.into())
         }
     }
 
@@ -137,7 +189,7 @@ impl Settings {
         document: &Node,
         file: &FileName,
         bound_stores: Option<(&StateDirectory, &[StandaloneStore])>,
-        listener_bootstrap: Option<BTreeMap<&'static str, String>>,
+        host_bootstrap: Option<BTreeMap<&'static str, String>>,
     ) -> Result<Option<CompilerInputs>, Vec<BundleDiagnostic>> {
         let unsupported = |path: &'static str| {
             vec![at_setting(
@@ -147,8 +199,8 @@ impl Settings {
                 path.split('/').skip(1),
             )]
         };
-        let listeners_bound = listener_bootstrap.is_some();
-        let mut inputs = listener_bootstrap.unwrap_or_default();
+        let host_bound = host_bootstrap.is_some();
+        let mut inputs = host_bootstrap.unwrap_or_default();
         let mut login = LoginClient::default();
         for setting in &self.own {
             match (setting.member.path, &setting.value) {
@@ -186,7 +238,7 @@ impl Settings {
                     | "/spec/listeners/public/client_certificate_crl"
                     | "/spec/listeners/admin/client_certificate_crl",
                     SettingValue::Word("required"),
-                ) if listeners_bound => {}
+                ) if host_bound => {}
                 // The admin login client joins its provider's entry below.
                 ("/spec/admin_login/client_id", SettingValue::Text(value)) => {
                     login.client_id = Some(value);

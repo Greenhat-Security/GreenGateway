@@ -106,6 +106,7 @@ async fn runs_harness(store: Option<Arc<dyn storage::PolicyEvidenceRunStore>>) -
         middleware::rbac::RbacState::new(live_policy, Vec::new(), false, audit_log.clone());
     let policy_state = PolicyAdminState {
         policy_file: Some(policy.path.clone()),
+        bundle: None,
         rbac_state: Some(rbac_state),
         history_store: Some(Arc::new(history) as Arc<dyn storage::PolicyHistory>),
         draft_store: None,

@@ -49,6 +49,9 @@ struct GatewayLifecycleInner {
     response_stream_cancellation: CancellationToken,
     response_stream_tasks: TaskTracker,
     response_stream_registration_open: Mutex<bool>,
+    /// The event that names the configuration this process activated,
+    /// recorded once its listeners are bound and before it is ready.
+    configuration_activated: Mutex<Option<audit::AuditEvent>>,
 }
 
 impl Default for GatewayLifecycle {
@@ -67,10 +70,39 @@ impl GatewayLifecycle {
                 response_stream_cancellation: CancellationToken::new(),
                 response_stream_tasks: TaskTracker::new(),
                 response_stream_registration_open: Mutex::new(true),
+                configuration_activated: Mutex::new(None),
             }),
         };
         lifecycle.publish_phase_gauges();
         lifecycle
+    }
+
+    /// Record `event` when the gateway becomes ready, and not before: until
+    /// its listeners are bound, no configuration is active.
+    pub(crate) fn announce_configuration(&self, event: audit::AuditEvent) {
+        *self
+            .inner
+            .configuration_activated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(event);
+    }
+
+    /// Admit the activated configuration's event, if there is one, then
+    /// `gateway.ready`.
+    fn emit_ready(&self, audit_log: &audit::AuditLog) -> std::io::Result<()> {
+        let activated = self
+            .inner
+            .configuration_activated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(event) = activated {
+            emit_control_event(audit_log, event)?;
+        }
+        emit_control_event(
+            audit_log,
+            gateway_event(audit::event::GATEWAY_READY, json!({})),
+        )
     }
 
     pub(crate) fn mark_ready(&self) {
@@ -458,10 +490,7 @@ async fn serve_gateway_with_signals(
                 }),
             ));
 
-            if let Err(error) = emit_control_event(
-                &audit_log,
-                gateway_event(audit::event::GATEWAY_READY, json!({})),
-            ) {
+            if let Err(error) = lifecycle.emit_ready(&audit_log) {
                 let _ = drain_audit(&audit_log, shutdown_config.audit_drain_timeout).await;
                 return Err(error);
             }
@@ -528,10 +557,7 @@ async fn serve_gateway_with_signals(
                 }),
             ));
 
-            if let Err(error) = emit_control_event(
-                &audit_log,
-                gateway_event(audit::event::GATEWAY_READY, json!({})),
-            ) {
+            if let Err(error) = lifecycle.emit_ready(&audit_log) {
                 let _ = drain_audit(&audit_log, shutdown_config.audit_drain_timeout).await;
                 return Err(error);
             }

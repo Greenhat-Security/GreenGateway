@@ -93,8 +93,8 @@ async fn policy_put(state: PolicyAdminState, request: AxumRequest) -> Response {
             Ok(rbac_state) => rbac_state,
             Err(error) => return policy_admin_authz_error_response(error),
         };
-    if !policy_authority_configured(&state) {
-        return policy_not_configured();
+    if let Err(response) = require_writable_policy(&state) {
+        return *response;
     }
 
     let body = match read_request_body(body, state.max_body_size).await {
@@ -235,8 +235,8 @@ async fn policy_rollback(
             Ok(rbac_state) => rbac_state,
             Err(error) => return policy_admin_authz_error_response(error),
         };
-    if !policy_authority_configured(&state) {
-        return policy_not_configured();
+    if let Err(response) = require_writable_policy(&state) {
+        return *response;
     }
     let Some(history_store) = state.history_store.as_ref() else {
         return policy_history_not_configured();
@@ -1543,18 +1543,30 @@ pub(super) fn split_authorized_policy_mutation_request(
         Ok(rbac_state) => rbac_state,
         Err(error) => return Err(Box::new(policy_admin_authz_error_response(error))),
     };
-    if !policy_authority_configured(state) {
-        return Err(Box::new(policy_not_configured()));
-    }
+    require_writable_policy(state)?;
 
     Ok((parts, body, principal, rbac_state))
 }
 
-/// Whether any policy authority is wired: the standalone file, or cluster
-/// mode's PostgreSQL control plane. One of the two must exist for the
+/// Refuses a policy change this deployment has no writer for: `404` when no
+/// policy is configured, `409` when the mounted bundle is its only writer.
+/// Every handler asks after authorization, so an unauthorized caller learns
+/// neither.
+pub(super) fn require_writable_policy(state: &PolicyAdminState) -> ResponseResult<()> {
+    if state.bundle.is_some() {
+        return Err(Box::new(resource_managed_by_bundle()));
+    }
+    if !policy_authority_configured(state) {
+        return Err(Box::new(policy_not_configured()));
+    }
+    Ok(())
+}
+
+/// Whether any policy authority is wired: the standalone file, the mounted
+/// bundle, or cluster mode's PostgreSQL control plane. One of them must exist for the
 /// mutation endpoints to have anything to commit to.
 pub(super) fn policy_authority_configured(state: &PolicyAdminState) -> bool {
-    if state.policy_file.is_some() {
+    if state.policy_file.is_some() || state.bundle.is_some() {
         return true;
     }
     #[cfg(feature = "postgres")]
@@ -3115,7 +3127,10 @@ pub(super) async fn commit_policy_mutation(
     let Some(policy_file) = context.state.policy_file.as_deref() else {
         return Err(PolicyMutationFailure::refused(
             PolicyCommitRefusal::Failed,
-            policy_not_configured(),
+            match require_writable_policy(context.state) {
+                Err(response) => *response,
+                Ok(()) => policy_not_configured(),
+            },
         ));
     };
 

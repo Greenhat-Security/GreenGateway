@@ -6009,6 +6009,13 @@
             "file": "gateway/tests/audit_durability_startup.rs"
           },
           {
+            "name": "bundle_startup",
+            "kind": [
+              "test"
+            ],
+            "file": "gateway/tests/bundle_startup.rs"
+          },
+          {
             "name": "connection_admin_contract",
             "kind": [
               "test"
@@ -11323,7 +11330,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::lifecycle::serve_gateway_with_signals#1",
-      "sha256": "63aa04a180f9efb6420ee7ae16f0e004b8c6f4491bada2b2d2a16039aae5d63e",
+      "sha256": "ca617b4c547ba9a5c0e735c238f06ed95745910fe0223e31dcf764532d48d06c",
       "owner": "GreenGateway maintainers",
       "purpose": "Inbound listener binding, TLS wrapping, admission or lifecycle management under operator configuration."
     },
@@ -17125,16 +17132,6 @@
       "sha256": "2f61a3ef4e1fd26c84368c0da60683b9e21fb3e22ea1678e6bd7f533392b130e",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/config/restore.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::config::restore::file_attributes#1",
-      "sha256": "8e22caf29fe6590ed0d9fa20b0a1d6a587b5935f30836b2073e7f477913fdb56",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Narrow cfg_attr(not(test), expect(dead_code)) for the gateway's restore-marker start step, which the bundle and ledger startup modes (later #242 slices) will call: it reads the marker through the shared library, records config.restore_detected through the existing audit log and removes the marker, and has no transport or process capability."
     },
     {
       "file": "gateway-config/src/backup/marker.rs",

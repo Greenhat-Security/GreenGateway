@@ -162,8 +162,12 @@ fn advice_and_skips_never_fail_the_doctor() {
         )
     );
 
-    // A policy left to the server is not checked here.
+    // A policy left to a cluster's control plane is not checked here.
     let fixture = Fixture::valid();
+    fixture.write(
+        "deployment.yaml",
+        "apiVersion: greengateway.dev/v1alpha1\nkind: GatewayDeployment\nspec:\n  profile: production\n  state:\n    backend: postgres\n",
+    );
     fixture.pin("      source: server\n");
     let (exit, captured) = run(&["doctor", fixture.path(), "--format", "json"]);
     assert_eq!(exit, Exit::Success);

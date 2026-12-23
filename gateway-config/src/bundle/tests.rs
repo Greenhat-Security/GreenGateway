@@ -1473,6 +1473,7 @@ fn mounted_listener_paths_require_exact_declarations_and_keep_bootstrap_provenan
         };
         assert!(
             issues
+                .bundle_diagnostics()
                 .iter()
                 .any(|issue| issue.code == Code::InvalidListenerSetting
                     && issue.pointer.to_string() == expected),
@@ -1487,6 +1488,7 @@ fn mounted_listener_paths_require_exact_declarations_and_keep_bootstrap_provenan
             panic!("invalid key list was accepted")
         };
         assert!(issues
+            .bundle_diagnostics()
             .iter()
             .any(|issue| issue.pointer.to_string() == "/spec/listeners/public/tls"));
         assert!(!format!("{issues:?}").contains(CANARY));
@@ -1590,8 +1592,13 @@ fn an_accepted_bundle_keeps_its_exact_files_in_order() {
         ]
     );
 
-    // A resource the server supplies has no file.
+    // A resource the server supplies has no file. Only a cluster has a store
+    // that could supply one.
     let server = TempBundle::complete("source-files-server");
+    server.write(
+        "deployment.yaml",
+        format!("{DEPLOYMENT_YAML}  state:\n    backend: postgres\n").as_bytes(),
+    );
     let manifest = server.manifest();
     let start = manifest
         .find(
@@ -3084,6 +3091,7 @@ fn an_invalid_admin_login_with_client_members_reports_this_diagnostic_list() {
             panic!("{case}: an unusable login provider must refuse the compile");
         };
         let refused: Vec<_> = refused
+            .bundle_diagnostics()
             .iter()
             .map(|issue| (issue.code, issue.pointer.to_string()))
             .collect();
@@ -3196,6 +3204,7 @@ fn an_invalid_mounted_reference_bundle_is_refused_at_bind() {
         panic!("an unrelated refusal must refuse the bound reference bundle");
     };
     assert!(issues
+        .bundle_diagnostics()
         .iter()
         .any(|issue| issue.code == Code::InvalidDeploymentSetting
             && issue.pointer.to_string() == "/spec/trusted_proxies/cidrs"));
@@ -3210,6 +3219,7 @@ fn an_invalid_mounted_reference_bundle_is_refused_at_bind() {
         };
         assert!(
             issues
+                .bundle_diagnostics()
                 .iter()
                 .any(|issue| issue.code == Code::InvalidDeploymentSetting
                     && issue.pointer.to_string() == "/spec/trusted_proxies/cidrs"),
@@ -3343,4 +3353,59 @@ fn the_login_client_merges_into_the_named_provider_entry() {
     assert_eq!(*setting, crate::compiler::AUTH_PROVIDERS);
     assert_eq!(slot.pointer, "/1/client_secret");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn a_standalone_bundle_must_supply_the_resources_it_names() {
+    // A standalone gateway has no store that could supply either resource.
+    let bundle = TempBundle::complete("standalone-authority");
+    let manifest = bundle.manifest();
+    let (head, resources) = manifest
+        .split_once("  resources:\n")
+        .expect("resources declaration");
+    let (_, connections) = resources
+        .split_once("    connections:\n")
+        .expect("connections declaration");
+    let read = |profile: &str, resources: &str| {
+        let deployment = DEPLOYMENT_YAML.replace("production", profile);
+        bundle.write("deployment.yaml", deployment.as_bytes());
+        let head = head.replace(
+            &crate::bundle::sha256_pin(DEPLOYMENT_YAML.as_bytes()),
+            &crate::bundle::sha256_pin(deployment.as_bytes()),
+        );
+        bundle.write(
+            "bundle.yaml",
+            format!("{head}  resources:\n{resources}    connections:\n{connections}").as_bytes(),
+        );
+        let _ = fs::remove_file(bundle.root.join("policy.json"));
+        let _ = fs::remove_file(bundle.root.join("tools.json"));
+        bundle
+            .read()
+            .diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.pointer.to_string()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        read(
+            "production",
+            "    policy:\n      source: server\n    tools:\n      source: server\n"
+        ),
+        [
+            (
+                Code::SourceUnsupported,
+                "/spec/resources/policy/source".to_owned()
+            ),
+            (
+                Code::SourceUnsupported,
+                "/spec/resources/tools/source".to_owned()
+            ),
+        ]
+    );
+    // No policy at all would allow everything, which only development may.
+    assert_eq!(
+        read("production", ""),
+        [(Code::PolicyDefaultAllow, "/spec/resources".to_owned())]
+    );
+    assert_eq!(read("development", ""), []);
 }

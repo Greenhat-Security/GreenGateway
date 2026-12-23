@@ -151,6 +151,8 @@ pub const CONNECTION_DELEGATED_TOKEN_PURGE: &str = "connection.delegated_token_p
 pub const CONNECTION_DELEGATED_TOKEN_REVOCATION: &str = "connection.delegated_token_revocation";
 pub const CONNECTION_SECRET_RESOLUTION_FAILED: &str = "connection.secret_resolution_failed";
 pub const CONNECTION_UNSAFE_METHOD_REJECTED: &str = "connection.unsafe_method_rejected";
+/// A gateway started serving a configuration bundle (issue #242).
+pub const CONFIG_ACTIVATED: &str = "config.activated";
 pub const GATEWAY_READY: &str = "gateway.ready";
 pub const GATEWAY_SHUTDOWN_STARTED: &str = "gateway.shutdown_started";
 pub const GATEWAY_SHUTDOWN_COMPLETED: &str = "gateway.shutdown_completed";

@@ -861,8 +861,8 @@ async fn rule_suggestion_accept(
             Ok(rbac_state) => rbac_state,
             Err(error) => return policy_admin_authz_error_response(error),
         };
-    if !policy_authority_configured(&state.policy) {
-        return policy_not_configured();
+    if let Err(response) = require_writable_policy(&state.policy) {
+        return *response;
     }
 
     let id = id.trim();

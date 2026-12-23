@@ -5990,6 +5990,7 @@ mod cluster_policy_tests {
             Arc::new(BackgroundBudgetGate(runtime));
         let policy_state = PolicyAdminState {
             policy_file: None,
+            bundle: None,
             rbac_state: Some(rbac_state.clone().with_revision_gate(gate.clone())),
             history_store: Some(store.clone() as Arc<dyn storage::PolicyHistory>),
             draft_store: Some(draft_store),

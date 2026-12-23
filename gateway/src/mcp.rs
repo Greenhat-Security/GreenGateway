@@ -2762,6 +2762,7 @@ mod tests {
             openapi_spec_path: None,
             policy_file: None,
             tools_file: None,
+            bundle: None,
             policy_history_sqlite_path: None,
             policy_tests_required: false,
             cors_allow_origins: Vec::new(),

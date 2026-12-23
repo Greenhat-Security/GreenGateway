@@ -45,6 +45,8 @@ mod audit_stream_app_tests;
 mod auth_app_tests;
 #[path = "authority_evidence_app_tests.rs"]
 mod authority_evidence_app_tests;
+#[path = "bundle_mode_app_tests.rs"]
+mod bundle_mode_app_tests;
 #[path = "cluster_app_tests.rs"]
 mod cluster_app_tests;
 #[path = "document_keys_app_tests.rs"]
@@ -172,6 +174,7 @@ fn test_config(cors_allow_origins: Vec<&str>) -> config::Config {
         openapi_spec_path: None,
         policy_file: None,
         tools_file: None,
+        bundle: None,
         policy_history_sqlite_path: None,
         policy_tests_required: false,
         cors_allow_origins: cors_allow_origins.into_iter().map(str::to_owned).collect(),

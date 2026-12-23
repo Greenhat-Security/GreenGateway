@@ -142,7 +142,7 @@ Creates a new bundle in the directory `--output` for the deployment profile `--p
 - Standalone declares the SQLite audit store for required audit durability. Its state directory is supplied at startup. Cluster uses the PostgreSQL audit store and its own database bootstrap.
 - `ggctl` prompts for nothing, starts and deploys nothing, and makes no network request. The human result names the bundle, its digests, files and profile (marking `development` non-production) and the next step: review the files and run `ggctl validate --strict` on `DIR`. `--format json` writes one `GgctlReport` whose `result` holds `created`, `profile`, `topology`, `operator` and, once written, `bundle` as `validate` reports it.
 
-As for `validate`, the bundle is read back with the production policy and tools validators, and `gateway-config`'s tests hold every bundle `init` can write to them for every profile and kind of answer. No gateway reads a bundle yet, so the generated policy and tools documents are, today, also usable as `POLICY_FILE` and `TOOLS_FILE` in environment mode.
+As for `validate`, the bundle is read back with the production policy and tools validators, and `gateway-config`'s tests hold every bundle `init` can write to them for every profile and kind of answer. A gateway can [start from the bundle](configuration-bundles.md#starting-from-a-bundle), and the generated policy and tools documents are also usable as `POLICY_FILE` and `TOOLS_FILE` in environment mode.
 
 Exit codes: `0` written, `3` invalid answers (or an answers file over 64 KiB), `5` when `DIR` holds anything, `2` for an answers file that is not a regular file or that another account could change, `1` when the answers could not be read or the bundle could not be written.
 
@@ -648,7 +648,7 @@ A gateway serves its configuration capability document at `GET /v1{ADMIN_PREFIX}
 {"methods": ["GET"], "path_prefix": "/v1/admin/config", "permission": "admin:config:read"}
 ```
 
-The document states the gateway version, the configuration source mode, the configuration document versions the server accepts and the configuration operations it has enabled. Today a gateway reports environment mode with no documents and no operations, because nothing in the admin API accepts configuration yet.
+The document states the gateway version, the configuration source mode, the configuration document versions the server accepts and the configuration operations it has enabled. Today a gateway reports environment or bundle mode with no documents and no operations, because nothing in the admin API accepts configuration yet.
 
 Compatibility is exact. `ggctl` reads only the capability document versions it implements, and only as a closed document: a member it does not define, a duplicate member or a value outside its grammar makes the document unreadable as a whole (`compat.capabilities_invalid`), and another document version is `compat.unsupported_capabilities_version`. Both exit `3`, and a server that does not serve the document at all is `compat.capabilities_unavailable`. `version --server` still reports the gateway version when the document stated a well-formed one. The lists of documents and operations are open: a configuration command (later slices) asks only whether the one document version and operation it is about to use are listed, and refuses to proceed when they are not.
 
@@ -889,7 +889,7 @@ its effective line when present. These checks read only the supplied file.
 | `source.selector_without_mode` | 3 | A location selector is present in a mode that cannot use it. |
 | `source.missing_selector` | 3 | Bundle selection requires `GATEWAY_CONFIG_BUNDLE`. Ledger selection requires `GATEWAY_STATE_DIR`. |
 | `source.conflicting_environment` | 3 | A non-bootstrap environment setting is present alongside bundle or ledger selection. An empty assignment still counts. |
-| `source.mode_unavailable` | 3 | This build cannot activate the selected bundle or ledger. For offline bundle checks pass the bundle directory directly to `ggctl validate`. |
+| `source.mode_unavailable` | 3 | This build cannot start from ledger mode, or from a bundle that holds a secret reference or selects PostgreSQL. For offline bundle checks pass the bundle directory directly to `ggctl validate`. |
 
 ### Init diagnostics
 

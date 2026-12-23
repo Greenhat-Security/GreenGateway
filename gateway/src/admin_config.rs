@@ -5,7 +5,7 @@
 //! `GatewayCapabilities` document that `ggctl` reads before any
 //! configuration operation. The document is built by the shared
 //! `gateway-config` crate, the same one `ggctl` reads it with, so the two
-//! binaries cannot disagree about its shape. It reports environment mode, no
+//! binaries cannot disagree about its shape. It reports the source mode, no
 //! accepted configuration document and no enabled configuration operation,
 //! because nothing in this API accepts configuration yet; the later #242
 //! slices that add validate, plan and apply extend those lists.
@@ -28,8 +28,12 @@ pub(super) async fn config_capabilities_endpoint(
             return admin_permission_denied_response(permission)
         }
     }
-    let capabilities =
-        gateway_config::capabilities::GatewayCapabilities::environment(env!("CARGO_PKG_VERSION"));
+    use gateway_config::capabilities::{GatewayCapabilities, SourceMode};
+    let source_mode = match state.config.bundle {
+        Some(_) => SourceMode::Bundle,
+        None => SourceMode::Environment,
+    };
+    let capabilities = GatewayCapabilities::read_only(env!("CARGO_PKG_VERSION"), source_mode);
     let mut response = Json(capabilities).into_response();
     response
         .headers_mut()

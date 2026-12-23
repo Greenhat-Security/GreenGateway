@@ -4610,6 +4610,7 @@ async fn suggestions_admin_without_engine_answers_not_configured() {
             suggestion_engine: None,
             policy: PolicyAdminState {
                 policy_file: None,
+                bundle: None,
                 rbac_state: Some(rbac_state.clone()),
                 history_store: None,
                 draft_store: None,
@@ -9232,6 +9233,7 @@ mod cluster_discovery_tests {
                 )),
                 policy: PolicyAdminState {
                     policy_file: None,
+                    bundle: None,
                     rbac_state: Some(rbac_state.clone()),
                     history_store: Some(policy_store.clone() as Arc<dyn storage::PolicyHistory>),
                     draft_store: Some(

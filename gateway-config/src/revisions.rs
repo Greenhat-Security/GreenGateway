@@ -1168,6 +1168,27 @@ fn compile<C: PlanCompiler>(
     })
 }
 
+/// The semantic digest of a bundle the production validators accepted: the
+/// identity a plan and a revision record for the same content, insensitive to
+/// formatting and member order. `None` when a document has no normal form.
+pub fn bundle_semantic_digest(bundle: &crate::bundle::ProductionBundle) -> Option<String> {
+    let policy = match &bundle.policy {
+        Some(BundledResource::Bundle { document, .. }) => {
+            Some(ProductionCompiler.policy_value(document)?)
+        }
+        _ => None,
+    };
+    let tools = match &bundle.tools {
+        Some(BundledResource::Bundle {
+            schema_version,
+            document,
+            ..
+        }) => Some(ProductionCompiler.tools_value(schema_version, document)?),
+        _ => None,
+    };
+    semantic_digest(bundle, policy.as_ref(), tools.as_ref())
+}
+
 /// The `GGDIGEST` semantic frame of a compiled bundle's normalized form:
 /// its document version, name and profile, its deployment document, where
 /// each resource comes from with its normalized document, and the

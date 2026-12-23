@@ -1,0 +1,182 @@
+//! The admin API of a gateway serving a mounted configuration bundle (issue
+//! #242; ADR-0008, "Resource ownership"): the bundle's policy decides, its
+//! documents are readable, and no route can change them.
+use super::*;
+use gateway_config::{
+    bundle::{read_bundle_files, sha256_pin, FileName, ProductionValidators, ReadOptions},
+    capabilities::{self, GatewayCapabilities, SourceMode},
+};
+use std::collections::BTreeMap;
+
+const DEPLOYMENT: &str =
+    "apiVersion: greengateway.dev/v1alpha1\nkind: GatewayDeployment\nspec:\n  profile: production\n";
+const TOOLS: &str = r#"{"schema_version": "0.1.0", "tools": []}"#;
+
+/// Denies by default, so a request that reaches a handler shows the bundled
+/// policy is the one enforced.
+fn policy() -> String {
+    json!({
+        "schema_version": "0.1.0",
+        "id": "bundled-policy",
+        "default_action": "deny",
+        "roles": {
+            "owner": {"permissions": [
+                ADMIN_CONFIG_READ_PERMISSION,
+                ADMIN_STATUS_READ_PERMISSION,
+                ADMIN_POLICY_READ_PERMISSION,
+                ADMIN_POLICY_WRITE_PERMISSION,
+                ADMIN_SUGGESTIONS_READ_PERMISSION,
+                ADMIN_SUGGESTIONS_WRITE_PERMISSION,
+                ADMIN_TOOLS_READ_PERMISSION,
+                ADMIN_TOOLS_WRITE_PERMISSION
+            ]},
+            "viewer": {"permissions": [ADMIN_STATUS_READ_PERMISSION]}
+        },
+        "routes": [{
+            "path_prefix": "/v1/admin",
+            "permission": ADMIN_STATUS_READ_PERMISSION
+        }]
+    })
+    .to_string()
+}
+
+fn authority() -> Arc<config::bundle::BundleAuthority> {
+    let policy = policy();
+    let manifest = format!(
+        concat!(
+            "apiVersion: greengateway.dev/v1alpha1\n",
+            "kind: GatewayBundle\n",
+            "metadata:\n  name: bundle-mode\n",
+            "spec:\n",
+            "  deployment:\n    path: deployment.yaml\n    sha256: \"{}\"\n",
+            "  resources:\n",
+            "    policy:\n      source: bundle\n      path: policy.json\n",
+            "      schema_version: \"0.1.0\"\n      sha256: \"{}\"\n",
+            "    tools:\n      source: bundle\n      path: tools.json\n",
+            "      schema_version: \"0.1.0\"\n      sha256: \"{}\"\n",
+        ),
+        sha256_pin(DEPLOYMENT.as_bytes()),
+        sha256_pin(policy.as_bytes()),
+        sha256_pin(TOOLS.as_bytes()),
+    );
+    let file = |name| FileName::parse(name).expect("a valid name");
+    let report = read_bundle_files(
+        BTreeMap::from([
+            (file("bundle.yaml"), manifest.into_bytes()),
+            (file("deployment.yaml"), DEPLOYMENT.into()),
+            (file("policy.json"), policy.into_bytes()),
+            (file("tools.json"), TOOLS.into()),
+        ]),
+        ReadOptions::default(),
+        &ProductionValidators,
+    );
+    let bundle = report
+        .bundle
+        .unwrap_or_else(|| panic!("the bundle should read: {:?}", report.diagnostics));
+    config::bundle::BundleAuthority::new(bundle, None).expect("every document has a normal form")
+}
+
+fn bundle_router() -> Router {
+    let mut config = test_config(Vec::new());
+    config.auth_enabled = false;
+    config.bundle = Some(authority());
+    status_router(config, Instant::now())
+}
+
+async fn call(router: &Router, method: Method, uri: &str, role: &str) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, "Bearer test-token")
+        .header(header::IF_MATCH, "\"any\"")
+        .body(Body::from("{}"))
+        .expect("request should build");
+    request.extensions_mut().insert(test_principal(&[role]));
+    let response = router
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("request should complete");
+    (response.status(), json_body(response).await)
+}
+
+#[tokio::test]
+async fn every_write_to_a_bundled_resource_is_refused_after_authorization() {
+    for (method, uri) in [
+        (Method::PUT, "/v1/admin/policy"),
+        (Method::POST, "/v1/admin/policy/rollback/1"),
+        (Method::POST, "/v1/admin/policy/rules"),
+        (Method::PATCH, "/v1/admin/policy/rules/1"),
+        (Method::DELETE, "/v1/admin/policy/rules/1"),
+        (Method::PUT, "/v1/admin/policy/rules/order"),
+        (Method::POST, "/v1/admin/policy/drafts"),
+        (Method::PATCH, "/v1/admin/policy/drafts/1"),
+        (Method::DELETE, "/v1/admin/policy/drafts/1"),
+        (Method::POST, "/v1/admin/policy/drafts/1/publish"),
+        (Method::POST, "/v1/admin/suggestions/1/accept"),
+        (Method::POST, "/v1/admin/suggestions/1/draft"),
+        (Method::POST, "/v1/admin/tools/openapi/register"),
+    ] {
+        // A router each, so the rate limit never answers instead.
+        let router = bundle_router();
+        let (status, body) = call(&router, method.clone(), uri, "owner").await;
+        assert_eq!(status, StatusCode::CONFLICT, "{method} {uri}: {body}");
+        assert_eq!(
+            body["reason"], "resource_managed_by_bundle",
+            "{method} {uri}"
+        );
+        // Who may not write is told that, not who the writer is.
+        let (status, body) = call(&router, method.clone(), uri, "viewer").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn bundled_documents_are_served_and_the_source_is_reported() {
+    let router = bundle_router();
+    let (status, body) = call(&router, Method::GET, "/v1/admin/policy", "owner").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.to_string().contains("bundled-policy"), "{body}");
+    let (status, body) = call(&router, Method::GET, "/v1/admin/tools", "owner").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = call(
+        &router,
+        Method::GET,
+        CONFIG_CAPABILITIES_ADMIN_ROUTE,
+        "owner",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        capabilities::read(body.to_string().as_bytes()),
+        Ok(GatewayCapabilities::read_only(
+            env!("CARGO_PKG_VERSION"),
+            SourceMode::Bundle
+        ))
+    );
+}
+
+#[test]
+fn the_activation_event_names_the_generation_and_nothing_in_it() {
+    let authority = authority();
+    let event = serde_json::to_value(authority.activated_event()).expect("the event serializes");
+    assert_eq!(event["event_type"], "config.activated");
+    let payload = event["payload"].as_object().expect("an object payload");
+    assert_eq!(payload["source_mode"], "bundle");
+    let mut members: Vec<_> = payload.keys().map(String::as_str).collect();
+    members.sort_unstable();
+    assert_eq!(
+        members,
+        [
+            "api_version",
+            "semantic_digest",
+            "source_digest",
+            "source_mode"
+        ]
+    );
+    for text in [event.to_string(), format!("{authority:?}")] {
+        assert!(!text.contains("bundled-policy"), "{text}");
+    }
+}

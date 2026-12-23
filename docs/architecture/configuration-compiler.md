@@ -521,10 +521,11 @@ holding the string a reader returned, and `Source` has two variants,
 - use the ADR's source-selection checks before the stages, because the stages
   assume one coherent source. `compiler::source::select` performs those
   checks for gateway startup, one-shot configuration and offline environment
-  files. Native serving startup reads the selected mount and checks its
-  standalone state-directory requirement. One-shot configuration and offline
-  environment-file checks perform no mounted reads. Bundle and ledger
-  activation are still unavailable.
+  files. Native serving startup reads the selected mount, binds its standalone
+  state directory and the host's bootstrap inputs, and serves the compiled
+  plan. One-shot configuration and offline environment-file checks perform no
+  mounted reads. A bundle that holds a secret reference or selects PostgreSQL,
+  and ledger mode, are still unavailable.
 
 The bundle reader in `gateway-config` (`bundle::read_bundle`) validates a
 bundle's files, digests, documents, and profile today. Its deployment document

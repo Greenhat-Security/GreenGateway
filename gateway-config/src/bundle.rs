@@ -217,6 +217,45 @@ impl MountedPlan {
             Self::WithStores(bound) => bound.plan(),
         }
     }
+
+    /// The plan to serve, and the locked state directory its stores live in.
+    /// The caller holds the directory for as long as it serves.
+    pub fn into_parts(
+        self,
+    ) -> (
+        crate::compiler::ConfigPlan,
+        Option<crate::state_dir::StateDirectory>,
+    ) {
+        match self {
+            Self::WithoutStores(plan) => (*plan, None),
+            Self::WithStores(StandalonePlan { plan, directory }) => (*plan, Some(directory)),
+        }
+    }
+}
+
+/// Why a bundle's settings and the host's bootstrap inputs do not compile.
+#[derive(Debug)]
+pub enum BindRefusal {
+    /// The bundle's own documents, by place.
+    Bundle(Vec<BundleDiagnostic>),
+    /// The host's bootstrap environment, by setting and never by value.
+    Bootstrap(crate::compiler::ConfigError),
+}
+
+impl BindRefusal {
+    /// The refusals located in the bundle's documents.
+    pub fn bundle_diagnostics(&self) -> &[BundleDiagnostic] {
+        match self {
+            Self::Bundle(diagnostics) => diagnostics,
+            Self::Bootstrap(_) => &[],
+        }
+    }
+}
+
+impl From<Vec<BundleDiagnostic>> for BindRefusal {
+    fn from(diagnostics: Vec<BundleDiagnostic>) -> Self {
+        Self::Bundle(diagnostics)
+    }
 }
 
 impl ProductionBundle {
@@ -226,18 +265,24 @@ impl ProductionBundle {
         &self,
         directory: crate::state_dir::StateDirectory,
     ) -> Result<Option<StandalonePlan>, Vec<BundleDiagnostic>> {
-        self.compile_bound(Some(&directory), None::<fn(&str) -> _>)
-            .map(|plan| plan.map(|plan| StandalonePlan { plan, directory }))
+        match self.compile_bound(Some(&directory), None::<fn(&str) -> _>) {
+            Ok(plan) => Ok(plan.map(|plan| StandalonePlan { plan, directory })),
+            Err(BindRefusal::Bundle(diagnostics)) => Err(diagnostics),
+            // No bootstrap input was supplied, so none can be refused.
+            Err(BindRefusal::Bootstrap(_)) => Err(vec![BundleDiagnostic::bundle(
+                Code::InvalidDeploymentSetting,
+            )]),
+        }
     }
 
-    /// Compile against the real listener mounts and optional state lock.
+    /// Compile against the host's bootstrap inputs and optional state lock.
     /// All document values come from the pinned generation already in memory.
-    /// This checks locator configuration without opening any TLS material.
+    /// This checks locator configuration without opening any of the material.
     pub fn bind_mounted(
         &self,
         directory: Option<crate::state_dir::StateDirectory>,
         get_var: impl FnMut(&str) -> Result<String, std::env::VarError>,
-    ) -> Result<Option<MountedPlan>, Vec<BundleDiagnostic>> {
+    ) -> Result<Option<MountedPlan>, BindRefusal> {
         let plan = self.compile_bound(directory.as_ref(), Some(get_var))?;
         Ok(plan.map(|plan| match directory {
             Some(directory) => MountedPlan::WithStores(StandalonePlan { plan, directory }),
@@ -249,25 +294,23 @@ impl ProductionBundle {
         &self,
         directory: Option<&crate::state_dir::StateDirectory>,
         get_var: Option<impl FnMut(&str) -> Result<String, std::env::VarError>>,
-    ) -> Result<Option<Box<crate::compiler::ConfigPlan>>, Vec<BundleDiagnostic>> {
+    ) -> Result<Option<Box<crate::compiler::ConfigPlan>>, BindRefusal> {
         let Some(source) = self
             .files
             .iter()
             .find(|source| source.role == FileRole::Deployment)
         else {
-            return Err(vec![BundleDiagnostic::bundle(
-                Code::InvalidDeploymentSetting,
-            )]);
+            return Err(vec![BundleDiagnostic::bundle(Code::InvalidDeploymentSetting)].into());
         };
         let mut diagnostics = Vec::new();
         let Some(node) = parse_document(&source.bytes, &source.name, &mut diagnostics) else {
-            return Err(diagnostics);
+            return Err(diagnostics.into());
         };
         let Some(Deployment {
             profile, settings, ..
         }) = document::deployment(&node, &source.name, &mut diagnostics)
         else {
-            return Err(diagnostics);
+            return Err(diagnostics.into());
         };
         let stores = settings
             .standalone_stores(&node, &source.name)
@@ -276,14 +319,20 @@ impl ProductionBundle {
             return Err(vec![BundleDiagnostic::file(
                 Code::InvalidDeploymentSetting,
                 &source.name,
-            )]);
+            )]
+            .into());
         }
         let pinned_policy = self
             .files
             .iter()
             .any(|source| source.role == FileRole::Policy);
-        let listeners = get_var
-            .map(|get| settings.listener_bootstrap(profile, &node, &source.name, get))
+        let host = get_var
+            .map(|mut get| {
+                let mut bound =
+                    settings.listener_bootstrap(profile, &node, &source.name, &mut get)?;
+                bound.extend(settings::host_bootstrap(get).map_err(BindRefusal::Bootstrap)?);
+                Ok::<_, BindRefusal>(bound)
+            })
             .transpose()?;
         let compiled = settings.compile_plan(
             profile,
@@ -291,7 +340,7 @@ impl ProductionBundle {
             &node,
             &source.name,
             directory.map(|dir| (dir, stores.as_slice())),
-            listeners,
+            host,
         )?;
         // A plan holding a secret reference is never bound for serving.
         Ok(compiled.and_then(|compiled| compiled.into_retained()))
@@ -451,6 +500,9 @@ pub struct DeploymentDocument {
     pub canonical_json: Vec<u8>,
     /// The standalone stores enabled by the validated deployment.
     pub standalone_stores: Vec<StandaloneStore>,
+    /// Whether PostgreSQL owns the deployment's policy and tools, so that a
+    /// resource may be left to the server.
+    pub cluster: bool,
     /// How many `{ secret: <alias-id> }` references the document holds,
     /// repeated uses of one alias counted again, as against the 512
     /// budget. Only the count: no alias ID leaves the reader.
@@ -654,6 +706,9 @@ fn read<S: FileSource, V: ResourceValidators>(
             },
         )
     });
+    if let (Some(deployment), Some(rules)) = (deployment.as_ref(), rules.as_ref()) {
+        profile::resource_authority(rules, deployment.cluster, &manifest, diagnostics);
+    }
     diagnostics.extend(directory.unreferenced(&manifest.files(), options.strict));
 
     let Manifest {
@@ -773,7 +828,15 @@ fn read_deployment(
         match settings.compile_plan(profile, bundled_policy, &node, &reference.file, None, None) {
             // A plan holding a secret reference is never retained.
             Ok(compiled) => compiled.and_then(|compiled| compiled.into_retained()),
-            Err(found) => {
+            Err(refusal) => {
+                let BindRefusal::Bundle(found) = refusal else {
+                    // Offline reading supplies no bootstrap input to refuse.
+                    diagnostics.push(BundleDiagnostic::file(
+                        Code::InvalidDeploymentSetting,
+                        &reference.file,
+                    ));
+                    return None;
+                };
                 // Keep the dedicated stage's more specific code at a pointer it
                 // already refused, and also return independent cross-domain findings.
                 for issue in found {
@@ -823,6 +886,7 @@ fn read_deployment(
             profile,
             canonical_json,
             standalone_stores,
+            cluster: settings.selects_postgres(),
             secret_references,
             plan,
         },

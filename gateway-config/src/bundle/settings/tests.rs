@@ -746,10 +746,14 @@ fn diagnostics_never_echo_a_setting_or_member() {
 
 fn manifest(deployment: &[u8]) -> String {
     format!(
-        "apiVersion: greengateway.dev/v1alpha1\nkind: GatewayBundle\nmetadata:\n  name: settings\nspec:\n  deployment:\n    path: deployment.yaml\n    sha256: \"{}\"\n",
-        crate::bundle::sha256_pin(deployment)
+        "apiVersion: greengateway.dev/v1alpha1\nkind: GatewayBundle\nmetadata:\n  name: settings\nspec:\n  deployment:\n    path: deployment.yaml\n    sha256: \"{}\"\n  resources:\n    policy:\n      source: bundle\n      path: policy.json\n      schema_version: \"0.1.0\"\n      sha256: \"{}\"\n",
+        crate::bundle::sha256_pin(deployment),
+        crate::bundle::sha256_pin(POLICY.as_bytes()),
     )
 }
+
+/// A production bundle needs a policy that denies by default.
+const POLICY: &str = "{\"schema_version\": \"0.1.0\", \"default_action\": \"deny\"}";
 
 /// The canonical JSON a bundle with this deployment document is read with.
 fn canonical(deployment: &str) -> String {
@@ -761,6 +765,10 @@ fn canonical(deployment: &str) -> String {
         (
             FileName::parse("deployment.yaml").expect("a valid name"),
             deployment.as_bytes().to_vec(),
+        ),
+        (
+            FileName::parse("policy.json").expect("a valid name"),
+            POLICY.as_bytes().to_vec(),
         ),
     ]);
     let report =
