@@ -381,6 +381,10 @@ pub(super) struct PolicyInspectionResponse<'a> {
     /// parsed (issue #243, slice 8).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) resource_snapshot: Option<&'a rbac::policy_resources::PolicyResourceSnapshot>,
+    /// For a document that carries risks: what publishing it from a draft
+    /// sends back to acknowledge them (issue #243, item 9).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) risk_acknowledgement: Option<RiskAcknowledgement>,
 }
 
 /// A policy write the cross-resource checks refused (issue #243, slice 8):

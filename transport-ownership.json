@@ -7577,6 +7577,26 @@
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     },
     {
+      "file": "gateway/src/admin_policy_risks.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::admin_policy_risks::use super :: *#1",
+      "sha256": "5d9f812e6d6973f484fcf6f9205e773ecbb4503112229f85e702d7904367395b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Policy risk acknowledgement helpers use the crate-root application prelude, like the other admin policy modules; the glob grants no new transport or process capability."
+    },
+    {
+      "file": "gateway/src/main.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::use admin_policy_risks :: *#1",
+      "sha256": "dd99fd93d5ec649fc9e6078fec93d5cb5fd361c81f9784c89858f85cc62781cf",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Crate root re-exports the policy risk acknowledgement and its gate for validation and draft publication; no transport or process capability."
+    },
+    {
       "file": "gateway/src/admin_policy_test_gate.rs",
       "reasons": [
         "capability-import-or-glob"

@@ -24,6 +24,9 @@ pub(super) fn emit_policy_published(
             json!(review.resource_snapshot_digest),
         );
         payload.insert("risks".to_owned(), json!(review.risks));
+        if review.risks_acknowledged {
+            payload.insert("risks_acknowledged".to_owned(), json!(true));
+        }
         if let Some(required_tests) = review.required_tests.as_ref() {
             payload.insert("required_tests".to_owned(), required_tests.to_json());
         }

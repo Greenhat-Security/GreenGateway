@@ -1004,6 +1004,10 @@ pub(super) async fn policy_draft_delete_endpoint(
 struct PolicyDraftPublishRequest {
     #[serde(default)]
     suggestion: Option<PublishedSuggestionBinding>,
+    /// What a validation of the candidate returned, sent back by a publisher
+    /// who reviewed its risks. Required when the candidate carries any.
+    #[serde(default)]
+    risk_acknowledgement: Option<RiskAcknowledgement>,
 }
 
 /// The suggestion a publication accepts, and the revision it was read at.
@@ -1166,7 +1170,7 @@ async fn policy_draft_publish(
     record_request(POLICY_DRAFT_PUBLISH_ADMIN_ROUTE);
 
     let state = &suggestions.policy;
-    let (parts, body) = request.into_parts();
+    let (mut parts, body) = request.into_parts();
     let Some(principal) = parts.extensions.get::<auth::Principal>().cloned() else {
         return unauthorized();
     };
@@ -1207,6 +1211,11 @@ async fn policy_draft_publish(
             }
         }
     };
+    // Whichever commit path the publication takes, it reaches the
+    // cross-resource checks with this request, and they ask for it there.
+    parts
+        .extensions
+        .insert(RiskGate(request.risk_acknowledgement));
     let bound = match request.suggestion {
         None => None,
         Some(binding) => {

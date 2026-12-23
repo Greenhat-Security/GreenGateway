@@ -57,6 +57,7 @@ describe('policy drafts client', () => {
       source_digest: 'sha256:source',
       semantic_digest: null,
       resource_snapshot: null,
+      risk_acknowledgement: null,
     });
   });
 
@@ -309,6 +310,12 @@ describe('policy drafts client', () => {
     expect(
       new Headers(fetch.mock.calls[1][1]?.headers).get('X-GreenGateway-Resource-Snapshot'),
     ).toBe(SNAPSHOT_DIGEST);
+
+    const acknowledgement = { risks: [{ code: 'wildcard_permission', pointer: '/roles/a' }] };
+    await publishPolicyDraft(DRAFT_ID, DRAFT_ETAG, LIVE_ETAG, null, null, acknowledgement);
+    expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).toEqual({
+      risk_acknowledgement: acknowledgement,
+    });
   });
 
   it('keeps the stable refusal reason of a draft write', async () => {

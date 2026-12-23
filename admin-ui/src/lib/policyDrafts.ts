@@ -29,6 +29,8 @@ export const POLICY_DRAFT_DEPLOYMENT_QUOTA_REASON =
   'policy_draft_deployment_quota_exceeded';
 export const POLICY_DRAFT_RESOURCES_STALE_REASON = 'policy_draft_resources_stale';
 export const RESOURCE_SNAPSHOT_STALE_REASON = 'resource_snapshot_stale';
+export const POLICY_RISKS_UNACKNOWLEDGED_REASON = 'policy_risks_unacknowledged';
+export const POLICY_RISK_ACKNOWLEDGEMENT_STALE_REASON = 'policy_risk_acknowledgement_stale';
 
 const POLICY_DRAFT_ID_PATTERN = /^pd_[0-9a-f]{32}$/;
 const MAX_ETAG_LENGTH = 256;
@@ -138,7 +140,12 @@ export type PolicyInspection = Readonly<{
   source_digest: string | null;
   semantic_digest: string | null;
   resource_snapshot: PolicyResourceSnapshot | null;
+  // For a candidate that carries risks: what publishing it sends back to
+  // acknowledge them. The gateway's own words, never read or changed here.
+  risk_acknowledgement: PolicyRiskAcknowledgement | null;
 }>;
+
+export type PolicyRiskAcknowledgement = Readonly<Record<string, unknown>>;
 
 // One thing the conversion changed, located in the 0.x document (the same
 // place in the v1 one), with the gateway's fixed description of it.
@@ -245,6 +252,7 @@ export async function publishPolicyDraft(
   policyEtag: string,
   resourceSnapshotDigest: string | null = null,
   suggestion: PolicyDraftSuggestionBinding | null = null,
+  riskAcknowledgement: PolicyRiskAcknowledgement | null = null,
 ): Promise<PolicyDraftPublication> {
   if (
     suggestion !== null &&
@@ -267,11 +275,16 @@ export async function publishPolicyDraft(
           ? {}
           : { [RESOURCE_SNAPSHOT_HEADER]: resourceSnapshotDigest }),
       },
-      ...(suggestion === null
+      ...(suggestion === null && riskAcknowledgement === null
         ? {}
         : {
             body: JSON.stringify({
-              suggestion: { id: suggestion.id, revision: suggestion.revision },
+              ...(suggestion === null
+                ? {}
+                : { suggestion: { id: suggestion.id, revision: suggestion.revision } }),
+              ...(riskAcknowledgement === null
+                ? {}
+                : { risk_acknowledgement: riskAcknowledgement }),
             }),
           }),
     },
@@ -519,6 +532,9 @@ function projectInspection(body: unknown): PolicyInspection | null {
     source_digest: optionalBoundedString(body.source_digest),
     semantic_digest: optionalBoundedString(body.semantic_digest),
     resource_snapshot: projectResourceSnapshot(body.resource_snapshot),
+    risk_acknowledgement: isJsonObject(body.risk_acknowledgement)
+      ? body.risk_acknowledgement
+      : null,
   };
 }
 
