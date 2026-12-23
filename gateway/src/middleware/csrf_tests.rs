@@ -24,7 +24,7 @@ fn test_router(config: CsrfConfig) -> Router {
         .route("/", get(ok).post(ok))
         .route("/exempt", get(ok).post(ok))
         .route("/mcp", get(ok).post(ok))
-        .layer(from_fn_with_state(config, csrf_middleware))
+        .layer(from_fn_with_state(Arc::new(config), csrf_middleware))
 }
 
 #[test]
@@ -294,7 +294,10 @@ async fn mcp_without_ambient_credentials_reaches_the_next_layer() {
                 "/mcp",
                 axum::routing::any(|| async { StatusCode::UNAUTHORIZED }),
             )
-            .layer(from_fn_with_state(test_config(true), csrf_middleware));
+            .layer(from_fn_with_state(
+                Arc::new(test_config(true)),
+                csrf_middleware,
+            ));
         let response = router
             .oneshot(
                 Request::builder()

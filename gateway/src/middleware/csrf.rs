@@ -11,6 +11,8 @@
 //! MCP requests without cookies or a verified client certificate also proceed
 //! to authentication so OAuth clients can receive their initial challenge.
 
+use std::sync::Arc;
+
 use axum::{
     extract::{Request, State},
     middleware::Next,
@@ -63,7 +65,7 @@ impl CsrfConfig {
 }
 
 pub async fn csrf_middleware(
-    State(config): State<CsrfConfig>,
+    State(config): State<Arc<CsrfConfig>>,
     request: Request,
     next: Next,
 ) -> Response {

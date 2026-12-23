@@ -145,7 +145,7 @@ fn commit_storage_canary(connection: &mut rusqlite::Connection) -> rusqlite::Res
     Ok(())
 }
 
-pub(super) async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
+pub(super) async fn health(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
     record_request("/health");
     let upstream = match state.proxy.as_ref() {
         Some(proxy) => Some(proxy.upstream_health_response().await),
@@ -169,7 +169,7 @@ pub(super) async fn livez() -> impl IntoResponse {
     ))
 }
 
-pub(super) async fn startupz(State(state): State<AppState>) -> Response {
+pub(super) async fn startupz(State(state): State<Arc<AppState>>) -> Response {
     record_request("/startupz");
     let response = if state.lifecycle.startup_complete() {
         (
@@ -242,7 +242,7 @@ pub(super) async fn readiness_blocked_reason(
     None
 }
 
-pub(super) async fn readyz(State(state): State<AppState>) -> Response {
+pub(super) async fn readyz(State(state): State<Arc<AppState>>) -> Response {
     record_request("/readyz");
     let reason = readiness_blocked_reason(
         &state.lifecycle,
@@ -273,16 +273,16 @@ pub(super) async fn readyz(State(state): State<AppState>) -> Response {
     operational_response(response)
 }
 
-pub(super) async fn version(State(state): State<AppState>) -> Json<VersionResponse> {
+pub(super) async fn version(State(state): State<Arc<AppState>>) -> Json<VersionResponse> {
     record_request("/version");
     Json(VersionResponse {
         version: env!("CARGO_PKG_VERSION"),
         admin_login_configured: state.admin_login_configured,
-        admin_session: state.admin_session,
+        admin_session: state.admin_session.clone(),
     })
 }
 
-pub(super) async fn metrics_endpoint(State(state): State<AppState>) -> impl IntoResponse {
+pub(super) async fn metrics_endpoint(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     record_request("/metrics");
     publish_scrape_gauges(&state);
     operational_response((
@@ -333,7 +333,7 @@ pub(super) fn publish_scrape_gauges(state: &AppState) {
 }
 
 pub(super) async fn oauth_protected_resource_metadata_endpoint(
-    State(state): State<AppState>,
+    State(state): State<Arc<AppState>>,
 ) -> Response {
     let Some(metadata) = state.protected_resource_metadata.as_ref() else {
         return not_found(
@@ -355,7 +355,7 @@ pub(super) async fn oauth_protected_resource_metadata_endpoint(
 /// built from the current configuration can be served in time does the
 /// gateway answer `503` with `no-store`, so a verifier keeps what it holds.
 pub(super) async fn caller_assertion_jwks_endpoint(
-    State(state): State<AppState>,
+    State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Response {
     let Ok(document) = state.connections.caller_assertion_jwks().await else {
@@ -394,7 +394,7 @@ pub(super) async fn caller_assertion_jwks_endpoint(
 }
 
 pub(super) async fn proxy_fallback(
-    State(state): State<AppState>,
+    State(state): State<Arc<AppState>>,
     request: Request<Body>,
 ) -> Response {
     record_request(PROXY_FALLBACK_ROUTE);

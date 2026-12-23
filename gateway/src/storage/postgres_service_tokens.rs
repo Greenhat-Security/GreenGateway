@@ -133,11 +133,14 @@ impl PostgresServiceTokenStore {
     pub async fn state_revision(&self) -> Result<i64, RepositoryError> {
         let client = checkout(&self.pool, CheckoutClass::SecurityStateRead).await?;
         timed_operation(OPERATION_STATE_REVISION, async {
-            let row = client
-                .query_opt(
+            let read = client
+                .prepare_cached(
                     "SELECT last_revision FROM greengateway.service_token_state_revision WHERE singleton",
-                    &[],
                 )
+                .await
+                .map_err(|error| classify_query(error, OPERATION_STATE_REVISION))?;
+            let row = client
+                .query_opt(&read, &[])
                 .await
                 .map_err(|error| classify_query(error, OPERATION_STATE_REVISION))?;
             // Seeded by migration 7 and never deleted; absence means the
@@ -602,8 +605,12 @@ impl ServiceTokenStore for PostgresServiceTokenStore {
                 "#,
                 select_columns()
             );
+            let verify = client
+                .prepare_cached(&sql)
+                .await
+                .map_err(|error| classify_query(error, OPERATION_VERIFY))?;
             let touched = client
-                .query_opt(sql.as_str(), &[&token_hash])
+                .query_opt(&verify, &[&token_hash])
                 .await
                 .map_err(|error| classify_query(error, OPERATION_VERIFY))?;
             if let Some(row) = touched {

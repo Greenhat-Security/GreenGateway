@@ -19,7 +19,8 @@ Wrangler uses `wrangler.jsonc` as the deployment source of truth. It defines:
 - Container class: `GreenGatewayContainer`.
 - Durable Object binding: `GREENGATEWAY_CONTAINER`.
 - Container image: `./Dockerfile`.
-- Preview URLs enabled for PR/version previews.
+- Container size: `basic`, with at most three containers. Raise `instance_type` for more throughput; the platform's smallest size, `lite`, has too little processor time for more than a trickle of requests.
+- Preview URLs off, because each would be another public address of the same gateway.
 
 The Worker sends every request to a singleton GreenGateway container on port `8080`. GreenGateway's `LISTEN_ADDR` is forced to `0.0.0.0:8080` so the Cloudflare container supervisor can reach it. Container supervision pings `/livez`; application traffic should use `/readyz` when deciding whether required upstream capacity is available.
 
@@ -44,7 +45,10 @@ The default deploy is intentionally conservative:
 - `ADMIN_PREFIX=/admin`
 - `EGRESS_DENY_PRIVATE_IPS=true`
 - `UPSTREAM_URL=` left blank
+- `SHUTDOWN_DRAIN_DELAY_MS=5000`
 - `AUDIT_SQLITE_PATH=/tmp/greengateway-audit.sqlite`, the audit store of record the default `AUDIT_DURABILITY=required` needs: without one the gateway refuses to start. It is on the container's ephemeral disk, so the audit history it holds is lost when the container is replaced; see [Important Limitations](#important-limitations)
+
+The Worker answers `/metrics` with `404`. The gateway serves its metrics without a sign-in, which suits a private network, and everything the Worker forwards is public. To expose them anyway, set the Worker variable `GATEWAY_EXPOSE_METRICS` to `true`; the Worker reads it itself and does not forward it. `/version` stays public, because the admin UI reads it before sign-in.
 
 Set `UPSTREAM_URL` or `UPSTREAM_ROUTES` during deploy, or later in the Cloudflare dashboard, when you want GreenGateway to proxy to origin APIs. Pool JSON is forwarded unchanged after the normal GreenGateway startup validation. After the first deploy, set `GATEWAY_PUBLIC_URL` to the deployed Worker URL if you use MCP OAuth protected-resource metadata.
 
@@ -118,7 +122,7 @@ The value is a whole number from 1 to 20, at or below `max_instances` in `wrangl
 - Each request goes to a randomly chosen container whose `/readyz` answers `200`. The Worker reuses an answer for two seconds, so a container that has just failed can still be chosen for that long, and it does not send a failed request again. When none is ready, the request goes to the first choice and gets that container's own answer.
 - The containers stay up instead of sleeping, so you pay for them continuously. Each starts when the Worker first tries it, and one that stops starts again when the Worker next tries it. After you lower the count, a container that is no longer used goes to sleep once it has been idle for ten minutes.
 - Every container opens its own connection pool. Size `DATABASE_POOL_MAX` for the whole set, as [pool sizing](pool-sizing.md) describes.
-- Set `SHUTDOWN_DRAIN_DELAY_MS` to `5000`. A container that is asked to stop goes on serving for that long, and the default of `1000` is shorter than the two seconds the Worker reuses a readiness answer.
+- Keep `SHUTDOWN_DRAIN_DELAY_MS` at the `5000` that `wrangler.jsonc` sets. A container that is asked to stop goes on serving for that long, and the gateway's own default of `1000` is shorter than the two seconds the Worker reuses a readiness answer.
 - There is no automatic scaling, and Cloudflare chooses where each container runs. Changing the count is a deploy.
 
 These values are passed to the container when it starts. If you change a Worker variable after the container is already running, redeploy or restart the container before relying on the new value.

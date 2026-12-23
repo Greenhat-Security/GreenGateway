@@ -7030,7 +7030,7 @@ pub(crate) mod postgres_audit_tests {
                     }),
                 )
                 .layer(from_fn_with_state(
-                    state,
+                    Arc::new(state),
                     crate::middleware::rate_limit::rate_limit_request,
                 ))
         };

@@ -75,7 +75,8 @@ ON CONFLICT (event_id) DO NOTHING
 "#;
 
 /// The stream append runs as two statements in the batch's transaction
-/// (the extended protocol allows one statement per prepared call, and the
+/// (each needs its own snapshot, the append's taken after the lock is held;
+/// the extended protocol allows one statement per prepared call, and the
 /// transaction-scoped lock persists to COMMIT regardless): take the lock,
 /// then append.
 ///
@@ -119,14 +120,14 @@ const LOCK_STREAM_SQL: &str = "SELECT pg_advisory_xact_lock($1)";
 /// PostgreSQL ends its session, and with it the stream lock. Never looser
 /// than the session's `DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS`.
 ///
-/// The lock is held across two client round trips (the append, then
+/// The lock is held across a client round trip (the append's answer, then
 /// COMMIT), so a replica frozen in that gap would otherwise hold every
 /// replica's audit appends until the session-level idle timeout (30 s by
 /// default) ended it. The value, from the shipped defaults:
 ///
 /// - **Above** the transaction's own idle gaps: each is one round trip plus
-///   client turnaround, because the arrays are built before `BEGIN` and every
-///   statement is a cached single round trip -- under 10 ms on a same-region
+///   client turnaround, because the arrays are built before `BEGIN` and the
+///   statements are cached and sent together -- under 10 ms on a same-region
 ///   link, two orders of magnitude below this.
 /// - **Below** `DATABASE_LOCK_TIMEOUT_MS` (5 s), or a waiter's lock statement
 ///   is cancelled before the frozen holder is ended.
@@ -585,14 +586,19 @@ impl PostgresAuditEventStore {
         // cached on it (`prepare_cached`), not re-parsed and re-planned for
         // every batch: under `AUDIT_DURABILITY=required` this transaction
         // runs once per group of request decisions, and a prepared statement
-        // costs one round trip where SQL text costs two.
+        // costs one round trip where SQL text costs two. They are then sent
+        // together, without waiting for each answer, so a batch costs three
+        // round trips (`BEGIN`, the four, `COMMIT`) instead of six. That
+        // matters most for the lock, which every replica's appends share: it
+        // is held for one round trip instead of two. `COMMIT` is not sent
+        // with them, so that dropping this future still rolls back.
         //
         // The first statement bounds how long this transaction may sit idle
         // between statements: `AUDIT_APPEND_IDLE_TIMEOUT` (1 s), or the
         // session's own idle-in-transaction timeout if that is lower, for
-        // this transaction only. Once the lock is granted it is held across
-        // two client round trips (the append, then COMMIT), and a replica
-        // frozen in either gap would otherwise keep every replica's appends
+        // this transaction only. Once the append has run, the lock is held
+        // until the client has answered with COMMIT, and a replica frozen in
+        // that gap would otherwise keep every replica's appends
         // waiting until the session-level timeout (30 s by default) ended its
         // session. With the bound, PostgreSQL ends the frozen session about a
         // second after its last statement finished, and the lock goes with
@@ -612,60 +618,65 @@ impl PostgresAuditEventStore {
             .await
             .map_err(|error| classify_query(error, "audit_event_insert"))?;
         let result: Result<(), RepositoryError> = async {
+            let insert_error = |error| classify_query(error, "audit_event_insert");
             let bound = transaction
                 .prepare_cached(BOUND_APPEND_IDLE_SQL)
                 .await
-                .map_err(|error| classify_query(error, "audit_event_insert"))?;
-            transaction
-                .execute(&bound, &[&idle_bound_ms])
-                .await
-                .map_err(|error| classify_query(error, "audit_event_insert"))?;
+                .map_err(insert_error)?;
             let insert = transaction
                 .prepare_cached(INSERT_EVENTS_SQL)
                 .await
-                .map_err(|error| classify_query(error, "audit_event_insert"))?;
-            transaction
-                .execute(
-                    &insert,
-                    &[
-                        &event_ids,
-                        &event_types,
-                        &occurred_at,
-                        &instance_ids,
-                        &boot_ids,
-                        &schema_versions,
-                        &request_ids,
-                        &source_ips,
-                        &user_agents,
-                        &actor_user_ids,
-                        &actor_issuers,
-                        &actor_auth_modes,
-                        &actor_jsons,
-                        &payload_methods,
-                        &payload_paths,
-                        &payload_statuses,
-                        &payload_rule_ids,
-                        &payload_jsons,
-                    ],
-                )
-                .await
-                .map_err(|error| classify_query(error, "audit_event_insert"))?;
+                .map_err(insert_error)?;
             let lock = transaction
                 .prepare_cached(LOCK_STREAM_SQL)
                 .await
-                .map_err(|error| classify_query(error, "audit_event_insert"))?;
-            transaction
-                .execute(&lock, &[&*AUDIT_STREAM_LOCK_KEY])
-                .await
-                .map_err(|error| classify_query(error, "audit_event_insert"))?;
+                .map_err(insert_error)?;
             let append = transaction
                 .prepare_cached(APPEND_STREAM_SQL)
                 .await
-                .map_err(|error| classify_query(error, "audit_event_insert"))?;
-            transaction
-                .execute(&append, &[&event_ids])
-                .await
-                .map_err(|error| classify_query(error, "audit_event_insert"))?;
+                .map_err(insert_error)?;
+            // `join4` polls in the order written (Tokio's own `join!`
+            // rotates it), and a prepared statement is sent whole
+            // when it is first polled, so the server receives and runs them
+            // in this order. When one fails, the server refuses the ones
+            // after it as part of an aborted transaction, so every answer is
+            // awaited and the earliest error, the real one, is reported.
+            let idle_bound: [&(dyn tokio_postgres::types::ToSql + Sync); 1] = [&idle_bound_ms];
+            let stream_key: [&(dyn tokio_postgres::types::ToSql + Sync); 1] =
+                [&*AUDIT_STREAM_LOCK_KEY];
+            let stream_events: [&(dyn tokio_postgres::types::ToSql + Sync); 1] = [&event_ids];
+            let inserted: [&(dyn tokio_postgres::types::ToSql + Sync); 18] = [
+                &event_ids,
+                &event_types,
+                &occurred_at,
+                &instance_ids,
+                &boot_ids,
+                &schema_versions,
+                &request_ids,
+                &source_ips,
+                &user_agents,
+                &actor_user_ids,
+                &actor_issuers,
+                &actor_auth_modes,
+                &actor_jsons,
+                &payload_methods,
+                &payload_paths,
+                &payload_statuses,
+                &payload_rule_ids,
+                &payload_jsons,
+            ];
+            let (bounded, stored, locked, appended) = futures_util::future::join4(
+                transaction.execute(&bound, &idle_bound),
+                transaction.execute(&insert, &inserted),
+                transaction.execute(&lock, &stream_key),
+                transaction.execute(&append, &stream_events),
+            )
+            .await;
+            bounded
+                .and(stored)
+                .and(locked)
+                .and(appended)
+                .map_err(insert_error)?;
             Ok(())
         }
         .await;

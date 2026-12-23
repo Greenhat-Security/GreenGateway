@@ -4869,10 +4869,10 @@ async fn route_classification_is_marked_completed_for_every_path() {
         let router = Router::new()
             .fallback(axum::routing::get(classified))
             .layer(axum::middleware::from_fn_with_state(
-                ProxyDispatchState {
+                Arc::new(ProxyDispatchState {
                     classifier: None,
                     routes: GatewayRoutes::from_config(&config),
-                },
+                }),
                 crate::routing::proxy_dispatch_context_middleware,
             ));
         let response = router

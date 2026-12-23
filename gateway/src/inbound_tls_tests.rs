@@ -529,7 +529,7 @@ fn authenticating_router_over(validators: Vec<Arc<dyn SessionValidator>>) -> Rou
             }),
         )
         .layer(from_fn_with_state(
-            state,
+            Arc::new(state),
             crate::middleware::auth::auth_middleware,
         ))
         .layer(from_fn_with_state(

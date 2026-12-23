@@ -358,7 +358,7 @@ impl Drop for InFlightRequestGuard {
 }
 
 pub async fn observation_middleware(
-    State(state): State<ObservationState>,
+    State(state): State<Arc<ObservationState>>,
     mut req: Request,
     next: Next,
 ) -> Response {
@@ -1768,7 +1768,7 @@ mod tests {
                     }),
                 )
                 .layer(axum::middleware::from_fn_with_state(
-                    state,
+                    Arc::new(state),
                     observation_middleware,
                 ));
             assert_eq!(
@@ -1813,7 +1813,7 @@ mod tests {
                     }),
                 )
                 .layer(axum::middleware::from_fn_with_state(
-                    state,
+                    Arc::new(state),
                     observation_middleware,
                 ));
             app.oneshot(request(Method::GET, "/readyz", "policy-probe-fixture"))
@@ -2028,7 +2028,7 @@ mod tests {
                 FakeAuthLayer::Success(test_principal(&["reader"])),
                 fake_auth_layer,
             ))
-            .layer(from_fn_with_state(state, observation_middleware))
+            .layer(from_fn_with_state(Arc::new(state), observation_middleware))
             .oneshot(request(Method::GET, "/", "request-authenticated"))
             .await
             .expect("request should complete");
@@ -2048,7 +2048,7 @@ mod tests {
 
         let response = base_router()
             .layer(from_fn(fake_upstream_layer))
-            .layer(from_fn_with_state(state, observation_middleware))
+            .layer(from_fn_with_state(Arc::new(state), observation_middleware))
             .oneshot(
                 Request::builder()
                     .method(Method::GET)
@@ -2732,7 +2732,7 @@ paths:
                 FakeAuthLayer::Failure("missing_credential"),
                 fake_auth_layer,
             ))
-            .layer(from_fn_with_state(state, observation_middleware))
+            .layer(from_fn_with_state(Arc::new(state), observation_middleware))
             .oneshot(request(Method::GET, "/", "request-auth-failed"))
             .await
             .expect("request should complete");
@@ -2754,7 +2754,7 @@ paths:
                 FakePolicyLayer::Allowed,
                 fake_policy_layer,
             ))
-            .layer(from_fn_with_state(state, observation_middleware))
+            .layer(from_fn_with_state(Arc::new(state), observation_middleware))
             .oneshot(request(Method::GET, "/", "request-policy-allowed"))
             .await
             .expect("request should complete");
@@ -2776,7 +2776,7 @@ paths:
                 FakePolicyLayer::Denied,
                 fake_policy_layer,
             ))
-            .layer(from_fn_with_state(state, observation_middleware))
+            .layer(from_fn_with_state(Arc::new(state), observation_middleware))
             .oneshot(request(Method::GET, "/", "request-policy-denied"))
             .await
             .expect("request should complete");
@@ -2799,7 +2799,7 @@ paths:
                 FakePolicyLayer::WouldDeny,
                 fake_policy_layer,
             ))
-            .layer(from_fn_with_state(state, observation_middleware))
+            .layer(from_fn_with_state(Arc::new(state), observation_middleware))
             .oneshot(request(Method::GET, "/", "request-policy-would-deny"))
             .await
             .expect("request should complete");
@@ -3085,19 +3085,19 @@ paths:
     }
 
     fn observation_router(state: ObservationState) -> Router {
-        base_router().layer(from_fn_with_state(state, observation_middleware))
+        base_router().layer(from_fn_with_state(Arc::new(state), observation_middleware))
     }
 
     fn body_capture_router(state: ObservationState) -> Router {
         Router::new()
             .route("/{*path}", any(capture_body))
-            .layer(from_fn_with_state(state, observation_middleware))
+            .layer(from_fn_with_state(Arc::new(state), observation_middleware))
     }
 
     fn no_shape_handle_router(state: ObservationState) -> Router {
         Router::new()
             .route("/{*path}", any(no_shape_handle_probe))
-            .layer(from_fn_with_state(state, observation_middleware))
+            .layer(from_fn_with_state(Arc::new(state), observation_middleware))
     }
 
     fn base_router() -> Router {
@@ -3245,7 +3245,12 @@ paths:
         Router::new()
             .route("/data/items", get(ok))
             .layer(from_fn_with_state(
-                rbac::RbacState::new(policy, Vec::new(), false, audit.clone()),
+                Arc::new(rbac::RbacState::new(
+                    policy,
+                    Vec::new(),
+                    false,
+                    audit.clone(),
+                )),
                 rbac::rbac_middleware,
             ))
             // This fixture has no proxy routes. Production completes routing
@@ -3255,7 +3260,7 @@ paths:
                 crate::upstream_route::ProxyRouteClassificationCompleted,
             ))
             .layer(from_fn_with_state(
-                auth::AuthState {
+                Arc::new(auth::AuthState {
                     admin_sessions: None,
                     validator: Some(validator),
                     mode: crate::config::AuthMode::Required,
@@ -3269,17 +3274,17 @@ paths:
                     ],
                     mcp_resource: None,
                     mcp_resource_metadata_url: None,
-                },
+                }),
                 auth::auth_middleware,
             ))
             .layer(from_fn_with_state(
-                ObservationState {
+                Arc::new(ObservationState {
                     audit,
                     client_ip_policy: ClientIpPolicy::default(),
                     payload_capture: None,
                     conformance: None,
                     successful_probes_metrics_only: false,
-                },
+                }),
                 observation_middleware,
             ))
     }
