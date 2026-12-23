@@ -83,7 +83,7 @@ identity as not evaluated. Allow/Observe is no promise that a request forwards.
 
 `CompiledPolicy::evaluate_tool` accepts `ToolEvaluationContext` version 1,
 independent of HTTP context version 3. Its domain is `tool_policy_v1` and its
-semantics version is `gg-tool-policy-v1`. Each result names exactly one operation:
+semantics version is `gg-tool-policy-v2`. Each result names exactly one operation:
 
 | Operation | Policy decision | Shadow rule |
 | --- | --- | --- |
@@ -112,6 +112,8 @@ Adapters must capture the consumer's actual identity projection. Runtime
 reconstructs a principal from `Actor` for every authentication method: bearer,
 cookie, service token and client certificate. Releases up to 2.0.0-rc.1 left
 the client certificate out, so a caller using one was anonymous to tool rules.
+That change is what `gg-tool-policy-v2` marks: a replay reports a different
+outcome for a `gg-tool-policy-v1` record as `evaluator_changed`.
 Inventory uses its full authenticated principal. Tests pin that both see the
 same certificate caller.
 

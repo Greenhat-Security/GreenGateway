@@ -3672,7 +3672,7 @@ pub(super) fn reordered_rules(
 
 pub(super) fn policy_etag(policy: &rbac::Policy) -> Result<String, serde_json::Error> {
     let mut value = serde_json::to_value(policy)?;
-    sort_json_value(&mut value);
+    canonical_json_value(&mut value);
     let bytes = serde_json::to_vec(&value)?;
     let digest = Sha256::digest(&bytes);
 
@@ -3681,7 +3681,7 @@ pub(super) fn policy_etag(policy: &rbac::Policy) -> Result<String, serde_json::E
 
 pub(super) fn tools_file_etag(value: &Value) -> Result<String, serde_json::Error> {
     let mut value = value.clone();
-    sort_json_value(&mut value);
+    canonical_json_value(&mut value);
     let bytes = serde_json::to_vec(&value)?;
     let digest = Sha256::digest(&bytes);
 
@@ -3736,6 +3736,84 @@ pub(super) fn sort_json_value(value: &mut Value) {
         }
         _ => {}
     }
+}
+
+/// `value` as every authority reads it back: members in one order, and each
+/// number spelled as PostgreSQL's `jsonb` returns it. The cluster authorities
+/// store their documents as `jsonb`, so a digest over the authored spelling
+/// (`1e3`, `-0`) would not be reproduced by the stored `1000` or `0`, and a
+/// document that does not reproduce its ETag is never served.
+pub(super) fn canonical_json_value(value: &mut Value) {
+    sort_json_value(value);
+    canonical_json_numbers(value);
+}
+
+fn canonical_json_numbers(value: &mut Value) {
+    match value {
+        Value::Array(values) => values.iter_mut().for_each(canonical_json_numbers),
+        Value::Object(map) => map.values_mut().for_each(canonical_json_numbers),
+        Value::Number(number) => {
+            if let Some(canonical) =
+                canonical_number(&number.to_string()).and_then(|text| text.parse().ok())
+            {
+                *number = canonical;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The longest number written out in full. A longer one is hashed as its
+/// digits and exponent, so a short `1e100000` costs no more than it did.
+const MAX_CANONICAL_NUMBER_DIGITS: u64 = 1024;
+
+/// The canonical spelling of the JSON number `text`, or `None` when that is
+/// `text` itself. `jsonb` writes the exponent out, keeps the digits after the
+/// point (`1.50e1` is `15.0`) and has no negative zero.
+fn canonical_number(text: &str) -> Option<String> {
+    let (negative, magnitude) = match text.strip_prefix('-') {
+        Some(magnitude) => (true, magnitude),
+        None => (false, text),
+    };
+    let (mantissa, exponent) = match magnitude.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().ok()?),
+        None => (magnitude, 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{whole}{fraction}");
+    let digits = digits.trim_start_matches('0');
+    let sign = if negative && !digits.is_empty() {
+        "-"
+    } else {
+        ""
+    };
+    // How many digits follow the point; a negative count is trailing zeros.
+    let scale = i64::try_from(fraction.len()).ok()?.checked_sub(exponent)?;
+    let places = usize::try_from(scale).unwrap_or(0);
+    let zeros = if digits.is_empty() || scale >= 0 {
+        0
+    } else {
+        scale.unsigned_abs()
+    };
+    let length = (digits.len() as u64)
+        .saturating_add(zeros)
+        .max(places as u64);
+    let canonical = if length > MAX_CANONICAL_NUMBER_DIGITS {
+        let significant = digits.trim_end_matches('0');
+        if significant.is_empty() {
+            "0".to_owned()
+        } else {
+            let dropped = i64::try_from(digits.len() - significant.len()).ok()?;
+            format!("{sign}{significant}e{}", dropped.checked_sub(scale)?)
+        }
+    } else {
+        let digits = format!("{digits}{}", "0".repeat(usize::try_from(zeros).ok()?));
+        let digits = format!("{digits:0>width$}", width = places + 1);
+        let (whole, fraction) = digits.split_at(digits.len() - places);
+        let point = if fraction.is_empty() { "" } else { "." };
+        format!("{sign}{whole}{point}{fraction}")
+    };
+    (canonical != text).then_some(canonical)
 }
 
 pub(super) fn etag_header_value(etag: &str) -> HeaderValue {

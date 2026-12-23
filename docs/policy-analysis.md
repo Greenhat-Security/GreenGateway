@@ -153,7 +153,7 @@ not refused.
     "version": "gg-policy-analyzer-v1",
     "http_semantics_version": "gg-http-alias-v1",
     "http_context_version": 3,
-    "tool_semantics_version": "gg-tool-policy-v1",
+    "tool_semantics_version": "gg-tool-policy-v2",
     "tool_context_version": 1,
     "gateway_version": "..."
   },

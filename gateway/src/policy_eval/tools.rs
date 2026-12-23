@@ -31,7 +31,10 @@ use serde::Serialize;
 use std::{collections::HashMap, fmt};
 
 pub(crate) const TOOL_CONTEXT_VERSION: u16 = 1;
-pub(crate) const TOOL_SEMANTICS_VERSION: &str = "gg-tool-policy-v1";
+/// v2: tool rules see a client-certificate caller's identity. Under v1 the
+/// runtime handed them an anonymous one, so an outcome may differ from a v1
+/// record's without a policy change.
+pub(crate) const TOOL_SEMANTICS_VERSION: &str = "gg-tool-policy-v2";
 const TOOL_DOMAIN: &str = "tool_policy_v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

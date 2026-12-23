@@ -354,7 +354,7 @@ plus `empty_simulation`, `empty_edits`, `too_many_edits`,
   "evaluator": {
     "http_semantics_version": "gg-http-alias-v1",
     "http_context_version": 3,
-    "tool_semantics_version": "gg-tool-policy-v1",
+    "tool_semantics_version": "gg-tool-policy-v2",
     "tool_context_version": 1,
     "egress_semantics_version": "gg-static-egress-v1",
     "egress_context_version": 1,
