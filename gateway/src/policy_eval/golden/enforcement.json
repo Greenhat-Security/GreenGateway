@@ -1,0 +1,604 @@
+[
+  {
+    "name": "an allow rule",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "deny",
+      "rules": [
+        {
+          "path": "/orders/**",
+          "action": "allow"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1"
+    },
+    "as_authored": {
+      "logical": "allow",
+      "effect": "allow",
+      "reason": "matched_rule",
+      "matched": "rule 0"
+    },
+    "enforced": {
+      "logical": "allow",
+      "effect": "allow",
+      "reason": "matched_rule",
+      "matched": "rule 0"
+    }
+  },
+  {
+    "name": "a deny rule blocks even in a shadow policy",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "allow",
+      "enforcement_mode": "shadow",
+      "rules": [
+        {
+          "path": "/orders/**",
+          "action": "deny"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "reader"
+      ]
+    },
+    "as_authored": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "matched_rule",
+      "matched": "rule 0"
+    },
+    "enforced": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "matched_rule",
+      "matched": "rule 0"
+    }
+  },
+  {
+    "name": "a shadow rule observes even in an enforcing policy",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "allow",
+      "enforcement_mode": "enforce",
+      "rules": [
+        {
+          "path": "/orders/**",
+          "action": "shadow"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "reader"
+      ]
+    },
+    "as_authored": {
+      "logical": "deny",
+      "effect": "observe",
+      "reason": "matched_rule",
+      "matched": "rule 0"
+    },
+    "enforced": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "matched_rule",
+      "matched": "rule 0"
+    }
+  },
+  {
+    "name": "a shadow rule still ends the search",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "deny",
+      "rules": [
+        {
+          "path": "/orders/**",
+          "action": "shadow"
+        },
+        {
+          "path": "/orders/**",
+          "action": "deny"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "reader"
+      ]
+    },
+    "as_authored": {
+      "logical": "deny",
+      "effect": "observe",
+      "reason": "matched_rule",
+      "matched": "rule 0"
+    },
+    "enforced": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "matched_rule",
+      "matched": "rule 0"
+    }
+  },
+  {
+    "name": "an allow rule before a shadow rule",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "deny",
+      "rules": [
+        {
+          "path": "/orders/**",
+          "action": "allow"
+        },
+        {
+          "path": "/orders/**",
+          "action": "shadow"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "reader"
+      ]
+    },
+    "as_authored": {
+      "logical": "allow",
+      "effect": "allow",
+      "reason": "matched_rule",
+      "matched": "rule 0"
+    },
+    "enforced": {
+      "logical": "allow",
+      "effect": "allow",
+      "reason": "matched_rule",
+      "matched": "rule 0"
+    }
+  },
+  {
+    "name": "a granted route",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "deny",
+      "routes": [
+        {
+          "path_prefix": "/orders",
+          "permission": "orders:read"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "reader"
+      ]
+    },
+    "as_authored": {
+      "logical": "allow",
+      "effect": "allow",
+      "reason": "matched_rule",
+      "matched": "route 0"
+    },
+    "enforced": {
+      "logical": "allow",
+      "effect": "allow",
+      "reason": "matched_rule",
+      "matched": "route 0"
+    }
+  },
+  {
+    "name": "a granted route in shadow is an ordinary allow",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "deny",
+      "routes": [
+        {
+          "path_prefix": "/orders",
+          "permission": "orders:read",
+          "enforcement_mode": "shadow"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "reader"
+      ]
+    },
+    "as_authored": {
+      "logical": "allow",
+      "effect": "allow",
+      "reason": "matched_rule",
+      "matched": "route 0"
+    },
+    "enforced": {
+      "logical": "allow",
+      "effect": "allow",
+      "reason": "matched_rule",
+      "matched": "route 0"
+    }
+  },
+  {
+    "name": "a missing permission in an enforcing policy",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "allow",
+      "routes": [
+        {
+          "path_prefix": "/orders",
+          "permission": "orders:read"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "other"
+      ]
+    },
+    "as_authored": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "missing_permission",
+      "matched": "route 0"
+    },
+    "enforced": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "missing_permission",
+      "matched": "route 0"
+    }
+  },
+  {
+    "name": "a missing permission in a shadow policy",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "allow",
+      "enforcement_mode": "shadow",
+      "routes": [
+        {
+          "path_prefix": "/orders",
+          "permission": "orders:read"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "other"
+      ]
+    },
+    "as_authored": {
+      "logical": "deny",
+      "effect": "observe",
+      "reason": "missing_permission",
+      "matched": "route 0"
+    },
+    "enforced": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "missing_permission",
+      "matched": "route 0"
+    }
+  },
+  {
+    "name": "a route's own shadow mode in an enforcing policy",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "allow",
+      "enforcement_mode": "enforce",
+      "routes": [
+        {
+          "path_prefix": "/orders",
+          "permission": "orders:read",
+          "enforcement_mode": "shadow"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "other"
+      ]
+    },
+    "as_authored": {
+      "logical": "deny",
+      "effect": "observe",
+      "reason": "missing_permission",
+      "matched": "route 0"
+    },
+    "enforced": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "missing_permission",
+      "matched": "route 0"
+    }
+  },
+  {
+    "name": "a route's own enforce mode in a shadow policy",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "allow",
+      "enforcement_mode": "shadow",
+      "routes": [
+        {
+          "path_prefix": "/orders",
+          "permission": "orders:read",
+          "enforcement_mode": "enforce"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "other"
+      ]
+    },
+    "as_authored": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "missing_permission",
+      "matched": "route 0"
+    },
+    "enforced": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "missing_permission",
+      "matched": "route 0"
+    }
+  },
+  {
+    "name": "an anonymous caller at a shadow route",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "allow",
+      "routes": [
+        {
+          "path_prefix": "/orders",
+          "permission": "orders:read",
+          "enforcement_mode": "shadow"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1"
+    },
+    "as_authored": {
+      "logical": "deny",
+      "effect": "observe",
+      "reason": "missing_principal",
+      "matched": "route 0"
+    },
+    "enforced": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "missing_principal",
+      "matched": "route 0"
+    }
+  },
+  {
+    "name": "the default denial of an enforcing policy",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "deny"
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "reader"
+      ]
+    },
+    "as_authored": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "default_deny",
+      "matched": null
+    },
+    "enforced": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "default_deny",
+      "matched": null
+    }
+  },
+  {
+    "name": "the default denial of a shadow policy",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "deny",
+      "enforcement_mode": "shadow"
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "reader"
+      ]
+    },
+    "as_authored": {
+      "logical": "deny",
+      "effect": "observe",
+      "reason": "default_deny",
+      "matched": null
+    },
+    "enforced": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "default_deny",
+      "matched": null
+    }
+  },
+  {
+    "name": "the default allow of a shadow policy",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "allow",
+      "enforcement_mode": "shadow"
+    },
+    "request": {
+      "path": "/orders/1"
+    },
+    "as_authored": {
+      "logical": "allow",
+      "effect": "allow",
+      "reason": "default_allow",
+      "matched": null
+    },
+    "enforced": {
+      "logical": "allow",
+      "effect": "allow",
+      "reason": "default_allow",
+      "matched": null
+    }
+  },
+  {
+    "name": "a selected upstream no route is bound to is blocked in shadow too",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "allow",
+      "enforcement_mode": "shadow",
+      "routes": [
+        {
+          "path_prefix": "/orders",
+          "permission": "orders:read"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "reader"
+      ],
+      "selected_host": "api.example.test"
+    },
+    "as_authored": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "host_policy_required",
+      "matched": null
+    },
+    "enforced": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "host_policy_required",
+      "matched": null
+    }
+  }
+]

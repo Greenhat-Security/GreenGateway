@@ -5002,7 +5002,7 @@ async fn policy_admin_endpoints_return_not_found_when_policy_file_is_unset() {
     assert_eq!(shadow_review_response.status(), StatusCode::NOT_FOUND);
 }
 
-fn policy_admin_router_with_history(
+pub(super) fn policy_admin_router_with_history(
     policy: Option<&TempPolicyFile>,
     history_db: &TempDb,
 ) -> Router {
@@ -5116,7 +5116,7 @@ fn direct_rule_policy_document() -> String {
     .to_string()
 }
 
-fn shadow_review_policy_document() -> String {
+pub(super) fn shadow_review_policy_document() -> String {
     json!({
         "schema_version": "0.1.0",
         "id": "shadow-review-policy",
@@ -5265,7 +5265,7 @@ fn shadow_review_rule<'a>(body: &'a Value, rule_id: &str) -> Option<&'a Value> {
 
 /// Two would-deny events for `shadow-reports`, three seconds apart, and none
 /// for `shadow-exports`.
-fn seed_shadow_reports_would_deny_events(path: &PathBuf) {
+pub(super) fn seed_shadow_reports_would_deny_events(path: &PathBuf) {
     insert_authz_event(
         path,
         shadow_would_deny_seed("shadow-reports-1", "2024-06-01T12:00:00Z", "shadow-reports"),
@@ -5316,7 +5316,7 @@ async fn shadow_review_body(router: &Router) -> Value {
 
 /// The binding one shadow-review entry carries, assembled the way a client
 /// sends it back with a promotion or disable.
-async fn shadow_review_binding(router: &Router, rule_id: &str) -> Value {
+pub(super) async fn shadow_review_binding(router: &Router, rule_id: &str) -> Value {
     let body = shadow_review_body(router).await;
     let entry = shadow_review_rule(&body, rule_id).expect("rule should be in the shadow review");
     json!({
@@ -5402,7 +5402,7 @@ fn is_sha256_digest(value: &str) -> bool {
     })
 }
 
-fn seed_rule_preview_events(path: &PathBuf) {
+pub(super) fn seed_rule_preview_events(path: &PathBuf) {
     for event in [
         SeedObservationEvent {
             event_id: "outside-window",

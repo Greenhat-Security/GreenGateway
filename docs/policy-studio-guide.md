@@ -19,11 +19,15 @@ reports, and the gateway still decides every request. Without
 `admin:policy:write` the Studio is read-only, and egress is always shown
 read-only, because the policy API refuses an egress change. When the
 gateway has no draft store, the Studio says that drafts are unavailable.
+Where the deployment's configuration owns the policy, as with a
+[configuration bundle](configuration-bundles.md), the Studio says so and
+offers no draft or publication; validation, simulation, tests, replay and
+analysis still work.
 
 Needs: [POLICY_FILE](configuration.md#policy_file) (the **Policy Studio**
 paragraph and the policy administration permissions).
 
-**Verified by:** `admin-ui/src/views/PolicyStudioView.test.tsx#is read-only without admin:policy:write and shows egress without editing it`; `admin-ui/src/views/PolicyStudioWorkbench.test.tsx#offers runs only for the permissions the server reports`; `admin-ui/src/views/PolicyStudioSuggestions.test.tsx#gates every action on the permissions the gateway reports`; `admin-ui/src/views/PolicyStudioView.test.tsx#explains that drafts are unavailable when the gateway has no draft store`
+**Verified by:** `admin-ui/src/views/PolicyStudioView.test.tsx#is read-only without admin:policy:write and shows egress without editing it`; `admin-ui/src/views/PolicyStudioView.test.tsx#offers no policy change when the deployment configuration owns the policy`; `admin-ui/src/views/PolicyStudioWorkbench.test.tsx#offers runs only for the permissions the server reports`; `admin-ui/src/views/PolicyStudioSuggestions.test.tsx#gates every action on the permissions the gateway reports`; `admin-ui/src/views/PolicyStudioView.test.tsx#explains that drafts are unavailable when the gateway has no draft store`
 
 ## Drafts
 

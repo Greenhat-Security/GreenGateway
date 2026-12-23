@@ -420,7 +420,10 @@ function fakeGateway({ permissions = ALL }: { permissions?: string[] } = {}) {
       const path = url.pathname;
       if (path === '/v1/admin/capabilities') return jsonResponse(200, { permissions });
       if (path === '/v1/admin/policy' && method === 'GET') {
-        return jsonResponse(200, gateway.live.policy, { ETag: gateway.live.etag });
+        return jsonResponse(200, gateway.live.policy, {
+          ETag: gateway.live.etag,
+          'X-GreenGateway-Policy-Write': 'true',
+        });
       }
       if (path === '/v1/admin/policy/validate') return jsonResponse(200, validInspection());
       if (path === '/v1/admin/policy/drafts' && method === 'GET') {

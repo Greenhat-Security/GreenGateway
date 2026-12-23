@@ -10,6 +10,7 @@ import {
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { SIGNATURE_LIMITATION } from '../lib/policyEvidence';
 import { clearMemoryToken } from '../lib/auth';
 import { PolicyStudioView } from './PolicyStudioView';
 import { freshnessReasonText } from './policy-studio/suggestions/model';
@@ -564,6 +565,73 @@ describe('Policy Studio workbench', () => {
     const failed = screen.getByRole('region', { name: 'Stored packages' });
     await waitFor(() => expect(within(failed).getByRole('alert').textContent)
       .toBe('Stored evidence packages are unavailable right now. Try again later.'), WAIT);
+  });
+
+  async function fetchedPackage(gateway: ReturnType<typeof fakeGateway>, source: string) {
+    gateway.evidenceRuns = () => runList([storedRun()]);
+    gateway.evidenceRun = () => packageResponse(source);
+    const createObjectURL = stubBlobUrls();
+    renderStudio(gateway);
+    await studioLoaded();
+    openView('Evidence');
+    fireEvent.click(await screen.findByRole('button', { name: `Fetch package ${RUN_ID}` }, WAIT));
+    const result = await screen.findByRole('region', { name: 'Evidence package' }, WAIT);
+    return { result, createObjectURL };
+  }
+
+  it('signs a stored package without sending a body and states exactly what the signature shows', async () => {
+    const gateway = fakeGateway({ permissions: [READ, EVIDENCE, 'admin:policy:evidence:export'] });
+    const source = publicationPackage();
+    gateway.attestation = () => attestationResponse(source);
+    const { result, createObjectURL } = await fetchedPackage(gateway, source);
+    fireEvent.click(within(result).getByRole('button', { name: 'Sign package' }));
+    const signature = await within(result).findByRole('group', { name: 'Package signature' }, WAIT);
+    const link = await within(signature).findByRole('link', { name: 'Download signature' }, WAIT);
+    expect(link.getAttribute('download')).toBe('policy-evidence.attestation.json');
+    expect(await createObjectURL.mock.calls.at(-1)![0].text()).toBe(await attestationResponse(source).text());
+    expect(signature.textContent).toContain(SIGNING_KEY);
+    expect(signature.textContent).toContain('This page does not check the signature.');
+    expect(within(signature).getByText(
+      'The signature proves that the evidence package was produced by the holder of the trusted signing key and was not changed afterward. It does not prove that the mutable SQLite/PostgreSQL audit source was complete or untampered before export.',
+    )).toBeTruthy();
+    // The package is the same bytes, which still say they are unsigned.
+    expect(within(result).getByText('Evidence complete · Unsigned')).toBeTruthy();
+    const [request] = gateway.requests('POST', `/v1/admin/policy/evidence/${RUN_ID}/attestation`);
+    expect(request.body).toBeNull();
+    expect(request.headers.get('Content-Type')).toBe('application/json');
+  });
+
+  it('shows no signature that is about another package or limits its meaning differently', async () => {
+    const gateway = fakeGateway({ permissions: [READ, EVIDENCE, 'admin:policy:evidence:export'] });
+    const source = publicationPackage();
+    const { result } = await fetchedPackage(gateway, source);
+    const button = within(result).getByRole('button', { name: 'Sign package' }) as HTMLButtonElement;
+    const rows: Array<[() => Response, string]> = [
+      [() => attestationResponse(source + ' '), 'The signature could not be read. The package is unchanged.'],
+      [() => attestationResponse(source, { limitation: 'Certified safe.' }), 'The signature could not be read. The package is unchanged.'],
+      [() => attestationResponse(source, { signer: { key_id: RUN_DIGEST } }), 'The signature could not be read. The package is unchanged.'],
+      [() => refusal(409), 'This gateway has no evidence signing key. The package remains unsigned.'],
+      [() => refusal(410), 'This stored package has expired. Generate it again to sign it.'],
+      [() => refusal(429), 'The gateway is busy signing. Try again later.'],
+      [() => refusal(503), 'The gateway could not sign the package right now. The package remains unsigned.'],
+    ];
+    for (const [index, [answer, text]] of rows.entries()) {
+      gateway.attestation = answer;
+      await waitFor(() => expect(button.disabled).toBe(false), WAIT);
+      fireEvent.click(button);
+      await waitFor(() => expect(gateway.requests('POST', `/v1/admin/policy/evidence/${RUN_ID}/attestation`))
+        .toHaveLength(index + 1), WAIT);
+      await waitFor(() => expect(within(result).getByRole('alert').textContent).toBe(text), WAIT);
+      expect(within(result).queryByRole('group', { name: 'Package signature' })).toBeNull();
+      expect(document.body.textContent).not.toMatch(/private upstream text|Certified safe/);
+    }
+  });
+
+  it('offers no signature without the export permission', async () => {
+    const gateway = fakeGateway({ permissions: [READ, EVIDENCE] });
+    const { result } = await fetchedPackage(gateway, publicationPackage());
+    expect((within(result).getByRole('button', { name: 'Sign package' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(result).getByText('Signing requires admin:policy:evidence:export.')).toBeTruthy();
   });
 
   it('keeps stored packages out of browser storage', async () => {
@@ -1663,6 +1731,7 @@ function fakeGateway({ permissions = [READ, WRITE, SIMULATE] }: { permissions?: 
     testRun: (): Response => jsonResponse(200, testReport('passed')),
       evidence: (): Response => jsonResponse(503, { reason: 'policy_evidence_audit_unavailable' }),
     evidenceRuns: (): Response | Promise<Response> => runList([]),
+    attestation: (_body: string | null): Response => refusal(409),
     evidenceRun: (_id: string): Response =>
       jsonResponse(404, { error: 'policy evidence run not found', reason: 'policy_evidence_run_not_found' }),
     requests(method: string, path: string) {
@@ -1724,7 +1793,10 @@ function fakeGateway({ permissions = [READ, WRITE, SIMULATE] }: { permissions?: 
         );
       }
       if (path === '/v1/admin/policy' && method === 'GET') {
-        return jsonResponse(200, gateway.live.policy, { ETag: gateway.live.etag });
+        return jsonResponse(200, gateway.live.policy, {
+          ETag: gateway.live.etag,
+          'X-GreenGateway-Policy-Write': String(permissions.includes('admin:policy:write')),
+        });
       }
       if (path === '/v1/admin/policy/validate') {
         return gateway.validate(body ?? '');
@@ -1740,6 +1812,9 @@ function fakeGateway({ permissions = [READ, WRITE, SIMULATE] }: { permissions?: 
       }
       if (path === '/v1/admin/policy/evidence' && method === 'GET') {
         return gateway.evidenceRuns();
+      }
+      if (path.endsWith('/attestation') && method === 'POST') {
+        return gateway.attestation(body);
       }
       if (path.startsWith('/v1/admin/policy/evidence/') && method === 'GET') {
         return gateway.evidenceRun(path.slice('/v1/admin/policy/evidence/'.length));
@@ -2198,6 +2273,27 @@ function packageResponse(source: string, { run = true }: { run?: boolean } = {})
       'x-greengateway-policy-evidence-run-expires-at': RUN_EXPIRES,
     } : {}),
   } });
+}
+
+const SIGNING_KEY = `sha256:${'c'.repeat(64)}`;
+
+function attestationResponse(source: string, predicate: Record<string, unknown> = {}): Response {
+  const statement = {
+    _type: 'https://in-toto.io/Statement/v1',
+    predicate: {
+      package: { size: new TextEncoder().encode(source).length, manifest: [{ name: 'report', digest: RUN_DIGEST }] },
+      completeness: 'complete',
+      signer: { algorithm: 'ed25519', key_id: SIGNING_KEY },
+      signed_at: '2026-12-01T10:05:00Z',
+      limitation: SIGNATURE_LIMITATION,
+      ...predicate,
+    },
+  };
+  return new Response(JSON.stringify({
+    payloadType: 'application/vnd.in-toto+json',
+    payload: btoa(JSON.stringify(statement)),
+    signatures: [{ keyid: SIGNING_KEY, sig: 'c2ln' }],
+  }), { headers: { 'content-type': 'application/vnd.dsse.envelope.v1+json' } });
 }
 
 function stubBlobUrls() {

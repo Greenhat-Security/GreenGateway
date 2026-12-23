@@ -12,7 +12,7 @@ fn draft_uri(draft_id: &str) -> String {
     format!("{POLICY_DRAFTS_ADMIN_ROUTE}/{draft_id}")
 }
 
-fn admin_request(
+pub(super) fn admin_request(
     method: Method,
     uri: &str,
     principal: Option<auth::Principal>,
@@ -53,7 +53,7 @@ async fn refusal(response: Response) -> (StatusCode, Value) {
     (status, json_body(response).await)
 }
 
-fn seed_suggestion(
+pub(super) fn seed_suggestion(
     path: &PathBuf,
     id: &'static str,
     path_pattern: &'static str,
@@ -87,7 +87,7 @@ fn seed_suggestion(
 /// The gateway over `discovery_path` and `policy`, with an audit capture.
 /// Building a second one over the same files is a restart: it loads the
 /// policy file and runs the startup reconciler.
-fn gateway(
+pub(super) fn gateway(
     discovery_path: &PathBuf,
     policy: &TempPolicyFile,
 ) -> (Router, audit::sink::tests::CaptureSink) {
