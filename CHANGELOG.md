@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+- Start the release gate's upgrade pair from 2.0.0-rc.1, the first release that can join a cluster (part of #426). The pair is that release and the first commit after it, which share one schema and one set of operations. The gate's guard now fails when a newer cluster-capable release exists that the pair does not start from. [What the pair proves](docs/architecture/ha-state-model.md#the-pair-that-starts-from-200-rc1).
+
 ## [2.0.0-rc.1] - 2026-12-23
 
 The first release candidate of 2.0.0, for testing and not for production.

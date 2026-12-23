@@ -1605,13 +1605,11 @@ jobs:
         with:
           # `ha_rolling_upgrade` carries a tripwire that reads the newest
           # previous `v*` tag's own `gateway/Cargo.toml` (excluding HEAD)
-          # and fails once a
-          # released binary declares the PostgreSQL dependency -- the moment
-          # a mixed-version cluster of released binaries becomes buildable
-          # and the pinned pair's tag substitution expires.
+          # and, when that release declares the PostgreSQL dependency, fails
+          # unless the pinned pair starts from its commit.
           # `actions/checkout@v4` fetches no tags at its default depth, so
-          # without this the tripwire takes its (loud) skip path and the
-          # substitution never expires.
+          # without this the tripwire takes its (loud) skip path and a stale
+          # pin goes unnoticed.
           fetch-depth: 0
 
       - name: Set up pinned build tools

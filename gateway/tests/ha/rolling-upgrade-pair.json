@@ -2,20 +2,16 @@
   "schema": 1,
   "issue": 426,
   "prepared": {
-    "commit": "ffa61edfddbd1f2a31be5affe996bc2f0bde344a",
-    "describes": "main immediately before migration 25 was applied (#666, the first parent of the apply merge): it carries the prepared release (28174a3, merged by 69d09ca in #659), whose manifest ends at 24 and which approves migration 25 by its exact checksum. Serves schema 24 and, as that approved extension, 25."
+    "commit": "9dffe96f31d8230fd2a3e89477e700be8d0cf4e2",
+    "describes": "The 2.0.0-rc.1 release (#1001), the first release that can join a PostgreSQL deployment. Its manifest ends at migration 38 and it serves exactly schema 38."
   },
   "successor": {
-    "commit": "48eb65329c1d44f2b3a35484d91c933c45c224e4",
-    "describes": "The prepared commit plus one change: the merge of lane/426b/apply-first-extension (merge train #668), whose manifest ends at 25 and which applies migration 25 and serves exactly schema 25. It adds no capability and registers no operation."
+    "commit": "2d65818812aab36ade0f2dd2d51a1a1ab692ed29",
+    "describes": "The first commit after that release. It changes this suite and its tooling and no product code: it adds no migration, registers no operation and serves exactly schema 38."
   },
-  "schema_version": 24,
-  "schema_step": {
-    "from": 24,
-    "to": 25,
-    "migration": "catalog_change_evidence_actor_metadata",
-    "checksum": "7d7458311798be0ee0346fff70581300a4d29984ba90d51cd3bccbd00a9ee84f"
-  },
+  "schema_version": 38,
+  "schema_step": null,
   "operation": null,
-  "capability": null
+  "capability": null,
+  "same_contract": true
 }
