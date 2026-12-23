@@ -1,26 +1,73 @@
-:root { color-scheme: light dark; --line: #767676; --accent: #0b6b3a; --on-accent: #fff; --error: #b3261e; }
-@media (prefers-color-scheme: dark) { :root { --line: #9a9a9a; --accent: #7fd6a4; --on-accent: #08301a; --error: #ffb4ab; } }
+/* The admin UI's look (admin-ui/src/styles/tokens.css) for pages that use no script. */
+:root {
+  color-scheme: light dark;
+  --page: #f4f7f4;
+  --card: #fff;
+  --text: #131d18;
+  --muted: #4b5d52;
+  --line: #d9e2da;
+  --field-line: #7f9186;
+  --accent: #0f7a35;
+  --accent-hover: #0b5f2c;
+  --on-accent: #fff;
+  --accent-soft: #eef8f0;
+  --error: #b91c1c;
+  --error-soft: #fef2f2;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0d1511;
+    --card: #16211b;
+    --text: #eef4f0;
+    --muted: #a9bbb0;
+    --line: #2a3a31;
+    --field-line: #6f8577;
+    --accent: #35b566;
+    --accent-hover: #5fd184;
+    --on-accent: #04150b;
+    --accent-soft: #14301f;
+    --error: #fca5a5;
+    --error-soft: #321a1b;
+  }
+}
 * { box-sizing: border-box; }
-body { font: 1rem/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 42rem; padding: 1.5rem 1rem 4rem; }
-h1 { font-size: 1.6rem; line-height: 1.25; }
-ol.steps { display: flex; flex-wrap: wrap; gap: .25rem 2.5rem; padding-left: 1.25rem; }
-ol.steps [aria-current] { font-weight: 700; }
-fieldset { border: 1px solid var(--line); border-radius: .5rem; margin: 0 0 1.5rem; padding: .5rem 1rem 1rem; }
-legend { font-weight: 700; padding: 0 .35rem; }
+body { background: var(--page); color: var(--text); font: .9375rem/1.55 "Segoe UI Variable Text", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0 auto; max-width: 44rem; padding: 1.5rem 1rem 4rem; }
+h1 { font-size: 1.625rem; line-height: 1.2; margin: 0 0 1.25rem; }
+h2 { font-size: 1.125rem; margin: 1.5rem 0 .5rem; }
+a { color: var(--accent); }
+.brand { font-weight: 700; margin: 0 0 1.5rem; }
+ol.steps { counter-reset: step; display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; list-style: none; margin: 0 0 2rem; padding: 0; }
+ol.steps li { align-items: center; color: var(--muted); counter-increment: step; display: flex; gap: .5rem; }
+ol.steps li::before { border: 1px solid var(--field-line); border-radius: 50%; content: counter(step); font-size: .8125rem; font-weight: 600; height: 1.625rem; line-height: 1.5rem; text-align: center; width: 1.625rem; }
+ol.steps [aria-current] { color: var(--text); font-weight: 700; }
+ol.steps [aria-current]::before { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+fieldset, dl { background: var(--card); border: 1px solid var(--line); border-radius: .75rem; margin: 0 0 1rem; min-width: 0; padding: 1.125rem 1.25rem; }
+/* A floated legend sits inside the card instead of on its border. */
+legend { float: left; font-size: 1rem; font-weight: 700; margin: 0 0 .75rem; padding: 0; width: 100%; }
+legend + * { clear: both; }
 label { display: block; font-weight: 600; }
-.choice { display: grid; gap: 0 .6rem; grid-template-columns: auto 1fr; margin: .6rem 0; }
-.choice .hint { grid-column: 2; }
-.hint { margin: .15rem 0 .4rem; }
-input[type=text] { border: 1px solid var(--line); border-radius: .35rem; font: inherit; max-width: 100%; padding: .5rem; width: 100%; }
+.choice { border: 1px solid var(--line); border-radius: .5rem; display: grid; gap: 0 .7rem; grid-template-columns: auto 1fr; margin: .5rem 0 0; padding: .7rem .85rem; }
+.choice:has(:checked) { background: var(--accent-soft); border-color: var(--accent); }
+.choice .hint { grid-column: 2; margin: .1rem 0 0; }
+.hint { color: var(--muted); font-size: .875rem; margin: .15rem 0 .5rem; }
+/* 16px text, because iOS zooms the page into a smaller field. */
+input[type=text] { background: var(--card); border: 1px solid var(--field-line); border-radius: .5rem; color: inherit; font: inherit; font-size: 1rem; max-width: 100%; min-height: 2.75rem; padding: .5rem .7rem; width: 100%; }
 input[aria-invalid=true] { border-color: var(--error); border-width: 2px; }
-input[type=radio], input[type=checkbox] { height: 1.25rem; margin: .15rem 0; width: 1.25rem; }
+input[type=radio], input[type=checkbox] { accent-color: var(--accent); height: 1.25rem; margin: .1rem 0; width: 1.25rem; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-button { background: var(--accent); border: 2px solid var(--accent); border-radius: .35rem; color: var(--on-accent); font: inherit; font-weight: 700; min-height: 2.75rem; padding: .4rem 1.2rem; }
-button.quiet { background: transparent; color: inherit; }
-.summary { border: 2px solid var(--error); border-radius: .5rem; margin: 0 0 1.5rem; padding: .5rem 1rem; }
-.error { color: var(--error); font-weight: 700; margin: .25rem 0; }
-.actions { align-items: center; display: flex; flex-wrap: wrap; gap: 1rem; margin: 1.5rem 0; }
-dt { font-weight: 700; }
-dd { margin: 0 0 .6rem; overflow-wrap: anywhere; }
-pre { border: 1px solid var(--line); border-radius: .35rem; margin: .5rem 0 1rem; overflow-x: auto; padding: .75rem; }
-summary { cursor: pointer; font-weight: 600; padding: .4rem 0; }
+button { background: var(--accent); border: 1px solid var(--accent); border-radius: .5rem; color: var(--on-accent); cursor: pointer; font: inherit; font-weight: 600; min-height: 2.75rem; padding: .4rem 1.2rem; }
+button:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+button.quiet { background: transparent; border-color: var(--field-line); color: inherit; }
+button.quiet:hover { background: var(--card); }
+.summary { background: var(--error-soft); border: 1px solid var(--error); border-left-width: 4px; border-radius: .5rem; margin: 0 0 1.25rem; padding: .9rem 1.1rem; }
+.summary h2 { margin: 0; }
+.summary ul { margin: .5rem 0 0; padding-left: 1.2rem; }
+.summary a { color: var(--error); }
+.error { color: var(--error); font-weight: 600; margin: .25rem 0; }
+.actions { align-items: center; display: flex; flex-wrap: wrap; gap: 1rem; margin: 1.5rem 0 1rem; }
+dt { color: var(--muted); font-size: .875rem; }
+dd { font-weight: 600; margin: 0 0 .75rem; overflow-wrap: anywhere; }
+dd:last-child { margin: 0; }
+details { background: var(--card); border: 1px solid var(--line); border-radius: .5rem; margin: 0 0 .5rem; padding: .25rem 1rem; }
+pre { border-top: 1px solid var(--line); font: .8125rem/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; margin: .25rem 0 0; overflow-x: auto; padding: .75rem 0; }
+summary { cursor: pointer; font-weight: 600; padding: .5rem 0; }
