@@ -8449,6 +8449,16 @@ class ReferenceWorkflowTests(unittest.TestCase):
                       '[[ "$UPGRADE_FROM_DIGEST" != "$RELEASE_DIGEST" ]]', 'elif [[ "$upgrade_named" == true ]]; then'):
             self.assertIn(check, validate)
         self.assertNotRegex(validate, r"echo[^\n]*\$(RELEASE_DIGEST|SOURCE_SHA|SOURCE_REF|DRILLS|UPGRADE_FROM_[A-Z]+)")
+        # The workflow and the kit accept the same refs: main, a release or a release candidate.
+        shell = re.findall(r'"\$(?:SOURCE_REF|UPGRADE_FROM_REF)" =~ (\^\S+\$) \]\]', validate)
+        self.assertEqual(len(shell), 2)
+        for ref, accepted in (("refs/heads/main", True), ("refs/tags/v2.0.0", True), ("refs/tags/v2.0.0-rc.1", True),
+                              ("refs/tags/v2.0.0-rc.0", False), ("refs/tags/v2.0.0-rc1", False),
+                              ("refs/tags/v2.0.0-beta.1", False), ("refs/heads/other", False)):
+            with self.subTest(ref=ref):
+                self.assertEqual(bool(qualification_reference.SOURCE_REF.fullmatch(ref)), accepted)
+                for pattern in shell:
+                    self.assertEqual(bool(re.search(pattern, ref)), accepted)
         self.assertLess(names.index("Validate the inputs"), names.index("Find and download the release's image evidence"))
         self.assertEqual(names.index("Validate the inputs"), 2)
 
