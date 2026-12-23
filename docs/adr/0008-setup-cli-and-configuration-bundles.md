@@ -2,9 +2,9 @@
 
 ## Status
 
-Proposed. Submitted for maintainer acceptance as issue #242 PR 1 (ADR and threat model).
+Accepted on 2026-12-23 by the maintainer, for the 2.0.0 launch (issue #242 PR 1).
 
-This ADR is documentation-only. It ships no runtime code, schema file, endpoint, permission, environment variable, binary, or migration. Every variable, command, route, permission, schema identifier, diagnostic code, risk code, and bound below is a proposed contract name, not a claim that the current gateway recognizes it; the #242 slice that implements each one (see [Rollout](#rollout)) must add and test it before anything advertises it. Until a maintainer accepts this ADR, later #242 slices treat it as the design under review rather than as settled.
+This ADR records the design and the threat model, not what a release does. The guides, published schemas and [changelog](../../CHANGELOG.md) say what is implemented, and they win where a name or a detail here differs. A change to a decision below needs a new ADR or an amendment to this one. The text after this section is as it was accepted, so it still calls names "proposed" that have since shipped.
 
 This decision was prepared against main commit `198ab93b92509e4355a937d874b63a117708824f`. Later slices re-check the anchors below against their own base.
 

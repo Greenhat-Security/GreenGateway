@@ -53,4 +53,17 @@ If someone else changed the configuration in the meantime, nothing is recorded a
 | Record or apply it | `admin:config:write`, and every permission the change itself needs, such as `admin:policy:write` |
 | Export | `admin:config:export`, `admin:policy:read` and `admin:tools:read` |
 
-Under a default-deny policy these routes need [their own route rules](configuration.md#setup-status) too. If nobody can sign in, see [recovery and lockout](deployment/recovery-and-lockout.md).
+Under a default-deny policy these routes need route rules too, or everyone gets a `403`. An upgrade does not add them. Put these in the policy's `routes`, in this order and before any broader rule for `/v1/admin`, and leave out what nobody should do. With a custom [`ADMIN_PREFIX`](configuration.md#admin_prefix), change the paths. A policy with `"schema_version": "1.0.0"` also needs an `id` on each rule.
+
+```json
+{"methods": ["GET"], "path_prefix": "/v1/admin/setup/status", "permission": "admin:config:read"},
+{"methods": ["GET"], "path_prefix": "/v1/admin/openapi.json", "permission": "admin:config:read"},
+{"methods": ["GET"], "path_prefix": "/v1/admin/config", "permission": "admin:config:read"},
+{"methods": ["POST"], "path_prefix": "/v1/admin/config/revisions", "permission": "admin:config:write"},
+{"methods": ["POST"], "path_prefix": "/v1/admin/config/rollback", "permission": "admin:config:write"},
+{"methods": ["POST"], "path_prefix": "/v1/admin/config/exports", "permission": "admin:config:export"},
+{"methods": ["POST"], "path_prefix": "/v1/admin/config", "permission": "admin:config:validate"},
+{"methods": ["POST"], "path_prefix": "/v1/admin/diagnostics", "permission": "admin:diagnostics:run"}
+```
+
+The [development policy](../dev/policy.json) has a rule for every admin route. If nobody can sign in, see [recovery and lockout](deployment/recovery-and-lockout.md).

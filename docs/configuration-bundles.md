@@ -1096,16 +1096,18 @@ spec:
 Every member is an ordinary value, and none can hold a secret value. The profile
 is not an answer: it is `--profile`. `operator` generates a policy role named
 `operator` bound to exactly that issuer and those authentication methods
-(at least one), granting `admin:config:read` and `admin:status:read` with a
-`GET` route for each under the default admin prefix (`/v1/admin/config`,
-`/v1/admin/status`): enough for the [version handshake](ggctl.md#version-handshake)
-and the status read, and nothing that changes anything. The issuer is an exact
+(at least one), granting `admin:config:read` and `admin:status:read` with the
+`GET` routes they need under the default admin prefix (`/v1/admin/config`,
+`/v1/admin/setup/status`, `/v1/admin/openapi.json` and `/v1/admin/status`):
+enough for the [version handshake](ggctl.md#version-handshake), the
+[Setup Center](setup-center.md)'s checklist and the status read, and nothing
+that changes anything. The issuer is an exact
 `https` issuer without a user name, password, query or fragment (trailing slashes
 are dropped, as the gateway compares issuers), or the `provider:<name>`
 boundary of an authentication provider configured without an issuer, with the
 name percent-encoded as the gateway encodes it. `operator` with
 `topology: cluster` is `schema.not_applicable`, because a cluster's policy is the
-server's. With a custom `ADMIN_PREFIX`, edit the two routes, then run `ggctl pin`
+server's. With a custom `ADMIN_PREFIX`, edit the routes, then run `ggctl pin`
 to update the policy's pin.
 
 ## Digests

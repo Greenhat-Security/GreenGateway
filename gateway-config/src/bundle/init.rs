@@ -22,7 +22,7 @@
 //!
 //! The operator role, when the answers ask for one, is bound to exactly one
 //! issuer and explicit authentication methods and grants two read
-//! permissions with routes for them; it is never a wildcard and never
+//! permissions with the routes they need; it is never a wildcard and never
 //! provider-agnostic. The permissive starter policy is never written.
 //!
 //! Nothing here can hold or make a secret: the answers document has no
@@ -49,11 +49,15 @@ pub const DEFAULT_NAME: &str = "greengateway";
 pub const GITATTRIBUTES: &str = "* text eol=lf\n";
 /// The name of the role the answers' `operator` generates.
 pub const OPERATOR_ROLE: &str = "operator";
-/// The permissions the operator role grants, each with the route prefix,
-/// under the default admin prefix, that its `GET` route covers.
-pub const OPERATOR_PERMISSIONS: &[(&str, &str)] = &[
-    ("admin:config:read", "/v1/admin/config"),
-    ("admin:status:read", "/v1/admin/status"),
+/// The permissions the operator role grants.
+pub const OPERATOR_PERMISSIONS: &[&str] = &["admin:config:read", "admin:status:read"];
+/// The generated `GET` routes: what each prefix, under the default admin
+/// prefix, requires. The policy denies any other admin route.
+pub const OPERATOR_ROUTES: &[(&str, &str)] = &[
+    ("/v1/admin/config", "admin:config:read"),
+    ("/v1/admin/setup/status", "admin:config:read"),
+    ("/v1/admin/openapi.json", "admin:config:read"),
+    ("/v1/admin/status", "admin:status:read"),
 ];
 
 /// The deployment document's file name.
@@ -504,7 +508,7 @@ fn policy_document(answers: &Answers) -> String {
         Some(operator) => {
             let permissions: Vec<_> = OPERATOR_PERMISSIONS
                 .iter()
-                .map(|(permission, _)| format!("\"{permission}\""))
+                .map(|permission| format!("\"{permission}\""))
                 .collect();
             let methods: Vec<_> = operator
                 .auth_methods
@@ -527,9 +531,9 @@ fn policy_document(answers: &Answers) -> String {
                 issuer = operator.issuer,
                 methods = methods.join(", "),
             );
-            let routes: Vec<_> = OPERATOR_PERMISSIONS
+            let routes: Vec<_> = OPERATOR_ROUTES
                 .iter()
-                .map(|(permission, prefix)| {
+                .map(|(prefix, permission)| {
                     format!(
                         "    {{\"methods\": [\"GET\"], \"path_prefix\": \"{prefix}\", \"permission\": \"{permission}\"}}"
                     )
