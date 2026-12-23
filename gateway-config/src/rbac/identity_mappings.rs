@@ -53,6 +53,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     conditions::is_bounded_text,
+    element_metadata::{validate_element_metadata, ElementMetadata},
     policy::RoleEntry,
     policy_document::{IssueCode, PolicyIssue},
     rule::valid_auth_method_name,
@@ -76,6 +77,10 @@ pub struct IdentityMapping {
     /// Stable identifier, unique across rules, routes, rate overrides and
     /// identity mappings.
     pub id: String,
+    /// Name, description, owner, status and tags for the people who maintain
+    /// the policy (`super::element_metadata`). Never evaluated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<ElementMetadata>,
     /// The one issuer whose principals this mapping can apply to.
     pub issuer: String,
     /// Authentication methods the principal must have used. Empty means any.
@@ -122,6 +127,7 @@ pub fn validate_identity_mappings(
     for (index, mapping) in mappings.iter().enumerate() {
         let pointer = format!("/identity_mappings/{index}");
         let field_path = format!("identity_mappings[{index}]");
+        validate_element_metadata(mapping.metadata.as_ref(), &pointer, &field_path)?;
         if mapping.issuer.trim().is_empty() {
             return Err(PolicyIssue::new(
                 IssueCode::IssuerEmpty,

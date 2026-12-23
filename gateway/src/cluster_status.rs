@@ -1238,6 +1238,7 @@ mod tests {
                 "openapi_swagger2_catalogs",
                 "operation_requirements",
                 "policy_document_v1",
+                "policy_element_metadata",
                 "policy_role_descriptions",
                 "policy_rule_conditions",
                 "policy_tool_argument_conditions"

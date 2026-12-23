@@ -612,6 +612,49 @@ fn each_known_policy_weakening_carries_its_code() {
     }
 }
 
+/// Metadata decides nothing, so changing it is reported as one neutral change
+/// that names no section, carries no risk and shows none of the text; a real
+/// change beside it is still classified as it is without the metadata.
+#[test]
+fn element_metadata_is_a_neutral_change_of_its_own() {
+    let policy = |metadata: Value, burst: u64| {
+        let mut policy = json!({
+            "schema_version": "1.0.0",
+            "roles": { "admin": { "permissions": ["*"] } },
+            "identity_mappings": [{ "id": "m", "issuer": "i", "grant_roles": ["admin"] }],
+            "routes": [{ "id": "a", "path_prefix": "/", "permission": "p" }],
+            "rules": [{ "id": "b", "path": "/x", "action": "deny" }],
+            "rate_limits": [{ "id": "c", "requests_per_second": 1, "burst": burst }]
+        });
+        for section in ["identity_mappings", "routes", "rules", "rate_limits"] {
+            if !metadata.is_null() {
+                policy[section][0]["metadata"] = metadata.clone();
+            }
+        }
+        policy
+    };
+    let plain = policy(Value::Null, 1);
+    let named = policy(json!({ "owner": "zqcanary-team" }), 1);
+    for (base, candidate) in [
+        (&plain, &named),
+        (&named, &plain),
+        (&named, &policy(json!({ "owner": "other" }), 1)),
+    ] {
+        let diff = policy_diff(base, candidate);
+        assert_eq!(fields(&diff), ["policy.element_metadata"]);
+        assert!(diff.risks().is_empty(), "{}", report(&diff));
+        assert!(!report(&diff).to_string().contains("zqcanary"));
+    }
+    assert!(policy_diff(&named, &named).is_empty());
+
+    let diff = policy_diff(&plain, &policy(json!({ "owner": "other" }), 2));
+    assert_eq!(
+        fields(&diff),
+        ["policy.element_metadata", "policy.rate_limits"]
+    );
+    assert_eq!(risks(&diff), ["risk.limits_loosened"]);
+}
+
 #[test]
 fn a_route_shadow_override_is_a_shadow_risk() {
     let diff = policy_diff(

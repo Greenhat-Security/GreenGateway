@@ -566,6 +566,13 @@ static TOOL_POLICIES: Field = policy_field(
     RiskCode::PolicyBroadened,
     Rule::GrowthIsLooser,
 );
+/// The `metadata` of rules, routes, rate overrides and identity mappings,
+/// which no evaluation reads (`rbac::element_metadata`).
+static ELEMENT_METADATA: Field = policy_field(
+    "policy.element_metadata",
+    RiskCode::UnknownImpact,
+    Rule::Neutral,
+);
 static POLICY_OTHER: Field = policy_field(
     "policy.unmodelled_members",
     RiskCode::UnknownImpact,
@@ -579,6 +586,20 @@ pub fn compare_policy(comparison: &mut Comparison, base: &Value, candidate: &Val
         opaque(comparison, &POLICY_RESOURCE.document, base, candidate);
         return;
     };
+    // Metadata decides nothing, so a change to it is reported on its own and
+    // leaves the section it sits in unchanged.
+    let (base, base_metadata) = without_element_metadata(base);
+    let (candidate, candidate_metadata) = without_element_metadata(candidate);
+    let (base, candidate) = (&base, &candidate);
+    if metadata_differs(&base_metadata, &candidate_metadata) {
+        comparison.record(
+            &ELEMENT_METADATA,
+            ChangeKind::Modified,
+            &[Impact::Neutral],
+            Display::Withheld,
+            None,
+        );
+    }
     let member = |document: &Map<String, Value>, name: &str| document.get(name).cloned();
 
     comparison.value(
@@ -708,6 +729,42 @@ pub fn compare_policy(comparison: &mut Comparison, base: &Value, candidate: &Val
         &other(candidate),
         |_, _| vec![Impact::Unknown],
     );
+}
+
+/// The metadata of every element with an id, by section and id: `None` for an
+/// element that carries none.
+type ElementMetadataById = BTreeMap<(&'static str, String), Option<Value>>;
+
+/// The policy without its elements' metadata, and that metadata.
+fn without_element_metadata(
+    policy: &Map<String, Value>,
+) -> (Map<String, Value>, ElementMetadataById) {
+    let mut policy = policy.clone();
+    let mut metadata = BTreeMap::new();
+    for section in ["identity_mappings", "routes", "rules", "rate_limits"] {
+        let Some(elements) = policy.get_mut(section).and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for element in elements.iter_mut().filter_map(Value::as_object_mut) {
+            // An element without an id is not a v1 element: its members stay
+            // where they are and compare with it.
+            let Some(id) = element.get("id").and_then(Value::as_str).map(str::to_owned) else {
+                continue;
+            };
+            metadata.insert((section, id), element.remove("metadata"));
+        }
+    }
+    (policy, metadata)
+}
+
+/// Whether an element both policies hold has other metadata. An element only
+/// one of them holds is a change of its section.
+fn metadata_differs(base: &ElementMetadataById, candidate: &ElementMetadataById) -> bool {
+    base.iter().any(|(element, metadata)| {
+        candidate
+            .get(element)
+            .is_some_and(|other| other != metadata)
+    })
 }
 
 /// A member whose value is one of `rule`'s words, `default` when absent. A

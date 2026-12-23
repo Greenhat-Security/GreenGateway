@@ -29,6 +29,7 @@ fn principal(issuer: Option<&str>, roles: &[&str], auth_method: AuthMethod) -> P
 fn mapping(id: &str, grant_roles: &[&str]) -> IdentityMapping {
     IdentityMapping {
         id: id.to_owned(),
+        metadata: None,
         issuer: ISSUER.to_owned(),
         auth_methods: Vec::new(),
         subjects: Vec::new(),
@@ -233,6 +234,7 @@ fn a_mapping_round_trips_with_its_empty_lists_omitted() {
     let parsed: IdentityMapping = serde_json::from_value(document.clone()).expect("parse");
     assert_eq!(serde_json::to_value(&parsed).expect("serialize"), document);
     let mut canonical = vec![IdentityMapping {
+        metadata: None,
         issuer: " https://idp.example.test/ ".to_owned(),
         ..parsed
     }];
@@ -279,6 +281,7 @@ proptest! {
         principal.roles = held;
         let mapping = IdentityMapping {
             id: "m".to_owned(),
+            metadata: None,
             issuer: ISSUER.to_owned(),
             auth_methods: auth_methods.clone(),
             subjects: subjects.clone(),

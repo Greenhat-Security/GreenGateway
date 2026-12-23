@@ -737,6 +737,17 @@ pub(crate) async fn run(
         .await?;
     }
 
+    // One whose elements carry metadata needs every live replica to read it.
+    if source.writes_policy_element_metadata() {
+        preflight::live_members_admit(
+            &pool,
+            &deployment_id,
+            target.cluster_member_stale_window(),
+            &crate::storage::compatibility::POLICY_ELEMENT_METADATA,
+        )
+        .await?;
+    }
+
     if source.writes_repeated_query_mappings() {
         preflight::live_members_admit(
             &pool,

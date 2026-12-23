@@ -373,6 +373,7 @@ impl Fixture {
         use crate::rbac::{PrincipalMatcher, Rule, RuleAction, RuleDispatchMatcher};
         let rule = Rule {
             id: None,
+            metadata: None,
             enabled: true,
             methods: vec!["GET".to_owned()],
             path: format!("/keyed/{id}"),

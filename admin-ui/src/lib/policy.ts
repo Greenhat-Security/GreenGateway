@@ -42,6 +42,7 @@ export type PolicyRule = {
   tool_name?: string;
   dispatch?: PolicyRuleDispatchMatcher;
   conditions?: unknown;
+  metadata?: unknown;
   principal?: PrincipalMatcher;
   action: PolicyRuleAction;
 };

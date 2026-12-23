@@ -23,10 +23,12 @@
 //!
 //! The two schemas share their semantics: a v1 document authorizes exactly as
 //! the 0.x document with the same members would. v1 adds identity and
-//! strictness, not behaviour -- and two members a 0.x document cannot carry:
-//! `identity_mappings` and rule `conditions` (`super::identity_mappings`,
-//! `super::conditions`). This build validates both and the kernel evaluates
-//! both. The serving lanes enforce identity mappings and every condition
+//! strictness, not behaviour -- and three members a 0.x document cannot carry:
+//! `identity_mappings`, rule `conditions` and an element's `metadata`
+//! (`super::identity_mappings`, `super::conditions`,
+//! `super::element_metadata`). Metadata is for the policy's maintainers and
+//! is never evaluated. This build validates the other two and the kernel
+//! evaluates both. The serving lanes enforce identity mappings and every condition
 //! leaf; a `tool_argument` leaf is decided only once the call's arguments
 //! have passed the tool's input schema.
 //!
@@ -191,6 +193,7 @@ pub enum IssueCode {
     IssuerEmpty,
     AuthMethodUnknown,
     RoleDescriptionInvalid,
+    ElementMetadataInvalid,
     ToolTimeoutInvalid,
     EgressHostInvalid,
     EgressCidrInvalid,
@@ -234,7 +237,7 @@ pub enum IssueCode {
 
 impl IssueCode {
     /// Every code, so tests can check the vocabulary as a whole.
-    pub const ALL: [Self; 71] = [
+    pub const ALL: [Self; 72] = [
         Self::InvalidJson,
         Self::DocumentTooLarge,
         Self::DuplicateMember,
@@ -267,6 +270,7 @@ impl IssueCode {
         Self::IssuerEmpty,
         Self::AuthMethodUnknown,
         Self::RoleDescriptionInvalid,
+        Self::ElementMetadataInvalid,
         Self::ToolTimeoutInvalid,
         Self::EgressHostInvalid,
         Self::EgressCidrInvalid,
@@ -342,6 +346,7 @@ impl IssueCode {
             Self::IssuerEmpty => "issuer_empty",
             Self::AuthMethodUnknown => "auth_method_unknown",
             Self::RoleDescriptionInvalid => "role_description_invalid",
+            Self::ElementMetadataInvalid => "element_metadata_invalid",
             Self::ToolTimeoutInvalid => "tool_timeout_invalid",
             Self::EgressHostInvalid => "egress_host_invalid",
             Self::EgressCidrInvalid => "egress_cidr_invalid",
@@ -434,6 +439,10 @@ impl IssueCode {
             Self::AuthMethodUnknown => "the authentication method is not one the gateway knows",
             Self::RoleDescriptionInvalid => {
                 "a role description must be non-blank printable text of at most 512 bytes"
+            }
+            Self::ElementMetadataInvalid => {
+                "element metadata must be non-blank printable text and distinct tags, within its \
+                 length and count limits"
             }
             Self::ToolTimeoutInvalid => "timeout_ms is not positive",
             Self::EgressHostInvalid => {
@@ -631,6 +640,7 @@ impl IssueCode {
                 "Use bearer_token, session_cookie, service_token, or client_certificate."
             }
             Self::RoleDescriptionInvalid => "Correct the description, or omit it.",
+            Self::ElementMetadataInvalid => "Correct the metadata member, or omit it.",
             Self::ToolTimeoutInvalid => "Set timeout_ms to a positive number of milliseconds.",
             Self::EgressHostInvalid => {
                 "Use a hostname such as api.example.com or a wildcard prefix such as \
@@ -1358,6 +1368,7 @@ pub const ROLE_MEMBERS: Members = Members {
 pub const ROUTE_MEMBERS: Members = Members {
     allowed: &[
         "id",
+        "metadata",
         "methods",
         "hosts",
         "path_prefix",
@@ -1369,6 +1380,7 @@ pub const ROUTE_MEMBERS: Members = Members {
 pub const RULE_MEMBERS: Members = Members {
     allowed: &[
         "id",
+        "metadata",
         "enabled",
         "methods",
         "path",
@@ -1379,6 +1391,10 @@ pub const RULE_MEMBERS: Members = Members {
         "action",
     ],
     required: &["action"],
+};
+pub const ELEMENT_METADATA_MEMBERS: Members = Members {
+    allowed: &["name", "description", "owner", "status", "tags"],
+    required: &[],
 };
 pub const PRINCIPAL_MEMBERS: Members = Members {
     allowed: &["roles", "issuers", "auth_methods", "principal_ids"],
@@ -1395,6 +1411,7 @@ pub const EGRESS_MEMBERS: Members = Members {
 pub const RATE_LIMIT_MEMBERS: Members = Members {
     allowed: &[
         "id",
+        "metadata",
         "principal",
         "methods",
         "path",
@@ -1406,6 +1423,7 @@ pub const RATE_LIMIT_MEMBERS: Members = Members {
 pub const IDENTITY_MAPPING_MEMBERS: Members = Members {
     allowed: &[
         "id",
+        "metadata",
         "issuer",
         "auth_methods",
         "subjects",
@@ -1533,6 +1551,14 @@ fn check_v1_structure(document: &Value, issues: &mut IssueList) {
             };
             check_members(element, &pointer, members, issues);
             check_element_id(element, &pointer, &mut ids, issues);
+            if let Some(metadata) = element.get("metadata") {
+                check_object(
+                    metadata,
+                    &format!("{pointer}/metadata"),
+                    &ELEMENT_METADATA_MEMBERS,
+                    issues,
+                );
+            }
             if let Some(principal) = element.get("principal") {
                 check_object(
                     principal,

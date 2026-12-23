@@ -15046,7 +15046,7 @@ pub(crate) mod postgres_audit_tests {
         assert_eq!(
             members[0].capabilities,
             "caller_operation_keys,delegated_token_purges,managed_http_mutation_v1,openapi_discovery_catalogs,openapi_repeated_query,openapi_swagger2_catalogs,\
-             operation_requirements,policy_document_v1,policy_role_descriptions,\
+             operation_requirements,policy_document_v1,policy_element_metadata,policy_role_descriptions,\
              policy_rule_conditions,policy_tool_argument_conditions"
         );
         assert!(RecognizedCapabilities::parse(&members[0].capabilities)
@@ -15099,7 +15099,7 @@ pub(crate) mod postgres_audit_tests {
         assert_eq!(
             store.members(window).await.expect("members")[0].capabilities,
             "caller_operation_keys,delegated_token_purges,managed_http_mutation_v1,openapi_discovery_catalogs,openapi_repeated_query,openapi_swagger2_catalogs,\
-             operation_requirements,policy_document_v1,policy_role_descriptions,\
+             operation_requirements,policy_document_v1,policy_element_metadata,policy_role_descriptions,\
              policy_rule_conditions,policy_tool_argument_conditions"
         );
 
@@ -18407,6 +18407,7 @@ pub(crate) mod postgres_audit_tests {
         use crate::rbac::{PrincipalMatcher, Rule, RuleAction, RuleDispatchMatcher};
         let rule = Rule {
             id: None,
+            metadata: None,
             enabled: true,
             methods: vec!["GET".to_owned()],
             path: format!("/raced/{id}"),

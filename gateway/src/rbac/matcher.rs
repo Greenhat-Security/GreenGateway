@@ -779,6 +779,7 @@ mod tests {
     fn example_rule_matches_one_user_segment_for_role() {
         let matcher = RuleMatcher::new(&[Rule {
             id: None,
+            metadata: None,
             enabled: true,
             methods: vec!["GET".to_owned()],
             path: "/api/users/*".to_owned(),
@@ -1424,6 +1425,7 @@ mod tests {
         )
             .prop_map(|(enabled, methods, path, principal, action)| Rule {
                 id: None,
+                metadata: None,
                 enabled,
                 methods,
                 path,
@@ -1544,6 +1546,7 @@ mod tests {
     fn rule(methods: &[&str], path: &str, action: RuleAction) -> Rule {
         Rule {
             id: None,
+            metadata: None,
             enabled: true,
             methods: methods.iter().map(|method| (*method).to_owned()).collect(),
             path: path.to_owned(),
@@ -1558,6 +1561,7 @@ mod tests {
     fn tool_rule(id: Option<&str>, tool_name: &str, roles: &[&str], action: RuleAction) -> Rule {
         Rule {
             id: id.map(str::to_owned),
+            metadata: None,
             enabled: true,
             methods: Vec::new(),
             path: String::new(),

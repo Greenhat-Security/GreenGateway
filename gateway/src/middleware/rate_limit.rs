@@ -2243,6 +2243,7 @@ mod tests {
     ) -> RateLimitRule {
         RateLimitRule {
             id: None,
+            metadata: None,
             principal: PrincipalMatcher {
                 principal_ids: principal_ids
                     .iter()
