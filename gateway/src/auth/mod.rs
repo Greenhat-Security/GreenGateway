@@ -24,6 +24,7 @@ pub use client_certificate::{
 };
 #[allow(unused_imports)] // Public cookie-session API is wired by gateway startup.
 pub use cookie_session_validator::{CookieSessionAuthConfig, CookieSessionValidator};
+pub(crate) use jwt::check_key_set;
 #[allow(unused_imports)] // Public JWT API re-export reserved for PR 3 auth middleware.
 pub use jwt::{
     JwtAuthConfig, JwtValidator, NoopRevocationStore, RevocationStore, RevokedCredentialObserver,

@@ -1,9 +1,62 @@
 //! probes boundary extracted from the application composition root.
 use super::*;
+use crate::config::bundle::MountDrift;
 
 const SQLITE_READINESS_INTERVAL: Duration = Duration::from_secs(15);
 const SQLITE_READINESS_MAX_AGE: Duration = Duration::from_secs(45);
 const SQLITE_READINESS_BUSY_TIMEOUT: Duration = Duration::from_millis(500);
+const BUNDLE_DRIFT_INTERVAL: Duration = Duration::from_secs(60);
+
+/// In bundle mode, compares the mounted bundle with the served one once a
+/// minute (ADR-0008, "Bundle mode"). Drift is reported and never acted on: it
+/// does not fail readiness, because every rollout passes through it.
+pub(super) fn watch_mounted_bundle(config: &config::Config, lifecycle: &GatewayLifecycle) {
+    let Some(bundle) = config.bundle.clone() else {
+        return;
+    };
+    let Some(drift) = bundle.drift() else {
+        return;
+    };
+    publish_bundle_drift(drift);
+    let cancellation = lifecycle.background_cancellation();
+    lifecycle.register_background_task(tokio::spawn(async move {
+        let mut interval = tokio::time::interval_at(
+            tokio::time::Instant::now() + BUNDLE_DRIFT_INTERVAL,
+            BUNDLE_DRIFT_INTERVAL,
+        );
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => break,
+                _ = interval.tick() => {}
+            }
+            let bundle = Arc::clone(&bundle);
+            let checked = tokio::task::spawn_blocking(move || bundle.check_mount()).await;
+            let Ok(Some((drift, news))) = checked else {
+                continue;
+            };
+            publish_bundle_drift(drift);
+            match drift {
+                _ if !news => {}
+                MountDrift::None => {
+                    tracing::info!("the mounted configuration bundle is the served one again");
+                }
+                MountDrift::Changed | MountDrift::Unreadable => tracing::warn!(
+                    drift = drift.as_str(),
+                    "the mounted configuration bundle is not the one this process serves"
+                ),
+            }
+        }
+    }));
+}
+
+fn publish_bundle_drift(drift: MountDrift) {
+    for reason in [MountDrift::Changed, MountDrift::Unreadable] {
+        ::metrics::gauge!(metrics::CONFIG_BUNDLE_DRIFT, "reason" => reason.as_str())
+            .set(if drift == reason { 1.0 } else { 0.0 });
+    }
+}
 
 /// Background-only committed writes to security stores. HTTP probes only read
 /// this cache, so probe frequency cannot create SQLite writes or grow its WAL.

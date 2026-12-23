@@ -167,6 +167,9 @@ pub const CONFIG_ROLLED_BACK: &str = "config.rolled_back";
 /// The configuration was released as a bundle of references through the admin
 /// API (issue #242): digests, counts and an opaque ID, never a value.
 pub const CONFIG_EXPORTED: &str = "config.exported";
+/// Connection checks were run through the admin API (issue #242): how many
+/// targets, never which.
+pub const DIAGNOSTIC_RUN: &str = "diagnostic.run";
 pub const GATEWAY_READY: &str = "gateway.ready";
 pub const GATEWAY_SHUTDOWN_STARTED: &str = "gateway.shutdown_started";
 pub const GATEWAY_SHUTDOWN_COMPLETED: &str = "gateway.shutdown_completed";

@@ -30,6 +30,7 @@ pub(super) fn policy() -> String {
                 ADMIN_CONFIG_READ_PERMISSION,
                 ADMIN_CONFIG_VALIDATE_PERMISSION,
                 ADMIN_CONFIG_EXPORT_PERMISSION,
+                ADMIN_DIAGNOSTICS_RUN_PERMISSION,
                 ADMIN_CONFIG_WRITE,
                 ADMIN_STATUS_READ_PERMISSION,
                 ADMIN_POLICY_READ_PERMISSION,
@@ -56,7 +57,7 @@ pub(super) fn policy() -> String {
 }
 
 fn authority() -> Arc<config::bundle::BundleAuthority> {
-    config::bundle::BundleAuthority::new(standalone(), None)
+    config::bundle::BundleAuthority::new(standalone(), None, None)
         .expect("every document has a normal form")
 }
 
@@ -110,7 +111,8 @@ pub(super) fn cluster_authority() -> Arc<config::bundle::BundleAuthority> {
     );
     let files = named(&[("bundle.yaml", &manifest), ("deployment.yaml", &deployment)]);
     let bundle = read(files);
-    config::bundle::BundleAuthority::new(bundle, None).expect("every document has a normal form")
+    config::bundle::BundleAuthority::new(bundle, None, None)
+        .expect("every document has a normal form")
 }
 
 fn named(files: &[(&str, &str)]) -> BTreeMap<FileName, Vec<u8>> {
@@ -246,6 +248,51 @@ async fn bundled_documents_are_served_and_the_source_is_reported() {
             SourceMode::Bundle
         ))
     );
+}
+
+/// Time is paused, so the minute between two checks passes at once.
+#[tokio::test(start_paused = true)]
+async fn a_mounted_bundle_that_changes_is_reported_and_not_served() {
+    let directory = std::env::temp_dir().join(format!("gateway-mount-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&directory).expect("a directory");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755))
+            .expect("the directory is its owner's");
+    }
+    for (name, bytes) in standalone_files(&policy()) {
+        std::fs::write(directory.join(name.as_str()), bytes).expect("a file");
+    }
+    let mut config = test_config(Vec::new());
+    config.auth_enabled = false;
+    config.bundle =
+        config::bundle::BundleAuthority::new(standalone(), None, Some(directory.clone()));
+    let router = status_router(config, Instant::now());
+    let state = || call(&router, Method::GET, CONFIG_ADMIN_ROUTE, "owner");
+    let (_, before) = state().await;
+    assert_eq!(before["drift"], "none", "{before}");
+
+    let reported = |expected: &'static str| async move {
+        for _ in 0..1000 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let (_, body) = state().await;
+            if body["drift"] == expected {
+                return body;
+            }
+        }
+        panic!("the drift was never reported as {expected}");
+    };
+    std::fs::write(directory.join("policy.json"), "{}").expect("another policy");
+    let after = reported("changed").await;
+    assert_eq!(after["bundle"], before["bundle"]);
+    let (_, setup) = call(&router, Method::GET, SETUP_STATUS_ADMIN_ROUTE, "owner").await;
+    assert!(
+        setup.to_string().contains("mounted_bundle_changed"),
+        "{setup}"
+    );
+    std::fs::remove_dir_all(&directory).expect("the directory is removed");
+    reported("unreadable").await;
 }
 
 #[test]

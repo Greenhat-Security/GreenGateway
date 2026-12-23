@@ -15,7 +15,7 @@ use gateway_config::{
 use std::{collections::BTreeSet, time::SystemTime};
 
 /// Every component schema this family adds.
-pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 34] = [
+pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 37] = [
     "ConfigState",
     "ConfigServedBundle",
     "ConfigLedger",
@@ -50,6 +50,9 @@ pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 34] = [
     "SetupStatus",
     "SetupCheck",
     "SetupActions",
+    "DiagnosticsRequest",
+    "Diagnostics",
+    "Diagnostic",
 ];
 
 const READER: &str = "owner";
@@ -230,7 +233,7 @@ async fn ledger_mode_reports_the_pointer_and_pages_through_the_history() {
 async fn other_modes_have_no_revisions() {
     let mut bundle = test_config(Vec::new());
     bundle.auth_enabled = false;
-    bundle.bundle = config::bundle::BundleAuthority::new(standalone(), None);
+    bundle.bundle = config::bundle::BundleAuthority::new(standalone(), None, None);
     let file = TempPolicyFile::new(&policy());
     let mut environment = test_config(Vec::new());
     environment.auth_enabled = false;
@@ -370,6 +373,7 @@ fn the_config_schemas_type_their_numbers() {
         "ConfigRevisionPage.nextBefore",
         "ConfigRevisionRecord.recordedAtMs",
         "ConfigRevisionRecord.sequence",
+        "Diagnostic.durationMs",
     ];
     assert_eq!(numeric, expected.map(str::to_owned).into());
 }

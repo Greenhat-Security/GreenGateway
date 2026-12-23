@@ -36,7 +36,7 @@ describe('SetupCenterView', () => {
   it('shows the checklist and offers no change the gateway does not offer', async () => {
     const gateway = fakeGateway({
       status: setupStatus('environment', {}),
-      state: { sourceMode: 'environment', bundle: null, ledger: null },
+      state: { sourceMode: 'environment', bundle: null, drift: null, ledger: null },
       revisions: [],
     });
     renderView(gateway);
@@ -51,6 +51,26 @@ describe('SetupCenterView', () => {
     expect(screen.queryByLabelText(/Bundle files/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Export' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Revisions' })).toBeNull();
+  });
+
+  it('says when the mounted bundle is no longer the served one', async () => {
+    const status = setupStatus('bundle', { validate: true, export: true });
+    const gateway = fakeGateway({
+      status: {
+        ...status,
+        checks: [{ id: 'configuration_active', status: 'warning', reason: 'mounted_bundle_unreadable' }],
+      },
+      state: {
+        sourceMode: 'bundle',
+        bundle: { apiVersion: 'greengateway.dev/v1alpha1', sourceDigest: DIGEST, semanticDigest: DIGEST },
+        drift: 'changed',
+        ledger: null,
+      },
+      revisions: [],
+    });
+    renderView(gateway);
+    expect(await screen.findByText(/The mounted bundle has changed since this gateway started/)).toBeTruthy();
+    expect(screen.getByText(/The mounted bundle cannot be read/)).toBeTruthy();
   });
 
   it('asks for the permission before it reads anything', async () => {
@@ -106,6 +126,26 @@ describe('SetupCenterView', () => {
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBe(keys[1]);
     expect(gateway.sent('/config/plans/plan-1/acknowledgements')).toHaveLength(0);
+  });
+
+  it('asks again for an acceptance that ended before the revision was recorded', async () => {
+    const gateway = fakeGateway({ recordAnswers: [503, 409] });
+    renderView(gateway);
+    await chooseBundle();
+    fireEvent.click(screen.getByRole('button', { name: 'Check and compare' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: RISK }));
+    const record = () => screen.getByRole('button', { name: 'Record revision' }) as HTMLButtonElement;
+    fireEvent.click(record());
+    await screen.findByText(/ledger\.unavailable/);
+    fireEvent.click(record());
+    await screen.findByText(/apply\.acknowledgement_required/);
+    await waitFor(() => expect(record().disabled).toBe(true));
+    expect(gateway.sent('/config/plans/plan-1/acknowledgements')).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('checkbox', { name: RISK }));
+    fireEvent.click(record());
+    await screen.findByRole('heading', { name: 'Revision 3 is recorded' });
+    expect(gateway.sent('/config/plans/plan-1/acknowledgements')).toHaveLength(2);
   });
 
   it('drops a plan whose base has moved', async () => {
@@ -225,7 +265,7 @@ function setupStatus(sourceMode: SetupStatus['sourceMode'], actions: Partial<Set
     checks: [
       { id: 'authentication', status: 'pass', reason: 'passed' },
       { id: 'csrf', status: 'warning', reason: 'csrf_disabled' },
-      { id: 'configuration_active', status: 'skipped', reason: 'not_ledger_mode' },
+      { id: 'configuration_active', status: 'skipped', reason: 'environment_mode' },
       { id: 'new_check', status: 'warning', reason: 'new_reason' },
     ],
     actions: { validate: false, export: false, plan: false, stage: false, rollback: false, ...actions },
@@ -307,6 +347,7 @@ function fakeGateway({
   state = {
     sourceMode: 'ledger',
     bundle: { apiVersion: 'greengateway.dev/v1alpha1', sourceDigest: DIGEST, semanticDigest: DIGEST },
+    drift: null,
     ledger: { revisions: 2, desired: revision(2), active: 'rev-2', restartPending: false },
   },
   revisions = [revision(2), revision(1)],
@@ -336,7 +377,7 @@ function fakeGateway({
     const recorded = () => {
       const refused = refusals.shift();
       if (refused !== undefined) {
-        return json(refused, { error: 'refused', reason: refused === 503 ? 'ledger.unavailable' : 'ledger.stale' });
+        return json(refused, { error: 'refused', reason: REFUSALS[refused] });
       }
       return json(201, { revision: revision(3), replayed: false, desired: true, active: false, restartPending: true });
     };
@@ -380,6 +421,13 @@ function fakeGateway({
     sent: (route: string) => calls.filter(({ path, method }) => method === 'POST' && path === `/v1/admin${route}`),
   };
 }
+
+// What the gateway names when it answers a record with each status.
+const REFUSALS: Record<number, string> = {
+  409: 'apply.acknowledgement_required',
+  412: 'ledger.stale',
+  503: 'ledger.unavailable',
+};
 
 function json(status: number, body: unknown): Promise<Response> {
   return Promise.resolve(

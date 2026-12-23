@@ -1570,6 +1570,26 @@ fn serialized_mcp_call_request_size(
     Ok(size)
 }
 
+/// Opens a session with a configured server as discovery does, reads one page
+/// of what it advertises and closes it. `Err` holds a safe reason.
+pub(crate) async fn check_server(
+    server: &McpUpstreamServerConfig,
+    config: &Config,
+    egress_client: &EgressClient,
+) -> Result<(), &'static str> {
+    let runtime_config = McpUpstreamRuntimeConfig::from_config(config);
+    let destination = egress_client
+        .checked_destination(&server.url)
+        .await
+        .map_err(|error| error.safe_category())?;
+    let mut service = connect(server, &runtime_config, &destination)
+        .await
+        .map_err(|error| error.reason())?;
+    let listed = probe_one_advertised_metadata_page(&mut service).await;
+    let _ = service.close_with_timeout(Duration::from_millis(250)).await;
+    listed.map_err(|error| error.reason())
+}
+
 async fn list_tools(
     server: &McpUpstreamServerConfig,
     runtime_config: &McpUpstreamRuntimeConfig,

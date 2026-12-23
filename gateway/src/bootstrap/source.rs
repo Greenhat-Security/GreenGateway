@@ -89,6 +89,7 @@ pub(crate) fn compile_source(
     // One that has none is refused, never served without what it lacks.
     let unavailable = || StartupFailure::Configuration(config::source::mode_unavailable());
     let source = config::source::select(&mut get_var).map_err(StartupFailure::Configuration)?;
+    let mut mounted = None;
     let (bundle, directory, ledger) = match source {
         config::source::SelectedSource::Environment => {
             return config::compile(&mut get_var)
@@ -97,6 +98,7 @@ pub(crate) fn compile_source(
         }
         config::source::SelectedSource::Bundle(mount) => {
             let (bundle, directory) = mounted_bundle(&mount)?;
+            mounted = Some(mount.directory);
             (bundle, directory, None)
         }
         config::source::SelectedSource::Ledger(path) => {
@@ -143,7 +145,7 @@ pub(crate) fn compile_source(
     };
     let mut config = config::into_config(plan);
     let authority = match ledger {
-        None => config::bundle::BundleAuthority::new(bundle, directory),
+        None => config::bundle::BundleAuthority::new(bundle, directory, mounted),
         Some((directory, ledger, revision)) => {
             config::bundle::BundleAuthority::from_ledger(bundle, directory, ledger, revision)
         }

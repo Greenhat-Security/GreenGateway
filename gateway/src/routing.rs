@@ -321,6 +321,10 @@ pub(super) fn add_admin_api_routes(
                     post(config_comparisons_endpoint),
                 )
                 .route(
+                    routes.admin.diagnostics_route.as_str(),
+                    post(diagnostics_endpoint),
+                )
+                .route(
                     routes.admin.config_plans_route.as_str(),
                     post(config_plans_endpoint),
                 )
@@ -1244,6 +1248,10 @@ pub(super) fn register_metrics(cluster: bool) {
     ::metrics::describe_counter!(
         metrics::EGRESS_CLIENT_CACHE_EVICTIONS_TOTAL,
         "Exact-pinned egress client cache evictions by bounded reason"
+    );
+    ::metrics::describe_gauge!(
+        metrics::CONFIG_BUNDLE_DRIFT,
+        "Whether the mounted configuration bundle differs from the served one, by bounded reason"
     );
     ::metrics::describe_gauge!(
         metrics::EGRESS_CLIENT_CACHE_ENTRIES,

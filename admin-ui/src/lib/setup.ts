@@ -43,6 +43,7 @@ export type RevisionRecord = {
 export type ConfigState = {
   sourceMode: SourceMode;
   bundle: ServedBundle | null;
+  drift: string | null;
   ledger: {
     revisions: number;
     desired: RevisionRecord;
@@ -325,6 +326,7 @@ const isRevisionRecord = record<RevisionRecord>(
 const isConfigState = record<ConfigState>({
   sourceMode,
   bundle: orNull(isServedBundle),
+  drift: orNull(text),
   ledger: orNull(
     record({ revisions: count, desired: isRevisionRecord, active: orNull(text), restartPending: flag }),
   ),

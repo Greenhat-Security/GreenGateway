@@ -96,8 +96,12 @@ async fn config_capabilities_report_environment_mode_through_the_shared_reader()
         Ok(GatewayCapabilities::environment(env!("CARGO_PKG_VERSION")))
     );
     let document: Value = serde_json::from_slice(&body).expect("JSON");
-    // It validates a bundle and exports its own, and changes nothing.
-    assert_eq!(document["operations"], json!(["validate", "export"]));
+    // It validates a bundle and exports its own, checks
+    // its own connections, and changes nothing.
+    assert_eq!(
+        document["operations"],
+        json!(["validate", "export", "diagnose"])
+    );
     let schema = published_schema(API_VERSION_V1ALPHA1, CAPABILITIES_KIND)
         .expect("the capabilities schema is published");
     let schema: Value = serde_json::from_str(schema.json).expect("schema JSON");

@@ -643,6 +643,40 @@ pub fn read_bundle_files<V: ResourceValidators>(
     )
 }
 
+/// How the bundle in a directory compares with one read from it earlier.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MountState {
+    /// Every file still holds the bytes that were read.
+    Unchanged,
+    /// A file holds other bytes.
+    Changed,
+    /// The directory or a file is missing, or no longer passes the reader's
+    /// containment and ownership checks.
+    Unreadable,
+}
+
+/// Compares the files of the bundle in `root` with `files`, the ones read
+/// from it earlier, byte for byte.
+///
+/// The manifest pins every other file, so another bundle always differs in
+/// its manifest. The other files are compared too, because one edited in
+/// place no longer matches its pin and the next start refuses it. Nothing is
+/// parsed, and no more is read of a file than it held before.
+pub fn compare_mounted(root: &Path, files: &[SourceFile]) -> MountState {
+    let Ok(mut directory) = BundleDirectory::open(root) else {
+        return MountState::Unreadable;
+    };
+    for file in files {
+        match directory.read(&file.name, file.bytes.len()) {
+            Ok(bytes) if bytes == file.bytes => {}
+            Ok(_) => return MountState::Changed,
+            Err(diagnostic) if diagnostic.code == Code::FileTooLarge => return MountState::Changed,
+            Err(_) => return MountState::Unreadable,
+        }
+    }
+    MountState::Unchanged
+}
+
 /// What the reader does with each referenced file's pin.
 pub(crate) enum Pins {
     /// Refuses a file whose bytes differ from its pin: every reader but

@@ -620,10 +620,16 @@
     "doctorResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["checks"],
+      "anyOf": [{"required": ["checks"]}, {"required": ["networkChecks"]}],
       "properties": {
         "bundle": {"$ref": "#/$defs/bundle"},
         "environment": {"$ref": "#/$defs/environment"},
+        "networkChecks": {
+          "description": "With --server: what the gateway found, or empty when it did not run its checks.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/networkCheck"}
+        },
+        "refusal": {"$ref": "#/$defs/changeRefusal"},
         "checks": {
           "type": "array",
           "items": {"$ref": "#/$defs/check"}
@@ -677,6 +683,20 @@
     "sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "networkCheck": {
+      "description": "One check a gateway made of one configured target. skipped never counts as pass, and any fail fails the doctor. docs/ggctl.md lists the checks.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "target", "status", "reason", "sendsRequest", "durationMs"],
+      "properties": {
+        "id": {"type": "string"},
+        "target": {"type": ["string", "null"]},
+        "status": {"enum": ["pass", "fail", "skipped"]},
+        "reason": {"type": "string"},
+        "sendsRequest": {"type": "boolean"},
+        "durationMs": {"type": "integer", "minimum": 0}
+      }
     },
     "check": {
       "description": "One offline doctor check. severity is error for a required check, whose failure fails the doctor, and warning for advice; skipped never counts as pass. reason is a bundle reader code, an environment file or configuration compiler code, a state directory, backup or ledger code, or a doctor reason. docs/ggctl.md lists every check and reason.",
@@ -995,6 +1015,7 @@
           "required": [
             "sourceMode",
             "bundle",
+            "drift",
             "ledger"
           ],
           "properties": {
@@ -1032,6 +1053,10 @@
                   "type": "null"
                 }
               ]
+            },
+            "drift": {
+              "description": "How the gateway's mounted bundle compares with the one it serves; null outside bundle mode, or when the gateway does not report it.",
+              "enum": ["none", "changed", "unreadable", null]
             },
             "ledger": {
               "description": "The ledger's pointer; null outside ledger mode.",

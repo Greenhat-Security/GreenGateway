@@ -115,6 +115,12 @@ pub(super) async fn config_endpoint(
                 source_digest: served.source_digest.clone(),
                 semantic_digest: served.semantic_digest.clone(),
             }),
+        drift: state
+            .config
+            .bundle
+            .as_ref()
+            .and_then(|bundle| bundle.drift())
+            .map(|drift| drift.as_str().to_owned()),
         ledger: pointer.as_ref().map(LedgerRecord::of),
     });
     match etag {

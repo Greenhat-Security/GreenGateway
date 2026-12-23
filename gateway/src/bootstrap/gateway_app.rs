@@ -1183,6 +1183,7 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
         proxy: proxy_state.clone(),
         lifecycle: lifecycle.clone(),
         audit: audit_log.clone(),
+        diagnostics: Arc::new(Diagnostics::new(Arc::clone(&egress_client))),
     };
     // The cluster status API (issue #241, PR 14). Both modes serve it:
     // standalone has no authority to read, so it gets no source and
@@ -1216,6 +1217,7 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
     #[cfg(not(feature = "postgres"))]
     let cluster_security_status: Option<Arc<dyn cluster_status::SecurityStatus>> = None;
     let standalone_storage_readiness = StandaloneStorageReadiness::start(&config, &lifecycle);
+    watch_mounted_bundle(&config, &lifecycle);
     let cluster_admin_state = ClusterAdminState {
         rbac_state: rbac_state.clone(),
         // Having an authority to read *is* cluster mode here: both seeds

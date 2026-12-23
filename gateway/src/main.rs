@@ -84,6 +84,8 @@ mod admin_ui;
 use admin_ui::*;
 mod admin_authorization;
 use admin_authorization::*;
+mod admin_diagnostics;
+use admin_diagnostics::*;
 mod admin_events;
 use admin_events::*;
 mod admin_config;

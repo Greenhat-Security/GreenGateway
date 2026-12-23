@@ -36,6 +36,9 @@ pub const OPERATION_EXPORT: &str = "export";
 /// Compare a submitted bundle with the configured one (`POST
 /// /config/comparisons`).
 pub const OPERATION_COMPARE: &str = "compare";
+/// Check that the gateway can reach what it is configured with (`POST
+/// /diagnostics`).
+pub const OPERATION_DIAGNOSE: &str = "diagnose";
 /// Plan a change and acknowledge its risks (`POST /config/plans`).
 pub const OPERATION_PLAN: &str = "plan";
 /// Record a planned bundle as the desired revision (`POST
@@ -117,11 +120,17 @@ impl GatewayCapabilities {
     /// What this build's gateway enables over the admin API in `source_mode`.
     pub fn serving(gateway_version: &str, source_mode: SourceMode) -> Self {
         let operations: &[&str] = match source_mode {
-            SourceMode::Environment => &[OPERATION_VALIDATE, OPERATION_EXPORT],
-            SourceMode::Bundle => &[OPERATION_VALIDATE, OPERATION_EXPORT, OPERATION_COMPARE],
+            SourceMode::Environment => &[OPERATION_VALIDATE, OPERATION_EXPORT, OPERATION_DIAGNOSE],
+            SourceMode::Bundle => &[
+                OPERATION_VALIDATE,
+                OPERATION_EXPORT,
+                OPERATION_DIAGNOSE,
+                OPERATION_COMPARE,
+            ],
             SourceMode::Ledger => &[
                 OPERATION_VALIDATE,
                 OPERATION_EXPORT,
+                OPERATION_DIAGNOSE,
                 OPERATION_COMPARE,
                 OPERATION_PLAN,
                 OPERATION_STAGE,
@@ -349,7 +358,7 @@ mod tests {
                     {"apiVersion": "greengateway.dev/v1alpha1", "kind": "GatewayBundle"},
                     {"apiVersion": "greengateway.dev/v1alpha1", "kind": "GatewayDeployment"}
                 ],
-                "operations": ["validate", "export"]
+                "operations": ["validate", "export", "diagnose"]
             })
         );
         assert!(schema_validator().is_valid(&serialized));

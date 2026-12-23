@@ -388,7 +388,7 @@ The authenticated Setup Center (PR 13) is a separate admin UI route on a configu
 
 #### Bundle mode
 
-The bundle is read once, at process start. A changed bundle on disk is never applied to a running process: a bundle that changes restart-scoped fields cannot be applied whole without a restart, and applying only its live parts would produce a generation that mixes two bundles. The process re-reads the manifest's source digest on a bounded interval and reports `drift` in protected status and metrics when it differs; it changes nothing else. SIGHUP does not reload configuration in this mode; it keeps reloading mounted certificate material, as today. Startup records `config.activated` with the source and semantic digests.
+The bundle is read once, at process start. A changed bundle on disk is never applied to a running process: a bundle that changes restart-scoped fields cannot be applied whole without a restart, and applying only its live parts would produce a generation that mixes two bundles. The process re-reads the bundle's files on a bounded interval, once a minute, and reports `drift` in protected status and metrics when the manifest, or a file it pins, differs or cannot be read; it changes nothing else. SIGHUP does not reload configuration in this mode; it keeps reloading mounted certificate material, as today. Startup records `config.activated` with the source and semantic digests.
 
 The state directory, when used, is held under an exclusive operating-system lock for the life of the process, so a second process cannot open the same standalone stores. Locks and SQLite on network filesystems are unsupported (ADR-0002), and doctor warns when it can detect one.
 
@@ -565,7 +565,7 @@ All routes live under `/v1{ADMIN_PREFIX}` on the admin listener, honoring a cust
 | `GET /config/operations/{id}` | Desired, active, restart, and readiness state of one operation | `admin:config:read` |
 | `POST /config/exports` | Release a reference-only export; the `config.exported` event is accepted before any byte is released | `admin:config:export`, and `admin:policy:read` and `admin:tools:read` for the documents it holds |
 | `GET /setup/status` | Readiness checklist derived from authoritative state | `admin:config:read` |
-| `POST /diagnostics` | Run fixed check IDs against persisted targets | `admin:diagnostics:run` |
+| `POST /diagnostics` | Run fixed check IDs against the targets the served configuration names; managed Connections keep their own test route | `admin:diagnostics:run` |
 | `GET /mcp/client-configs` | Credential-free client templates | `admin:mcp:clients:read` |
 | `GET /openapi.json` | The OpenAPI 3.1 admin contract with the configured prefix | Any authenticated admin principal; PR 12 fixes the exact permission |
 
