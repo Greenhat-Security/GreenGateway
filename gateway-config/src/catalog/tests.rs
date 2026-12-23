@@ -257,18 +257,17 @@ fn bundle_mappings_follow_the_rules_adr_0008_states() {
 }
 
 #[test]
-fn every_cluster_field_is_excluded_from_cloudflare_for_cluster_mode() {
+fn every_cluster_field_is_forwarded_to_cloudflare() {
+    // Cluster mode is the only mode whose state outlives a Cloudflare
+    // container, and it needs its whole group: one setting left behind is a
+    // startup refusal or a silent default.
     for field in FIELDS {
-        let name = field.environment;
-        let cluster_exclusion =
-            field.cloudflare == Cloudflare::Excluded(CloudflareExclusion::ClusterMode);
-        if field.state_backends == StateBackends::Cluster {
-            assert!(cluster_exclusion, "{name} is read only in cluster mode");
-        }
-        if cluster_exclusion {
-            assert!(
-                field.state_backends == StateBackends::Cluster || name == "STATE_BACKEND",
-                "{name} is excluded for cluster mode, so it is cluster mode's or selects it"
+        if field.state_backends == StateBackends::Cluster || field.environment == "STATE_BACKEND" {
+            assert_eq!(
+                field.cloudflare,
+                Cloudflare::Forwarded,
+                "{} selects cluster mode or is read only in it",
+                field.environment
             );
         }
     }

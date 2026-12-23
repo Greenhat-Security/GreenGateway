@@ -209,10 +209,8 @@ fn source_selectors_and_field_catalog_match_gateway_env_reads() {
 /// (`gateway_config::catalog::CloudflareExclusion`): the edge terminates TLS
 /// and client certificates never arrive, no HTTP/2 preface reaches the
 /// container, the Worker exposes one container port and sets `LISTEN_ADDR`
-/// itself, cluster mode needs a secret file the deployment has nowhere to
-/// mount, and the Worker serves no cluster status. A forwarding entry that
-/// cannot work is worse than an absent one: it invites the configuration it
-/// silently breaks.
+/// itself. A forwarding entry that cannot work is worse than an absent one: it
+/// invites the configuration it silently breaks.
 #[test]
 fn cloudflare_forwarding_matches_supported_gateway_env_vars() {
     let gateway_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -262,8 +260,7 @@ fn cloudflare_forwarding_matches_supported_gateway_env_vars() {
         let Cloudflare::Excluded(exclusion) = field.cloudflare else {
             continue;
         };
-        // The guide may name a family of settings with a trailing `*`, as it
-        // names "the `DATABASE_*` settings".
+        // The guide may name a family of settings with a trailing `*`.
         let documented = named.iter().any(|name| match name.strip_suffix('*') {
             Some(prefix) => field.environment.starts_with(prefix),
             None => *name == field.environment,

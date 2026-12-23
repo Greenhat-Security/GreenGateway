@@ -468,13 +468,6 @@ pub enum CloudflareExclusion {
     /// certificate reaches the container, and requiring one would refuse
     /// every request.
     NoClientCertificates,
-    /// Cluster mode takes its connection string only from a
-    /// permission-checked file, and the deployment has no volume to mount
-    /// one on; without cluster mode these settings are refused or unused.
-    ClusterMode,
-    /// The wrapper serves no cluster status endpoint for the setting to
-    /// affect.
-    NoClusterStatus,
 }
 
 impl CloudflareExclusion {
@@ -485,8 +478,6 @@ impl CloudflareExclusion {
             Self::EdgeTerminatesTls => "edge_terminates_tls",
             Self::NoGrpc => "no_grpc",
             Self::NoClientCertificates => "no_client_certificates",
-            Self::ClusterMode => "cluster_mode",
-            Self::NoClusterStatus => "no_cluster_status",
         }
     }
 }

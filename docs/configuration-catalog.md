@@ -44,8 +44,6 @@ The [Cloudflare deployment guide](deployment/cloudflare.md) describes how the Wo
 | `edge_terminates_tls` | Cloudflare terminates TLS at its edge and reaches the container over plain HTTP/1.1, which a listener demanding a TLS ClientHello would refuse; there is also nowhere to mount a certificate and key. |
 | `no_grpc` | No HTTP/2 connection preface can reach the container, so a gRPC listener would sit on a port nothing speaks HTTP/2 to. |
 | `no_client_certificates` | The edge terminates the client's TLS connection, so no client certificate reaches the container, and requiring one would refuse every request. |
-| `cluster_mode` | Cluster mode takes its connection string only from a permission-checked file, and the deployment has no volume to mount one on; without cluster mode these settings are refused or unused. |
-| `no_cluster_status` | The wrapper serves no cluster status endpoint for the setting to affect. |
 
 ## Fields
 
@@ -93,16 +91,16 @@ One row per field, in the order the compiler reads them.
 | [`AUDIT_DURABILITY_TIMEOUT_MS`](configuration.md#audit_durability_timeout_ms) | restart | `spec.audit.durability_timeout_ms` | refused | forwarded |
 | [`DISCOVERY_SQLITE_PATH`](configuration.md#discovery_sqlite_path) | restart | bundle resource or fixed file beneath `GATEWAY_STATE_DIR` | refused | forwarded |
 | [`DISCOVERY_ENDPOINT_LIMIT`](configuration.md#discovery_endpoint_limit) | restart | `spec.discovery.endpoint_limit` | refused | forwarded |
-| [`DISCOVERY_PROJECTOR_LEASE_TTL_MS`](configuration.md#discovery_projector_lease_ttl_ms) | restart | `spec.discovery.projector.lease_ttl_ms` | refused | excluded: `cluster_mode` |
-| [`DISCOVERY_PROJECTOR_POLL_MS`](configuration.md#discovery_projector_poll_ms) | restart | `spec.discovery.projector.poll_ms` | refused | excluded: `cluster_mode` |
-| [`DISCOVERY_PROJECTOR_BATCH`](configuration.md#discovery_projector_batch) | restart | `spec.discovery.projector.batch` | refused | excluded: `cluster_mode` |
+| [`DISCOVERY_PROJECTOR_LEASE_TTL_MS`](configuration.md#discovery_projector_lease_ttl_ms) | restart | `spec.discovery.projector.lease_ttl_ms` | refused | forwarded |
+| [`DISCOVERY_PROJECTOR_POLL_MS`](configuration.md#discovery_projector_poll_ms) | restart | `spec.discovery.projector.poll_ms` | refused | forwarded |
+| [`DISCOVERY_PROJECTOR_BATCH`](configuration.md#discovery_projector_batch) | restart | `spec.discovery.projector.batch` | refused | forwarded |
 | [`PRINCIPAL_SQLITE_PATH`](configuration.md#principal_sqlite_path) | restart | bundle resource or fixed file beneath `GATEWAY_STATE_DIR` | refused | forwarded |
 | [`CONNECTIONS_SQLITE_PATH`](configuration.md#connections_sqlite_path) | restart | bundle resource or fixed file beneath `GATEWAY_STATE_DIR` | refused | forwarded |
 | [`CONNECTION_SECRETS_ROOT`](configuration.md#connection_secrets_root) | bootstrap | bootstrap input (`host_locator`) | accepted | forwarded |
 | [`CONNECTION_SECRET_ALIASES`](configuration.md#connection_secret_aliases) | bootstrap | bootstrap input (`secret_provider_wiring`) | accepted | forwarded |
 | [`CONNECTION_LOCAL_SECRET_KEYRING`](configuration.md#connection_local_secret_keyring) | bootstrap | bootstrap input (`secret_provider_wiring`) | accepted | forwarded |
-| [`ADMIN_LOGIN_KEYRING`](configuration.md#admin_login_keyring) | bootstrap | bootstrap input (`secret_provider_wiring`) | accepted | excluded: `cluster_mode` |
-| [`RATE_LIMIT_KEYRING`](configuration.md#rate_limit_keyring) | bootstrap | bootstrap input (`secret_provider_wiring`) | accepted | excluded: `cluster_mode` |
+| [`ADMIN_LOGIN_KEYRING`](configuration.md#admin_login_keyring) | bootstrap | bootstrap input (`secret_provider_wiring`) | accepted | forwarded |
+| [`RATE_LIMIT_KEYRING`](configuration.md#rate_limit_keyring) | bootstrap | bootstrap input (`secret_provider_wiring`) | accepted | forwarded |
 | [`CONNECTION_VAULT_PROVIDER`](configuration.md#connection_vault_provider) | bootstrap | bootstrap input (`secret_provider_wiring`) | accepted | forwarded |
 | [`CONNECTION_GCP_PROVIDER`](configuration.md#connection_gcp_provider) | bootstrap | bootstrap input (`secret_provider_wiring`) | accepted | forwarded |
 | [`CONNECTION_AZURE_PROVIDER`](configuration.md#connection_azure_provider) | bootstrap | bootstrap input (`secret_provider_wiring`) | accepted | forwarded |
@@ -150,13 +148,13 @@ One row per field, in the order the compiler reads them.
 | [`TOOL_RUNTIME_GLOBAL_CONCURRENCY`](configuration.md#tool_runtime_global_concurrency) | restart | `spec.tool_runtime.global_concurrency` | refused | forwarded |
 | [`TOOL_RUNTIME_QUEUE_TIMEOUT_MS`](configuration.md#tool_runtime_queue_timeout_ms) | restart | `spec.tool_runtime.queue_timeout_ms` | refused | forwarded |
 | [`TOOL_LEASE_TTL_MS`](configuration.md#tool_lease_ttl_ms) | restart | `spec.tool_runtime.lease_ttl_ms` | refused | forwarded |
-| [`CLUSTER_HEARTBEAT_MS`](configuration.md#cluster_heartbeat_ms) | restart | `spec.cluster.heartbeat_ms` | refused | excluded: `cluster_mode` |
-| [`CLUSTER_MEMBER_STALE_MS`](configuration.md#cluster_member_stale_ms) | restart | `spec.cluster.member_stale_ms` | refused | excluded: `cluster_mode` |
-| [`CLUSTER_MAINTENANCE_INTERVAL_MS`](configuration.md#cluster_maintenance_interval_ms) | restart | `spec.cluster.maintenance_interval_ms` | refused | excluded: `cluster_mode` |
-| [`CLUSTER_MAINTENANCE_LEASE_TTL_MS`](configuration.md#cluster_maintenance_lease_ttl_ms) | restart | `spec.cluster.maintenance_lease_ttl_ms` | refused | excluded: `cluster_mode` |
-| [`READINESS_PROBE_CACHE_MS`](configuration.md#readiness_probe_cache_ms) | restart | `spec.cluster.readiness_probe_cache_ms` | refused | excluded: `cluster_mode` |
-| [`CLUSTER_STATUS_EXPOSE_HOSTNAMES`](configuration.md#cluster_status_expose_hostnames) | restart | `spec.cluster.status_expose_hostnames` | refused | excluded: `no_cluster_status` |
-| [`AUDIT_POSTGRES_RETENTION_DAYS`](configuration.md#audit_postgres_retention_days) | restart | `spec.audit.postgres_retention_days` | refused | excluded: `cluster_mode` |
+| [`CLUSTER_HEARTBEAT_MS`](configuration.md#cluster_heartbeat_ms) | restart | `spec.cluster.heartbeat_ms` | refused | forwarded |
+| [`CLUSTER_MEMBER_STALE_MS`](configuration.md#cluster_member_stale_ms) | restart | `spec.cluster.member_stale_ms` | refused | forwarded |
+| [`CLUSTER_MAINTENANCE_INTERVAL_MS`](configuration.md#cluster_maintenance_interval_ms) | restart | `spec.cluster.maintenance_interval_ms` | refused | forwarded |
+| [`CLUSTER_MAINTENANCE_LEASE_TTL_MS`](configuration.md#cluster_maintenance_lease_ttl_ms) | restart | `spec.cluster.maintenance_lease_ttl_ms` | refused | forwarded |
+| [`READINESS_PROBE_CACHE_MS`](configuration.md#readiness_probe_cache_ms) | restart | `spec.cluster.readiness_probe_cache_ms` | refused | forwarded |
+| [`CLUSTER_STATUS_EXPOSE_HOSTNAMES`](configuration.md#cluster_status_expose_hostnames) | restart | `spec.cluster.status_expose_hostnames` | refused | forwarded |
+| [`AUDIT_POSTGRES_RETENTION_DAYS`](configuration.md#audit_postgres_retention_days) | restart | `spec.audit.postgres_retention_days` | refused | forwarded |
 | [`TOOL_RUNTIME_DEFAULT_TIMEOUT_MS`](configuration.md#tool_runtime_default_timeout_ms) | restart | `spec.tool_runtime.default_timeout_ms` | refused | forwarded |
 | [`AUTH_PROVIDERS`](configuration.md#auth_providers) | restart | `spec.authentication.providers` | refused | forwarded |
 | [`CSRF_ENABLED`](configuration.md#csrf_enabled) | restart | `spec.csrf.enabled` | refused | forwarded |
@@ -178,25 +176,25 @@ One row per field, in the order the compiler reads them.
 | [`EGRESS_MAX_REQUEST_BODY_BYTES`](configuration.md#egress_max_request_body_bytes) | restart | `spec.egress.max_request_body_bytes` | refused | forwarded |
 | [`EGRESS_NAT64_PREFIXES`](configuration.md#egress_nat64_prefixes) | restart | `spec.egress.nat64_prefixes` | refused | forwarded |
 | [`EGRESS_DENY_PRIVATE_IPS`](configuration.md#egress_deny_private_ips) | restart | `spec.egress.deny_private_addresses` | refused | forwarded |
-| [`STATE_BACKEND`](configuration.md#state_backend) | restart | `spec.state.backend` | refused | excluded: `cluster_mode` |
-| [`DEPLOYMENT_ID`](configuration.md#deployment_id) | restart | `spec.cluster.deployment_id` | refused | excluded: `cluster_mode` |
-| [`DATABASE_URL_FILE`](configuration.md#database_url_file) | bootstrap | bootstrap input (`host_locator`) | accepted | excluded: `cluster_mode` |
-| [`DATABASE_TLS_MODE`](configuration.md#database_tls_mode) | restart | `spec.state.postgres.tls_mode` | refused | excluded: `cluster_mode` |
-| [`DATABASE_TLS_CA_FILE`](configuration.md#database_tls_ca_file) | bootstrap | bootstrap input (`host_locator`) | accepted | excluded: `cluster_mode` |
-| [`DATABASE_POOL_MAX`](configuration.md#database_pool_max) | restart | `spec.state.postgres.pool_max` | refused | excluded: `cluster_mode` |
-| [`DATABASE_CONNECT_TIMEOUT_MS`](configuration.md#database_connect_timeout_ms) | restart | `spec.state.postgres.connect_timeout_ms` | refused | excluded: `cluster_mode` |
-| [`DATABASE_ACQUIRE_TIMEOUT_MS`](configuration.md#database_acquire_timeout_ms) | restart | `spec.state.postgres.acquire_timeout_ms` | refused | excluded: `cluster_mode` |
-| [`DATABASE_STATEMENT_TIMEOUT_MS`](configuration.md#database_statement_timeout_ms) | restart | `spec.state.postgres.statement_timeout_ms` | refused | excluded: `cluster_mode` |
-| [`DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS`](configuration.md#database_idle_in_transaction_timeout_ms) | restart | `spec.state.postgres.idle_in_transaction_timeout_ms` | refused | excluded: `cluster_mode` |
-| [`DATABASE_LOCK_TIMEOUT_MS`](configuration.md#database_lock_timeout_ms) | restart | `spec.state.postgres.lock_timeout_ms` | refused | excluded: `cluster_mode` |
-| [`DATABASE_STARTUP_RETRY_LIMIT`](configuration.md#database_startup_retry_limit) | restart | `spec.state.postgres.startup_retry_limit` | refused | excluded: `cluster_mode` |
-| [`DATABASE_AUTO_MIGRATE`](configuration.md#database_auto_migrate) | restart | `spec.state.postgres.auto_migrate` | refused | excluded: `cluster_mode` |
-| [`DATABASE_MIGRATION_STATEMENT_TIMEOUT_MS`](configuration.md#database_migration_statement_timeout_ms) | restart | `spec.state.postgres.migration_statement_timeout_ms` | refused | excluded: `cluster_mode` |
+| [`STATE_BACKEND`](configuration.md#state_backend) | restart | `spec.state.backend` | refused | forwarded |
+| [`DEPLOYMENT_ID`](configuration.md#deployment_id) | restart | `spec.cluster.deployment_id` | refused | forwarded |
+| [`DATABASE_URL_FILE`](configuration.md#database_url_file) | bootstrap | bootstrap input (`host_locator`) | accepted | forwarded |
+| [`DATABASE_TLS_MODE`](configuration.md#database_tls_mode) | restart | `spec.state.postgres.tls_mode` | refused | forwarded |
+| [`DATABASE_TLS_CA_FILE`](configuration.md#database_tls_ca_file) | bootstrap | bootstrap input (`host_locator`) | accepted | forwarded |
+| [`DATABASE_POOL_MAX`](configuration.md#database_pool_max) | restart | `spec.state.postgres.pool_max` | refused | forwarded |
+| [`DATABASE_CONNECT_TIMEOUT_MS`](configuration.md#database_connect_timeout_ms) | restart | `spec.state.postgres.connect_timeout_ms` | refused | forwarded |
+| [`DATABASE_ACQUIRE_TIMEOUT_MS`](configuration.md#database_acquire_timeout_ms) | restart | `spec.state.postgres.acquire_timeout_ms` | refused | forwarded |
+| [`DATABASE_STATEMENT_TIMEOUT_MS`](configuration.md#database_statement_timeout_ms) | restart | `spec.state.postgres.statement_timeout_ms` | refused | forwarded |
+| [`DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS`](configuration.md#database_idle_in_transaction_timeout_ms) | restart | `spec.state.postgres.idle_in_transaction_timeout_ms` | refused | forwarded |
+| [`DATABASE_LOCK_TIMEOUT_MS`](configuration.md#database_lock_timeout_ms) | restart | `spec.state.postgres.lock_timeout_ms` | refused | forwarded |
+| [`DATABASE_STARTUP_RETRY_LIMIT`](configuration.md#database_startup_retry_limit) | restart | `spec.state.postgres.startup_retry_limit` | refused | forwarded |
+| [`DATABASE_AUTO_MIGRATE`](configuration.md#database_auto_migrate) | restart | `spec.state.postgres.auto_migrate` | refused | forwarded |
+| [`DATABASE_MIGRATION_STATEMENT_TIMEOUT_MS`](configuration.md#database_migration_statement_timeout_ms) | restart | `spec.state.postgres.migration_statement_timeout_ms` | refused | forwarded |
 | [`AUTHORITY_EVIDENCE_DURABILITY`](configuration.md#authority_evidence_durability) | restart | `spec.authority_evidence.durability` | refused | forwarded |
 | [`AUTHORITY_EVENT_SINK`](configuration.md#authority_event_sink) | restart | `spec.authority_evidence.event_sink` | refused | forwarded |
 | [`AUTHORITY_EVENT_FORMAT`](configuration.md#authority_event_format) | restart | `spec.authority_evidence.event_format` | refused | forwarded |
 | [`AUTHORITY_EVENT_FILE`](configuration.md#authority_event_file) | restart | refused until ADR-0008 places it | refused | forwarded |
 | [`AUTHORITY_PSEUDONYM_KEY_ALIAS`](configuration.md#authority_pseudonym_key_alias) | restart | `spec.authority_evidence.pseudonym_key_alias` | refused | forwarded |
 | [`AUTHORITY_PSEUDONYM_PREVIOUS_KEY_ALIAS`](configuration.md#authority_pseudonym_previous_key_alias) | restart | `spec.authority_evidence.previous_pseudonym_key_alias` | refused | forwarded |
-| [`AUTHORITY_EVENT_JOURNAL_CAPACITY`](configuration.md#authority_event_journal_capacity) | restart | `spec.authority_evidence.event_journal_capacity` | refused | excluded: `cluster_mode` |
-| [`AUTHORITY_EVENT_RETENTION_HOURS`](configuration.md#authority_event_retention_hours) | restart | `spec.authority_evidence.event_retention_hours` | refused | excluded: `cluster_mode` |
+| [`AUTHORITY_EVENT_JOURNAL_CAPACITY`](configuration.md#authority_event_journal_capacity) | restart | `spec.authority_evidence.event_journal_capacity` | refused | forwarded |
+| [`AUTHORITY_EVENT_RETENTION_HOURS`](configuration.md#authority_event_retention_hours) | restart | `spec.authority_evidence.event_retention_hours` | refused | forwarded |
