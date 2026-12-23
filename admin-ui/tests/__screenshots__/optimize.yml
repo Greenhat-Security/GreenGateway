@@ -1,0 +1,76 @@
+- main:
+  - region "Policy Studio":
+    - paragraph: Policy
+    - heading "Policy Studio" [level=2]
+    - text: Draft saved
+    - navigation "Rules workspace":
+      - link "Rulebase":
+        - /url: /admin/rules
+      - link "Builder":
+        - /url: /admin/policy/rules/editor
+      - link "Studio":
+        - /url: /admin/policy/studio
+      - link "Shadow review":
+        - /url: /admin/policy/shadow-review
+      - link "History":
+        - /url: /admin/policy/history
+    - status
+    - region "Your drafts":
+      - paragraph: Workspace
+      - heading "Your drafts" [level=3]
+      - text: 1 of 8
+      - paragraph: Drafts are kept on the gateway, visible only to you, and expire 24 hours after their last save. Editing one changes nothing live; only publishing does.
+      - list "Your policy drafts":
+        - listitem:
+          - code: pd_dddddddddddddddddddddddddddddddd
+          - text: Open Revision 2, saved
+          - time: 2026-10-28T09:30:00Z
+          - text: ", expires"
+          - time: 2026-10-29T09:30:00Z
+          - button "Open draft pd_dddddddddddddddddddddddddddddddd" [disabled]: Open now
+      - button "New draft from live policy"
+      - paragraph: Copies the live policy into a new draft pinned to its current revision.
+    - tablist "Policy Studio views":
+      - tab "Edit"
+      - tab "Suggestions"
+      - tab "Simulate"
+      - tab "Test"
+      - tab "Impact"
+      - tab "Optimize" [selected]
+      - tab "Evidence"
+    - group "Candidate":
+      - text: Candidate
+      - radio "The open draft Draft pd_dddddddddddddddddddddddddddddddd, revision 2." [checked]
+      - text: The open draft Draft pd_dddddddddddddddddddddddddddddddd, revision 2.
+      - radio "The live policy The policy the gateway enforces now, unchanged."
+      - text: The live policy The policy the gateway enforces now, unchanged.
+      - paragraph: Runs are pinned to live revision "sha256:workbench-live"; a candidate is sent as written and never stored.
+    - tabpanel "Optimize":
+      - region "Optimize":
+        - paragraph: Findings to review
+        - heading "Optimize" [level=3]
+        - text: 1 finding
+        - note:
+          - heading "The validator’s checks, then the analyzer’s" [level=3]
+          - paragraph: The first list is what the validator’s structural, cross-resource and risk checks report about the candidate. The analyzer, run below on request, finds shadowed, unreachable and overbroad entries with a proof basis and an advisory change for each. An empty list means those checks found nothing; it does not mean the policy has none of those problems.
+        - paragraph: Nothing here changes the policy. A remediation is an edit you make in a draft, validate, test and publish through the ordinary review; an analyzer’s advisory change can be opened in a draft for that review, and is never saved or published here.
+        - status: The validator reports 1 finding.
+        - region "Risks to review (1)":
+          - heading "Risks to review (1)" [level=4]
+          - paragraph: "Accepted, but publishing carries an exposure: an allowing default, global shadow mode, a wildcard permission."
+          - list:
+            - listitem:
+              - text: Risk
+              - code: default_action_allow
+              - paragraph: Requests that no rule or route matches are allowed.
+              - paragraph:
+                - strong: "Remediation:"
+                - text: Set default_action to deny and add routes for what should be reachable.
+              - paragraph:
+                - text: Found at
+                - code: /default_action
+                - text: . It blocks nothing.
+              - 'button "Edit in the draft: default_action_allow at /default_action"': Edit in the draft
+        - region "Analyzer findings":
+          - heading "Analyzer findings" [level=4]
+          - paragraph: Running the analyzer needs admin:policy:read and admin:policy:analyze, which this session does not hold.
