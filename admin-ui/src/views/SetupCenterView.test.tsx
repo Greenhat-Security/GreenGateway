@@ -36,13 +36,15 @@ describe('SetupCenterView', () => {
   it('shows the checklist and offers no change the gateway does not offer', async () => {
     const gateway = fakeGateway({
       status: setupStatus('environment', {}),
-      state: { sourceMode: 'environment', bundle: null, drift: null, ledger: null },
+      state: { sourceMode: 'environment', bundle: null, drift: null, ledger: null, settings: [{ setting: 'UPSTREAM_ROUTES', source: 'environment' }] },
       revisions: [],
     });
     renderView(gateway);
 
     const checks = await screen.findByRole('list', { name: 'Readiness checks' });
     expect(within(checks).getByText('Sign-in is required')).toBeTruthy();
+    const row = screen.getByText('UPSTREAM_ROUTES').closest('tr');
+    expect(row?.textContent).toContain('The process environment');
     expect(within(checks).getByText('Set CSRF_ENABLED=true.')).toBeTruthy();
     expect(within(checks).getByText('Not checked')).toBeTruthy();
     expect(within(checks).getByText('new_check')).toBeTruthy();
@@ -65,6 +67,7 @@ describe('SetupCenterView', () => {
         bundle: { apiVersion: 'greengateway.dev/v1alpha1', sourceDigest: DIGEST, semanticDigest: DIGEST },
         drift: 'changed',
         ledger: null,
+        settings: [],
       },
       revisions: [],
     });
@@ -361,6 +364,7 @@ function fakeGateway({
     bundle: { apiVersion: 'greengateway.dev/v1alpha1', sourceDigest: DIGEST, semanticDigest: DIGEST },
     drift: null,
     ledger: { revisions: 2, desired: revision(2), active: 'rev-2', restartPending: false },
+    settings: [],
   },
   revisions = [revision(2), revision(1)],
   plan: planned = plan(),

@@ -1588,3 +1588,38 @@ fn errors_are_stable_and_value_free() {
         assert!(!text.is_empty() && !text.contains(CANARY));
     }
 }
+
+// --- where a setting came from --------------------------------------------------------
+
+#[test]
+fn a_setting_names_its_source_and_a_default_is_left_out() {
+    use crate::{
+        capabilities::SourceMode,
+        compiler::stage::{Provenance, Source},
+        revisions::report::SettingSourceRecord,
+    };
+    let named = |source, mode| {
+        let provenance = Provenance {
+            setting: "UPSTREAM_ROUTES",
+            source,
+        };
+        SettingSourceRecord::of(&provenance, mode).map(|record| {
+            assert_eq!(record.setting, "UPSTREAM_ROUTES");
+            record.source
+        })
+    };
+    for (source, mode, expected) in [
+        (Source::Default, SourceMode::Bundle, None),
+        (
+            Source::Environment,
+            SourceMode::Environment,
+            Some("environment"),
+        ),
+        (Source::Bundle, SourceMode::Bundle, Some("bundle")),
+        (Source::Bundle, SourceMode::Ledger, Some("ledger")),
+        (Source::Profile, SourceMode::Ledger, Some("profile")),
+        (Source::Bootstrap, SourceMode::Bundle, Some("bootstrap")),
+    ] {
+        assert_eq!(named(source, mode).as_deref(), expected);
+    }
+}

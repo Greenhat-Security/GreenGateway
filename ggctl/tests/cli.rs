@@ -2699,7 +2699,8 @@ fn state(active: &str, source_digest: &str) -> Vec<u8> {
             "bundle": {"apiVersion": "greengateway.dev/v1alpha1",
                        "sourceDigest": source_digest, "semanticDigest": digest_of('b')},
             "ledger": {"revisions": 2, "active": active, "restartPending": active != NEW_REVISION,
-                       "desired": revision_record(NEW_REVISION, 2, source_digest)}
+                       "desired": revision_record(NEW_REVISION, 2, source_digest)},
+            "settings": [{"setting": "UPSTREAM_ROUTES", "source": "ledger"}]
         }),
     )
 }

@@ -607,8 +607,16 @@ export function SetupCenterView() {
   );
 }
 
+const SETTING_SOURCES: Record<string, string> = {
+  environment: 'The process environment',
+  bundle: 'The mounted bundle',
+  ledger: 'The active revision',
+  profile: 'The bundle’s deployment profile',
+  bootstrap: 'A host input beside the bundle',
+};
+
 function SourceFacts({ state }: { state: ConfigState }) {
-  const { bundle, drift, ledger } = state;
+  const { bundle, drift, ledger, settings } = state;
   return (
     <>
       <dl className="mcp-clients-facts">
@@ -645,6 +653,30 @@ function SourceFacts({ state }: { state: ConfigState }) {
         <div className="alert warning" role="status">
           <RestartNeeded />
         </div>
+      ) : null}
+      {settings.length > 0 ? (
+        <details>
+          <summary>Settings that differ from their defaults ({settings.length})</summary>
+          <table className="tokens-table">
+            <caption className="visually-hidden">Where each setting came from</caption>
+            <thead>
+              <tr>
+                <th scope="col">Setting</th>
+                <th scope="col">Set by</th>
+              </tr>
+            </thead>
+            <tbody>
+              {settings.map(({ setting, source }) => (
+                <tr key={setting}>
+                  <th scope="row" className="endpoint-template">
+                    {setting}
+                  </th>
+                  <td>{SETTING_SOURCES[source] ?? source}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
       ) : null}
     </>
   );

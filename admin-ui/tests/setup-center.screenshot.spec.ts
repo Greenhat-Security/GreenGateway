@@ -85,6 +85,7 @@ const ANSWERS: Record<string, object> = {
     bundle: { apiVersion: 'greengateway.dev/v1alpha1', sourceDigest: DIGEST, semanticDigest: DIGEST },
     drift: null,
     ledger: { revisions: 2, desired: revision(2), active: 'rev-1', restartPending: true },
+    settings: [],
   },
   'GET /config/revisions': { revisions: [revision(2), revision(1)], nextBefore: null },
   'POST /config/validate': {

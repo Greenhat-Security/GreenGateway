@@ -4082,6 +4082,7 @@ mod tests {
 
     fn test_config(tools_file: Option<String>) -> Config {
         Config {
+            sources: std::sync::Arc::new([]),
             listen_addr: "127.0.0.1:0"
                 .parse()
                 .expect("test listen address should parse"),

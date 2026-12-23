@@ -945,6 +945,23 @@ fn write_status(result: &StatusResult, out: &mut dyn Write) -> io::Result<()> {
         )?,
         _ => {}
     }
+    for (source, supplied) in [
+        ("environment", "the environment"),
+        ("bundle", "the bundle"),
+        ("ledger", "the active revision"),
+        ("profile", "the bundle's profile"),
+        ("bootstrap", "host inputs beside the bundle"),
+    ] {
+        let settings: Vec<&str> = state
+            .settings
+            .iter()
+            .filter(|setting| setting.source == source)
+            .map(|setting| setting.setting.as_str())
+            .collect();
+        if !settings.is_empty() {
+            writeln!(out, "set by {supplied}: {}", settings.join(", "))?;
+        }
+    }
     let Some(ledger) = &state.ledger else {
         return Ok(());
     };

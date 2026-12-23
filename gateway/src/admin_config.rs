@@ -17,7 +17,8 @@ use gateway_config::{
     ledger::{RevisionId, MAX_REVISION_PAGE},
     revisions::{
         report::{
-            LedgerRecord, RevisionPageRecord, RevisionRecord, ServedBundleRecord, StateRecord,
+            LedgerRecord, RevisionPageRecord, RevisionRecord, ServedBundleRecord,
+            SettingSourceRecord, StateRecord,
         },
         revision_etag, RevisionError,
     },
@@ -122,6 +123,12 @@ pub(super) async fn config_endpoint(
             .and_then(|bundle| bundle.drift())
             .map(|drift| drift.as_str().to_owned()),
         ledger: pointer.as_ref().map(LedgerRecord::of),
+        settings: state
+            .config
+            .sources
+            .iter()
+            .filter_map(|provenance| SettingSourceRecord::of(provenance, source_mode(&state)))
+            .collect(),
     });
     match etag {
         None => {}

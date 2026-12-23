@@ -50,6 +50,7 @@ export type ConfigState = {
     active: string | null;
     restartPending: boolean;
   } | null;
+  settings: { setting: string; source: string }[];
 };
 
 export type RevisionPage = { revisions: RevisionRecord[]; nextBefore: number | null };
@@ -334,6 +335,7 @@ const isConfigState = record<ConfigState>({
   ledger: orNull(
     record({ revisions: count, desired: isRevisionRecord, active: orNull(text), restartPending: flag }),
   ),
+  settings: list(record({ setting: text, source: text })),
 });
 
 const isRevisionPage = record<RevisionPage>({

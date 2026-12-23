@@ -89,6 +89,7 @@ async fn bodyless_logout_exception_requires_enabled_exact_registered_post() {
 
 fn test_config(max_body_size: usize, validation_allowed_content_types: Vec<&str>) -> Config {
     Config {
+        sources: std::sync::Arc::new([]),
         listen_addr: "127.0.0.1:0"
             .parse()
             .expect("test listen address should parse"),

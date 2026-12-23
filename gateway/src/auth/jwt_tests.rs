@@ -1891,6 +1891,7 @@ async fn jwks_server(jwks: String, request_count: usize) -> (String, tokio::task
 
 fn test_config(jwks_url: Option<&str>) -> Config {
     Config {
+        sources: std::sync::Arc::new([]),
         listen_addr: "127.0.0.1:0"
             .parse()
             .expect("test listen address should parse"),

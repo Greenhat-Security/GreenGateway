@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::{Applied, Plan};
 use crate::{
     bundle::export::{Export, UnresolvedValue},
+    capabilities::SourceMode,
+    compiler::stage::{Provenance, Source},
     ledger::{ActorKind, LedgerState, Operation, RevisionId, RevisionSummary},
 };
 use std::{
@@ -120,6 +122,39 @@ pub struct StateRecord {
     pub drift: Option<String>,
     /// The ledger's pointer; `null` outside ledger mode.
     pub ledger: Option<LedgerRecord>,
+    /// Every setting that does not have its default, and what supplied it.
+    /// Absent from a gateway that does not report it.
+    #[serde(default)]
+    pub settings: Vec<SettingSourceRecord>,
+}
+
+/// What supplied one setting, never its value.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SettingSourceRecord {
+    /// Its environment variable's name.
+    pub setting: String,
+    /// `environment`, `bundle`, `ledger`, `profile` or `bootstrap`.
+    pub source: String,
+}
+
+impl SettingSourceRecord {
+    /// `None` for a setting that has its default. A ledger's settings come
+    /// from the bundle one of its revisions is.
+    pub fn of(provenance: &Provenance, mode: SourceMode) -> Option<Self> {
+        let source = match (provenance.source, mode) {
+            (Source::Default, _) => return None,
+            (Source::Bundle, SourceMode::Ledger) => "ledger",
+            (Source::Bundle, _) => "bundle",
+            (Source::Environment, _) => "environment",
+            (Source::Profile, _) => "profile",
+            (Source::Bootstrap, _) => "bootstrap",
+        };
+        Some(Self {
+            setting: provenance.setting.to_owned(),
+            source: source.to_owned(),
+        })
+    }
 }
 
 /// The identity of a bundle a gateway compiled.

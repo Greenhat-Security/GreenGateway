@@ -435,7 +435,7 @@ ggctl rollback rev-0f... $S --plan plan-1f... --if-match '"sha256:..."'
 
 - **`plan`** changes nothing. It holds the bundle to `ggctl validate --strict` first, so an invalid one is never sent. A plan lasts 15 minutes, and only the caller that made it can use it.
 - **Every risk is acknowledged by name.** `--acknowledge` must name exactly the plan's risk codes; otherwise nothing is sent and the plan is reported. There is no option that accepts them all. A risk such as `risk.admin_access_path_removed` cannot be accepted online at all (`change.not_acknowledgeable_online`).
-- <a id="apply-at-once"></a>**A change of the policy alone, or of the tools alone, takes effect at once.** Its plan's `activation` is `live`. The gateway first holds the document to the checks its own admin API makes, such as the stored tests `POLICY_TESTS_REQUIRED` asks for, and refuses the whole change with `apply.policy_refused` or `apply.tools_refused` when they fail. `--stage-only` records the change for the next start instead.
+- <a id="apply-at-once"></a>**A change of the policy alone, or of the tools alone, takes effect at once.** Its plan's `activation` is `live`. The gateway first holds the document to the checks its own admin API makes, such as the stored tests `POLICY_TESTS_REQUIRED` asks for, and refuses the whole change with `apply.policy_refused` or `apply.tools_refused` when they fail. `--stage-only` records the change for the next start instead, without those checks.
 - **Any other change waits for a restart.** Its `activation` is `restart`; a change of the policy and the tools together is one. The gateway keeps serving its active revision until it restarts, and `ggctl` restarts nothing. `--wait` polls for at most 10 minutes until the gateway serves the new one, so run it beside the restart. While a restart is pending, a further change can only be staged.
 - **A change is sent once and is safe to repeat.** The same command run again answers with the revision already recorded. When an answer is lost, `ggctl` asks the gateway what it recorded, and reports `change.outcome_unknown` (exit `1`) if that does not settle it.
 - `rollback` records the content of `REVISION` again as a new revision. To recover a gateway no administrator can reach, use [`ledger rollback`](#ledger-rollback) with it stopped.
@@ -446,7 +446,7 @@ Exit codes: `0` planned or recorded, `2` for a malformed plan ID, ETag or revisi
 
 ### `status` and `history`
 
-`status` reports the gateway's source mode, the digests of the bundle it serves, in bundle mode whether the mounted bundle [has changed since](configuration.md#configuration-drift), and, in ledger mode, the desired and active revisions and whether a restart is pending. `history` lists the ledger's revisions, newest first: 20, or `--limit N` up to 1000. It lists nothing outside ledger mode. Both only read, need `admin:config:read`, and exit `0` when they could.
+`status` reports the gateway's source mode, the digests of the bundle it serves, what supplied each setting that does not have its default, in bundle mode whether the mounted bundle [has changed since](configuration.md#configuration-drift), and, in ledger mode, the desired and active revisions and whether a restart is pending. `history` lists the ledger's revisions, newest first: 20, or `--limit N` up to 1000. It lists nothing outside ledger mode. Both only read, need `admin:config:read`, and exit `0` when they could.
 
 ### `export`
 
