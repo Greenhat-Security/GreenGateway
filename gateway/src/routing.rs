@@ -420,9 +420,12 @@ pub(super) fn add_admin_api_routes(
                     routes.admin.policy_simulations_route.as_str(),
                     // Its own limiter, so simulations and test runs never
                     // take each other's slots.
-                    post(policy_simulations_endpoint).layer(Extension(Arc::new(
-                        PolicyEvaluationLimiter::new(MAX_CONCURRENT_POLICY_SIMULATIONS),
-                    ))),
+                    post(policy_simulations_endpoint).layer((
+                        Extension(Arc::new(PolicyEvaluationLimiter::new(
+                            MAX_CONCURRENT_POLICY_SIMULATIONS,
+                        ))),
+                        Extension(admin_api_states.proxy_dispatch.clone()),
+                    )),
                 )
                 .route(
                     routes.admin.policy_replays_route.as_str(),

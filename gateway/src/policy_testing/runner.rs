@@ -360,7 +360,12 @@ pub(crate) fn http_context(
     request: &HttpRequest,
     principal: &SyntheticPrincipal,
 ) -> PolicyEvaluationContext {
-    let (target, dispatch) = match &request.target {
+    let stated = match &request.target {
+        SyntheticTarget::GatewayRouting(Some(target)) => target.as_ref(),
+        target => target,
+    };
+    let (target, dispatch) = match stated {
+        SyntheticTarget::GatewayRouting(_) => (HttpTarget::Missing, None),
         SyntheticTarget::Contextless => (HttpTarget::Contextless, None),
         SyntheticTarget::McpAlias { canonical_path } => (
             HttpTarget::McpAlias {

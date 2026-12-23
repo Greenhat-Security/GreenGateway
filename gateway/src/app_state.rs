@@ -309,6 +309,23 @@ pub(super) struct ProxyDispatchState {
     pub(super) routes: GatewayRoutes,
 }
 
+impl ProxyDispatchState {
+    /// The upstream route a request with this path and bare host takes; `None`
+    /// for one the gateway serves itself.
+    pub(super) fn observation_context(
+        &self,
+        path: &str,
+        request_host: Option<&str>,
+    ) -> Option<upstream_route::ProxyRouteObservationContext> {
+        if self.routes.is_gateway_owned_path(path) {
+            return None;
+        }
+        self.classifier
+            .as_ref()?
+            .observation_context_for(path, request_host)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct GatewayRoutes {
     pub(super) admin: AdminRoutes,
@@ -935,6 +952,8 @@ pub(super) struct PrincipalAdminState {
 #[derive(Clone)]
 pub(super) struct AdminApiStates {
     pub(super) replay_jobs: Arc<PolicyReplayJobs>,
+    /// The data plane's route classification, which a simulation reads.
+    pub(super) proxy_dispatch: ProxyDispatchState,
     pub(super) audit: AuditAdminState,
     pub(super) auth: Option<AdminAuthState>,
     pub(super) status: StatusAdminState,

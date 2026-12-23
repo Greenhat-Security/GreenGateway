@@ -248,6 +248,24 @@ with `422 policy_simulation_invalid` and the edit's JSON Pointer; nothing is
 half-applied. Whether the edited elements are valid is the policy validator's
 answer, as for any write.
 
+### Routing
+
+An `http` case states its routing as a hypothetical fact, as a [test
+case](policy-tests.md#case-kinds) does: `target` is `contextless` when it is
+left out, `mcp_alias` or `proxy_dispatch`. A simulation also takes
+`{"kind": "gateway_routing"}`, which asks this gateway for the target a live
+request with the case's `path` and `host` gets: the upstream route its
+configuration selects, the MCP endpoint a path is an alias of, or
+`contextless` for a path the gateway serves itself or no route takes. Nothing
+is resolved, no upstream is selected and none is contacted. The case's result
+then carries `routing`: the derived `target` with the route's `route_id`,
+`route_host` and `route_path_prefix`, or the alias's `canonical_path`. It never
+names the upstream's origin.
+
+The answer is this gateway's, at its running configuration. A stored test
+suite and an evidence package must answer the same on every gateway, so both
+refuse `gateway_routing` with `invalid_value`.
+
 ### Projections
 
 `as_authored` evaluates the policy as written. `enforce_all_shadow` evaluates
@@ -627,7 +645,6 @@ the base.
 
 Not part of this slice, and not to be inferred from it:
 
-- Routing derived server-side from the pinned configuration snapshot.
 - Egress evaluated as part of an HTTP or tool case's upstream.
 - Trusted, pinned resolution evidence: the only resolution input today is a
   case's hypothetical list.

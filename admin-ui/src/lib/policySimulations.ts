@@ -108,6 +108,16 @@ export type SimulationCase = Readonly<{
   kind: string;
   results: readonly SimulationCaseResult[];
   projection_changed: boolean | null;
+  /** What the gateway's configuration made of a `gateway_routing` target. */
+  routing: SimulationRouting | null;
+}>;
+
+export type SimulationRouting = Readonly<{
+  target: string;
+  canonical_path: string | null;
+  route_id: string | null;
+  route_host: string | null;
+  route_path_prefix: string | null;
 }>;
 
 export type SimulationCounts = Readonly<{
@@ -354,13 +364,35 @@ function projectCase(value: unknown): SimulationCase | null {
       candidate,
     });
   }
+  const routing = projectRouting(value.routing);
+  if (routing === undefined) {
+    return null;
+  }
   return {
     id: value.id,
     pointer: value.pointer,
     kind: value.kind,
+    routing,
     results,
     projection_changed:
       typeof value.projection_changed === 'boolean' ? value.projection_changed : null,
+  };
+}
+
+/** `undefined` when the member is present and unreadable. */
+function projectRouting(value: unknown): SimulationRouting | null | undefined {
+  if (value === undefined) {
+    return null;
+  }
+  if (!isJsonObject(value) || !isCode(value.target)) {
+    return undefined;
+  }
+  return {
+    target: value.target,
+    canonical_path: optionalText(value.canonical_path),
+    route_id: optionalText(value.route_id),
+    route_host: optionalText(value.route_host),
+    route_path_prefix: optionalText(value.route_path_prefix),
   };
 }
 
