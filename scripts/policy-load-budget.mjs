@@ -200,7 +200,8 @@ async function start(upstreamPort) {
 }
 
 async function stop() {
-  if (!gateway || gateway.exitCode !== null) return;
+  // A process a signal ended has no exit code.
+  if (!gateway || gateway.exitCode !== null || gateway.signalCode !== null) return;
   const exited = new Promise((resolve) => gateway.once('exit', resolve));
   gateway.kill('SIGTERM');
   const kill = setTimeout(() => gateway.kill('SIGKILL'), 10_000);
