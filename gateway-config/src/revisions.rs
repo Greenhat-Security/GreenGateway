@@ -308,6 +308,9 @@ pub struct PreparedApply<P, T> {
     base: RevisionId,
     assessment: Assessment<P, T>,
     activation: ActivationClass,
+    /// A `live` change, not staged, with no restart pending: the ledger
+    /// makes it active as it records it.
+    activates: bool,
     actor: LedgerActor,
     key: String,
     binding: String,
@@ -369,6 +372,21 @@ pub struct Applied {
 }
 
 impl Applied {
+    /// What an append that just committed made. It reads nothing back: a read
+    /// that failed here would report a recorded change as refused, and the
+    /// gateway would go on serving what the ledger says it replaced. The
+    /// ledger moves the desired pointer with every append, and the active one
+    /// with it exactly when the revision `activates`.
+    fn recorded(revision: RevisionSummary, activates: bool) -> Self {
+        Self {
+            revision,
+            replayed: false,
+            desired: true,
+            active: activates,
+            restart_pending: !activates,
+        }
+    }
+
     fn of(revision: RevisionSummary, replayed: bool, state: &LedgerState) -> Self {
         let desired = state.desired.revision == revision.revision;
         let active = state.active.as_ref() == Some(&revision.revision);
@@ -900,6 +918,7 @@ impl<C: PlanCompiler> RevisionService<C> {
             base: plan.base,
             assessment,
             activation,
+            activates: !request.stage_only,
             actor: request.actor,
             key,
             binding,
@@ -931,8 +950,7 @@ impl<C: PlanCompiler> RevisionService<C> {
         match appended {
             Ok(revision) => {
                 self.plans.remove(&prepared.plan);
-                let state = self.ledger.state()?;
-                Ok(Applied::of(revision, false, &state))
+                Ok(Applied::recorded(revision, prepared.activates))
             }
             // Another writer moved the head between the read and the
             // append: the ledger compared it again and wrote nothing.
@@ -1029,8 +1047,7 @@ impl<C: PlanCompiler> RevisionService<C> {
         match appended {
             Ok(revision) => {
                 self.plans.remove(&plan.id);
-                let state = self.ledger.state()?;
-                Ok(Applied::of(revision, false, &state))
+                Ok(Applied::recorded(revision, false))
             }
             // Another handle in this process moved the head in between: the
             // ledger compared it again and wrote nothing.

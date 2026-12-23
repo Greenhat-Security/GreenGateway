@@ -196,6 +196,22 @@ fn code<T: fmt::Debug>(result: Result<T, RevisionError>) -> &'static str {
     }
 }
 
+/// An apply answers from what it committed, without reading the ledger back,
+/// so a read that fails afterwards cannot turn a recorded change into a
+/// refusal. What it says must be what the ledger holds.
+fn assert_as_recorded(
+    service: &mut RevisionService<PublishedSchemasCompiler>,
+    key: &str,
+    applied: &Applied,
+) {
+    let read = service.operation(key).expect("read").expect("recorded");
+    assert_eq!(read.revision.revision, applied.revision.revision);
+    assert_eq!(
+        (read.desired, read.active, read.restart_pending),
+        (applied.desired, applied.active, applied.restart_pending)
+    );
+}
+
 fn revisions(service: &mut RevisionService<PublishedSchemasCompiler>) -> u64 {
     service.state().expect("state").revisions
 }
@@ -239,6 +255,8 @@ fn a_plan_reports_the_change_and_its_apply_records_a_live_revision() {
             at(20),
         )
         .expect("apply");
+    assert!(applied.active);
+    assert_as_recorded(&mut service, "apply-1", &applied);
     assert!(!applied.replayed);
     assert!(applied.desired && applied.active && !applied.restart_pending);
     let revision = &applied.revision;
@@ -742,6 +760,7 @@ fn a_live_change_staged_only_leaves_the_active_revision() {
         .expect("staged");
     assert_eq!(staged.revision.activation, ActivationClass::Live);
     assert!(staged.desired && !staged.active && staged.restart_pending);
+    assert_as_recorded(&mut service, "stage", &staged);
     assert_eq!(service.state().expect("state").active, Some(seed.revision));
 }
 
