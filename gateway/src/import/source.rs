@@ -24,7 +24,7 @@
 //! so it is opened read-only in place instead.
 //!
 //! The source's environment is a FILE, not the process environment:
-//! `Config::from_env` refuses a configuration that names both a local
+//! `Config::from_env_vars` refuses a configuration that names both a local
 //! authority and `STATE_BACKEND=postgres`, so the two configurations
 //! cannot share one environment (see the module documentation).
 

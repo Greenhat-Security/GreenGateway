@@ -10,7 +10,7 @@ In environment mode the gateway compiles these settings once, before it opens a 
 
 ### GATEWAY_CONFIG_SOURCE
 
-Selects `environment`, `bundle` or `ledger`. In bundle mode the gateway [starts from the mounted bundle](configuration-bundles.md#starting-from-a-bundle), and refuses every environment setting the bundle replaces. A bundle that holds a secret reference or selects PostgreSQL, and ledger mode, are not available yet and are refused at startup. See [source diagnostics](ggctl.md#source-diagnostics).
+Selects `environment`, `bundle` or `ledger`. In bundle mode the gateway [starts from the mounted bundle](configuration-bundles.md#starting-from-a-bundle), and refuses every environment setting the bundle replaces. A bundle that selects PostgreSQL, and ledger mode, are not available yet and are refused at startup. See [source diagnostics](ggctl.md#source-diagnostics).
 
 Default: `environment` when unset. An empty value is invalid.
 

@@ -909,7 +909,7 @@ its effective line when present. These checks read only the supplied file.
 | `source.selector_without_mode` | 3 | A location selector is present in a mode that cannot use it. |
 | `source.missing_selector` | 3 | Bundle selection requires `GATEWAY_CONFIG_BUNDLE`. Ledger selection requires `GATEWAY_STATE_DIR`. |
 | `source.conflicting_environment` | 3 | A non-bootstrap environment setting is present alongside bundle or ledger selection. An empty assignment still counts. |
-| `source.mode_unavailable` | 3 | This build cannot start from ledger mode, or from a bundle that holds a secret reference or selects PostgreSQL. For offline bundle checks pass the bundle directory directly to `ggctl validate`. |
+| `source.mode_unavailable` | 3 | This build cannot start from ledger mode. For offline bundle checks pass the bundle directory directly to `ggctl validate`. |
 
 ### Init diagnostics
 

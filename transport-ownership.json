@@ -6815,7 +6815,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::bootstrap::run#1",
-      "sha256": "d86790fe44a16814575faa6f95e1c5c30a68a957200c96e9d5eba106b28582f3",
+      "sha256": "4a2de62f44b7f5d2a4b44fcc2928222171e49e85ee9bd258645e78c68f0b7943",
       "owner": "GreenGateway maintainers",
       "purpose": "The native entry point reports value-free configuration, required authority evidence, bundle and state-directory failures to the operator and exits before activation. It opens no listener or client."
     },
@@ -6835,7 +6835,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::bootstrap::commands::run_one_shot_command#1",
-      "sha256": "a099b73674363c428a5170b2009a3a9e842827319ecd01d1f1096eaf9eb86a7c",
+      "sha256": "e88cee69a0eab3a8c1c882791abeca078e33eee2c717c46fbc8fdcf186523b5f",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing application transport references or syntax in this exact item; new or changed authority requires explicit review."
     },
@@ -6846,6 +6846,26 @@
       ],
       "scope": "gateway::bootstrap::use commands :: *#1",
       "sha256": "a91c225bc683c4baf4023dc1db17820aecf2a786c491c1b810e4fdb2a668cf0d",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/bootstrap/source.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::bootstrap::source::use super :: *#1",
+      "sha256": "5d9f812e6d6973f484fcf6f9205e773ecbb4503112229f85e702d7904367395b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/bootstrap.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::bootstrap::use source :: *#1",
+      "sha256": "5355b0d2f119b338cecb5dd6c76bc558dacef4e9d71e9ad23653e814d4b7ad2c",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     },
@@ -8496,7 +8516,7 @@
         "capability-import-or-glob"
       ],
       "scope": "gateway::config::use gateway_config :: compiler :: *#1",
-      "sha256": "f1f9d1777e876e66af73068fce198f503825dc5adc01ec60df2f1c08461c35b4",
+      "sha256": "05c5f168834b1cfdd92a801bcd50bd5d30007a7d86a8fa8a2fa4610e97fe7f5d",
       "owner": "GreenGateway maintainers",
       "purpose": "Glob re-export of the configuration compiler (gateway_config::compiler, issue #242) at the paths the gateway has always named its settings by; the compiler names no transport, file, process or environment API, which its zero-I/O source scan holds."
     },

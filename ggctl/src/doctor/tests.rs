@@ -169,6 +169,13 @@ fn advice_and_skips_never_fail_the_doctor() {
         "apiVersion: greengateway.dev/v1alpha1\nkind: GatewayDeployment\nspec:\n  profile: production\n  state:\n    backend: postgres\n",
     );
     fixture.pin("      source: server\n");
+    let manifest = std::fs::read_to_string(fixture.root.join("bundle.yaml")).expect("a manifest");
+    let (head, tools) = manifest.split_once("    tools:\n").expect("tools");
+    let (_, connections) = tools.split_once("    connections:\n").expect("connections");
+    fixture.write(
+        "bundle.yaml",
+        &format!("{head}    tools:\n      source: server\n    connections:\n{connections}"),
+    );
     let (exit, captured) = run(&["doctor", fixture.path(), "--format", "json"]);
     assert_eq!(exit, Exit::Success);
     let found = statuses(&report(&captured));
@@ -180,13 +187,13 @@ fn advice_and_skips_never_fail_the_doctor() {
             "doctor.server_managed".to_owned()
         )
     );
-    // The tools document is still the bundle's, and passed.
+    // Nor is there a tools document for the validators to read.
     assert_eq!(
         found[8],
         (
             "resources.production_validators".to_owned(),
-            "pass".to_owned(),
-            "doctor.passed".to_owned()
+            "skipped".to_owned(),
+            "doctor.not_declared".to_owned()
         )
     );
 }

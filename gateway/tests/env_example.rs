@@ -538,7 +538,7 @@ enum EnvReadArgument {
     Name(String),
     /// A reference to a `&str` constant, by the final segment of its path.
     Const(String),
-    /// A lower-case binding. `Config::from_env` and the operator secret-alias
+    /// A lower-case binding. `Config::from_env_vars` and the operator secret-alias
     /// resolver both take the key as a parameter, and no static walk can know
     /// what a caller will pass.
     Runtime,
