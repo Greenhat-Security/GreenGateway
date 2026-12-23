@@ -35,10 +35,13 @@ Under load, every slot stays occupied:
 
 Requests are sent when they are due, however the gateway is doing, and are
 timed from that moment, so a stall counts against every request it held up.
-The added latency is the loaded run less the slower of the two quiet runs.
+The added latency is the loaded run less the slower of the two quiet runs. Peak
+memory is the kernel's high-water mark, reset before the load starts, so a short
+peak counts too.
 
 The script also fails when any request was not answered `200`, when readiness
-was lost, or when the load did not reach its bounds: an idle run cannot pass.
+was lost, when a replay failed, or when the load did not reach its bounds: an
+idle run cannot pass.
 
 ## Run it
 
