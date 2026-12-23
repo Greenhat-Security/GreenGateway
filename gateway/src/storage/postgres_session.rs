@@ -721,9 +721,9 @@ pub(crate) mod tests {
     }
 
     /// A pool that recycles the way the production pool does
-    /// (`RecyclingMethod::Custom("ROLLBACK")`, see `postgres::build_pool`),
+    /// (`postgres::RECYCLE_STATEMENT`, see `postgres::build_pool`),
     /// over connections behind `gate`. The recycling detail is the whole
-    /// point: `ROLLBACK` ends a transaction and releases nothing else, so a
+    /// point: that statement ends a transaction and releases nothing else, so a
     /// connection handed back to the pool while it holds a session advisory
     /// lock keeps holding it for as long as the pool keeps the connection
     /// -- which is for ever.
@@ -733,7 +733,9 @@ pub(crate) mod tests {
             config,
             GatedConnect(gate.clone()),
             deadpool_postgres::ManagerConfig {
-                recycling_method: deadpool_postgres::RecyclingMethod::Custom("ROLLBACK".to_owned()),
+                recycling_method: deadpool_postgres::RecyclingMethod::Custom(
+                    super::super::postgres::RECYCLE_STATEMENT.to_owned(),
+                ),
             },
         );
         deadpool_postgres::Pool::builder(manager)

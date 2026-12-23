@@ -315,7 +315,7 @@ async fn forward_to_upstream(
         tracing::info!(
             pool_id = upstream.pool.id.as_ref(),
             error_category = "shutdown",
-            "proxied request rejected because gateway shutdown is draining"
+            "proxied request rejected because gateway shutdown has closed admission"
         );
         return admission_unavailable_response(&upstream.pool.id, request_id);
     };
@@ -335,11 +335,11 @@ async fn forward_to_upstream(
         }
         return crate::payload_too_large(max_request_body_bytes);
     }
-    if proxy.lifecycle.draining() {
+    if proxy.lifecycle.admission_closed() {
         tracing::info!(
             pool_id = upstream.pool.id.as_ref(),
             error_category = "shutdown",
-            "proxied request rejected because gateway shutdown is draining"
+            "proxied request rejected because gateway shutdown has closed admission"
         );
         return admission_unavailable_response(&upstream.pool.id, request_id);
     }
@@ -371,7 +371,7 @@ async fn forward_to_upstream(
             return admission_unavailable_response(&upstream.pool.id, request_id);
         }
     };
-    if proxy.lifecycle.draining() {
+    if proxy.lifecycle.admission_closed() {
         drop(admission_permit);
         tracing::info!(
             pool_id = upstream.pool.id.as_ref(),
@@ -1530,7 +1530,7 @@ async fn reserve_retry(
     deadline: tokio::time::Instant,
     reason: &'static str,
 ) -> Result<tokio::sync::OwnedSemaphorePermit, &'static str> {
-    if lifecycle.draining() {
+    if lifecycle.admission_closed() {
         return Err("shutdown");
     }
     let request_id = request_id.map_or(b"missing".as_slice(), HeaderValue::as_bytes);
@@ -1553,7 +1553,7 @@ async fn reserve_retry(
         () = tokio::time::sleep(delay) => {}
         () = lifecycle.background_cancellation().cancelled_owned() => return Err("shutdown"),
     }
-    if lifecycle.draining() {
+    if lifecycle.admission_closed() {
         return Err("shutdown");
     }
     if tokio::time::Instant::now() >= deadline {
@@ -5105,6 +5105,7 @@ mod tests {
             .forward_request(shutdown_request, "203.0.113.8")
             .await;
         assert!(pending_proxy.lifecycle.begin_draining());
+        pending_proxy.lifecycle.close_admission();
         drop(shutdown_response);
         let shutdown_event = wait_for_stream_audit(&pending_sink, "sse-shutdown").await;
         assert_eq!(
@@ -5134,6 +5135,7 @@ mod tests {
             .forward_request(forced_request, "203.0.113.8")
             .await;
         assert!(forced_proxy.lifecycle.begin_draining());
+        forced_proxy.lifecycle.close_admission();
         forced_proxy
             .lifecycle
             .force_shutdown_response_streams()
@@ -5196,6 +5198,7 @@ mod tests {
             .expect("upstream request should start before forced shutdown");
 
         assert!(lifecycle.begin_draining());
+        lifecycle.close_admission();
         tokio::time::timeout(
             Duration::from_millis(250),
             lifecycle.force_shutdown_response_streams(),
@@ -6329,6 +6332,7 @@ mod tests {
             },
         );
         proxy.lifecycle.begin_draining();
+        proxy.lifecycle.close_admission();
         let request = Request::builder()
             .method(http::Method::GET)
             .uri("/items")
@@ -6398,6 +6402,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(20)).await;
 
         proxy.lifecycle.begin_draining();
+        proxy.lifecycle.close_admission();
         drop(held_admission);
         let response = tokio::time::timeout(Duration::from_secs(1), request_task)
             .await

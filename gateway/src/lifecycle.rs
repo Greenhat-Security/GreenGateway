@@ -113,12 +113,27 @@ impl GatewayLifecycle {
         self.publish_phase_gauges();
     }
 
+    /// Make readiness false. New work is still served, and the background
+    /// tasks that serving it depends on still run, until
+    /// [`close_admission`](Self::close_admission): the load balancer learns
+    /// of the drain by asking `/readyz`, so whatever it sends before it has
+    /// asked again must be answered, not refused.
     pub(crate) fn begin_draining(&self) -> bool {
         let was_draining = self.inner.phase.swap(DRAINING, Ordering::AcqRel) == DRAINING;
-        self.inner.background_cancellation.cancel();
-        self.close_response_stream_registration();
         self.publish_phase_gauges();
         !was_draining
+    }
+
+    /// Refuse new proxied work and new retries, and stop the background
+    /// tasks. Work already admitted finishes.
+    pub(crate) fn close_admission(&self) {
+        self.close_response_stream_registration();
+        self.inner.background_cancellation.cancel();
+    }
+
+    /// Whether [`close_admission`](Self::close_admission) has run.
+    pub(crate) fn admission_closed(&self) -> bool {
+        self.inner.background_cancellation.is_cancelled()
     }
 
     /// Publish the phase as the pair of gauges an alerting rule reads
@@ -667,12 +682,19 @@ where
     .err();
 
     let mut forced_reason = None;
+    tokio::pin!(servers);
+    let mut servers_ended = None;
     if !config.drain_delay.is_zero() {
+        // The servers are polled here too: left out, no connection would be
+        // accepted for the whole delay, and a load balancer opening one to
+        // ask `/readyz` would hear nothing.
         tokio::select! {
             () = tokio::time::sleep(config.drain_delay) => {}
             () = signals.recv() => forced_reason = Some("second_signal"),
+            result = &mut servers => servers_ended = Some(result),
         }
     }
+    lifecycle.close_admission();
     cancellation.cancel();
 
     if forced_reason.is_none() {
@@ -680,6 +702,12 @@ where
             let background_shutdown = async {
                 background_shutdown.await;
                 Ok::<(), std::io::Error>(())
+            };
+            let servers = async {
+                match servers_ended {
+                    Some(result) => result,
+                    None => servers.await,
+                }
             };
             tokio::try_join!(servers, background_shutdown)?;
             Ok::<(), std::io::Error>(())
@@ -736,6 +764,7 @@ async fn unexpected_listener_termination(
     cancellation: CancellationToken,
 ) -> std::io::Result<()> {
     lifecycle.begin_draining();
+    lifecycle.close_admission();
     cancellation.cancel();
     let _ = tokio::time::timeout(config.shutdown_timeout, background_shutdown).await;
     lifecycle.force_shutdown_response_streams().await;
@@ -766,6 +795,7 @@ where
     Peer: Future<Output = std::io::Result<()>>,
 {
     lifecycle.begin_draining();
+    lifecycle.close_admission();
     cancellation.cancel();
     let peer_shutdown = async {
         let (peer_result, ()) = tokio::join!(peer, background_shutdown);

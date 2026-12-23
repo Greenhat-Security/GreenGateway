@@ -292,9 +292,10 @@ limits. Payload bytes are not copied into terminal telemetry.
 ```text
 running
   -> first termination signal
-  -> readiness false; retry/health work cancelled
-  -> bounded propagation delay
-  -> listeners stop accepting; registered HTTP/SSE/background work drains
+  -> readiness false
+  -> bounded propagation delay; new requests are still served
+  -> listeners stop accepting; retry/health work cancelled
+  -> registered HTTP/SSE/background work drains
   -> hard request/background deadline
   -> terminal shutdown audit event
   -> audit admission closes; queued events and sinks flush
