@@ -13,6 +13,9 @@
 //!   every placeholder, so an export that lost something is never deployable
 //!   until an operator completes it.
 //!
+//! In either, a URL with user information, a query or a fragment is a
+//! placeholder too, because each can be a credential.
+//!
 //! Host inputs (certificate files, key files, the state directory) stay with
 //! the host in every mode: an export names those that were set and nothing
 //! more. No path, locator or secret value is ever kept, not even in
@@ -176,6 +179,7 @@ impl HostInputs {
         if !stores.is_empty() {
             set(&mut document, STORES_PATH, json!(stores));
         }
+        withhold_url_credentials(&mut document);
         Self {
             bootstrap,
             omitted,
@@ -250,7 +254,8 @@ pub fn from_bundle(
     inputs: &HostInputs,
     template: bool,
 ) -> Option<Export> {
-    let document = serde_json::from_slice(&bundle.deployment.canonical_json).ok()?;
+    let mut document = serde_json::from_slice(&bundle.deployment.canonical_json).ok()?;
+    withhold_url_credentials(&mut document);
     let policy = exported(bundle, bundle.policy.as_ref(), FileRole::Policy)?;
     let tools = exported(bundle, bundle.tools.as_ref(), FileRole::Tools)?;
     Some(export(
@@ -528,6 +533,33 @@ fn structured(kind: Kind, value: &Value) -> Value {
 
 fn list(kind: Kind, items: &[Value]) -> Value {
     Value::Array(items.iter().map(|item| structured(kind, item)).collect())
+}
+
+/// Replaces every URL in `document` that can hold a credential.
+///
+/// The compiler accepts user information and a query in some URLs it does not
+/// call secret, such as an identity provider's key set and introspection
+/// endpoints, and nothing says whether either is a password or an API key. So
+/// the rule is held over every text of the document, whatever its member.
+fn withhold_url_credentials(document: &mut Value) {
+    match document {
+        Value::String(text) if may_carry_credential(text) => {
+            *document = placeholder(UnresolvedReason::LegacyInlineSecret);
+        }
+        Value::Array(items) => items.iter_mut().for_each(withhold_url_credentials),
+        Value::Object(members) => members.values_mut().for_each(withhold_url_credentials),
+        _ => {}
+    }
+}
+
+/// A URL with user information, a query or a fragment.
+fn may_carry_credential(text: &str) -> bool {
+    url::Url::parse(text.trim()).is_ok_and(|url| {
+        !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+    })
 }
 
 /// No character a bundle document refuses.

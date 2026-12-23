@@ -190,6 +190,70 @@ fn what_a_document_cannot_hold_is_unresolved_and_refused() {
     assert_eq!(refused, expected);
 }
 
+/// The compiler accepts these, and none is a setting it calls secret.
+#[test]
+fn a_url_that_can_hold_a_credential_is_unresolved_in_every_mode() {
+    let provider = |members: String| format!(r#"[{{"name":"corporate",{members}}}]"#);
+    let mut cases = Vec::new();
+    for url in [
+        format!("https://{CANARY}:{CANARY}@idp.example.test/x"),
+        format!("https://{CANARY}@idp.example.test/x"),
+        format!("https://idp.example.test/x?api_key={CANARY}"),
+    ] {
+        cases.push((
+            "AUTH_PROVIDERS",
+            provider(format!(
+                r#""type":"jwt","issuer":"https://idp.example.test","jwks_url":"{url}""#
+            )),
+            "/spec/authentication/providers/0/jwks_url",
+        ));
+        cases.push((
+            "AUTH_PROVIDERS",
+            provider(format!(
+                r#""type":"jwt","issuer":"{url}","jwks_url":"https://idp.example.test/jwks""#
+            )),
+            "/spec/authentication/providers/0/issuer",
+        ));
+        cases.push((
+            "AUTH_PROVIDERS",
+            provider(format!(
+                r#""type":"cookie_session","introspection_url":"{url}","user_id_claim":"sub""#
+            )),
+            "/spec/authentication/providers/0/introspection_url",
+        ));
+        cases.push((
+            "JWT_JWKS_URL",
+            url,
+            "/spec/authentication/providers/0/jwks_url",
+        ));
+    }
+    cases.push((
+        "CORS_ALLOW_ORIGINS",
+        format!("https://app.example.test,https://{CANARY}:{CANARY}@app.example.test"),
+        "/spec/cors/allowed_origins/1",
+    ));
+    for (name, value, pointer) in cases {
+        let export = export_of(&vec![(name, value)], false);
+        assert!(
+            pointers(&export).contains(&(pointer, "legacy_inline_secret")),
+            "{name}: {:?}",
+            export.unresolved
+        );
+        assert!(read(&export.files).bundle.is_none(), "{name}");
+    }
+
+    // A bundle that was written with one does not hand it on either.
+    let bundle = production_bundle(&deployment_with(
+        "  cors:\n    allowed_origins: [\"https://zqcanary:zqcanary@app.example.test\"]\n",
+    ));
+    let export = from_bundle(&bundle, &HostInputs::default(), false).expect("exports");
+    assert!(!text(&export, FileRole::Deployment).contains(CANARY));
+    assert_eq!(
+        pointers(&export),
+        [("/spec/cors/allowed_origins/0", "legacy_inline_secret")]
+    );
+}
+
 #[test]
 fn host_inputs_are_named_and_never_shown() {
     let path = |file: &str| format!("/srv/{CANARY}/{file}");
