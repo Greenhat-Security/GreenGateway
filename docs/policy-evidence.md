@@ -89,6 +89,13 @@ report digest and Markdown report. **Download canonical JSON** saves the
 original gateway response for offline verification. Changing the inputs or
 leaving the Evidence tab discards the in-page download.
 
+With `admin:policy:evidence:export`, **Sign package** asks the gateway for a
+[signature](#signed-attestations) over the stored run and offers it as a
+separate **Download signature** file, with the signing key's ID and what the
+signature does not show. The page refuses an attestation about another package,
+but it does not check the signature: use `ggctl evidence verify` with your own
+trust bundle for that.
+
 The result also names the stored run, "Stored on the gateway as `evr_...`
 until" its expiry, or says that the package was not reported as stored.
 Below it, **Stored packages** lists your unexpired runs newest first

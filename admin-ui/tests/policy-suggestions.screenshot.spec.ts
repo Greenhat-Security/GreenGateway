@@ -139,7 +139,7 @@ async function routeSuggestions(page: Page) {
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      headers: { ETag: LIVE_ETAG },
+      headers: { ETag: LIVE_ETAG, 'X-GreenGateway-Policy-Write': 'true' },
       body: JSON.stringify(policy),
     }),
   );
