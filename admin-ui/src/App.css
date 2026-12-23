@@ -2351,7 +2351,7 @@ summary {
 /* The live region stays in the page so announcements reach assistive
    technology; while it is empty it takes no gap of its own. */
 .policy-studio-status:empty {
-  margin-block-start: calc(-1 * var(--gh-ref-space-6));
+  position: absolute;
 }
 
 .policy-studio-layout {
@@ -3514,11 +3514,6 @@ summary {
   .mcp-clients-page .rule-check-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
-
-/* An empty live region stays in the page, so it can speak, but takes no room. */
-.policy-studio-status:empty {
-  margin-top: calc(-1 * var(--gh-ref-space-6));
 }
 
 /* The Studio's views share one rhythm: the grid's gap, no margins inside. */

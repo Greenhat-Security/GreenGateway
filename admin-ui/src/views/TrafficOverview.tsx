@@ -111,7 +111,7 @@ export function TrafficOverviewData() {
 
 // The chart is drawn at the size it is shown, so its text stays readable on a phone.
 const WIDE_CHART = { width: 960, from: 152, to: 688, nameLength: 29 };
-const COMPACT_CHART = { width: 340, from: 72, to: 212, nameLength: 15 };
+const COMPACT_CHART = { width: 348, from: 82, to: 220, nameLength: 15 };
 const COMPACT_LAYOUT = '(max-width: 700px)';
 const BAR = 12;
 
