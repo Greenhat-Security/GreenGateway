@@ -250,6 +250,30 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
     await simulateWithKeyboard(simulation, { forcedColors: true });
   });
 
+  test('animates nothing when the operator asks for reduced motion', async ({ page }) => {
+    // The longest transition or animation of any element, in milliseconds.
+    const longest = () =>
+      page.evaluate(() => {
+        const times = (list: string) =>
+          list.split(',').map((time) => parseFloat(time) * (time.trim().endsWith('ms') ? 1 : 1000));
+        return Math.max(
+          ...[...document.querySelectorAll('*')].flatMap((element) => {
+            const style = getComputedStyle(element);
+            return [...times(style.transitionDuration), ...times(style.animationDuration)];
+          }),
+        );
+      });
+    await openWorkbenchDraft(page);
+    for (const view of ['Edit', 'Simulate', 'Impact', 'Optimize']) {
+      await page.getByRole('tab', { name: view, exact: true }).click();
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      // Without the preference something does move, so 0 below is not vacuous.
+      expect(await longest(), `${view} without the preference`).toBeGreaterThan(0);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      expect(await longest(), `${view} with reduced motion`).toBe(0);
+    }
+  });
+
   test.describe('at 200% zoom', () => {
     // 640x360 CSS px is 200% of the suite's effective 1280x720 viewport.
     test.use({ viewport: { width: 640, height: 360 } });

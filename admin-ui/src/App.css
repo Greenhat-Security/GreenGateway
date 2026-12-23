@@ -150,6 +150,15 @@
   text-rendering: optimizeLegibility;
 }
 
+/* Every transition below takes its time from these tokens. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --gh-ref-duration-fast: 0ms;
+    --gh-ref-duration-base: 0ms;
+    --gh-ref-duration-slow: 0ms;
+  }
+}
+
 [data-theme="dark"] {
   color-scheme: dark;
   --gh-sys-bg-canvas: var(--gh-ref-neutral-900);

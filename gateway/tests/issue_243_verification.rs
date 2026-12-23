@@ -27,8 +27,10 @@
 //!   its row names a job that sets the database. Every other Rust test runs
 //!   in `test`; Vitest runs in `admin-ui`; a Playwright spec runs in
 //!   `admin-ui` only if `admin-ui/playwright.issue240.config.ts` matches it;
-//!   a screenshot spec is never evidence; any other file needs a named job
-//!   whose workflow text names it. Every job a row names must run at least
+//!   a screenshot spec is evidence only when it is one of
+//!   `GATING_SCREENSHOT_SPECS`, which fail on what they find, and never when
+//!   it only captures; any other file needs a named job whose workflow text
+//!   names it. Every job a row names must run at least
 //!   one of the row's evidence items, by the same rules (`security-coverage`
 //!   runs only `gateway/src` and `ggctl` Rust tests, `ggctl` only `ggctl` and
 //!   `gateway-config` ones). A test ignored through `#[cfg_attr(..., ignore)]`
@@ -69,6 +71,14 @@ const CI_WORKFLOW: &str = ".github/workflows/ci.yml";
 
 /// The Playwright configuration the `admin-ui` job runs live specs through.
 const LIVE_PLAYWRIGHT_CONFIG: &str = "admin-ui/playwright.issue240.config.ts";
+
+/// The screenshot specs that judge what they see. The `admin-ui` job runs
+/// every `*.screenshot.spec.ts` file; the others capture images and compare
+/// them with nothing, so they are never evidence.
+const GATING_SCREENSHOT_SPECS: &[&str] = &[
+    "admin-ui/tests/policy-studio-accessibility.screenshot.spec.ts",
+    "admin-ui/tests/policy-studio-visual.screenshot.spec.ts",
+];
 
 /// The jobs that set `GATEWAY_TEST_POSTGRES_URL_FILE`.
 const POSTGRES_JOBS: &[&str] = &[
@@ -516,6 +526,11 @@ fn job_runs(job: &str, path: &str, cited: &Cited) -> bool {
     }
 }
 
+/// Whether `path` is a screenshot spec that only captures.
+fn only_captures(path: &str) -> bool {
+    path.ends_with(".screenshot.spec.ts") && !GATING_SCREENSHOT_SPECS.contains(&path)
+}
+
 /// A cited reference, resolved.
 enum Cited {
     Rust { postgres: bool },
@@ -535,8 +550,8 @@ fn resolve(token: &str, evidence: bool) -> Result<Cited, String> {
         .and_then(|file| file.rsplit_once('.'))
         .map(|(_, extension)| extension)
         .unwrap_or("");
-    if path.ends_with(".screenshot.spec.ts") {
-        return Err("a screenshot spec compares nothing and is never evidence".to_owned());
+    if only_captures(path) {
+        return Err("this screenshot spec compares nothing and is never evidence".to_owned());
     }
     let source = || read_optional(path).ok_or_else(|| format!("{path} does not exist"));
     match extension {
@@ -795,14 +810,10 @@ fn every_named_ci_job_exists_and_runs_the_cited_tests() {
         let mut ran: BTreeSet<&str> = BTreeSet::new();
         let mut all_resolved = true;
         for item in row.evidence_items() {
-            if item
-                .split('#')
-                .next()
-                .is_some_and(|path| path.ends_with(".screenshot.spec.ts"))
-            {
+            if item.split('#').next().is_some_and(only_captures) {
                 problems.push(format!(
-                    "{LEDGER}: {id}: {item}: a screenshot spec compares nothing and no job counts \
-                     it as evidence"
+                    "{LEDGER}: {id}: {item}: this screenshot spec compares nothing and no job \
+                     counts it as evidence"
                 ));
                 continue;
             }
@@ -832,12 +843,12 @@ fn every_named_ci_job_exists_and_runs_the_cited_tests() {
                 Cited::Rust { .. } => None,
                 Cited::Script { path } if path.starts_with("admin-ui/tests/") => {
                     let file = path.trim_start_matches("admin-ui/tests/");
-                    if !live.contains(file) {
+                    if !live.contains(file) && !GATING_SCREENSHOT_SPECS.contains(&path.as_str()) {
                         Some(format!(
                             "{LIVE_PLAYWRIGHT_CONFIG} does not match this spec, so no job runs it"
                         ))
                     } else if !names("admin-ui") {
-                        Some("a live Playwright spec runs in `admin-ui`; name it".to_owned())
+                        Some("a Playwright spec runs in `admin-ui`; name it".to_owned())
                     } else {
                         None
                     }
@@ -938,6 +949,14 @@ fn the_ignore_and_job_rules_bite_on_synthetic_input() {
     };
     assert!(job_runs("fmt", CI_WORKFLOW, &fmt));
     assert!(!job_runs("clippy", CI_WORKFLOW, &fmt));
+
+    for spec in GATING_SCREENSHOT_SPECS {
+        assert!(exists(spec) && !only_captures(spec), "{spec}");
+    }
+    assert!(only_captures(
+        "admin-ui/tests/policy-studio.screenshot.spec.ts"
+    ));
+    assert!(!only_captures("admin-ui/tests/policy-studio-live.spec.ts"));
 }
 
 #[test]
