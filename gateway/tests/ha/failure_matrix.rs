@@ -838,6 +838,74 @@ async fn losing_the_authority_is_storage_unavailable_and_recovers() {
     cluster.shutdown();
 }
 
+/// **State-model row: "Primary lost", when it is back within
+/// `DATABASE_OUTAGE_WAIT_MS`.** A restart of the database: every session is
+/// ended, and new ones are refused until it is up again.
+///
+/// Requests on both replicas are held, not refused, and are then decided by
+/// the database that came back: the allowed one is served and the
+/// unauthenticated one is still refused. Neither reaches the upstream while
+/// the database is gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_short_outage_holds_requests_and_then_decides_them() {
+    let Some(mut cluster) = start_matrix_cluster(matrix_options()).await else {
+        return skipped();
+    };
+    let admin = admin_token(&cluster.oidc, "admin@ha.test");
+    for replica in ["a", "b"] {
+        let (status, body) = cluster
+            .get(replica, PROXIED_PATH)
+            .bearer(&admin)
+            .send()
+            .await;
+        assert_eq!(status, 200, "the warm-up request should be served: {body}");
+    }
+
+    cluster.upstream.clear();
+    cluster.database.revoke_connect().await;
+    cluster.database.terminate_runtime_backends().await;
+
+    let restart = async {
+        tokio::time::sleep(OUTAGE).await;
+        let dispatched = proxied_requests(&cluster);
+        cluster.database.restore_connect().await;
+        dispatched
+    };
+    let began = Instant::now();
+    let (on_a, on_b, anonymous, dispatched_while_out) = tokio::join!(
+        cluster.get("a", PROXIED_PATH).bearer(&admin).send(),
+        cluster.get("b", PROXIED_PATH).bearer(&admin).send(),
+        cluster.get("a", PROXIED_PATH).send(),
+        restart,
+    );
+
+    assert!(
+        dispatched_while_out.is_empty(),
+        "dispatched with no authority to decide by: {dispatched_while_out:?}"
+    );
+    assert!(began.elapsed() >= OUTAGE, "the outage was not in the way");
+    assert_eq!(on_a.0, 200, "replica a should have waited: {}", on_a.1);
+    assert_eq!(on_b.0, 200, "replica b should have waited: {}", on_b.1);
+    assert_eq!(
+        anonymous.0, 401,
+        "waiting must not change a decision: {}",
+        anonymous.1
+    );
+    assert_eq!(proxied_count(&cluster), 2, "each allowed request goes once");
+
+    let metrics = cluster.metrics("b").await;
+    assert!(
+        metrics.contains("greengateway_database_outage_waits_total{outcome=\"answered\"} 1"),
+        "the wait should be counted"
+    );
+
+    cluster.shutdown();
+}
+
+/// How long the database stays away in the row above: long enough that a
+/// replica which refused would have, and well inside the default window.
+const OUTAGE: Duration = Duration::from_secs(2);
+
 // =====================================================================
 // Rows 2 and 3 — the primary went read-only
 // =====================================================================

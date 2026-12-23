@@ -61,6 +61,7 @@ use crate::auth::{change_actor::ChangeActor, AuthError, RevocationStore};
 use super::{
     log_classified,
     postgres::{checkout, timed_operation, CheckoutClass},
+    postgres_outage::{DatabaseOutage, OutageRetry},
     RepositoryError, RepositoryErrorKind,
 };
 
@@ -111,6 +112,7 @@ pub struct PostgresJwtRevocationStore {
     /// revocation keyed on the token's own `exp` covers the whole window in
     /// which some validator may still accept the token.
     retention_leeway_secs: f64,
+    outage: Option<Arc<DatabaseOutage>>,
     /// Test seam: a pause after the revision lock is taken and before the
     /// cutoff is judged again, standing in for a wait behind another
     /// commit.
@@ -126,9 +128,16 @@ impl PostgresJwtRevocationStore {
             issuer: Arc::from(issuer),
             retention_leeway_secs: (crate::auth::jwt::JWT_EXP_LEEWAY_SECS
                 + REVOCATION_RETENTION_MARGIN_SECS) as f64,
+            outage: None,
             #[cfg(test)]
             after_lock_delay: None,
         }
+    }
+
+    /// Wait out a short outage of the database instead of failing at once.
+    pub(crate) fn with_outage(mut self, outage: Arc<DatabaseOutage>) -> Self {
+        self.outage = Some(outage);
+        self
     }
 
     #[cfg(test)]
@@ -430,9 +439,19 @@ impl PostgresJwtRevocationStore {
 impl RevocationStore for PostgresJwtRevocationStore {
     async fn is_revoked(&self, jti: &str) -> Result<bool, AuthError> {
         let digest = self.jti_digest(jti);
-        let client = checkout(&self.pool, CheckoutClass::CredentialCheck)
-            .await
-            .map_err(dependency_failure)?;
+        let mut retry = OutageRetry::new(self.outage.as_ref());
+        loop {
+            let revoked = self.look_up(&digest).await;
+            if !retry.again(&revoked).await {
+                return revoked.map_err(dependency_failure);
+            }
+        }
+    }
+}
+
+impl PostgresJwtRevocationStore {
+    async fn look_up(&self, digest: &str) -> Result<bool, RepositoryError> {
+        let client = checkout(&self.pool, CheckoutClass::CredentialCheck).await?;
         timed_operation(OPERATION_LOOKUP, async {
             let lookup = client
                 .prepare_cached(LOOKUP_SQL)
@@ -449,7 +468,6 @@ impl RevocationStore for PostgresJwtRevocationStore {
                 .map_err(|_| invalid_data(OPERATION_LOOKUP))
         })
         .await
-        .map_err(dependency_failure)
     }
 }
 

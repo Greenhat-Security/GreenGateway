@@ -81,6 +81,7 @@ use crate::connections::local_secret::LocalSecretKeyring;
 use super::{
     log_classified,
     postgres::{checkout, timed_operation, CheckoutClass},
+    postgres_outage::{DatabaseOutage, OutageRetry},
     RepositoryError, RepositoryErrorKind,
 };
 
@@ -187,6 +188,7 @@ pub struct PostgresRateLimitStore {
     max_buckets: i64,
     /// Shared by every clone: one replica's store, one line per bucket.
     turns: Arc<BucketTurns>,
+    outage: Option<Arc<DatabaseOutage>>,
 }
 
 impl PostgresRateLimitStore {
@@ -202,7 +204,14 @@ impl PostgresRateLimitStore {
             keyring,
             max_buckets: i64::try_from(max_buckets.max(1)).unwrap_or(i64::MAX),
             turns: Arc::new(BucketTurns::default()),
+            outage: None,
         }
+    }
+
+    /// Wait out a short outage of the database instead of failing at once.
+    pub(crate) fn with_outage(mut self, outage: Arc<DatabaseOutage>) -> Self {
+        self.outage = Some(outage);
+        self
     }
 
     /// Buckets with a decision in flight on this store, for the tests that
@@ -235,7 +244,27 @@ impl PostgresRateLimitStore {
     /// eviction of the oldest buckets on the same connection. The decision
     /// is the statement's: an eviction that fails after it is logged, not
     /// returned.
+    ///
+    /// A database that is unavailable is waited for, when the store was given
+    /// an outage to wait on, and the decision then made. If a decision
+    /// committed and only its answer was lost, the request is charged twice:
+    /// the limit is never looser for it.
     pub async fn decide(
+        &self,
+        lane: SharedLane,
+        key: &str,
+        limit: SharedLimit,
+    ) -> Result<SharedDecision, RepositoryError> {
+        let mut retry = OutageRetry::new(self.outage.as_ref());
+        loop {
+            let decision = self.decide_once(lane, key, limit).await;
+            if !retry.again(&decision).await {
+                return decision;
+            }
+        }
+    }
+
+    async fn decide_once(
         &self,
         lane: SharedLane,
         key: &str,

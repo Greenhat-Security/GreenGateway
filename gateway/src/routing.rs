@@ -1309,6 +1309,10 @@ fn seed_alerted_counters(cluster: bool) {
         )
         .increment(0);
         ::metrics::counter!(metrics::DATABASE_POOL_TIMEOUTS_TOTAL).increment(0);
+        for outcome in storage::postgres_outage::OUTAGE_WAIT_OUTCOMES {
+            ::metrics::counter!(metrics::DATABASE_OUTAGE_WAITS_TOTAL, "outcome" => outcome)
+                .increment(0);
+        }
         ::metrics::counter!(metrics::AUTHORITY_EVENT_CAPACITY_REFUSALS_TOTAL).increment(0);
         ::metrics::counter!(metrics::AUTHORITY_EVENT_EVIDENCE_FAILURES_TOTAL).increment(0);
     }

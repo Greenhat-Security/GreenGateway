@@ -775,6 +775,12 @@
                   "minimum": 1,
                   "maximum": 9007199254740991
                 },
+                "outage_wait_ms": {
+                  "description": "DATABASE_OUTAGE_WAIT_MS in environment mode: docs/configuration.md#database_outage_wait_ms. In milliseconds.",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 60000
+                },
                 "startup_retry_limit": {
                   "description": "DATABASE_STARTUP_RETRY_LIMIT in environment mode: docs/configuration.md#database_startup_retry_limit.",
                   "type": "integer",

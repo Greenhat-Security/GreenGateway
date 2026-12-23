@@ -188,6 +188,7 @@ One row per field, in the order the compiler reads them.
 | [`DATABASE_STATEMENT_TIMEOUT_MS`](configuration.md#database_statement_timeout_ms) | restart | `spec.state.postgres.statement_timeout_ms` | refused | forwarded |
 | [`DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS`](configuration.md#database_idle_in_transaction_timeout_ms) | restart | `spec.state.postgres.idle_in_transaction_timeout_ms` | refused | forwarded |
 | [`DATABASE_LOCK_TIMEOUT_MS`](configuration.md#database_lock_timeout_ms) | restart | `spec.state.postgres.lock_timeout_ms` | refused | forwarded |
+| [`DATABASE_OUTAGE_WAIT_MS`](configuration.md#database_outage_wait_ms) | restart | `spec.state.postgres.outage_wait_ms` | refused | forwarded |
 | [`DATABASE_STARTUP_RETRY_LIMIT`](configuration.md#database_startup_retry_limit) | restart | `spec.state.postgres.startup_retry_limit` | refused | forwarded |
 | [`DATABASE_AUTO_MIGRATE`](configuration.md#database_auto_migrate) | restart | `spec.state.postgres.auto_migrate` | refused | forwarded |
 | [`DATABASE_MIGRATION_STATEMENT_TIMEOUT_MS`](configuration.md#database_migration_statement_timeout_ms) | restart | `spec.state.postgres.migration_statement_timeout_ms` | refused | forwarded |

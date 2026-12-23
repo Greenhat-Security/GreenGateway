@@ -232,6 +232,11 @@ pub const DEFAULT_DATABASE_ACQUIRE_TIMEOUT_MS: u64 = 5_000;
 pub const DEFAULT_DATABASE_STATEMENT_TIMEOUT_MS: u64 = 15_000;
 pub const DEFAULT_DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS: u64 = 30_000;
 pub const DEFAULT_DATABASE_LOCK_TIMEOUT_MS: u64 = 5_000;
+/// How long an outage of the database may last before requests stop waiting
+/// for it to end. A planned restart is over in seconds; a longer outage is
+/// refused at once, so callers are never queued behind a database that is gone.
+pub const DEFAULT_DATABASE_OUTAGE_WAIT_MS: u64 = 10_000;
+pub const MAX_DATABASE_OUTAGE_WAIT_MS: u64 = 60_000;
 pub const DEFAULT_DATABASE_STARTUP_RETRY_LIMIT: u64 = 5;
 pub const MAX_DATABASE_STARTUP_RETRY_LIMIT: u64 = 300;
 // Migration settings (issue #241, PR 4). The statement timeout for
@@ -311,6 +316,7 @@ pub const DATABASE_CONNECT_TIMEOUT_MS: &str = "DATABASE_CONNECT_TIMEOUT_MS";
 pub const DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS: &str = "DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS";
 pub const DATABASE_LOCK_TIMEOUT_MS: &str = "DATABASE_LOCK_TIMEOUT_MS";
 pub const DATABASE_MIGRATION_STATEMENT_TIMEOUT_MS: &str = "DATABASE_MIGRATION_STATEMENT_TIMEOUT_MS";
+pub const DATABASE_OUTAGE_WAIT_MS: &str = "DATABASE_OUTAGE_WAIT_MS";
 pub const DATABASE_POOL_MAX: &str = "DATABASE_POOL_MAX";
 pub const DATABASE_STARTUP_RETRY_LIMIT: &str = "DATABASE_STARTUP_RETRY_LIMIT";
 pub const DATABASE_STATEMENT_TIMEOUT_MS: &str = "DATABASE_STATEMENT_TIMEOUT_MS";
@@ -500,6 +506,9 @@ pub struct DatabaseSettings {
     pub idle_in_transaction_timeout_ms: u64,
     /// Server-side `lock_timeout` applied to every pooled session.
     pub lock_timeout_ms: u64,
+    /// How long after the database stops answering a request, and a batch of
+    /// audit records, may wait for it to come back. `0` waits for nothing.
+    pub outage_wait_ms: u64,
     /// Bounded startup policy: retries after the first connect attempt before
     /// startup fails (see `docs/configuration.md`).
     pub startup_retry_limit: u64,
@@ -533,6 +542,7 @@ impl Default for DatabaseSettings {
             statement_timeout_ms: DEFAULT_DATABASE_STATEMENT_TIMEOUT_MS,
             idle_in_transaction_timeout_ms: DEFAULT_DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS,
             lock_timeout_ms: DEFAULT_DATABASE_LOCK_TIMEOUT_MS,
+            outage_wait_ms: DEFAULT_DATABASE_OUTAGE_WAIT_MS,
             startup_retry_limit: DEFAULT_DATABASE_STARTUP_RETRY_LIMIT,
             auto_migrate: false,
             migration_statement_timeout_ms: DEFAULT_DATABASE_MIGRATION_STATEMENT_TIMEOUT_MS,
