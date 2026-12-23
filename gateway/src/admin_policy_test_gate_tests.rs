@@ -590,12 +590,22 @@ async fn publish_draft(
     draft_etag: &str,
     policy_etag: &str,
 ) -> Response {
+    publish_draft_with(harness, draft_id, draft_etag, policy_etag, None).await
+}
+
+async fn publish_draft_with(
+    harness: &Harness,
+    draft_id: &str,
+    draft_etag: &str,
+    policy_etag: &str,
+    body: Option<String>,
+) -> Response {
     send(
         harness,
         request_with(
             Method::POST,
             &format!("{POLICY_DRAFTS_ADMIN_ROUTE}/{draft_id}/publish"),
-            None,
+            body,
             &[
                 (POLICY_DRAFT_ETAG_HEADER, draft_etag),
                 ("if-match", policy_etag),
@@ -632,6 +642,9 @@ async fn an_analyzer_patch_reaches_publication_only_through_draft_etags_and_the_
         .as_array_mut()
         .expect("admin permissions")
         .push(json!(ADMIN_POLICY_ANALYZE_PERMISSION));
+    // And it carries a risk the patch does not touch, so a draft made from
+    // the patch carries it too.
+    analyzable["roles"]["everything"] = json!({ "permissions": ["*"] });
     let replaced = put_policy(&harness, &analyzable).await;
     assert_eq!(replaced.status(), StatusCode::OK);
     let base = policy_etag_header(&replaced);
@@ -791,9 +804,35 @@ async fn an_analyzer_patch_reaches_publication_only_through_draft_etags_and_the_
     );
     assert_eq!(live_etag(&harness).await, base);
 
-    // Both ETags current: the required suite still pins the public health
-    // check, so the gate refuses.
-    let gated = publish_draft(&harness, &draft_id, &current_draft, &base).await;
+    // Both ETags current, but nobody acknowledged the risk: that the
+    // analyzer proposed the change excuses nothing.
+    let unacknowledged = publish_draft(&harness, &draft_id, &current_draft, &base).await;
+    assert_eq!(
+        refusal_reason(unacknowledged, StatusCode::CONFLICT).await,
+        json!("policy_risks_unacknowledged")
+    );
+    assert_eq!(live_etag(&harness).await, base);
+    let validation = posted(&harness, POLICY_VALIDATE_ADMIN_ROUTE, &candidate).await;
+    let acknowledgement = validation["risk_acknowledgement"].clone();
+    let risks: Vec<&Value> = acknowledgement["risks"]
+        .as_array()
+        .expect("the candidate's risks")
+        .iter()
+        .map(|risk| &risk["code"])
+        .collect();
+    assert_eq!(risks, [&json!("wildcard_permission")]);
+    let acknowledged = json!({ "risk_acknowledgement": acknowledgement }).to_string();
+
+    // Acknowledged: the required suite still pins the public health check,
+    // so the gate refuses.
+    let gated = publish_draft_with(
+        &harness,
+        &draft_id,
+        &current_draft,
+        &base,
+        Some(acknowledged.clone()),
+    )
+    .await;
     let body = assert_required_tests_refusal(gated, "failed").await;
     assert_eq!(body["required_tests"]["summary"]["failed"], json!(1));
     assert_eq!(live_etag(&harness).await, base);
@@ -801,9 +840,9 @@ async fn an_analyzer_patch_reaches_publication_only_through_draft_etags_and_the_
     let draft_refusals = delivered(
         &harness.capture,
         audit::event::POLICY_DRAFT_PUBLISH_REFUSED,
-        3,
+        4,
     );
-    assert_eq!(draft_refusals.len(), 3, "draft refusals audited");
+    assert_eq!(draft_refusals.len(), 4, "draft refusals audited");
     let reasons: Vec<&Value> = draft_refusals
         .iter()
         .map(|refusal| &refusal["reason"])
@@ -813,6 +852,7 @@ async fn an_analyzer_patch_reaches_publication_only_through_draft_etags_and_the_
         [
             &json!("policy_draft_etag_mismatch"),
             &json!("policy_etag_mismatch"),
+            &json!("policy_resources_refused"),
             &json!("policy_tests_required_failed")
         ]
     );
@@ -820,19 +860,23 @@ async fn an_analyzer_patch_reaches_publication_only_through_draft_etags_and_the_
         assert_eq!(refusal["draft_id"], json!(draft_id));
         assert!(!refusal.to_string().contains(SUBJECT_CANARY));
     }
-    // Only the gate's refusal is a publication refusal; the ETag checks
-    // refuse before any commit is attempted.
+    // Only the unacknowledged risk and the gate's refusal are publication
+    // refusals; the ETag checks refuse before any commit is attempted.
     let publication_refusals = delivered(
         &harness.capture,
         audit::event::POLICY_PUBLICATION_REFUSED,
-        1,
+        2,
     );
-    let [publication_refusal] = publication_refusals.as_slice() else {
+    let [unacknowledged, publication_refusal] = publication_refusals.as_slice() else {
         panic!(
-            "one publication refusal is audited, not {}",
+            "two publication refusals are audited, not {}",
             publication_refusals.len()
         );
     };
+    assert_eq!(
+        unacknowledged["codes"],
+        json!(["policy_risks_unacknowledged"])
+    );
     assert_eq!(
         publication_refusal["codes"],
         json!(["policy_tests_required_failed"])
@@ -850,7 +894,14 @@ async fn an_analyzer_patch_reaches_publication_only_through_draft_etags_and_the_
     let replaced_suite = replace_suite(&harness, &suite_of(denied)).await;
     assert_eq!(active_status(&replaced_suite).as_deref(), Some("failed"));
 
-    let published = publish_draft(&harness, &draft_id, &current_draft, &base).await;
+    let published = publish_draft_with(
+        &harness,
+        &draft_id,
+        &current_draft,
+        &base,
+        Some(acknowledged),
+    )
+    .await;
     assert_eq!(published.status(), StatusCode::OK);
     assert!(!body_string(published).await.contains(SUBJECT_CANARY));
     assert_ne!(live_etag(&harness).await, base);
@@ -869,6 +920,7 @@ async fn an_analyzer_patch_reaches_publication_only_through_draft_etags_and_the_
     let [_, publication] = changes.as_slice() else {
         panic!("two policy changes are audited, not {}", changes.len());
     };
+    assert_eq!(publication["risks_acknowledged"], json!(true));
     assert_eq!(
         publication["required_tests"],
         json!({
