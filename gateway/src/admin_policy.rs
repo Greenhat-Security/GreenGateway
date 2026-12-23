@@ -1569,8 +1569,8 @@ pub(super) fn split_authorized_policy_mutation_request(
 /// Every handler asks after authorization, so an unauthorized caller learns
 /// neither.
 pub(super) fn require_writable_policy(state: &PolicyAdminState) -> ResponseResult<()> {
-    if state.bundle.is_some() {
-        return Err(Box::new(resource_managed_by_bundle()));
+    if let Some(owner) = &state.bundle {
+        return Err(Box::new(resource_managed_by(owner)));
     }
     if !policy_authority_configured(state) {
         return Err(Box::new(policy_not_configured()));

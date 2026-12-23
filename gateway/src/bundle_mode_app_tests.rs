@@ -3,8 +3,13 @@
 //! documents are readable, and no route can change them.
 use super::*;
 use gateway_config::{
-    bundle::{read_bundle_files, sha256_pin, FileName, ProductionValidators, ReadOptions},
+    bundle::{
+        read_bundle_files, sha256_pin, FileName, ProductionBundle, ProductionValidators,
+        ReadOptions,
+    },
     capabilities::{self, GatewayCapabilities, SourceMode},
+    ledger::{LedgerActor, RevisionLedger},
+    state_dir::StateDirectory,
 };
 use std::collections::BTreeMap;
 
@@ -41,6 +46,12 @@ fn policy() -> String {
 }
 
 fn authority() -> Arc<config::bundle::BundleAuthority> {
+    config::bundle::BundleAuthority::new(standalone(), None)
+        .expect("every document has a normal form")
+}
+
+/// A standalone bundle that brings its policy and tools.
+fn standalone() -> ProductionBundle {
     let policy = policy();
     let manifest = format!(
         concat!(
@@ -84,10 +95,11 @@ pub(super) fn cluster_authority() -> Arc<config::bundle::BundleAuthority> {
         ),
         sha256_pin(deployment.as_bytes()),
     );
-    read(&[("bundle.yaml", &manifest), ("deployment.yaml", &deployment)])
+    let bundle = read(&[("bundle.yaml", &manifest), ("deployment.yaml", &deployment)]);
+    config::bundle::BundleAuthority::new(bundle, None).expect("every document has a normal form")
 }
 
-fn read(files: &[(&str, &str)]) -> Arc<config::bundle::BundleAuthority> {
+fn read(files: &[(&str, &str)]) -> ProductionBundle {
     let files: BTreeMap<_, _> = files
         .iter()
         .map(|(name, text)| {
@@ -96,10 +108,9 @@ fn read(files: &[(&str, &str)]) -> Arc<config::bundle::BundleAuthority> {
         })
         .collect();
     let report = read_bundle_files(files, ReadOptions::default(), &ProductionValidators);
-    let bundle = report
+    report
         .bundle
-        .unwrap_or_else(|| panic!("the bundle should read: {:?}", report.diagnostics));
-    config::bundle::BundleAuthority::new(bundle, None).expect("every document has a normal form")
+        .unwrap_or_else(|| panic!("the bundle should read: {:?}", report.diagnostics))
 }
 
 fn bundle_router() -> Router {
@@ -160,6 +171,57 @@ async fn every_write_to_a_bundled_resource_is_refused_after_authorization() {
         let (status, body) = call(&router, method.clone(), uri, "viewer").await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {body}");
     }
+}
+
+/// Ledger mode serves the same documents and refuses the same writes, with
+/// its own reason and source mode.
+#[tokio::test]
+async fn a_ledger_revisions_documents_are_read_only() {
+    let root =
+        std::env::temp_dir().join(format!("gg-ledger-mode-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir(&root).expect("the directory should be created");
+    let directory = StateDirectory::acquire(&root).expect("the directory is free");
+    let actor = LedgerActor::system("test-seed").expect("a system actor");
+    let (ledger, seed) = RevisionLedger::seed(
+        &directory,
+        &standalone(),
+        actor,
+        std::time::SystemTime::now(),
+    )
+    .expect("a seed");
+    let mut config = test_config(Vec::new());
+    config.auth_enabled = false;
+    config.bundle = config::bundle::BundleAuthority::from_ledger(
+        standalone(),
+        directory,
+        ledger,
+        seed.revision,
+    );
+    assert!(config.bundle.is_some());
+    let router = status_router(config, Instant::now());
+    for uri in ["/v1/admin/policy", "/v1/admin/tools"] {
+        let (status, _) = call(&router, Method::GET, uri, "owner").await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+    }
+    for (method, uri) in [
+        (Method::PUT, "/v1/admin/policy"),
+        (Method::POST, "/v1/admin/tools/openapi/register"),
+    ] {
+        let (status, body) = call(&router, method, uri, "owner").await;
+        assert_eq!(status, StatusCode::CONFLICT, "{uri}: {body}");
+        assert_eq!(body["reason"], "config_source_read_only", "{uri}");
+    }
+    let (status, body) = call(
+        &router,
+        Method::GET,
+        CONFIG_CAPABILITIES_ADMIN_ROUTE,
+        "owner",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["sourceMode"], "ledger");
+    drop(router);
+    std::fs::remove_dir_all(root).expect("the directory should be removed");
 }
 
 #[tokio::test]

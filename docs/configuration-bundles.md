@@ -48,8 +48,9 @@ takes effect at the next start. Startup:
 A refusal names a file, a location and a stable code, never a value, and opens
 no database or listener.
 
-Ledger mode is a later #242 slice, and is refused with
-`source.mode_unavailable`.
+`GATEWAY_CONFIG_SOURCE=ledger` starts the same way from a bundle stored in the
+state directory's [revision ledger](configuration-ledger.md#starting-from-the-ledger)
+instead of a mount.
 
 ### Cluster bundles
 

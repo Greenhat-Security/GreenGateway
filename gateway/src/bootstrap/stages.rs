@@ -93,7 +93,9 @@ impl ServingFailure {
 /// passes its result to every stage. Bundle mode reads one pinned generation,
 /// locks the state directory its standalone stores need, compiles it with the
 /// host's bootstrap inputs and passes that result, with the policy and tools
-/// documents only the bundle may change, to the same stages.
+/// documents only the bundle may change, to the same stages. Ledger mode does
+/// the same with the desired revision of the state directory's ledger, and
+/// records it as active once activation has built the gateway that serves it.
 ///
 /// Under `AUTHORITY_EVIDENCE_DURABILITY=required` startup stops after the
 /// compiler and before preflight: nothing evidences the activation of the
@@ -377,6 +379,10 @@ impl StartupStages for ProcessStartup {
                     stop_unserved_gateway(&lifecycle, shutdown_budget).await;
                     return Err(Box::new(error));
                 }
+            }
+            if let Err(error) = bundle.record_activation() {
+                stop_unserved_gateway(&lifecycle, shutdown_budget).await;
+                return Err(error.into());
             }
             lifecycle.announce_configuration(bundle.activated_event());
         }

@@ -29,10 +29,11 @@ pub(super) async fn config_capabilities_endpoint(
         }
     }
     use gateway_config::capabilities::{GatewayCapabilities, SourceMode};
-    let source_mode = match state.config.bundle {
-        Some(_) => SourceMode::Bundle,
-        None => SourceMode::Environment,
-    };
+    let source_mode = state
+        .config
+        .bundle
+        .as_ref()
+        .map_or(SourceMode::Environment, |bundle| bundle.source_mode());
     let capabilities = GatewayCapabilities::read_only(env!("CARGO_PKG_VERSION"), source_mode);
     let mut response = Json(capabilities).into_response();
     response

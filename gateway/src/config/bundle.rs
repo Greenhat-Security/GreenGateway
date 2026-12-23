@@ -6,9 +6,12 @@
 //! module already reads. The policy and tools documents have no file and no
 //! store the gateway could write, so they travel here, beside it, and the
 //! admin API refuses every change to them
-//! (`admin_responses::resource_managed_by_bundle`): the bundle is their only
+//! (`admin_responses::resource_managed_by`): the bundle is their only
 //! writer, and a change written anywhere else would be discarded by the next
 //! rollout.
+//!
+//! In ledger mode the same bundle is the desired revision of the state
+//! directory's revision ledger, and the ledger is the only writer.
 //!
 //! [`BundleAuthority`] also owns the locked state directory the deployment's
 //! standalone stores live in, so the lock is held for as long as anything
@@ -16,10 +19,15 @@
 //!
 //! [`Config`]: super::Config
 
-use std::{fmt, sync::Arc};
+use std::{
+    fmt,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use gateway_config::{
     bundle::{BundledResource, FileRole, ProductionBundle},
+    capabilities::SourceMode,
+    ledger::{LedgerError, RevisionId, RevisionLedger},
     revisions::bundle_semantic_digest,
     state_dir::StateDirectory,
 };
@@ -36,6 +44,13 @@ pub struct BundleAuthority {
     tools: Option<BundledTools>,
     state_directory: Option<StateDirectory>,
     owns_resources: bool,
+    ledger: Option<ServedRevision>,
+}
+
+/// The ledger revision a gateway serves, with the ledger it came from.
+struct ServedRevision {
+    revision: RevisionId,
+    ledger: Mutex<RevisionLedger>,
 }
 
 /// The bundle's tools document as written, and as its validator built it.
@@ -51,6 +66,29 @@ impl BundleAuthority {
     pub(crate) fn new(
         bundle: ProductionBundle,
         state_directory: Option<StateDirectory>,
+    ) -> Option<Arc<Self>> {
+        Self::build(bundle, state_directory, None)
+    }
+
+    /// The authority of a gateway serving `revision`, whose stored content
+    /// `bundle` is, from `ledger` in the held `state_directory`.
+    pub(crate) fn from_ledger(
+        bundle: ProductionBundle,
+        state_directory: StateDirectory,
+        ledger: RevisionLedger,
+        revision: RevisionId,
+    ) -> Option<Arc<Self>> {
+        let served = ServedRevision {
+            revision,
+            ledger: Mutex::new(ledger),
+        };
+        Self::build(bundle, Some(state_directory), Some(served))
+    }
+
+    fn build(
+        bundle: ProductionBundle,
+        state_directory: Option<StateDirectory>,
+        ledger: Option<ServedRevision>,
     ) -> Option<Arc<Self>> {
         let semantic_digest = bundle_semantic_digest(&bundle)?;
         let tools_document = bundle
@@ -85,6 +123,7 @@ impl BundleAuthority {
             tools,
             state_directory,
             owns_resources: !bundle.deployment.cluster,
+            ledger,
         }))
     }
 
@@ -106,20 +145,45 @@ impl BundleAuthority {
         self.state_directory.as_ref()
     }
 
+    pub(crate) fn source_mode(&self) -> SourceMode {
+        match self.ledger {
+            Some(_) => SourceMode::Ledger,
+            None => SourceMode::Bundle,
+        }
+    }
+
+    /// Records in the ledger that this process compiled the revision and is
+    /// about to serve it. Nothing to do for a mounted bundle.
+    pub(crate) fn record_activation(&self) -> Result<(), LedgerError> {
+        let Some(served) = &self.ledger else {
+            return Ok(());
+        };
+        served
+            .ledger
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .activate(&served.revision)
+            .map(drop)
+    }
+
     /// `config.activated`: this process compiled the bundle and is about to
     /// serve it. Digests and versions only, never a value or a path.
     pub(crate) fn activated_event(&self) -> audit::AuditEvent {
+        let mut payload = json!({
+            "source_mode": self.source_mode().as_str(),
+            "api_version": self.api_version,
+            "source_digest": self.source_digest,
+            "semantic_digest": self.semantic_digest,
+        });
+        if let Some(served) = &self.ledger {
+            payload["revision"] = served.revision.as_str().into();
+        }
         audit::AuditEvent::new(
             audit::event::CONFIG_ACTIVATED,
             "startup",
             "internal",
             None::<audit::Actor>,
-            json!({
-                "source_mode": "bundle",
-                "api_version": self.api_version,
-                "source_digest": self.source_digest,
-                "semantic_digest": self.semantic_digest,
-            }),
+            payload,
         )
     }
 }
