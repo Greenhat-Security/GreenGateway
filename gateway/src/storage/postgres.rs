@@ -752,7 +752,7 @@ fn verified_tls_connector(
 /// timeouts are startup parameters, so they apply to every statement on every
 /// connection the pool ever hands out -- including a recycled one. No code
 /// path sets them at session level: a session `SET` would survive the
-/// `ROLLBACK` recycle below and reach the next borrower. A transaction may
+/// [`RECYCLE_STATEMENT`] below and reach the next borrower. A transaction may
 /// change one only with `SET LOCAL` or `set_config(…, true)`, which ends with
 /// it: the audit append tightens its idle-in-transaction bound
 /// (`postgres_audit.rs`), a policy replay tightens its statement and lock
@@ -778,6 +778,17 @@ fn apply_session_settings(config: &mut PgConfig, settings: &DatabaseSettings) {
     config.connect_timeout(Duration::from_millis(settings.connect_timeout_ms));
 }
 
+/// What a pooled connection runs before each checkout, in one round trip.
+///
+/// `ROLLBACK` alone would do, but outside a transaction, which is nearly
+/// every checkout, PostgreSQL answers it with a warning that both the
+/// gateway's log and the server's would carry once per checkout. Opening a
+/// transaction first makes the ordinary case silent. On a connection left
+/// inside a healthy transaction `BEGIN` warns once and `ROLLBACK` still ends
+/// it; on one left inside a failed transaction `BEGIN` is refused, and the
+/// pool replaces the connection.
+pub(crate) const RECYCLE_STATEMENT: &str = "BEGIN; ROLLBACK";
+
 fn build_pool<T>(
     pg_config: PgConfig,
     tls: T,
@@ -789,7 +800,7 @@ where
     T::TlsConnect: Send + Sync,
     <T::TlsConnect as tokio_postgres::tls::TlsConnect<tokio_postgres::Socket>>::Future: Send,
 {
-    // Recycle every connection with a ROLLBACK before it is handed out
+    // End any transaction left open on a connection before it is handed out
     // again.
     //
     // deadpool's default recycling is `Fast`: it checks `is_closed()` and
@@ -803,15 +814,14 @@ where
     // snapshot -- including the capacity counts the connection store's
     // mutation lock exists to make authoritative.
     //
-    // `ROLLBACK` outside a transaction is a no-op that logs a warning, so
-    // the cost is one cheap statement per checkout. `Clean` (`DISCARD ALL`)
-    // would also do it, but it throws away the prepared-statement cache
-    // that makes the pool worth having.
+    // The cost is one round trip per checkout. `Clean` (`DISCARD ALL`) would
+    // also do it, but it throws away the prepared-statement cache that makes
+    // the pool worth having.
     let manager = Manager::from_config(
         pg_config,
         tls,
         ManagerConfig {
-            recycling_method: RecyclingMethod::Custom("ROLLBACK".to_owned()),
+            recycling_method: RecyclingMethod::Custom(RECYCLE_STATEMENT.to_owned()),
         },
     );
     let mut pool_config = PoolConfig::new(settings.pool_max);
@@ -2318,6 +2328,94 @@ mod tests {
         validate_connectivity(foundation.pool())
             .await
             .expect("a reachable database answers SELECT 1");
+    }
+
+    #[tokio::test]
+    async fn recycling_an_idle_connection_raises_no_server_warning() {
+        let Some(dsn) = read_real_dsn() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let (client, mut connection) = tokio_postgres::connect(&dsn, NoTls)
+            .await
+            .expect("the test database answers");
+        let (notices, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let driver = tokio::spawn(async move {
+            while let Some(Ok(message)) =
+                std::future::poll_fn(|context| connection.poll_message(context)).await
+            {
+                if let tokio_postgres::AsyncMessage::Notice(notice) = message {
+                    let _ = notices.send(notice.message().to_owned());
+                }
+            }
+        });
+
+        client
+            .batch_execute(RECYCLE_STATEMENT)
+            .await
+            .expect("an idle connection recycles");
+        // The control: the server does say so when it has something to say.
+        client
+            .batch_execute("ROLLBACK")
+            .await
+            .expect("a needless rollback is only a warning");
+        drop(client);
+        driver.await.expect("the connection ends with its client");
+
+        let mut seen = Vec::new();
+        while let Some(notice) = received.recv().await {
+            seen.push(notice);
+        }
+        assert_eq!(seen, ["there is no transaction in progress"]);
+    }
+
+    #[tokio::test]
+    async fn no_transaction_survives_into_the_next_checkout() {
+        let Some(dsn) = read_real_dsn() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let mut pg_config = validated_dsn_config(&dsn).expect("the CI DSN must validate");
+        let settings = DatabaseSettings {
+            pool_max: 1,
+            ..runtime_settings()
+        };
+        apply_session_settings(&mut pg_config, &settings);
+        let foundation = build_pool(pg_config, NoTls, &settings).expect("pool should build");
+
+        for (left_behind, fails) in [
+            ("BEGIN; CREATE TEMPORARY TABLE left_open (id int)", false),
+            (
+                "BEGIN; CREATE TEMPORARY TABLE left_open (id int); SELECT 1/0",
+                true,
+            ),
+        ] {
+            let abandoned = foundation.pool().get().await.expect("checkout");
+            assert_eq!(
+                abandoned.batch_execute(left_behind).await.is_err(),
+                fails,
+                "{left_behind}"
+            );
+            drop(abandoned);
+
+            let next = foundation.pool().get().await.expect("the next checkout");
+            let row = next
+                .query_one("SELECT to_regclass('pg_temp.left_open') IS NULL", &[])
+                .await
+                .expect("the next borrower's statement runs");
+            assert!(row.get::<_, bool>(0), "{left_behind}: its work is gone");
+
+            // `now()` stands still inside a transaction.
+            let mut clock = Vec::new();
+            for _ in 0..2 {
+                let row = next
+                    .query_one("SELECT now()::text", &[])
+                    .await
+                    .expect("the clock reads");
+                clock.push(row.get::<_, String>(0));
+            }
+            assert_ne!(clock[0], clock[1], "{left_behind}: no transaction is open");
+        }
     }
 
     #[tokio::test]

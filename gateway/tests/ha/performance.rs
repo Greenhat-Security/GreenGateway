@@ -648,7 +648,7 @@ impl Drop for RuntimeSession {
 /// deployment's, filled to `size` before it is returned.
 ///
 /// The recycling statement matters and is copied deliberately: the
-/// product recycles with `ROLLBACK` rather than `DISCARD ALL`, which is
+/// product recycles with `BEGIN; ROLLBACK` rather than `DISCARD ALL`, which is
 /// most of what a warm checkout costs. A pool that recycled differently
 /// would produce a number that is not the budgeted one.
 async fn warm_pool(dsn: &str, size: usize) -> deadpool_postgres::Pool {
@@ -659,7 +659,9 @@ async fn warm_pool(dsn: &str, size: usize) -> deadpool_postgres::Pool {
         config,
         tokio_postgres::NoTls,
         deadpool_postgres::ManagerConfig {
-            recycling_method: deadpool_postgres::RecyclingMethod::Custom("ROLLBACK".to_owned()),
+            recycling_method: deadpool_postgres::RecyclingMethod::Custom(
+                "BEGIN; ROLLBACK".to_owned(),
+            ),
         },
     );
     let pool = deadpool_postgres::Pool::builder(manager)
