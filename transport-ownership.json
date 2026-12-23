@@ -17353,6 +17353,16 @@
       "purpose": "Reviewed for #242 PR 15 (standalone backup restore): imports MetadataExt on Unix to compare the device numbers of the target state directory and the directory holding it, refusing a mount point that no rename within its parent can move. Read-only metadata; it adds no network or process capability."
     },
     {
+      "file": "gateway-config/src/bundle/deploy.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway_config::bundle::deploy::use std :: { collections :: { BTreeMap , BTreeSet } , net :: SocketAddr , }#1",
+      "sha256": "edc6f3f1fb991d11c3f4564802412bb2e8c6e20c01a5b2c6979d12663588e3b3",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 16 (ggctl deploy render): the socket address type a bundle's listener settings parse into, so rendered files publish the right ports. Parsing only; no socket is opened and no name is resolved."
+    },
+    {
       "file": "gateway-config/src/evidence_signature.rs",
       "reasons": [
         "capability-import-or-glob"
@@ -17411,6 +17421,26 @@
       "sha256": "f82a107f96bf251d5b7475e18bfe30024535fbac9100dfc2617333087e5cf9f0",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
+    },
+    {
+      "file": "ggctl/src/deploy/kubernetes.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "ggctl::deploy::kubernetes::use std :: fmt :: Write as _#1",
+      "sha256": "ae6db2eb90a4daf2aea533b77a1b4679e616f8a55a6de96b23c20145d7f90905",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 16 (ggctl deploy render): the in-memory string formatting trait for the rendered manifests; no I/O, network or process capability."
+    },
+    {
+      "file": "ggctl/src/output.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "ggctl::output::set_shared#1",
+      "sha256": "be2ea4dde034c7add7b10c2abba92d2f8b0771201d9d83cc9339f9b57002b80f",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 16 (ggctl deploy render): sets the Unix mode of a rendered directory (0755) or file (0644) through PermissionsExt before the staging directory is renamed into place; the files hold no secret and the container's account reads them. Local filesystem only; no network or process capability."
     }
   ]
 }
