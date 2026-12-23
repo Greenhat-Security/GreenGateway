@@ -949,6 +949,34 @@ describe('PolicyStudioView', () => {
     expect(within(panel).getByText('Read-only here')).toBeTruthy();
   });
 
+  it('offers no policy change when the deployment configuration owns the policy', async () => {
+    const gateway = fakeGateway();
+    gateway.policyManaged = true;
+    renderStudio(gateway);
+
+    expect(await screen.findByText('Policy managed outside the admin UI')).toBeTruthy();
+    expect(screen.queryByText('Read-only')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New draft from live policy' })).toBeNull();
+
+    await openDraft();
+    expect((screen.getByLabelText('Policy id') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Save draft' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(gateway.log.every((request) => ['GET', 'HEAD'].includes(request.method)
+      || request.path === '/v1/admin/policy/validate')).toBe(true);
+  });
+
+  it('reads the live policy again before saying the deployment owns it', async () => {
+    const gateway = fakeGateway();
+    // The first read was answered before the caller was granted write.
+    gateway.policyManaged = true;
+    gateway.onPolicyRead = () => { gateway.policyManaged = false; };
+    renderStudio(gateway);
+
+    expect(await screen.findByRole('button', { name: 'New draft from live policy' })).toBeTruthy();
+    await waitFor(() => expect(gateway.requests('GET', '/v1/admin/policy')).toHaveLength(2));
+    expect(screen.queryByText('Policy managed outside the admin UI')).toBeNull();
+  });
+
   it('converts a 0.x draft through the gateway and lists what changed', async () => {
     const gateway = fakeGateway();
     const legacy = { ...draftPolicy(), schema_version: '0.1.0' };
@@ -1017,6 +1045,9 @@ type DraftRecord = {
 
 function fakeGateway({ permissions = [READ, WRITE] }: { permissions?: string[] } = {}) {
   const gateway = {
+    // The deployment's configuration owns the policy: nobody may write it.
+    policyManaged: false,
+    onPolicyRead: () => {},
     live: { policy: draftPolicy() as Record<string, unknown>, etag: LIVE_ETAG },
     drafts: new Map<string, DraftRecord>([
       [
@@ -1086,10 +1117,14 @@ function fakeGateway({ permissions = [READ, WRITE] }: { permissions?: string[] }
         return jsonResponse(200, { permissions });
       }
       if (path === '/v1/admin/policy' && method === 'GET') {
-        return jsonResponse(200, gateway.live.policy, {
+        const answer = jsonResponse(200, gateway.live.policy, {
           ETag: gateway.live.etag,
-          'x-greengateway-policy-write': String(permissions.includes(WRITE)),
+          'x-greengateway-policy-write': String(
+            permissions.includes(WRITE) && !gateway.policyManaged,
+          ),
         });
+        gateway.onPolicyRead();
+        return answer;
       }
       if (path === '/v1/admin/policy/validate') {
         return gateway.validate(body ?? '');

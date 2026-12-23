@@ -1793,7 +1793,10 @@ function fakeGateway({ permissions = [READ, WRITE, SIMULATE] }: { permissions?: 
         );
       }
       if (path === '/v1/admin/policy' && method === 'GET') {
-        return jsonResponse(200, gateway.live.policy, { ETag: gateway.live.etag });
+        return jsonResponse(200, gateway.live.policy, {
+          ETag: gateway.live.etag,
+          'X-GreenGateway-Policy-Write': String(permissions.includes('admin:policy:write')),
+        });
       }
       if (path === '/v1/admin/policy/validate') {
         return gateway.validate(body ?? '');

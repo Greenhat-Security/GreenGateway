@@ -111,12 +111,11 @@ ggctl ledger seed deploy/bundle --state-dir /var/lib/greengateway
 A pipeline then plans the reviewed bundle, and applies exactly that plan after its risk codes are approved ([`plan`, `apply` and `rollback`](ggctl.md#plan-apply-and-rollback)):
 
 ```sh
-ggctl plan deploy/bundle --server https://gateway.example --token-stdin --format json < token > plan.json
-ggctl apply deploy/bundle --server https://gateway.example --token-stdin \
-  --plan PLAN_ID --if-match ETAG --acknowledge RISK_CODE < token
+ggctl plan deploy/bundle --server https://gateway.example.test/v1/admin --token-file admin.token --format json > plan.json
+ggctl apply deploy/bundle --server https://gateway.example.test/v1/admin --token-file admin.token --plan PLAN_ID --if-match ETAG --acknowledge RISK_CODE
 ```
 
-`PLAN_ID` and `ETAG` are `result.plan.id` and `result.plan.baseEtag` in `plan.json`. Name each risk code the reviewer accepted with its own `--acknowledge`, and never fill them in from the plan automatically: that would accept a risk nobody read. A plan expires after 15 minutes, so plan again when approval takes longer. The recorded revision is served after the gateway next restarts; `apply --wait` waits for that, and [`status`](ggctl.md#status-and-history) reports whether a restart is pending.
+`admin.token` is a file, readable only by the pipeline, that holds an admin bearer token. `PLAN_ID` and `ETAG` are `result.plan.id` and `result.plan.baseEtag` in `plan.json`. Name each risk code the reviewer accepted with its own `--acknowledge`, and never fill them in from the plan automatically: that would accept a risk nobody read. A plan expires after 15 minutes, so plan again when approval takes longer. The recorded revision is served after the gateway next restarts; `apply --wait` waits for that, and [`status`](ggctl.md#status-and-history) reports whether a restart is pending.
 
 The seed cannot be redone or replaced: a second run exits `5` with `ledger.exists`. After a change is merged and before it is applied, `ggctl doctor deploy/bundle --state-dir /var/lib/greengateway` warns `state_dir.ledger_drift` ([`doctor`](ggctl.md#doctor)). Stop the gateway before you run `doctor --state-dir`, because its lock does not show that the gateway is stopped.
 

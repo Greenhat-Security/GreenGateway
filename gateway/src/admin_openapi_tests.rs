@@ -19,12 +19,9 @@ enum Coverage {
     /// In an existing published document, named by its file name under
     /// `docs/openapi`.
     PublishedIn(&'static str),
-    /// Not documented yet. The label names the route family whose later
-    /// pull request documents it.
-    Pending(&'static str),
 }
 
-use Coverage::{Documented, Pending, PublishedIn};
+use Coverage::{Documented, PublishedIn};
 
 /// Every admin API path the gateway registers, spelled as `KEYED_ROUTES`
 /// spells it (`/v1{ADMIN_PREFIX}/...` with the router's `{name}`
@@ -82,94 +79,43 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     // Legacy tool registration, which admin-connections.v1 does not cover.
     ("/v1{ADMIN_PREFIX}/tools/openapi/preview", Documented),
     ("/v1{ADMIN_PREFIX}/tools/openapi/register", Documented),
-    // Policy Studio and suggestions: their route suffixes wait on D11.
-    ("/v1{ADMIN_PREFIX}/policy", Pending("policy (D11)")),
-    ("/v1{ADMIN_PREFIX}/policy/history", Pending("policy (D11)")),
-    (
-        "/v1{ADMIN_PREFIX}/policy/rollback/{version}",
-        Pending("policy (D11)"),
-    ),
-    (
-        "/v1{ADMIN_PREFIX}/policy/rules/preview",
-        Pending("policy (D11)"),
-    ),
-    (
-        "/v1{ADMIN_PREFIX}/policy/rules/hits",
-        Pending("policy (D11)"),
-    ),
-    (
-        "/v1{ADMIN_PREFIX}/policy/rules/shadow-review",
-        Pending("policy (D11)"),
-    ),
-    ("/v1{ADMIN_PREFIX}/policy/validate", Pending("policy (D11)")),
-    ("/v1{ADMIN_PREFIX}/policy/convert", Pending("policy (D11)")),
-    ("/v1{ADMIN_PREFIX}/policy/tests", Pending("policy (D11)")),
-    (
-        "/v1{ADMIN_PREFIX}/policy/tests/runs",
-        Pending("policy (D11)"),
-    ),
-    (
-        "/v1{ADMIN_PREFIX}/policy/simulations",
-        Pending("policy (D11)"),
-    ),
-    ("/v1{ADMIN_PREFIX}/policy/replays", Pending("policy (D11)")),
-    ("/v1{ADMIN_PREFIX}/policy/analyses", Pending("policy (D11)")),
-    (
-        "/v1{ADMIN_PREFIX}/policy/analyses/suppressions",
-        Pending("policy (D11)"),
-    ),
+    // Policy Studio and suggestions.
+    ("/v1{ADMIN_PREFIX}/policy", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/history", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/rollback/{version}", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/rules/preview", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/rules/hits", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/rules/shadow-review", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/validate", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/convert", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/tests", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/tests/runs", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/simulations", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/replays", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/analyses", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/analyses/suppressions", Documented),
     (
         "/v1{ADMIN_PREFIX}/policy/analyses/suppressions/{id}",
-        Pending("policy (D11)"),
+        Documented,
     ),
-    (
-        "/v1{ADMIN_PREFIX}/policy/replays/{id}",
-        Pending("policy (D11)"),
-    ),
-    ("/v1{ADMIN_PREFIX}/policy/evidence", Pending("policy (D11)")),
-    (
-        "/v1{ADMIN_PREFIX}/policy/evidence/{id}",
-        Pending("policy (D11)"),
-    ),
+    ("/v1{ADMIN_PREFIX}/policy/replays/{id}", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/evidence", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/evidence/{id}", Documented),
     (
         "/v1{ADMIN_PREFIX}/policy/evidence/{id}/attestation",
-        Pending("policy (D11)"),
+        Documented,
     ),
-    ("/v1{ADMIN_PREFIX}/policy/rules", Pending("policy (D11)")),
-    (
-        "/v1{ADMIN_PREFIX}/policy/rules/{id}",
-        Pending("policy (D11)"),
-    ),
-    (
-        "/v1{ADMIN_PREFIX}/policy/rules/order",
-        Pending("policy (D11)"),
-    ),
-    ("/v1{ADMIN_PREFIX}/policy/drafts", Pending("policy (D11)")),
-    (
-        "/v1{ADMIN_PREFIX}/policy/drafts/{id}",
-        Pending("policy (D11)"),
-    ),
-    (
-        "/v1{ADMIN_PREFIX}/policy/drafts/{id}/publish",
-        Pending("policy (D11)"),
-    ),
-    ("/v1{ADMIN_PREFIX}/suggestions", Pending("policy (D11)")),
-    (
-        "/v1{ADMIN_PREFIX}/suggestions/generate",
-        Pending("policy (D11)"),
-    ),
-    (
-        "/v1{ADMIN_PREFIX}/suggestions/{id}/accept",
-        Pending("policy (D11)"),
-    ),
-    (
-        "/v1{ADMIN_PREFIX}/suggestions/{id}/dismiss",
-        Pending("policy (D11)"),
-    ),
-    (
-        "/v1{ADMIN_PREFIX}/suggestions/{id}/draft",
-        Pending("policy (D11)"),
-    ),
+    ("/v1{ADMIN_PREFIX}/policy/rules", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/rules/{id}", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/rules/order", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/drafts", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/drafts/{id}", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/drafts/{id}/publish", Documented),
+    ("/v1{ADMIN_PREFIX}/suggestions", Documented),
+    ("/v1{ADMIN_PREFIX}/suggestions/generate", Documented),
+    ("/v1{ADMIN_PREFIX}/suggestions/{id}/accept", Documented),
+    ("/v1{ADMIN_PREFIX}/suggestions/{id}/dismiss", Documented),
+    ("/v1{ADMIN_PREFIX}/suggestions/{id}/draft", Documented),
     // Connections, secrets, tools and mutation approvals (published).
     (
         "/v1{ADMIN_PREFIX}/connections",
@@ -294,10 +240,6 @@ const ADMIN_ROUTER_BINDINGS: &[&str] = &[
     "admin_auth_router(routes,",
     "ifstate.sessions.is_some(){Router::new()",
 ];
-
-/// The route families later pull requests document, one at a time
-/// (spec s19, section 10).
-const PENDING_FAMILIES: [&str; 1] = ["policy (D11)"];
 
 /// `AdminRoutes` field names with their values.
 type RouteFields = Vec<(&'static str, String)>;
@@ -607,13 +549,7 @@ fn admin_openapi_ledger_names_every_admin_route_field() {
     let (not_api, api) = classified_admin_route_fields();
 
     let mut ledger = BTreeSet::new();
-    for (path, coverage) in ADMIN_ROUTE_LEDGER {
-        if let Pending(family) = coverage {
-            assert!(
-                PENDING_FAMILIES.contains(family),
-                "{path} is pending under an unknown family {family:?}"
-            );
-        }
+    for (path, _) in ADMIN_ROUTE_LEDGER {
         assert!(
             ledger.insert(*path),
             "{path} is in the admin route ledger more than once"
@@ -1174,13 +1110,17 @@ const MUTATION_SECURITY: &str =
 
 /// The tags whose mutations must set `MUTATION_SECURITY`: the service-token
 /// routes, the legacy tool-registration routes (spec s19f, owner decision
-/// 2), the observability routes (spec s19g, owner decision 2) and the
-/// configuration routes. Every
-/// other operation, the reads under these tags included, inherits the
-/// document's security. A later family with mutations adds its own narrow
-/// exception.
-const MUTATION_SECURITY_TAGS: [&str; 4] =
-    ["Tokens", "ToolsImport", "Observability", "Configuration"];
+/// 2), the observability routes (spec s19g, owner decision 2), the
+/// configuration routes and the policy routes. Every other operation, the
+/// reads under these tags included, inherits the document's security. A later
+/// family with mutations adds its own narrow exception.
+const MUTATION_SECURITY_TAGS: [&str; 5] = [
+    "Tokens",
+    "ToolsImport",
+    "Observability",
+    "Configuration",
+    "Policy",
+];
 
 /// The methods that change state, and so need the CSRF schemes when a
 /// session cookie authenticates them.
@@ -1343,6 +1283,178 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
         "#/components/schemas/DelegatedTokensPurged",
         "security_revision",
     ),
+    // The policy routes omit each of these when there is nothing to say; the
+    // schema descriptions name the case.
+    ("#/components/schemas/PolicyDiagnostic", "element_id"),
+    (
+        "#/components/schemas/PolicyResourceSnapshotComponents",
+        "security_revision",
+    ),
+    ("#/components/schemas/PolicyResourceSnapshot", "digest"),
+    ("#/components/schemas/PolicyResourceSnapshot", "unavailable"),
+    ("#/components/schemas/PolicyInspection", "errors"),
+    ("#/components/schemas/PolicyInspection", "schema_version"),
+    ("#/components/schemas/PolicyInspection", "source_digest"),
+    ("#/components/schemas/PolicyInspection", "semantic_digest"),
+    ("#/components/schemas/PolicyInspection", "resource_snapshot"),
+    (
+        "#/components/schemas/PolicyInspection",
+        "risk_acknowledgement",
+    ),
+    ("#/components/schemas/PolicyConversionChange", "element_id"),
+    ("#/components/schemas/PolicyConversionChange", "previous_id"),
+    (
+        "#/components/schemas/PolicyConversionRefused",
+        "source_schema_version",
+    ),
+    (
+        "#/components/schemas/PolicyEvaluationRefused",
+        "diagnostics",
+    ),
+    (
+        "#/components/schemas/PolicyEvaluationRefused",
+        "diagnostics_truncated",
+    ),
+    ("#/components/schemas/PolicyEvaluationRefused", "errors"),
+    (
+        "#/components/schemas/PolicyEvaluationRefused",
+        "current_etag",
+    ),
+    ("#/components/schemas/PolicyEvaluationRefused", "version"),
+    ("#/components/schemas/PolicyEvaluationRefused", "pointer"),
+    ("#/components/schemas/PolicyEvaluationRefused", "code"),
+    ("#/components/schemas/PolicyEvaluationRefused", "state"),
+    ("#/components/schemas/PolicyEvaluationRefused", "base_etag"),
+    (
+        "#/components/schemas/PolicyEvaluationRefused",
+        "policy_etag",
+    ),
+    (
+        "#/components/schemas/PolicyEvaluationRefused",
+        "candidate_etag",
+    ),
+    (
+        "#/components/schemas/PolicyEvaluationRefused",
+        "published_etag",
+    ),
+    (
+        "#/components/schemas/PolicyEvaluationRefused",
+        "max_evidence_runs_per_owner",
+    ),
+    (
+        "#/components/schemas/PolicyEvaluationRefused",
+        "max_evidence_runs",
+    ),
+    ("#/components/schemas/PolicySuppressionActor", "issuer"),
+    ("#/components/schemas/PolicySuppression", "withdrawn_at"),
+    (
+        "#/components/schemas/PolicySuppressionRefused",
+        "diagnostics",
+    ),
+    (
+        "#/components/schemas/PolicySuppressionRefused",
+        "current_etag",
+    ),
+    (
+        "#/components/schemas/PolicySuppressionRefused",
+        "suppression_id",
+    ),
+    (
+        "#/components/schemas/PolicySuppressionRefused",
+        "max_ttl_seconds",
+    ),
+    (
+        "#/components/schemas/PolicySuppressionRefused",
+        "max_suppressions",
+    ),
+    (
+        "#/components/schemas/PolicyEvidenceRun",
+        "publication_version",
+    ),
+    ("#/components/schemas/PolicyEvidenceRun", "draft_id"),
+    ("#/components/schemas/PolicyEvidenceRun", "draft_revision"),
+    ("#/components/schemas/PolicyTestRunRequest", "policy"),
+    ("#/components/schemas/PolicyTestRunRequest", "candidate"),
+    ("#/components/schemas/PolicyTestRunRequest", "format"),
+    ("#/components/schemas/PolicyDraft", "policy"),
+    ("#/components/schemas/PolicyDraftCreate", "policy"),
+    ("#/components/schemas/PolicyDraftPatch", "policy"),
+    ("#/components/schemas/PolicyDraftPatch", "base_etag"),
+    ("#/components/schemas/PolicyDraftRefused", "published_etag"),
+    ("#/components/schemas/PolicyDraftRefused", "base_etag"),
+    ("#/components/schemas/PolicyDraftRefused", "policy_etag"),
+    (
+        "#/components/schemas/PolicyDraftRefused",
+        "max_candidate_bytes",
+    ),
+    (
+        "#/components/schemas/PolicyDraftRefused",
+        "max_drafts_per_owner",
+    ),
+    ("#/components/schemas/PolicyDraftRefused", "max_drafts"),
+    ("#/components/schemas/PolicyRisksRefused", "stale"),
+    ("#/components/schemas/PolicyDraftPublish", "suggestion"),
+    (
+        "#/components/schemas/PolicyDraftPublish",
+        "risk_acknowledgement",
+    ),
+    ("#/components/schemas/SuggestionDraftRequest", "draft_id"),
+    ("#/components/schemas/SuggestionRefused", "freshness"),
+    ("#/components/schemas/PolicyVersion", "policy"),
+    ("#/components/schemas/PolicyRulePatch", "enabled"),
+    ("#/components/schemas/PolicyRulePatch", "methods"),
+    ("#/components/schemas/PolicyRulePatch", "path"),
+    ("#/components/schemas/PolicyRulePatch", "tool_name"),
+    ("#/components/schemas/PolicyRulePatch", "principal"),
+    ("#/components/schemas/PolicyRulePatch", "action"),
+    ("#/components/schemas/PolicyRulePatch", "shadow_review"),
+    ("#/components/schemas/PolicyRulePreviewRequest", "from"),
+    ("#/components/schemas/PolicyRulePreviewRequest", "to"),
+    (
+        "#/components/schemas/PolicyRulePreviewRequest",
+        "sample_limit",
+    ),
+    ("#/components/schemas/PolicyAuditActor", "issuer"),
+    ("#/components/schemas/PolicyAuditActor", "email"),
+    ("#/components/schemas/PolicyAuditActor", "roles"),
+    ("#/components/schemas/PolicyRulePreviewSample", "user_agent"),
+    (
+        "#/components/schemas/PolicyRulePreviewSample",
+        "policy_decision",
+    ),
+    (
+        "#/components/schemas/PolicyRulePreviewSample",
+        "matched_rule_id",
+    ),
+    (
+        "#/components/schemas/PolicyRulePreviewUnevaluated",
+        "malformed_observation",
+    ),
+    (
+        "#/components/schemas/PolicyRulePreviewUnevaluated",
+        "missing_method",
+    ),
+    (
+        "#/components/schemas/PolicyRulePreviewUnevaluated",
+        "missing_path",
+    ),
+    (
+        "#/components/schemas/PolicyRulePreviewUnevaluated",
+        "missing_principal_fact",
+    ),
+    (
+        "#/components/schemas/PolicyRulePreviewUnevaluated",
+        "missing_dispatch_fact",
+    ),
+    (
+        "#/components/schemas/PolicyRulePreviewUnevaluated",
+        "missing_host_fact",
+    ),
+    (
+        "#/components/schemas/PolicyRulePreviewUnevaluated",
+        "missing_matcher_fact",
+    ),
+    ("#/components/schemas/PolicyShadowPrincipal", "issuer"),
 ];
 
 /// The observability schemas that hold `OPTIONAL_MEMBERS` entries (spec
