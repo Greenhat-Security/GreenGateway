@@ -4,6 +4,7 @@
 use super::*;
 use rusqlite::{params, Connection, Transaction};
 use std::{fs::File, io, path::Path};
+use storage::policy_drafts::{resource_pin_from_document, stored_resource_pin};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS standalone_policy_replays_v1 (
@@ -23,6 +24,10 @@ CREATE TABLE IF NOT EXISTS standalone_policy_replays_v1 (
     CHECK ((result IS NOT NULL) = (state IN ('completed','completed_incomplete'))),
     UNIQUE(owner_digest, key_digest)
 );";
+/// The policy resources a job was admitted under, as the snapshot serializes.
+/// Added in place, outside the hashed metadata, so a build without it still
+/// opens the journal; the snapshot carries its own digest.
+const RESOURCES_COLUMN: &str = "resource_snapshot_json";
 
 type StoreResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -212,6 +217,12 @@ impl PolicyReplayJobs {
         connection.busy_timeout(Duration::from_secs(2))?;
         connection.pragma_update(None, "synchronous", "FULL")?;
         connection.execute_batch(SCHEMA)?;
+        discovery::lifecycle::ensure_sqlite_column(
+            &connection,
+            "standalone_policy_replays_v1",
+            RESOURCES_COLUMN,
+            "TEXT",
+        )?;
         let now = OffsetDateTime::now_utc();
         let now_ms = milliseconds(now);
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -226,7 +237,8 @@ impl PolicyReplayJobs {
         }
         // Check sizes in SQLite before the driver allocates for a corrupt row.
         let oversized: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM standalone_policy_replays_v1
-            WHERE length(metadata)>16384 OR length(result)>524800 OR length(failure)>64 OR length(id)<>36)",
+            WHERE length(metadata)>16384 OR length(result)>524800 OR length(failure)>64 OR length(id)<>36
+                OR length(CAST(resource_snapshot_json AS BLOB))>16384)",
             [], |row| row.get(0))?;
         if oversized {
             return Err(corrupt().into());
@@ -247,7 +259,8 @@ impl PolicyReplayJobs {
         {
             let mut query = tx.prepare(
                 "SELECT id, metadata, metadata_hash, state, started_ms, finished_ms,
-                    scanned, cancel_requested, failure, result, owner_digest, key_digest FROM standalone_policy_replays_v1",
+                    scanned, cancel_requested, failure, result, owner_digest, key_digest,
+                    resource_snapshot_json FROM standalone_policy_replays_v1",
             )?;
             let mut rows = query.query([])?;
             while let Some(row) = rows.next()? {
@@ -294,7 +307,11 @@ fn recover(row: &rusqlite::Row<'_>, now: OffsetDateTime) -> StoreResult<(ReplayJ
     {
         return Err(corrupt().into());
     }
-    let m: Metadata = serde_json::from_slice(&bytes)?;
+    let mut m: Metadata = serde_json::from_slice(&bytes)?;
+    m.binding.resources = row
+        .get::<_, Option<String>>(12)?
+        .map(|json| resource_pin_from_document(&json, "standalone_policy_replay_recover"))
+        .transpose()?;
     if m.owner_digest != row.get::<_, String>(10)?
         || m.key_digest != row.get::<_, Option<String>>(11)?
     {
@@ -439,6 +456,8 @@ impl Journal {
                 request_digest: job.request_digest.clone(), created_ms: milliseconds(job.created_at),
                 binding: job.binding.clone(), scope: job.scope.clone(),
             })?;
+            let resources = job.binding.resources.as_ref()
+                .map(|pin| stored_resource_pin(pin, "standalone_policy_replay_reserve")).transpose()?;
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             prune(&tx, milliseconds(OffsetDateTime::now_utc()))?;
             let (all, owned): (i64, i64) = tx.query_row(
@@ -448,8 +467,8 @@ impl Journal {
             if all >= MAX_RETAINED_POLICY_REPLAYS as i64 || owned >= MAX_RETAINED_POLICY_REPLAYS_PER_ACTOR as i64 {
                 return Err(io::Error::other("standalone replay journal quota exhausted").into());
             }
-            tx.execute("INSERT INTO standalone_policy_replays_v1(id, metadata, metadata_hash, owner_digest, key_digest, state)
-                        VALUES (?1, ?2, ?3, ?4, ?5, 'queued')", params![job.id, metadata, metadata_digest(&job.id, &metadata), job.owner, job.idempotency_key])?;
+            tx.execute("INSERT INTO standalone_policy_replays_v1(id, metadata, metadata_hash, owner_digest, key_digest, state, resource_snapshot_json)
+                        VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6)", params![job.id, metadata, metadata_digest(&job.id, &metadata), job.owner, job.idempotency_key, resources])?;
             tx.commit()?;
             Ok(())
         }).await

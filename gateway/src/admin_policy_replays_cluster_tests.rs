@@ -192,6 +192,7 @@ impl Cluster {
             first_position: scope.cutoff.first_id,
             last_position: scope.cutoff.last_id,
             max_records: i32::try_from(scope.max_records).expect("fits"),
+            resources: None,
         };
         assert!(matches!(
             self.replica_a.store().create(&spec, &documents).await,

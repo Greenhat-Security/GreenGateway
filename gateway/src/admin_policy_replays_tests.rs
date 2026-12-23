@@ -1110,6 +1110,56 @@ async fn startup_retains_completed_results_until_their_original_expiry() {
         .contains("invalid standalone policy replay journal"));
 }
 
+/// The journal keeps the resource snapshot a job was admitted under: a
+/// journal from before it recorded one is opened and its jobs read as
+/// unbound, and a snapshot that does not describe itself refuses startup.
+#[tokio::test]
+async fn the_journal_recovers_the_resources_a_job_was_admitted_under() {
+    let dir = ReplayTestDirectory::new();
+    let path = dir.0.as_path();
+    std::fs::write(
+        path.join("policy.json"),
+        replays_policy_document().to_string(),
+    )
+    .unwrap();
+    let router = restart_router(path, startup_audit()).unwrap();
+    let body = replay_body(&registry_etag(), json!({"source":"active"}));
+    let admitted = json_body(start(&router, replayer(), body.to_string()).await).await;
+    let id = admitted["job_id"].as_str().expect("admitted job id");
+    let before = finished(&router, replayer(), id).await;
+    assert!(before["resource_snapshot_digest"].is_string(), "{before}");
+    drop(router);
+    let router = restart_router(path, startup_audit()).unwrap();
+    let after = json_body(get_job(&router, replayer(), id).await).await;
+    for key in ["resource_snapshot_digest", "resource_freshness", "result"] {
+        assert_eq!(before[key], after[key], "{key}");
+    }
+    drop(router);
+
+    let db = rusqlite::Connection::open(path.join("history.sqlite")).unwrap();
+    db.execute(
+        "UPDATE standalone_policy_replays_v1
+         SET resource_snapshot_json=json_set(resource_snapshot_json, '$.digest', NULL)",
+        [],
+    )
+    .unwrap();
+    let error = restart_router(path, startup_audit())
+        .expect_err("a complete snapshot without its digest refuses startup");
+    assert!(error
+        .to_string()
+        .contains("invalid standalone policy replay journal"));
+    db.execute_batch("ALTER TABLE standalone_policy_replays_v1 DROP COLUMN resource_snapshot_json")
+        .unwrap();
+    let router = restart_router(path, startup_audit()).unwrap();
+    let unpinned = json_body(get_job(&router, replayer(), id).await).await;
+    assert_eq!(unpinned["resource_snapshot_digest"], Value::Null);
+    assert_eq!(
+        unpinned["resource_freshness"],
+        json!({ "status": "unbound", "reasons": ["binding_not_recorded"] })
+    );
+    assert_eq!(unpinned["result"], before["result"]);
+}
+
 #[tokio::test]
 async fn a_failed_journal_commit_withholds_the_result_after_audit() {
     let directory = ReplayTestDirectory::new();
@@ -1716,6 +1766,16 @@ async fn a_cluster_job_is_admitted_on_one_replica_run_on_another_and_served_by_a
     let finished = finished(&router_a, replayer(), &id).await;
     assert_eq!(finished["state"], json!("completed"), "{finished}");
     assert_eq!(finished["freshness"]["state"], json!("current"));
+    // The pin is a column of the job's row, so the replica that answers
+    // compares the snapshot the admitting one recorded.
+    for key in ["resource_snapshot_digest", "resource_freshness"] {
+        assert_eq!(finished[key], admitted[key], "{key}");
+    }
+    assert_ne!(finished["resource_freshness"]["status"], json!("unbound"));
+    assert_eq!(
+        started[0].payload["resource_snapshot_digest"],
+        admitted["resource_snapshot_digest"]
+    );
     let result = &finished["result"];
     assert_eq!(result["source"]["kind"], json!("cluster_audit_stream"));
     assert_eq!(

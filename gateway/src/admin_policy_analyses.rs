@@ -240,6 +240,16 @@ pub(super) async fn policy_analyses_endpoint(
     let replay = if let Some(id) = &analysis.replay_job_id {
         match replay_job_evidence(&state, &replay_jobs, &principal, id).await {
             Ok(job) if job.base_etag == base_etag && job.candidate_etag == analyzed_etag => {
+                if job
+                    .stale_resources(&live_resource_snapshot(rbac_state))
+                    .is_some()
+                {
+                    return analysis_refusal(
+                        StatusCode::CONFLICT,
+                        "the policy resources changed after the replay job started; run the replay again",
+                        "policy_analysis_replay_resources_stale",
+                    );
+                }
                 Some(job)
             }
             Ok(_) => {

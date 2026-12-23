@@ -1,5 +1,6 @@
 import { AdminApiError, adminFetchJsonResponse } from './api';
 import { adminApiUrl } from './config';
+import { projectFreshness, type SuggestionFreshness } from './freshness';
 import {
   boundedCodes,
   isBoundedText,
@@ -136,6 +137,9 @@ export type PolicyReplayJob = Readonly<{
   // pinned to; null when the gateway did not say.
   base: Readonly<{ etag: string; current: boolean | null }>;
   candidate: Readonly<{ source: string; etag: string }>;
+  // Whether the policy resources the job was admitted under are still the
+  // live ones; null when the gateway did not say.
+  resource_freshness: SuggestionFreshness | null;
   window: Readonly<{ from: string; to: string | null }>;
   selected_records: number;
   scanned_records: number;
@@ -293,6 +297,10 @@ export function projectReplayJob(body: unknown): PolicyReplayJob | null {
   ) {
     return null;
   }
+  const resourceFreshness = projectFreshness(body.resource_freshness);
+  if (resourceFreshness === undefined) {
+    return null;
+  }
   const failure = isJsonObject(body.failure) && isCode(body.failure.reason)
     ? body.failure.reason
     : null;
@@ -332,6 +340,7 @@ export function projectReplayJob(body: unknown): PolicyReplayJob | null {
       current: typeof body.base.current === 'boolean' ? body.base.current : null,
     },
     candidate: { source: body.candidate.source, etag: body.candidate.etag },
+    resource_freshness: resourceFreshness,
     window: { from: body.window.from, to: optionalText(body.window.to) },
     selected_records: body.cutoff.selected_records,
     scanned_records: body.progress.scanned_records,

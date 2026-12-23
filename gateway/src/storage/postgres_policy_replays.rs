@@ -46,6 +46,7 @@ use tokio_postgres::Row;
 
 use super::{
     log_classified,
+    policy_drafts::{resource_pin_from_columns, stored_resource_pin, PolicyResourcePin},
     postgres::{checkout, classify_postgres_error, timed_operation, CheckoutClass},
     RepositoryError, RepositoryErrorKind,
 };
@@ -87,9 +88,10 @@ const RECORD_COLUMNS: &str = "j.job_id, j.owner_issuer, j.owner_subject, j.idemp
      (extract(epoch FROM j.result_expires_at) * 1000000)::bigint, \
      (j.result_expires_at IS NOT NULL AND j.result_expires_at <= c.now), \
      CASE WHEN j.result_expires_at > c.now THEN j.result::text END, \
-     CASE WHEN j.result_expires_at > c.now THEN j.result_digest END";
+     CASE WHEN j.result_expires_at > c.now THEN j.result_digest END, \
+     j.resource_snapshot_digest, j.resource_snapshot_complete, j.resource_snapshot_json";
 /// How many columns [`RECORD_COLUMNS`] names.
-const RECORD_COLUMN_COUNT: usize = 37;
+const RECORD_COLUMN_COUNT: usize = 40;
 
 /// The bounds the store enforces in SQL. The defaults are the admin
 /// endpoint's; tests shrink them.
@@ -158,6 +160,9 @@ pub(crate) struct PolicyReplayJobSpec {
     pub(crate) first_position: Option<i64>,
     pub(crate) last_position: Option<i64>,
     pub(crate) max_records: i32,
+    /// The policy resources live at admission, `None` for a job admitted by a
+    /// build that recorded none.
+    pub(crate) resources: Option<PolicyResourcePin>,
 }
 
 /// The pinned policy documents, as the gateway serialized them: read only by
@@ -351,6 +356,11 @@ impl PostgresPolicyReplayStore {
         spec: &PolicyReplayJobSpec,
         documents: &PolicyReplayDocuments,
     ) -> Result<PolicyReplayCreated, RepositoryError> {
+        let resources_json = spec
+            .resources
+            .as_ref()
+            .map(|pin| stored_resource_pin(pin, OPERATION_CREATE))
+            .transpose()?;
         let mut client = checkout(&self.pool, CheckoutClass::PolicyReplay).await?;
         timed_operation(OPERATION_CREATE, async {
             let transaction = client
@@ -422,11 +432,13 @@ impl PostgresPolicyReplayStore {
                                  window_from, window_to, from_epoch_us, to_epoch_us, \
                                  high_water, selected_records, first_position, last_position, \
                                  max_records, candidate_draft_id, candidate_draft_revision, \
-                                 candidate_version, state, created_at \
+                                 candidate_version, resource_snapshot_digest, \
+                                 resource_snapshot_complete, resource_snapshot_json, \
+                                 state, created_at \
                              ) \
                              SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, \
                                     $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, \
-                                    $25, $26, $27, $28, 'admitting', c.now \
+                                    $25, $26, $27, $28, $29, $30, $31, 'admitting', c.now \
                              FROM c \
                              RETURNING * \
                          ) \
@@ -461,6 +473,12 @@ impl PostgresPolicyReplayStore {
                         &draft_id,
                         &draft_revision,
                         &spec.candidate_version,
+                        &spec
+                            .resources
+                            .as_ref()
+                            .and_then(|pin| pin.digest.as_deref()),
+                        &spec.resources.as_ref().map(|pin| pin.complete),
+                        &resources_json,
                     ],
                 )
                 .await
@@ -1018,6 +1036,12 @@ fn record_from_row(
             first_position: column(row, get(23), operation)?,
             last_position: column(row, get(24), operation)?,
             max_records: column(row, get(25), operation)?,
+            resources: resource_pin_from_columns(
+                column(row, get(37), operation)?,
+                column(row, get(38), operation)?,
+                column(row, get(39), operation)?,
+                operation,
+            )?,
         },
         status: PolicyReplayJobStatus {
             state: column(row, get(26), operation)?,

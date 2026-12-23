@@ -1,5 +1,6 @@
 import { AdminApiError, adminFetchJsonResponse } from './api';
 import { adminApiUrl } from './config';
+import { projectFreshness, type SuggestionFreshness } from './freshness';
 import type { PolicyDocument } from './policy';
 
 // The draft ETag a publication presents. `If-Match` on that request names
@@ -26,6 +27,7 @@ export const POLICY_DRAFT_TOO_LARGE_REASON = 'policy_draft_too_large';
 export const POLICY_DRAFT_OWNER_QUOTA_REASON = 'policy_draft_owner_quota_exceeded';
 export const POLICY_DRAFT_DEPLOYMENT_QUOTA_REASON =
   'policy_draft_deployment_quota_exceeded';
+export const POLICY_DRAFT_RESOURCES_STALE_REASON = 'policy_draft_resources_stale';
 export const RESOURCE_SNAPSHOT_STALE_REASON = 'resource_snapshot_stale';
 
 const POLICY_DRAFT_ID_PATTERN = /^pd_[0-9a-f]{32}$/;
@@ -51,6 +53,9 @@ export type PolicyDraftSummary = Readonly<{
   created_at: string;
   updated_at: string;
   expires_at: string;
+  // Whether the resources the saved candidate was validated against are
+  // still the live ones, or null when the gateway does not report it.
+  resource_freshness: SuggestionFreshness | null;
 }>;
 
 // A draft as its owner reads it: the summary, the candidate document and
@@ -459,8 +464,12 @@ function projectDraft(body: unknown, etag: string | null): PolicyDraft {
 }
 
 function projectDraftSummary(value: unknown): PolicyDraftSummary | null {
+  const freshness = isJsonObject(value)
+    ? projectFreshness(value.resource_freshness)
+    : undefined;
   if (
     !isJsonObject(value) ||
+    freshness === undefined ||
     !isPolicyDraftId(value.draft_id) ||
     typeof value.revision !== 'number' ||
     !Number.isSafeInteger(value.revision) ||
@@ -490,6 +499,7 @@ function projectDraftSummary(value: unknown): PolicyDraftSummary | null {
     created_at: value.created_at,
     updated_at: value.updated_at,
     expires_at: value.expires_at,
+    resource_freshness: freshness,
   };
 }
 

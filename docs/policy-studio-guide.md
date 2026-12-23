@@ -180,7 +180,10 @@ Publishing is offered only for a saved draft whose base is the live policy
 and whose validation blocks nothing. It asks for a confirmation and
 publishes exactly what that confirmation showed; a change to the draft
 withdraws it. A draft whose base is no longer live is refused until its
-owner rebases it, which re-pins it without merging. A save whose answer is
+owner rebases it, which re-pins it without merging. The draft also shows
+whether the tools, Connections, configuration or egress controls it was
+saved against have changed since; a publication they changed under is
+refused, and the Studio validates the draft again for review. A save whose answer is
 lost is not sent again; the Studio reads the draft to learn what happened.
 Every publication appends one policy history version, and the **History**
 view rolls back to a version as a new version, for a principal with
@@ -190,7 +193,7 @@ Needs: [POLICY_FILE](configuration.md#policy_file) (the publication checks
 under **Server-side policy drafts**, the history listing and
 `POST /v1{ADMIN_PREFIX}/policy/rollback/{version}`).
 
-**Verified by:** `admin-ui/src/views/PolicyStudioView.test.tsx#publishes only a saved, valid draft, after confirmation, bound to the reviewed revisions`; `admin-ui/src/views/PolicyStudioView.test.tsx#withdraws a publish confirmation when the draft changes and publishes only what was reviewed`; `gateway/src/admin_policy_drafts_tests.rs#publishing_a_draft_whose_base_moved_is_refused_until_it_is_rebased`; `admin-ui/src/views/PolicyStudioView.test.tsx#shows a stale base and rebases only when asked, without merging`; `admin-ui/src/views/PolicyStudioView.test.tsx#treats a lost save answer as unknown and reads the draft instead of retrying`; `gateway/src/admin_policy_app_tests.rs#policy_history_records_every_policy_mutation_path_once`; `gateway/src/admin_policy_app_tests.rs#policy_rollback_restores_snapshot_appends_history_and_requires_write_permission`; `admin-ui/src/views/PolicyHistoryView.test.tsx#rolls back with a fresh current policy ETag and refreshes the first history page`; `admin-ui/src/views/PolicyHistoryView.test.tsx#renders read-only principals without enabled rollback controls`
+**Verified by:** `admin-ui/src/views/PolicyStudioView.test.tsx#publishes only a saved, valid draft, after confirmation, bound to the reviewed revisions`; `admin-ui/src/views/PolicyStudioView.test.tsx#withdraws a publish confirmation when the draft changes and publishes only what was reviewed`; `gateway/src/admin_policy_drafts_tests.rs#publishing_a_draft_whose_base_moved_is_refused_until_it_is_rebased`; `gateway/src/admin_policy_drafts_tests.rs#publishing_a_draft_whose_resources_changed_is_refused_until_it_is_reviewed_again`; `admin-ui/src/views/PolicyStudioView.test.tsx#says whether the resources a draft was saved against changed, and validates again when that refuses a publication`; `admin-ui/src/views/PolicyStudioView.test.tsx#shows a stale base and rebases only when asked, without merging`; `admin-ui/src/views/PolicyStudioView.test.tsx#treats a lost save answer as unknown and reads the draft instead of retrying`; `gateway/src/admin_policy_app_tests.rs#policy_history_records_every_policy_mutation_path_once`; `gateway/src/admin_policy_app_tests.rs#policy_rollback_restores_snapshot_appends_history_and_requires_write_permission`; `admin-ui/src/views/PolicyHistoryView.test.tsx#rolls back with a fresh current policy ETag and refreshes the first history page`; `admin-ui/src/views/PolicyHistoryView.test.tsx#renders read-only principals without enabled rollback controls`
 
 ## Evidence packages
 

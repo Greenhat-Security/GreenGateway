@@ -22,6 +22,12 @@
 //!   base is no longer live is refused with `409 policy_draft_base_stale`
 //!   and the draft is kept; re-pinning it is an explicit `PATCH` naming the
 //!   current ETag as `base_etag`.
+//! - **Pinned resources.** Every candidate write also records the policy
+//!   resource snapshot it was validated against. Publishing a draft once
+//!   those resources changed is refused with
+//!   `409 policy_draft_resources_stale`, unless the request names the
+//!   current snapshot in [`RESOURCE_SNAPSHOT_HEADER`], which says the
+//!   candidate was reviewed against it; any `PATCH` records a new pin.
 //! - **Strong ETags.** Every draft write requires the draft's current ETag
 //!   (`If-Match` on `PATCH` and `DELETE`, [`POLICY_DRAFT_ETAG_HEADER`] on
 //!   publish) as exactly one strong entity tag; the store applies the write
@@ -56,7 +62,7 @@ use super::*;
 use serde_json::value::RawValue;
 use storage::policy_drafts::{
     is_policy_draft_id, NewPolicyDraft, PolicyDraftChange, PolicyDraftCreated, PolicyDraftOwner,
-    PolicyDraftRecord, PolicyDraftSummary, MAX_POLICY_DRAFT_CANDIDATE_BYTES,
+    PolicyDraftRecord, PolicyDraftSummary, PolicyResourcePin, MAX_POLICY_DRAFT_CANDIDATE_BYTES,
     POLICY_DRAFT_ID_PREFIX,
 };
 
@@ -96,6 +102,12 @@ struct PolicyDraftView<'a> {
     created_at: String,
     updated_at: String,
     expires_at: String,
+    /// The digest of the resource snapshot the candidate was last validated
+    /// against, when one was recorded.
+    resource_snapshot_digest: Option<&'a str>,
+    /// Whether those resources are still the live ones. Judged on every
+    /// read, so unlike the rest of the view it is not covered by the ETag.
+    resource_freshness: rbac::policy_resources::ResourceFreshness,
     #[serde(skip_serializing_if = "Option::is_none")]
     policy: Option<&'a rbac::Policy>,
 }
@@ -140,6 +152,9 @@ pub(super) enum PolicyDraftRefusal {
     Stale,
     /// The live policy is no longer the one the draft was pinned to.
     BaseStale,
+    /// The policy resources are no longer the ones the draft's candidate was
+    /// validated against, and the publication does not name the current ones.
+    ResourcesStale,
     /// A policy ETag the request names is not the live one.
     PolicyEtagMismatch,
     /// The serialized candidate exceeds the per-draft bound.
@@ -158,7 +173,7 @@ impl PolicyDraftRefusal {
             Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Expired => StatusCode::GONE,
-            Self::Published | Self::BaseStale => StatusCode::CONFLICT,
+            Self::Published | Self::BaseStale | Self::ResourcesStale => StatusCode::CONFLICT,
             Self::EtagRequired => StatusCode::PRECONDITION_REQUIRED,
             Self::EtagInvalid | Self::EmptyPatch => StatusCode::BAD_REQUEST,
             Self::EtagMismatch | Self::Stale | Self::PolicyEtagMismatch => {
@@ -182,6 +197,7 @@ impl PolicyDraftRefusal {
             Self::EtagMismatch => "policy_draft_etag_mismatch",
             Self::Stale => "policy_draft_stale",
             Self::BaseStale => "policy_draft_base_stale",
+            Self::ResourcesStale => "policy_draft_resources_stale",
             Self::PolicyEtagMismatch => "policy_etag_mismatch",
             Self::TooLarge => "policy_draft_too_large",
             Self::EmptyPatch => "policy_draft_patch_empty",
@@ -204,6 +220,9 @@ impl PolicyDraftRefusal {
             }
             Self::BaseStale => {
                 "the live policy changed after this draft was pinned; review the draft and rebase it explicitly"
+            }
+            Self::ResourcesStale => {
+                "the resources this draft was validated against have changed; validate it again and publish it with the current resource snapshot, or save it again"
             }
             Self::PolicyEtagMismatch => "the named policy ETag is not the current policy ETag",
             Self::TooLarge => "policy draft candidate is too large",
@@ -282,9 +301,47 @@ fn rfc3339_from_unix(seconds: i64) -> Option<String> {
         .ok()
 }
 
+/// The policy resource snapshot live now, without running a check.
+pub(super) fn live_resource_snapshot(
+    rbac_state: &middleware::rbac::RbacState,
+) -> rbac::policy_resources::PolicyResourceSnapshot {
+    rbac::policy_resources::PolicyResourceSnapshot::of(&rbac_state.policy_resource_view())
+}
+
+/// The pin a candidate write or a replay job records. Read before the
+/// candidate is validated, so a resource that changes in between leaves the
+/// draft or job stale rather than pinned to something it was not checked
+/// against.
+pub(super) fn policy_resource_pin(
+    snapshot: &rbac::policy_resources::PolicyResourceSnapshot,
+) -> ResponseResult<PolicyResourcePin> {
+    let document = serde_json::to_value(snapshot).map_err(|error| {
+        tracing::error!(error = %error, "failed to serialize a policy resource snapshot");
+        Box::new(internal_server_error(
+            "policy resource snapshot could not be serialized",
+        ))
+    })?;
+    Ok(PolicyResourcePin {
+        digest: snapshot.digest().map(str::to_owned),
+        complete: snapshot.is_complete(),
+        snapshot: document,
+    })
+}
+
+fn draft_freshness(
+    summary: &PolicyDraftSummary,
+    live: &rbac::policy_resources::PolicyResourceSnapshot,
+) -> rbac::policy_resources::PinnedResourceFreshness {
+    rbac::policy_resources::pinned_resource_freshness(
+        summary.resource_pin.as_ref().map(|pin| &pin.snapshot),
+        live,
+    )
+}
+
 fn draft_view<'a>(
     summary: &'a PolicyDraftSummary,
     policy: Option<&'a rbac::Policy>,
+    live: &rbac::policy_resources::PolicyResourceSnapshot,
 ) -> ResponseResult<PolicyDraftView<'a>> {
     let times = (
         rfc3339_from_unix(summary.created_at),
@@ -311,14 +368,23 @@ fn draft_view<'a>(
         created_at,
         updated_at,
         expires_at,
+        resource_snapshot_digest: summary
+            .resource_pin
+            .as_ref()
+            .and_then(|pin| pin.digest.as_deref()),
+        resource_freshness: draft_freshness(summary, live).freshness,
         policy,
     })
 }
 
 /// A draft and its strong ETag. Never cached: the body is a policy document
 /// owned by one principal.
-fn draft_response(status: StatusCode, record: &PolicyDraftRecord) -> Response {
-    let view = match draft_view(&record.summary, Some(&record.candidate)) {
+fn draft_response(
+    status: StatusCode,
+    record: &PolicyDraftRecord,
+    live: &rbac::policy_resources::PolicyResourceSnapshot,
+) -> Response {
+    let view = match draft_view(&record.summary, Some(&record.candidate), live) {
         Ok(view) => view,
         Err(response) => return *response,
     };
@@ -573,6 +639,10 @@ fn emit_policy_draft_changed(
             "base_etag": summary.base_etag,
             "candidate_etag": summary.candidate_etag,
             "rebased": rebased,
+            "resource_snapshot_digest": summary
+                .resource_pin
+                .as_ref()
+                .and_then(|pin| pin.digest.as_deref()),
         }),
     );
 }
@@ -621,18 +691,19 @@ pub(super) async fn policy_drafts_list_endpoint(
     let Some(Extension(principal)) = principal else {
         return unauthorized();
     };
-    let (_, store) = match authorized_draft_store(&state, &principal, ADMIN_POLICY_READ_PERMISSION)
-    {
-        Ok(context) => context,
-        Err(response) => return *response,
-    };
+    let (rbac_state, store) =
+        match authorized_draft_store(&state, &principal, ADMIN_POLICY_READ_PERMISSION) {
+            Ok(context) => context,
+            Err(response) => return *response,
+        };
     let summaries = match store.list(&policy_draft_owner(&principal)).await {
         Ok(summaries) => summaries,
         Err(error) => return policy_draft_store_failed(&error),
     };
+    let live = live_resource_snapshot(rbac_state);
     let mut drafts = Vec::with_capacity(summaries.len());
     for summary in &summaries {
-        match draft_view(summary, None) {
+        match draft_view(summary, None, &live) {
             Ok(view) => drafts.push(view),
             Err(response) => return *response,
         }
@@ -704,6 +775,11 @@ pub(super) async fn policy_draft_create_endpoint(
     if let Err(response) = within_candidate_bound(&candidate) {
         return *response;
     }
+    let resources = live_resource_snapshot(rbac_state);
+    let resource_pin = match policy_resource_pin(&resources) {
+        Ok(pin) => pin,
+        Err(response) => return *response,
+    };
     if let Err(response) =
         validate_policy_write_candidate(&state, rbac_state, &live_policy, &candidate)
     {
@@ -721,6 +797,7 @@ pub(super) async fn policy_draft_create_endpoint(
             owner: &owner,
             base_etag: &live_etag,
             candidate: &candidate,
+            resource_pin: &resource_pin,
         })
         .await;
     match created {
@@ -733,7 +810,7 @@ pub(super) async fn policy_draft_create_endpoint(
                 &record.summary,
                 false,
             );
-            draft_response(StatusCode::CREATED, &record)
+            draft_response(StatusCode::CREATED, &record, &resources)
         }
         Ok(PolicyDraftCreated::OwnerQuotaExceeded) => PolicyDraftRefusal::OwnerQuotaExceeded
             .response_with(json!({ "max_drafts_per_owner": store.limits().max_per_owner })),
@@ -756,13 +833,13 @@ pub(super) async fn policy_draft_get_endpoint(
     let Some(Extension(principal)) = principal else {
         return unauthorized();
     };
-    let (_, store) = match authorized_draft_store(&state, &principal, ADMIN_POLICY_READ_PERMISSION)
-    {
-        Ok(context) => context,
-        Err(response) => return *response,
-    };
+    let (rbac_state, store) =
+        match authorized_draft_store(&state, &principal, ADMIN_POLICY_READ_PERMISSION) {
+            Ok(context) => context,
+            Err(response) => return *response,
+        };
     match owned_draft(store, &policy_draft_owner(&principal), &draft_id).await {
-        Ok(record) => draft_response(StatusCode::OK, &record),
+        Ok(record) => draft_response(StatusCode::OK, &record, &live_resource_snapshot(rbac_state)),
         Err(response) => *response,
     }
 }
@@ -835,6 +912,11 @@ pub(super) async fn policy_draft_patch_endpoint(
     if let Err(response) = within_candidate_bound(&candidate) {
         return *response;
     }
+    let resources = live_resource_snapshot(rbac_state);
+    let resource_pin = match policy_resource_pin(&resources) {
+        Ok(pin) => pin,
+        Err(response) => return *response,
+    };
     if let Err(response) =
         validate_policy_write_candidate(&state, rbac_state, &live_policy, &candidate)
     {
@@ -849,6 +931,7 @@ pub(super) async fn policy_draft_patch_endpoint(
             PolicyDraftChange::Candidate {
                 candidate: &candidate,
                 base_etag: &base_etag,
+                resource_pin: &resource_pin,
             },
         )
         .await;
@@ -862,7 +945,7 @@ pub(super) async fn policy_draft_patch_endpoint(
                 &record.summary,
                 rebased,
             );
-            draft_response(StatusCode::OK, &record)
+            draft_response(StatusCode::OK, &record, &resources)
         }
         Ok(None) => lost_draft_write(store, &owner, &draft_id).await,
         Err(error) => policy_draft_store_failed(&error),
@@ -1023,6 +1106,8 @@ fn suggestion_rule_absent() -> Response {
 /// the draft, compares its ETag, reads the live policy from its authority,
 /// refuses a draft whose pinned base is no longer live (checked before an
 /// `If-Match` mismatch, so the usual stale case gets the binding's reason),
+/// refuses one whose resources changed since it was saved unless the request
+/// names the current resource snapshot,
 /// re-validates the candidate against the current authority, and commits it
 /// through [`commit_policy_mutation`] -- the same cross-resource and lockout
 /// checks, transaction, history, audit and replica install as
@@ -1104,9 +1189,10 @@ async fn policy_draft_publish(
     // The optional resource snapshot binding is read like the two
     // preconditions, before any work: a malformed one is the request's
     // fault, not a refusal of the draft. The commit compares it.
-    if let Err(response) = expected_resource_snapshot(&parts.headers) {
-        return *response;
-    }
+    let names_resource_snapshot = match expected_resource_snapshot(&parts.headers) {
+        Ok(expected) => expected.is_some(),
+        Err(response) => return *response,
+    };
     let raw_body = match read_request_body(body, state.max_body_size).await {
         Ok(body) => body,
         Err(response) => return *response,
@@ -1263,6 +1349,30 @@ async fn policy_draft_publish(
             Some(&live_etag),
             PolicyDraftRefusal::PolicyEtagMismatch.response(),
         );
+    }
+
+    // The resources the candidate was validated against when it was saved. A
+    // request that names a snapshot says the candidate was reviewed against
+    // that one instead, and the commit refuses it unless it is the current
+    // one, so the draft's own pin has nothing to add. The commit judges the
+    // resources again under its own read; this decides only whether what
+    // the owner last reviewed still holds.
+    if !names_resource_snapshot {
+        let current = live_resource_snapshot(rbac_state);
+        let judged = draft_freshness(&draft.summary, &current);
+        if judged.resources_changed {
+            let response = PolicyDraftRefusal::ResourcesStale.response_with(json!({
+                "resource_freshness": judged.freshness,
+                "resource_snapshot": current,
+            }));
+            return refuse_publication(
+                &context,
+                &draft.summary,
+                PolicyDraftRefusal::ResourcesStale.reason(),
+                Some(&live_etag),
+                response,
+            );
+        }
     }
 
     // The bound suggestion, checked exactly as acceptance checks it, at the
@@ -1768,6 +1878,11 @@ pub(super) async fn rule_suggestion_draft_endpoint(
     if let Err(response) = within_candidate_bound(&candidate) {
         return *response;
     }
+    let resources = live_resource_snapshot(rbac_state);
+    let resource_pin = match policy_resource_pin(&resources) {
+        Ok(pin) => pin,
+        Err(response) => return *response,
+    };
     if let Err(response) =
         validate_policy_write_candidate(&state.policy, rbac_state, &live_policy, &candidate)
     {
@@ -1786,6 +1901,7 @@ pub(super) async fn rule_suggestion_draft_endpoint(
                     owner: &owner,
                     base_etag: &live_etag,
                     candidate: &candidate,
+                    resource_pin: &resource_pin,
                 })
                 .await;
             match created {
@@ -1813,6 +1929,7 @@ pub(super) async fn rule_suggestion_draft_endpoint(
                     PolicyDraftChange::Candidate {
                         candidate: &candidate,
                         base_etag: &draft.summary.base_etag,
+                        resource_pin: &resource_pin,
                     },
                 )
                 .await;
@@ -1860,7 +1977,7 @@ pub(super) async fn rule_suggestion_draft_endpoint(
         tracing::error!("a policy draft written for a suggestion does not hold its rule");
         return internal_server_error("policy draft could not be rendered");
     };
-    let draft = match draft_view(&record.summary, Some(&record.candidate)) {
+    let draft = match draft_view(&record.summary, Some(&record.candidate), &resources) {
         Ok(view) => view,
         Err(response) => return *response,
     };

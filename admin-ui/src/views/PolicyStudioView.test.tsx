@@ -351,6 +351,41 @@ describe('PolicyStudioView', () => {
     expect(gateway.live.etag).toBe(LIVE_ETAG);
   });
 
+  it('says whether the resources a draft was saved against changed, and validates again when that refuses a publication', async () => {
+    const gateway = fakeGateway();
+    const saved = gateway.drafts.get(DRAFT_ID);
+    if (saved === undefined) throw new Error('the fake gateway holds the draft');
+    saved.resource_freshness = { status: 'stale', reasons: ['tools_changed', 'egress_changed'] };
+    renderStudio(gateway);
+    await openDraft();
+    expect(await screen.findByText('Resources since last save', undefined, WAIT)).toBeTruthy();
+    expect(screen.getByText('Review again')).toBeTruthy();
+    expect(
+      screen.getByText(/the registered tools changed; the egress controls changed/),
+    ).toBeTruthy();
+
+    const publish = screen.getByRole('button', { name: 'Publish draft' }) as HTMLButtonElement;
+    fireEvent.change(screen.getByLabelText('Policy id'), { target: { value: 'next' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await screen.findByText('Revision 2 saved. The live policy is unchanged.', undefined, WAIT);
+    await waitFor(() => expect(publish.disabled).toBe(false), WAIT);
+    fireEvent.click(publish);
+    const validations = gateway.requests('POST', '/v1/admin/policy/validate').length;
+    gateway.publishRefusal = refusal(409, 'policy_draft_resources_stale');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm publish' }));
+    expect(
+      await screen.findByText('Resources changed since validation', undefined, WAIT),
+    ).toBeTruthy();
+    await waitFor(
+      () =>
+        expect(gateway.requests('POST', '/v1/admin/policy/validate').length).toBeGreaterThan(
+          validations,
+        ),
+      WAIT,
+    );
+    expect(gateway.live.etag).toBe(LIVE_ETAG);
+  });
+
   it('a publication refused by the required stored suite names its status and counts and offers running the stored suite', async () => {
     const gateway = fakeGateway({ permissions: [READ, WRITE, 'admin:policy:simulate'] });
     renderStudio(gateway);
@@ -934,6 +969,7 @@ type DraftRecord = {
   state: 'open' | 'published';
   base_etag: string;
   published_etag: string | null;
+  resource_freshness?: Readonly<{ status: string; reasons: readonly string[] }>;
   policy: Record<string, unknown>;
   expired: boolean;
 };
@@ -1136,6 +1172,7 @@ function draftView(id: string, record: DraftRecord) {
     base_etag: record.base_etag,
     candidate_etag: `"sha256:candidate-${record.revision}"`,
     published_etag: record.published_etag,
+    resource_freshness: record.resource_freshness,
     created_at: '2026-10-28T10:00:00Z',
     updated_at: '2026-10-28T10:05:00Z',
     expires_at: '2026-10-29T10:05:00Z',

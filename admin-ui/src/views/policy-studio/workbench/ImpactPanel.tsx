@@ -23,6 +23,7 @@ import {
   type PolicyReplayState,
 } from '../../../lib/policyReplays';
 import { shortEtag } from '../model';
+import { freshnessReasonText } from '../suggestions/model';
 import { StudioAlertPanel, type StudioAlert } from '../StudioAlert';
 import { SelectInput } from './CasesEditor';
 import {
@@ -558,6 +559,10 @@ function JobView({
   const { job } = entry;
   const state = STATE_TEXT[job.state];
   const pending = isReplayPending(job.state);
+  // A snapshot that is only incomplete does not say that anything changed.
+  const changedResources = (job.resource_freshness?.reasons ?? []).filter(
+    (reason) => reason !== 'resource_snapshot_incomplete' && reason !== 'binding_not_recorded',
+  );
   return (
     <article className="workbench-results" aria-labelledby={headingId}>
       <div className="section-heading">
@@ -581,6 +586,13 @@ function JobView({
         <StaleNotice>
           The live policy changed since this job was pinned. Its result still answers for
           the policies it was pinned to, not for the live policy now.
+        </StaleNotice>
+      ) : null}
+      {changedResources.length > 0 ? (
+        <StaleNotice>
+          What this gateway checks policies against changed since this job started:{' '}
+          {changedResources.map(freshnessReasonText).join('; ')}. An analysis or evidence
+          package refuses this result; run the replay again to use it there.
         </StaleNotice>
       ) : null}
       <p>

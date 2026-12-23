@@ -1124,6 +1124,61 @@ fn freshness_of_an_incomplete_snapshot_is_stale() {
 }
 
 #[test]
+fn a_draft_pin_is_judged_from_its_stored_document() {
+    let view = complete_view();
+    let base = PolicyResourceSnapshot::of(&view);
+    let recorded = serde_json::to_value(&base).expect("serialize");
+    let empty = PolicyResourceSnapshot::of(&PolicyResourceView::default());
+
+    let judged = pinned_resource_freshness(Some(&recorded), &base);
+    assert_eq!(judged.freshness.status, FreshnessStatus::Current);
+    assert!(!judged.resources_changed);
+
+    let mut changed = view.clone();
+    changed.configuration = Some(format!("sha256:{}", "d".repeat(64)));
+    changed.security_revision = Some(7);
+    let judged = pinned_resource_freshness(Some(&recorded), &PolicyResourceSnapshot::of(&changed));
+    assert_eq!(judged.freshness.status, FreshnessStatus::Stale);
+    assert_eq!(judged.freshness.reasons, vec!["configuration_changed"]);
+    assert!(judged.resources_changed);
+
+    // The security revision alone never makes a draft stale.
+    let mut revisioned = view;
+    revisioned.security_revision = Some(7);
+    let judged =
+        pinned_resource_freshness(Some(&recorded), &PolicyResourceSnapshot::of(&revisioned));
+    assert_eq!(judged.freshness.status, FreshnessStatus::Current);
+
+    // A component that can no longer be read has changed; one that never
+    // could has not, though the draft is not current either.
+    assert!(pinned_resource_freshness(Some(&recorded), &empty).resources_changed);
+    let never_read = serde_json::to_value(&empty).expect("serialize");
+    let judged = pinned_resource_freshness(Some(&never_read), &empty);
+    assert_eq!(judged.freshness.status, FreshnessStatus::Stale);
+    assert_eq!(
+        judged.freshness.reasons,
+        vec!["resource_snapshot_incomplete"]
+    );
+    assert!(!judged.resources_changed);
+
+    // Another snapshot format, or a document with no components, is changed.
+    let mut reformatted = recorded;
+    reformatted["schema_version"] = json!("0.9.0");
+    assert_eq!(
+        pinned_resource_freshness(Some(&reformatted), &base)
+            .freshness
+            .reasons,
+        vec!["resource_snapshot_schema_changed"]
+    );
+    assert!(pinned_resource_freshness(Some(&json!({})), &base).resources_changed);
+
+    let judged = pinned_resource_freshness(None, &base);
+    assert_eq!(judged.freshness.status, FreshnessStatus::Unbound);
+    assert_eq!(judged.freshness.reasons, vec!["binding_not_recorded"]);
+    assert!(!judged.resources_changed);
+}
+
+#[test]
 fn an_empty_view_reads_nothing_and_says_so() {
     let live = policy(administered(json!({})));
 

@@ -25,7 +25,8 @@
 //! `policy.replay_completed` event is; a result whose completion cannot be
 //! recorded is `failed`. A result stays the answer for the policies it was
 //! pinned to; once the active policy is no longer its base, every read says
-//! it is `stale` for the live one. A finished job keeps its result for
+//! it is `stale` for the live one, and every read compares the policy
+//! resource snapshot the job was admitted under with the live one. A finished job keeps its result for
 //! [`POLICY_REPLAY_RESULT_TTL`], then reads `expired` with no result, and is
 //! forgotten [`POLICY_REPLAY_EXPIRED_RETENTION`] later. `DELETE` cancels a job
 //! that has not finished and discards one that has.
@@ -80,6 +81,8 @@ use policy_replay::{
     },
     request::{parse_request, resolve_window, ReplayRequest},
 };
+use storage::policy_drafts::PolicyResourcePin;
+
 use policy_simulation::{
     request::{CandidateSource, StoredCandidate},
     Projection,
@@ -221,6 +224,12 @@ struct ReplayJobBinding {
     /// The draft or history version the candidate was read as.
     stored: Option<StoredCandidate>,
     projections: Vec<Projection>,
+    /// The policy resources live when the job was admitted, `None` for a job
+    /// a build that recorded none admitted. Each store keeps it in columns
+    /// of its own: a build without it refuses a journal whose metadata has a
+    /// member it does not know.
+    #[serde(skip)]
+    resources: Option<PolicyResourcePin>,
 }
 
 impl ReplayJobBinding {
@@ -239,6 +248,28 @@ impl ReplayJobBinding {
             self.stored.as_ref(),
         )
     }
+
+    fn resource_digest(&self) -> Option<&str> {
+        self.resources.as_ref()?.digest.as_deref()
+    }
+
+    fn resource_freshness(
+        &self,
+        live: &rbac::policy_resources::PolicyResourceSnapshot,
+    ) -> rbac::policy_resources::PinnedResourceFreshness {
+        rbac::policy_resources::pinned_resource_freshness(
+            self.resources.as_ref().map(|pin| &pin.snapshot),
+            live,
+        )
+    }
+}
+
+/// What a response compared a job's pins with.
+struct LiveBindings {
+    /// Whether the active policy is still the job's base, `None` when it
+    /// could not be read.
+    base_current: Option<bool>,
+    resources: rbac::policy_resources::PolicyResourceSnapshot,
 }
 
 struct ReplayJob {
@@ -460,9 +491,28 @@ pub(super) struct ReplayJobEvidence {
     /// Whether the result is complete (`completed`, not
     /// `completed_incomplete`).
     pub(super) complete: bool,
+    /// The policy resources the job was admitted under.
+    resources: Option<PolicyResourcePin>,
     /// The job's section of an evidence report: its bindings, window,
     /// cutoff, limits and result, counts only.
     pub(super) view: Value,
+}
+
+impl ReplayJobEvidence {
+    /// Whether a policy resource changed since the job was admitted: its
+    /// result is then not evidence about this deployment as it is now, and
+    /// the replay must be run again. A job with no recorded resources, or an
+    /// incomplete snapshot of them, says nothing changed and is not refused.
+    pub(super) fn stale_resources(
+        &self,
+        live: &rbac::policy_resources::PolicyResourceSnapshot,
+    ) -> Option<rbac::policy_resources::ResourceFreshness> {
+        let compared = rbac::policy_resources::pinned_resource_freshness(
+            self.resources.as_ref().map(|pin| &pin.snapshot),
+            live,
+        );
+        compared.resources_changed.then_some(compared.freshness)
+    }
 }
 
 /// Why a job cannot be part of an evidence package.
@@ -570,6 +620,7 @@ fn evidence_from_view(
         candidate_etag: job.binding.candidate_etag.clone(),
         base_etag: job.binding.base_etag.clone(),
         complete,
+        resources: job.binding.resources.clone(),
         view,
     })
 }
@@ -772,7 +823,18 @@ fn freshness_view(base_current: Option<bool>) -> Value {
     }
 }
 
-fn job_view(job: &ReplayJobView<'_>, base_current: Option<bool>) -> Value {
+/// Whether the policy resources a job was admitted under are still the live
+/// ones, in the form drafts and suggestions use. `unknown` when this
+/// response did not check.
+fn resource_freshness_view(job: &ReplayJobView<'_>, live: Option<&LiveBindings>) -> Value {
+    match live {
+        Some(live) => json!(job.binding.resource_freshness(&live.resources).freshness),
+        None => json!({ "status": "unknown", "reasons": [] }),
+    }
+}
+
+fn job_view(job: &ReplayJobView<'_>, live: Option<&LiveBindings>) -> Value {
+    let base_current = live.and_then(|live| live.base_current);
     let mut base = json!({ "source": "active", "etag": job.binding.base_etag });
     if let (Some(current), Some(base)) = (base_current, base.as_object_mut()) {
         base.insert("current".to_owned(), json!(current));
@@ -799,6 +861,8 @@ fn job_view(job: &ReplayJobView<'_>, base_current: Option<bool>) -> Value {
         "base": base,
         "candidate": candidate,
         "freshness": freshness_view(base_current),
+        "resource_snapshot_digest": job.binding.resource_digest(),
+        "resource_freshness": resource_freshness_view(job, live),
         "projections": job.binding.projection_names(),
         "window": { "from": job.scope.from, "to": job.scope.to },
         "cutoff": {
@@ -832,18 +896,18 @@ fn job_view(job: &ReplayJobView<'_>, base_current: Option<bool>) -> Value {
 fn respond_view(
     status: StatusCode,
     job: &ReplayJobView<'_>,
-    base_current: Option<bool>,
+    live: Option<&LiveBindings>,
 ) -> Response {
-    let mut response = (status, Json(job_view(job, base_current))).into_response();
+    let mut response = (status, Json(job_view(job, live))).into_response();
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
 
-fn job_response(status: StatusCode, job: &ReplayJob, base_current: Option<bool>) -> Response {
+fn job_response(status: StatusCode, job: &ReplayJob, live: Option<&LiveBindings>) -> Response {
     let record = job.record();
-    respond_view(status, &job.view(&record), base_current)
+    respond_view(status, &job.view(&record), live)
 }
 
 fn lifecycle_event(job: &ReplayJob, event_type: &str, payload: Value) -> audit::AuditEvent {
@@ -883,6 +947,7 @@ fn started_payload_for(
         "base_etag": binding.base_etag,
         "candidate_source": binding.candidate_source,
         "candidate_etag": binding.candidate_etag,
+        "resource_snapshot_digest": binding.resource_digest(),
         "edits": binding.edit_count,
         "projections": binding.projection_names(),
         "window_from": scope.from,
@@ -1166,10 +1231,9 @@ pub(super) async fn policy_replay_create_endpoint(
                     jobs.find_idempotent(&owner, &hex::encode(Sha256::digest(key)))
                 {
                     return if existing.request_digest == replay.digest {
-                        let current =
-                            base_etag_is_current(&state, rbac_state, &existing.binding.base_etag)
-                                .await;
-                        job_response(StatusCode::OK, &existing, current)
+                        let live =
+                            live_bindings(&state, rbac_state, &existing.binding.base_etag).await;
+                        job_response(StatusCode::OK, &existing, Some(&live))
                     } else {
                         replay_idempotency_conflict()
                     };
@@ -1204,6 +1268,11 @@ pub(super) async fn policy_replay_create_endpoint(
         Err(diagnostics) => return replay_invalid(&diagnostics),
     };
 
+    let live_resources = live_resource_snapshot(rbac_state);
+    let resources = match policy_resource_pin(&live_resources) {
+        Ok(pin) => Some(pin),
+        Err(response) => return *response,
+    };
     let (base, base_etag, _) = match simulation_base(&state, rbac_state).await {
         Ok(base) => base,
         Err(response) => return *response,
@@ -1260,6 +1329,12 @@ pub(super) async fn policy_replay_create_endpoint(
         edit_count,
         stored,
         projections: replay.projections.clone(),
+        resources,
+    };
+    // What the job is pinned to is what is live, as this request read it.
+    let admitted = LiveBindings {
+        base_current: Some(true),
+        resources: live_resources,
     };
     #[cfg(feature = "postgres")]
     if let ReplayBackend::Cluster(cluster) = backend {
@@ -1275,6 +1350,7 @@ pub(super) async fn policy_replay_create_endpoint(
                     candidate,
                     binding,
                 },
+                &admitted,
             )
             .await;
         drop(slot);
@@ -1396,7 +1472,7 @@ pub(super) async fn policy_replay_create_endpoint(
     if let Some(refusal) = admission_refusal(admission) {
         return refusal;
     }
-    let mut response = job_response(StatusCode::ACCEPTED, &job, Some(true));
+    let mut response = job_response(StatusCode::ACCEPTED, &job, Some(&admitted));
     if let Ok(location) = HeaderValue::from_str(&format!("{}/{}", parts.uri.path(), job.id)) {
         response.headers_mut().insert(header::LOCATION, location);
     }
@@ -1451,18 +1527,22 @@ fn replay_idempotency_conflict() -> Response {
     )
 }
 
-/// Whether the active policy is still the one a job was pinned to, by its
-/// ETag: a result stays the answer for its pinned policies, but is stale for
-/// the live one.
-async fn base_etag_is_current(
+/// What is live now, to compare a job's pins with: whether the active policy
+/// is still the job's base, by its ETag, and the policy resources. A result
+/// stays the answer for its pinned policies, but is stale for a deployment
+/// that has moved on.
+async fn live_bindings(
     state: &PolicyAdminState,
     rbac_state: &middleware::rbac::RbacState,
     base_etag: &str,
-) -> Option<bool> {
-    simulation_base(state, rbac_state)
-        .await
-        .ok()
-        .map(|(_, etag, _)| etag == base_etag)
+) -> LiveBindings {
+    LiveBindings {
+        base_current: simulation_base(state, rbac_state)
+            .await
+            .ok()
+            .map(|(_, etag, _)| etag == base_etag),
+        resources: live_resource_snapshot(rbac_state),
+    }
 }
 
 /// `GET .../policy/replays/{id}`: the caller's job, its progress and, once
@@ -1498,8 +1578,8 @@ pub(super) async fn policy_replay_get_endpoint(
     let Some(job) = jobs.find(&replay_owner(&principal), &job_id) else {
         return replay_job_not_found();
     };
-    let current = base_etag_is_current(&state, rbac_state, &job.binding.base_etag).await;
-    job_response(StatusCode::OK, &job, current)
+    let live = live_bindings(&state, rbac_state, &job.binding.base_etag).await;
+    job_response(StatusCode::OK, &job, Some(&live))
 }
 
 /// `DELETE .../policy/replays/{id}`: cancel a job that has not finished

@@ -26,9 +26,10 @@ use async_trait::async_trait;
 use super::{
     log_classified,
     policy_drafts::{
-        candidate_from_stored, count_reaches, stored_candidate, NewPolicyDraft, PolicyDraftChange,
-        PolicyDraftCreated, PolicyDraftLimits, PolicyDraftOwner, PolicyDraftRecord,
-        PolicyDraftStore, PolicyDraftSummary, POLICY_DRAFT_PRUNE_BATCH,
+        candidate_from_stored, count_reaches, resource_pin_from_stored, stored_candidate,
+        stored_resource_pin, NewPolicyDraft, PolicyDraftChange, PolicyDraftCreated,
+        PolicyDraftLimits, PolicyDraftOwner, PolicyDraftRecord, PolicyDraftStore,
+        PolicyDraftSummary, StoredResourcePin, POLICY_DRAFT_PRUNE_BATCH,
     },
     postgres::{checkout, timed_operation, CheckoutClass},
     RepositoryError, RepositoryErrorKind,
@@ -53,7 +54,9 @@ const SUMMARY_COLUMNS: &str = "d.draft_id, d.revision, d.base_etag, d.candidate_
      floor(extract(epoch FROM d.created_at))::bigint, \
      floor(extract(epoch FROM d.updated_at))::bigint, \
      floor(extract(epoch FROM d.expires_at))::bigint, \
-     d.expires_at <= c.now";
+     d.expires_at <= c.now, \
+     d.resource_snapshot_digest, d.resource_snapshot_complete, d.resource_snapshot_json, \
+     d.resource_snapshot_revision";
 
 /// The cluster draft store. Cheap to construct: it borrows the foundation's
 /// pool and holds no per-instance state.
@@ -94,6 +97,7 @@ impl PolicyDraftStore for PostgresPolicyDraftStore {
         draft: NewPolicyDraft<'_>,
     ) -> Result<PolicyDraftCreated, RepositoryError> {
         let stored = stored_candidate(draft.candidate, OPERATION_CREATE)?;
+        let pin_json = stored_resource_pin(draft.resource_pin, OPERATION_CREATE)?;
         let client = checkout(&self.pool, CheckoutClass::ControlPlaneWrite).await?;
         timed_operation(OPERATION_CREATE, async {
             client
@@ -160,11 +164,14 @@ impl PolicyDraftStore for PostgresPolicyDraftStore {
                                 INSERT INTO greengateway.policy_drafts (
                                     draft_id, owner_issuer, owner_subject, revision,
                                     base_etag, candidate_json, candidate_etag, published_etag,
-                                    created_at, updated_at, expires_at
+                                    created_at, updated_at, expires_at,
+                                    resource_snapshot_digest, resource_snapshot_complete,
+                                    resource_snapshot_json, resource_snapshot_revision
                                 )
                                 SELECT $1::text, $2::text, $3::text, 1, $4::text, $5::text,
                                        $6::text, NULL, c.now, c.now,
-                                       c.now + make_interval(secs => $7::float8)
+                                       c.now + make_interval(secs => $7::float8),
+                                       $8::text, $9::boolean, $10::text, 1
                                 FROM c
                                 RETURNING *
                             )
@@ -179,6 +186,9 @@ impl PolicyDraftStore for PostgresPolicyDraftStore {
                             &stored.json,
                             &stored.etag,
                             &self.ttl_secs(),
+                            &draft.resource_pin.digest,
+                            &draft.resource_pin.complete,
+                            &pin_json,
                         ],
                     )
                     .await
@@ -279,8 +289,10 @@ impl PolicyDraftStore for PostgresPolicyDraftStore {
                 PolicyDraftChange::Candidate {
                     candidate,
                     base_etag,
+                    resource_pin,
                 } => {
                     let stored = stored_candidate(candidate, OPERATION_UPDATE)?;
+                    let pin_json = stored_resource_pin(resource_pin, OPERATION_UPDATE)?;
                     client
                         .query_opt(
                             &format!(
@@ -291,7 +303,11 @@ impl PolicyDraftStore for PostgresPolicyDraftStore {
                                     SET candidate_json = $5, candidate_etag = $6,
                                         base_etag = $7, revision = p.revision + 1,
                                         updated_at = c.now,
-                                        expires_at = c.now + make_interval(secs => $8::float8)
+                                        expires_at = c.now + make_interval(secs => $8::float8),
+                                        resource_snapshot_digest = $9,
+                                        resource_snapshot_complete = $10,
+                                        resource_snapshot_json = $11,
+                                        resource_snapshot_revision = p.revision + 1
                                     FROM c
                                     WHERE p.draft_id = $1 AND p.owner_issuer = $2
                                       AND p.owner_subject = $3 AND p.revision = $4
@@ -310,6 +326,9 @@ impl PolicyDraftStore for PostgresPolicyDraftStore {
                                 &stored.etag,
                                 &base_etag,
                                 &self.ttl_secs(),
+                                &resource_pin.digest,
+                                &resource_pin.complete,
+                                &pin_json,
                             ],
                         )
                         .await
@@ -323,7 +342,11 @@ impl PolicyDraftStore for PostgresPolicyDraftStore {
                                 d AS (
                                     UPDATE greengateway.policy_drafts p
                                     SET published_etag = $5, revision = p.revision + 1,
-                                        updated_at = c.now
+                                        updated_at = c.now,
+                                        resource_snapshot_revision =
+                                            CASE WHEN p.resource_snapshot_revision = p.revision
+                                                 THEN p.revision + 1
+                                                 ELSE p.resource_snapshot_revision END
                                     FROM c
                                     WHERE p.draft_id = $1 AND p.owner_issuer = $2
                                       AND p.owner_subject = $3 AND p.revision = $4
@@ -381,9 +404,16 @@ fn summary_from_row(
     operation: &'static str,
 ) -> Result<PolicyDraftSummary, RepositoryError> {
     let invalid = |_| invalid_data(operation);
+    let revision: i64 = row.try_get(1).map_err(invalid)?;
+    let resource_pin = StoredResourcePin {
+        digest: row.try_get(9).map_err(invalid)?,
+        complete: row.try_get(10).map_err(invalid)?,
+        json: row.try_get(11).map_err(invalid)?,
+        revision: row.try_get(12).map_err(invalid)?,
+    };
     Ok(PolicyDraftSummary {
         draft_id: row.try_get(0).map_err(invalid)?,
-        revision: row.try_get(1).map_err(invalid)?,
+        revision,
         base_etag: row.try_get(2).map_err(invalid)?,
         candidate_etag: row.try_get(3).map_err(invalid)?,
         published_etag: row.try_get(4).map_err(invalid)?,
@@ -391,6 +421,7 @@ fn summary_from_row(
         updated_at: row.try_get(6).map_err(invalid)?,
         expires_at: row.try_get(7).map_err(invalid)?,
         expired: row.try_get(8).map_err(invalid)?,
+        resource_pin: resource_pin_from_stored(resource_pin, revision, operation)?,
     })
 }
 
@@ -399,7 +430,7 @@ fn record_from_row(
     operation: &'static str,
 ) -> Result<PolicyDraftRecord, RepositoryError> {
     let summary = summary_from_row(row, operation)?;
-    let candidate_json: String = row.try_get(9).map_err(|_| invalid_data(operation))?;
+    let candidate_json: String = row.try_get(13).map_err(|_| invalid_data(operation))?;
     let candidate = candidate_from_stored(&candidate_json, &summary.candidate_etag, operation)?;
     Ok(PolicyDraftRecord { summary, candidate })
 }

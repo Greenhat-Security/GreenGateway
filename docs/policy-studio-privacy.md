@@ -89,8 +89,10 @@ Candidate policies saved on the server
 
 **Retained**
 - The candidate policy, its owner (canonical issuer and subject), revision and
-  base ETag: standalone in the `policy_drafts` table of the policy history
-  database, cluster in `greengateway.policy_drafts`.
+  base ETag, and the resource snapshot it was last validated against (digests,
+  versions and the Connection collection ETag, no names or values): standalone
+  in the `policy_drafts` table of the policy history database, cluster in
+  `greengateway.policy_drafts`.
 - 24 hours after the last write (`POLICY_DRAFT_TTL_SECS` in
   `gateway/src/storage/policy_drafts.rs`, a compile-time ceiling, not
   configuration); publication does not extend it. An expired draft answers
@@ -102,7 +104,8 @@ Candidate policies saved on the server
 - Only the owner reads, lists, edits or publishes a draft; every other
   principal gets `404`.
 - `policy.draft_changed`, `policy.draft_published` and
-  `policy.draft_publish_refused` carry ids, revisions, ETags and reason codes.
+  `policy.draft_publish_refused` carry ids, revisions, ETags and reason codes,
+  and `policy.draft_changed` the resource snapshot digest.
 
 **Excluded**
 - Draft audit events carry no policy content (documented in
@@ -144,11 +147,12 @@ Impact replays over retained audit records
 - Standalone journal, in the policy history database
   ([standalone job recovery](policy-replay.md#standalone-job-recovery)): the
   job's owner and retry key as digests, the request digest, cutoff, window,
-  policy bindings and versions, and the aggregate result.
+  policy bindings and versions, the policy resource snapshot (versions and
+  digests), and the aggregate result.
 - Cluster rows of `greengateway.policy_replay_jobs`
   ([cluster jobs](policy-replay.md#cluster-jobs)): the admitting request's
   audit envelope (actor, request id, client address), both pinned policy
-  documents and the checkpoints, for at most 75 minutes after the job
+  documents, the policy resource snapshot and the checkpoints, for at most 75 minutes after the job
   finishes.
 - A result is kept 15 minutes after completion
   (`POLICY_REPLAY_RESULT_TTL` in `gateway/src/admin_policy_replays.rs`), then

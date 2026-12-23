@@ -148,6 +148,7 @@ fn spec(n: u8, owner: PolicyReplayOwner, key: Option<&str>, digest: &str) -> Pol
         first_position: Some(2),
         last_position: Some(4),
         max_records: 100_000,
+        resources: None,
     }
 }
 
@@ -237,6 +238,64 @@ async fn an_idempotency_key_names_one_job_per_owner() {
         .expect("the lookup runs")
         .is_none());
     assert_eq!(jobs.count().await, 1, "neither retry inserted a row");
+}
+
+/// The resource snapshot a job was admitted under is read back whole on any
+/// replica; a pin that does not describe its document is neither stored nor
+/// served, and a job recorded without one has none.
+#[tokio::test]
+async fn a_job_keeps_the_resources_it_was_admitted_under() {
+    let (jobs, _guard) = database!();
+    let digest = format!("sha256:{}", "d".repeat(64));
+    let pin = PolicyResourcePin {
+        digest: Some(digest.clone()),
+        complete: true,
+        snapshot: serde_json::json!({
+            "schema_version": "1.0.0",
+            "digest": digest,
+            "complete": true,
+            "components": { "tools": "sha256:tools" },
+        }),
+    };
+    let mut pinned = spec(1, owner("alice"), None, DIGEST_A);
+    pinned.resources = Some(pin.clone());
+    let created = jobs.queued(&pinned).await;
+    assert_eq!(created.spec, pinned);
+    let replica_b = jobs.store.as_holder(uuid::Uuid::new_v4());
+    let read = replica_b
+        .get(&owner("alice"), &pinned.job_id)
+        .await
+        .expect("get")
+        .expect("the job exists");
+    assert_eq!(read.spec.resources, Some(pin.clone()));
+    assert_eq!(claim(&replica_b).await.record.spec, pinned);
+
+    let unpinned = jobs.queued(&spec(2, owner("bob"), None, DIGEST_A)).await;
+    assert_eq!(unpinned.spec.resources, None);
+
+    let mut misdescribed = spec(3, owner("carol"), None, DIGEST_A);
+    misdescribed.resources = Some(PolicyResourcePin {
+        complete: false,
+        ..pin
+    });
+    let refused = jobs
+        .store
+        .create(&misdescribed, &documents())
+        .await
+        .expect_err("a pin that does not describe its snapshot is not stored");
+    assert_eq!(refused.kind(), RepositoryErrorKind::InvalidData);
+
+    jobs.execute(
+        "UPDATE greengateway.policy_replay_jobs SET resource_snapshot_complete = false \
+         WHERE resource_snapshot_json IS NOT NULL",
+    )
+    .await;
+    let refused = jobs
+        .store
+        .get(&owner("alice"), &pinned.job_id)
+        .await
+        .expect_err("a tampered pin is never served");
+    assert_eq!(refused.kind(), RepositoryErrorKind::InvalidData);
 }
 
 /// Pending and retained jobs are bounded per owner and per deployment in

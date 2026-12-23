@@ -7542,7 +7542,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::admin_policy_replays::standalone::recover#1",
-      "sha256": "6a886cc5674e8fe7b8dd073d4e925f1d8b1ab02a4ed1a6c21b02becd4cf320ef",
+      "sha256": "a8baaee0f02a7cdc540d0ad536229b16c9a8cedefdcbc82c7a6e763e54448e74",
       "owner": "GreenGateway maintainers",
       "purpose": "Read bounded and verified binding and result records into the standalone job registry; no network operations."
     },
@@ -12827,7 +12827,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::policy_drafts::summary_from_row#1",
-      "sha256": "9cd89ca573aa9bae93b82c4efe1852be2090e407d60cf70deafa8359fec5255d",
+      "sha256": "309d2e0d1013ba5f6b64882ecde633bcf02fcadaa10300acc216f48f41ef15fb",
       "owner": "GreenGateway maintainers",
       "purpose": "Decodes one standalone policy draft SQLite row; no network, process or HTTP authority."
     },
@@ -14750,7 +14750,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_policy_drafts::summary_from_row#1",
-      "sha256": "a6432740af4cb693ad2d8ac4988bbcc7b3e2c6561b54487dc165c932aa5e56be",
+      "sha256": "171e7f64ec284ed52ff5f99b2684be448d6e127c4d023b881fbf78c6cc0fa5e1",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
@@ -14760,7 +14760,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_policy_drafts::record_from_row#1",
-      "sha256": "ae843a09d2d9ddcc9681b74414416a3c6d2b283a4b75e5c98af5cac6a80b387c",
+      "sha256": "284668f0114b19a08c3c0588a7faddc7f393281873468f3cadcdb488f19d1886",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
@@ -14960,7 +14960,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_policy_replays::record_from_row#1",
-      "sha256": "a103ac321f72f345db773ab9e696a8f46201d013d93a27029a76d520aaf8f971",
+      "sha256": "10dc334c7fc5bf4e0dd5e387f75704e650ea93f51d3f9fbf1334e5a24ca72088",
       "owner": "policy replay contexts (#243)",
       "purpose": "PostgreSQL repository operations for cluster policy replay jobs through the shared infrastructure pool, under the policy_replay checkout class; no caller-selected HTTP authority and no new network or process capability."
     },

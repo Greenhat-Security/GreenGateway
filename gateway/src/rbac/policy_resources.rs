@@ -527,14 +527,7 @@ impl PolicyResourceSnapshot {
     /// synthetic evaluation reads neither, so `stale` never means the outcome
     /// differs. It is not staleness against a caller's pin (D6).
     pub(crate) fn freshness_against(&self, live: &PolicyResourceSnapshot) -> ResourceFreshness {
-        let recorded = self.binding_components();
-        let current = live.binding_components();
-        let mut reasons = Vec::new();
-        for (component, reason) in COMPARED_COMPONENTS {
-            if recorded.get(component) != current.get(component) {
-                reasons.push(reason);
-            }
-        }
+        let mut reasons = changed_components(&self.binding_components(), live);
         if !self.is_complete() || !live.is_complete() {
             reasons.push("resource_snapshot_incomplete");
         }
@@ -544,6 +537,69 @@ impl PolicyResourceSnapshot {
             FreshnessStatus::Stale
         };
         ResourceFreshness { status, reasons }
+    }
+}
+
+/// The `COMPARED_COMPONENTS` reasons for which `recorded` components are not
+/// `live`'s, in that order.
+fn changed_components(
+    recorded: &serde_json::Value,
+    live: &PolicyResourceSnapshot,
+) -> Vec<&'static str> {
+    let current = live.binding_components();
+    COMPARED_COMPONENTS
+        .into_iter()
+        .filter(|(component, _)| recorded.get(component) != current.get(component))
+        .map(|(_, reason)| reason)
+        .collect()
+}
+
+/// How the resources pinned to a policy draft or a replay job compare with
+/// the ones live now (issue #243, items 8 and 9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PinnedResourceFreshness {
+    pub(crate) freshness: ResourceFreshness,
+    /// Whether a pinned component has changed: what refuses a publication
+    /// that does not name the current snapshot, and a replay result offered
+    /// as evidence. A snapshot that is only incomplete does not, because
+    /// neither saving the draft or running the job again nor naming a
+    /// snapshot could clear that, and the cross-resource checks report it at
+    /// publication in any case.
+    pub(crate) resources_changed: bool,
+}
+
+/// [`PolicyResourceSnapshot::freshness_against`] for a snapshot read back
+/// from a draft or a replay job: `recorded` is its serialized form, or
+/// `None` when no pin was recorded, which is `unbound` and never `current`.
+pub(crate) fn pinned_resource_freshness(
+    recorded: Option<&serde_json::Value>,
+    live: &PolicyResourceSnapshot,
+) -> PinnedResourceFreshness {
+    let Some(recorded) = recorded else {
+        return PinnedResourceFreshness {
+            freshness: ResourceFreshness {
+                status: FreshnessStatus::Unbound,
+                reasons: vec!["binding_not_recorded"],
+            },
+            resources_changed: false,
+        };
+    };
+    let mut reasons = changed_components(&recorded["components"], live);
+    if recorded["schema_version"] != RESOURCE_SNAPSHOT_SCHEMA_VERSION {
+        reasons.push("resource_snapshot_schema_changed");
+    }
+    let resources_changed = !reasons.is_empty();
+    if recorded["complete"] != true || !live.is_complete() {
+        reasons.push("resource_snapshot_incomplete");
+    }
+    let status = if reasons.is_empty() {
+        FreshnessStatus::Current
+    } else {
+        FreshnessStatus::Stale
+    };
+    PinnedResourceFreshness {
+        freshness: ResourceFreshness { status, reasons },
+        resources_changed,
     }
 }
 
