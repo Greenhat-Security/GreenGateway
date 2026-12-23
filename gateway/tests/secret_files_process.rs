@@ -5,6 +5,7 @@
 
 use std::{
     fs,
+    io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     path::PathBuf,
     process::{Child, Command, Output, Stdio},
@@ -76,6 +77,23 @@ impl Drop for Running {
     }
 }
 
+/// Whether a gateway answers at `address`. An accepted connection alone does not
+/// say who accepted it, and the port was free for anyone until the gateway
+/// took it.
+fn answers_livez(address: SocketAddr) -> bool {
+    let Ok(mut stream) = TcpStream::connect(address) else {
+        return false;
+    };
+    let mut status = [0; 12];
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .and_then(|()| {
+            stream.write_all(b"GET /livez HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        })
+        .and_then(|()| stream.read_exact(&mut status))
+        .is_ok_and(|()| &status == b"HTTP/1.1 200")
+}
+
 fn text(output: &Output) -> String {
     format!(
         "{}{}",
@@ -98,12 +116,12 @@ fn the_serving_process_has_the_files_and_not_the_variables() {
             .expect("the gateway should start"),
     );
     let deadline = Instant::now() + Duration::from_secs(20);
-    while TcpStream::connect(address).is_err() {
+    while !answers_livez(address) {
         assert!(
             gateway.0.try_wait().expect("status is readable").is_none(),
-            "the gateway stopped before it listened"
+            "the gateway stopped before it answered"
         );
-        assert!(Instant::now() < deadline, "the gateway never listened");
+        assert!(Instant::now() < deadline, "the gateway never answered");
         thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(

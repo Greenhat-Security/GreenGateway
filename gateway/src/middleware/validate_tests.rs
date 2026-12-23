@@ -72,7 +72,7 @@ async fn bodyless_logout_exception_requires_enabled_exact_registered_post() {
         } else {
             Router::new().fallback(|| async { StatusCode::OK })
         }
-        .layer(from_fn_with_state(config, validate_request));
+        .layer(from_fn_with_state(Arc::new(config), validate_request));
         let response = router
             .oneshot(
                 Request::builder()
@@ -245,7 +245,7 @@ fn test_router(config: Config) -> Router {
 
     Router::new()
         .route("/", get(ok).post(ok))
-        .layer(from_fn_with_state(config, validate_request))
+        .layer(from_fn_with_state(Arc::new(config), validate_request))
 }
 
 /// Mirrors the production router, which registers the proxy fallback with
@@ -257,34 +257,36 @@ fn test_router_with_any_fallback(config: Config) -> Router {
 
     Router::new()
         .fallback(any(ok))
-        .layer(from_fn_with_state(config, validate_request))
+        .layer(from_fn_with_state(Arc::new(config), validate_request))
 }
 
 #[tokio::test]
-async fn rejects_connect_even_where_the_fallback_would_accept_every_method() {
-    let response = test_router_with_any_fallback(test_config(1024, vec!["application/json"]))
-        .oneshot(
-            Request::builder()
-                .method(Method::CONNECT)
-                .uri("/anything")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should complete");
+async fn rejects_connect_and_trace_even_where_the_fallback_would_accept_every_method() {
+    for method in [Method::CONNECT, Method::TRACE] {
+        let response = test_router_with_any_fallback(test_config(1024, vec!["application/json"]))
+            .oneshot(
+                Request::builder()
+                    .method(method.clone())
+                    .uri("/anything")
+                    .body(Body::empty())
+                    .expect("request should build"),
+            )
+            .await
+            .expect("request should complete");
 
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{method}");
+    }
 }
 
 #[tokio::test]
 async fn the_any_fallback_really_does_accept_other_methods() {
-    // Without this, the CONNECT test above would still pass if the fallback
+    // Without this, the test above would still pass if the fallback
     // silently stopped matching arbitrary methods, and the guard it is
     // meant to pin would go untested.
     let response = test_router_with_any_fallback(test_config(1024, vec!["application/json"]))
         .oneshot(
             Request::builder()
-                .method(Method::TRACE)
+                .method(Method::OPTIONS)
                 .uri("/anything")
                 .body(Body::empty())
                 .expect("request should build"),
@@ -815,7 +817,10 @@ async fn unrecognized_route_identity_keeps_default_upload_limit() {
     for route_id in [None, Some("another-route".to_owned())] {
         let app = Router::new()
             .fallback(|| async { StatusCode::OK })
-            .layer(from_fn_with_state(config.clone(), validate_request));
+            .layer(from_fn_with_state(
+                Arc::new(config.clone()),
+                validate_request,
+            ));
         let mut request = Request::builder()
             .method(Method::POST)
             .uri(upload)
@@ -944,7 +949,7 @@ async fn greenpm_research_upload_preflight_preserves_json_and_default_bounds() {
         }
         let app = Router::new()
             .fallback(|| async { StatusCode::OK })
-            .layer(from_fn_with_state(current, validate_request));
+            .layer(from_fn_with_state(Arc::new(current), validate_request));
         let mut request = Request::builder()
             .method(method)
             .uri(path)

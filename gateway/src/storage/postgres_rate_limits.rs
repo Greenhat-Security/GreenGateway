@@ -84,6 +84,39 @@ use super::{
     RepositoryError, RepositoryErrorKind,
 };
 
+const DECIDE_SQL: &str = "WITH upsert AS (
+     INSERT INTO greengateway.rate_limit_buckets AS b
+         (deployment_id, lane, key_digest, tat, allowed, updated_at)
+     VALUES ($1, $2, $3,
+         now() + CASE WHEN $5::double precision >= 0
+                      THEN make_interval(secs => $4::double precision)
+                      ELSE interval '0' END,
+         $5::double precision >= 0,
+         now())
+     ON CONFLICT (deployment_id, lane, key_digest) DO UPDATE SET
+         allowed = (GREATEST(b.tat, now(), b.updated_at)
+                       - GREATEST(now(), b.updated_at))
+             <= make_interval(secs => $5::double precision),
+         tat = CASE WHEN (GREATEST(b.tat, now(), b.updated_at)
+                             - GREATEST(now(), b.updated_at))
+                         <= make_interval(secs => $5::double precision)
+                    THEN GREATEST(b.tat, now(), b.updated_at)
+                         + make_interval(secs => $4::double precision)
+                    ELSE b.tat END,
+         updated_at = GREATEST(now(), b.updated_at)
+     RETURNING b.allowed AS allowed, (b.xmax = 0) AS inserted
+ ),
+ counted AS (
+     INSERT INTO greengateway.rate_limit_cardinality AS c (deployment_id, live)
+     SELECT $1, 1 FROM upsert WHERE upsert.inserted
+     ON CONFLICT (deployment_id) DO UPDATE SET live = c.live + 1
+     RETURNING c.live AS live
+ )
+ SELECT upsert.allowed, upsert.inserted,
+        (SELECT live FROM counted) AS live,
+        pg_catalog.set_config('synchronous_commit', 'off', true)
+ FROM upsert";
+
 const OPERATION_DECIDE: &str = "rate_limit_decide";
 const OPERATION_EVICT: &str = "rate_limit_evict";
 const OPERATION_CLEANUP: &str = "rate_limit_cleanup";
@@ -222,40 +255,13 @@ impl PostgresRateLimitStore {
             .ok_or_else(|| RepositoryError::new(RepositoryErrorKind::Timeout, OPERATION_DECIDE))?;
         let client = checkout(&self.pool, CheckoutClass::RateLimit).await?;
         let (allowed, inserted, live) = timed_operation(OPERATION_DECIDE, async {
+            let decide = client
+                .prepare_cached(DECIDE_SQL)
+                .await
+                .map_err(|error| classify_query(error, OPERATION_DECIDE))?;
             let row = client
                 .query_one(
-                    "WITH upsert AS (
-                         INSERT INTO greengateway.rate_limit_buckets AS b
-                             (deployment_id, lane, key_digest, tat, allowed, updated_at)
-                         VALUES ($1, $2, $3,
-                             now() + CASE WHEN $5::double precision >= 0
-                                          THEN make_interval(secs => $4::double precision)
-                                          ELSE interval '0' END,
-                             $5::double precision >= 0,
-                             now())
-                         ON CONFLICT (deployment_id, lane, key_digest) DO UPDATE SET
-                             allowed = (GREATEST(b.tat, now(), b.updated_at)
-                                           - GREATEST(now(), b.updated_at))
-                                 <= make_interval(secs => $5::double precision),
-                             tat = CASE WHEN (GREATEST(b.tat, now(), b.updated_at)
-                                                 - GREATEST(now(), b.updated_at))
-                                             <= make_interval(secs => $5::double precision)
-                                        THEN GREATEST(b.tat, now(), b.updated_at)
-                                             + make_interval(secs => $4::double precision)
-                                        ELSE b.tat END,
-                             updated_at = GREATEST(now(), b.updated_at)
-                         RETURNING b.allowed AS allowed, (b.xmax = 0) AS inserted
-                     ),
-                     counted AS (
-                         INSERT INTO greengateway.rate_limit_cardinality AS c (deployment_id, live)
-                         SELECT $1, 1 FROM upsert WHERE upsert.inserted
-                         ON CONFLICT (deployment_id) DO UPDATE SET live = c.live + 1
-                         RETURNING c.live AS live
-                     )
-                     SELECT upsert.allowed, upsert.inserted,
-                            (SELECT live FROM counted) AS live,
-                            pg_catalog.set_config('synchronous_commit', 'off', true)
-                     FROM upsert",
+                    &decide,
                     &[
                         &self.deployment_id,
                         &lane.as_str(),

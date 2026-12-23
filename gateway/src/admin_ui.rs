@@ -1,7 +1,7 @@
 //! admin ui boundary extracted from the application composition root.
 use super::*;
 
-pub(super) async fn admin_ui_index(State(state): State<AppState>) -> Response {
+pub(super) async fn admin_ui_index(State(state): State<Arc<AppState>>) -> Response {
     record_request(ADMIN_UI_ROUTE);
     admin_ui_index_response(
         &state.routes.admin,
@@ -11,7 +11,7 @@ pub(super) async fn admin_ui_index(State(state): State<AppState>) -> Response {
 }
 
 pub(super) async fn admin_ui_asset(
-    State(state): State<AppState>,
+    State(state): State<Arc<AppState>>,
     Path(path): Path<String>,
 ) -> Response {
     record_request(ADMIN_UI_ROUTE);

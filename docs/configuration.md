@@ -448,7 +448,7 @@ Maximum number of pending admin OIDC login states retained for one canonical cli
 
 Default: `16`
 
-Format and validation: must be an integer greater than `0`. The value is parsed and validated even when `ADMIN_LOGIN_PROVIDER` is unset. The client key uses the same trusted-proxy-aware canonical IP policy as the rest of GreenGateway: forwarding headers are honored only when `TRUST_PROXY_HEADERS=true` and the connection peer is within `TRUSTED_PROXY_CIDRS`; otherwise the connection peer address is used. This bound limits abuse from one source, while the process-wide limit remains the backstop for distributed traffic.
+Format and validation: must be an integer greater than `0`. The value is parsed and validated even when `ADMIN_LOGIN_PROVIDER` is unset. An IPv6 client is counted by its `/64` network. The client key uses the same trusted-proxy-aware canonical IP policy as the rest of GreenGateway: forwarding headers are honored only when `TRUST_PROXY_HEADERS=true` and the connection peer is within `TRUSTED_PROXY_CIDRS`; otherwise the connection peer address is used. This bound limits abuse from one source, while the process-wide limit remains the backstop for distributed traffic.
 
 ### GATEWAY_PUBLIC_URL
 
@@ -466,7 +466,7 @@ The protected-resource requirement applies to every credential type that can oth
 
 The [MCP client configuration templates](#mcp-client-templates) name this same resource identifier, `{GATEWAY_PUBLIC_URL}/mcp` in canonical form, and are refused with `409 Conflict` while this setting is unset; see the [MCP client guide](mcp-clients.md).
 
-An `https` value also says that clients reach the gateway over HTTPS, so every response then carries `Strict-Transport-Security: max-age=31536000`, unless the upstream already sends a policy of at least a year. A listener that terminates TLS itself (`TLS_CERT_FILE`, `ADMIN_TLS_CERT_FILE`) sends the header without this setting, and a request for `localhost` or a name under it never gets one. Subdomains are left out, because the gateway cannot know whether every other name under its host is served over HTTPS; a front proxy can send a wider policy.
+An `https` value also says that clients reach the gateway over HTTPS, so every response then carries `Strict-Transport-Security: max-age=31536000`, unless the upstream already sends a well-formed policy of at least a year. A listener that terminates TLS itself (`TLS_CERT_FILE`, `ADMIN_TLS_CERT_FILE`) sends the header without this setting, and a request for `localhost` or a name under it never gets one. Subdomains are left out, because the gateway cannot know whether every other name under its host is served over HTTPS; a front proxy can send a wider policy.
 
 ### AUDIT_DURABILITY
 
@@ -515,6 +515,8 @@ Default: empty, which disables the file sink. Audit events are always written to
 
 Format and validation: unset, empty, or whitespace-only values become `None`. Non-empty values must be valid Unicode and are used as a filesystem path. The file sink opens lazily on first write, appends one JSON event per line, and logs write/open failures without stopping request handling.
 
+On Unix the gateway creates a missing file with mode `0600`. An existing file keeps its mode. A log collector that runs as another account needs a file created for it beforehand, or an ACL.
+
 ### AUDIT_SQLITE_PATH
 
 Optional SQLite audit event store path for queryable local audit history.
@@ -522,6 +524,8 @@ Optional SQLite audit event store path for queryable local audit history.
 Default: empty, which disables the SQLite sink. In standalone mode this database is also the audit store of record the default `AUDIT_DURABILITY=required` needs, so leaving it empty requires `AUDIT_DURABILITY=best_effort`.
 
 Format and validation: unset, empty, or whitespace-only values become `None`. Non-empty values must be valid Unicode and are used as a filesystem path. When set, the gateway opens or creates the database at startup, creates the audit event schema and indexes if needed, and fans audit events out to SQLite in addition to stdout and any JSONL file sink. Startup also migrates older audit databases in place by adding any missing promoted payload columns used for indexed queries, including `payload_matched_rule_id` for rule hit counts. It also adds and backfills an indexed `timestamp_epoch_us` column used by retention pruning; the original timestamp column and index remain available for audit queries and compatibility.
+
+On Unix a standalone gateway creates each missing SQLite store it is configured with (`AUDIT_SQLITE_PATH`, `CONNECTIONS_SQLITE_PATH`, `DISCOVERY_SQLITE_PATH`, `POLICY_HISTORY_SQLITE_PATH`, `PRINCIPAL_SQLITE_PATH` and `SERVICE_TOKEN_SQLITE_PATH`) with mode `0600`, and SQLite gives the store's journal files the same mode. An existing store keeps its mode, so restrict one that an earlier release created: `chmod 600` on the database and on its `-wal` and `-shm` files.
 
 ### AUDIT_SQLITE_RETENTION_DAYS
 
@@ -1715,6 +1719,8 @@ Default: `50.0`
 
 Format and validation: must parse as a finite non-negative `f64`. The read lane uses a separate token bucket from mutating methods.
 
+An IPv6 client is counted by its `/64` network, in this lane and in the write lane, because one subscriber holds at least that many addresses. Audit events keep the exact address.
+
 ### RATE_LIMIT_READ_BURST
 
 Global pre-authentication read-lane token bucket burst size for `GET` and `HEAD` requests. Always enforced, regardless of any policy `rate_limits` override (see above).
@@ -1888,6 +1894,10 @@ authorization and token endpoints. A loopback HTTP issuer may also use
 loopback HTTP endpoints. Startup refuses an insecure endpoint before it
 installs the login provider or sends a client secret. Production and migration
 bundles also require an HTTPS cookie-session introspection endpoint.
+
+JWT types: a token whose JOSE header has a `typ` is accepted only when that is `JWT` or `at+jwt`, with or without `application/` and in any letter case; a token without one is accepted. An issuer signs its logout tokens, security events, DPoP proofs and request objects with the same keys, and none of them is a credential.
+
+Audience: set `audience` for every JWT provider. Without it the gateway accepts any token the issuer signs, including one made for another application, and logs a warning at startup.
 
 JWT algorithms: JWKS keys with `kty` `RSA` validate RS256 tokens, `kty` `EC` with `crv` `P-256` validates ES256 tokens, and `kty` `OKP` with `crv` `Ed25519` validates EdDSA tokens. Unsupported or incomplete keys are skipped during JWKS refresh.
 
@@ -2252,6 +2262,8 @@ Route entries may also set these optional per-upstream fields:
 - `openapi_spec_path`: filesystem path to a local OpenAPI 3.x JSON or YAML document for this upstream route's schema coverage.
 
 Per-route header validation rejects invalid header names or values, rejects adding hop-by-hop or gateway-managed headers such as `connection`, `host`, and `content-length`, and rejects adding or stripping `x-request-id`. The gateway owns the request-id header end to end: it removes any caller-supplied `x-request-id` before dispatching upstream and does not substitute one, so a caller cannot use it to poison upstream logs, and a route cannot re-introduce it. The request ID is still returned to the caller on the response and still correlates the gateway's own audit events. A route also cannot add and strip the same header.
+
+A caller's header that differs only in `_` for `-` from one the gateway removes or writes itself is removed too: `X_Forwarded_For`, `X_Request_Id`, or a respelling of a header this route adds or strips or its Connection authenticates with. CGI, WSGI and similar upstreams read both spellings as the same variable. Any other header with an underscore is forwarded.
 
 GreenGateway removes inbound `Authorization` and `Cookie` headers before proxying because those credentials belong to the gateway authentication boundary. An explicitly configured `forward_cookie_session` route can then reconstruct only the exact session validated by the authentication middleware and the configured CSRF cookie, after all normal header stripping. Unrelated cookies, mixed bearer/cookie credentials, ambiguous session cookies and untrusted identity headers are not delegated. The upstream must independently validate the session and enforce its own permissions. Legacy routes may still configure an upstream credential with `add_request_headers`, but this should be treated as a migration-only compatibility path because the literal value lives in environment configuration. Connection routes instead resolve every stored primary and additional binding only after authorization and egress validation, remove caller-supplied values for all Connection-owned credential headers, apply safe route transforms, and inject the complete operator credential set last. Adding or stripping any owned credential header in route configuration is rejected at startup and rechecked against live Connection changes at request time. A Connection that attests its caller also owns its `caller_assertion.header_name`: a caller-supplied value is removed, a route transform that names it is rejected the same way, and the signed assertion for the request's principal is written after the credential set; a request without a principal to attest is answered `403`. See [Signed caller assertions](connections/operator-guide.md#proxied-requests).
 

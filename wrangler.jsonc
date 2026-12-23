@@ -4,11 +4,12 @@
   "main": "cloudflare/src/index.ts",
   "compatibility_date": "2026-07-07",
   "workers_dev": true,
-  "preview_urls": true,
+  "preview_urls": false,
   "containers": [
     {
       "class_name": "GreenGatewayContainer",
       "image": "./Dockerfile",
+      "instance_type": "basic",
       "max_instances": 3
     }
   ],
@@ -33,6 +34,7 @@
     "AUTH_MODE": "required",
     "EGRESS_DENY_PRIVATE_IPS": "true",
     "GATEWAY_PUBLIC_URL": "",
+    "SHUTDOWN_DRAIN_DELAY_MS": "5000",
     "UPSTREAM_URL": ""
   }
 }

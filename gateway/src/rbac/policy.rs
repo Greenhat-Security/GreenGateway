@@ -185,6 +185,7 @@ where
     F: FnOnce(&Path, &Path) -> io::Result<()>,
 {
     let (temp_path, mut temp_file) = create_temp_policy_file(path)?;
+    keep_policy_file_mode(path, &temp_file);
 
     if let Err(source) = write_policy_file_contents(&mut temp_file, contents) {
         drop(temp_file);
@@ -200,6 +201,19 @@ where
     }
 
     Ok(())
+}
+
+/// Gives the replacement the mode the operator gave the policy file, so that an
+/// edit through the admin API does not make a restricted file readable by every
+/// account of the host. A file system without modes changes nothing.
+#[allow(dead_code)]
+fn keep_policy_file_mode(path: &Path, replacement: &fs::File) {
+    let Ok(current) = fs::metadata(path) else {
+        return;
+    };
+    if let Err(error) = replacement.set_permissions(current.permissions()) {
+        tracing::warn!(error = %error, "the policy file's mode could not be kept");
+    }
 }
 
 #[allow(dead_code)]
@@ -1737,6 +1751,25 @@ mod tests {
 
         assert_eq!(loaded, policy);
         assert_schema_accepts(&policy_schema_validator(), &value);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn persist_to_file_keeps_the_mode_the_operator_set() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let file = TempPolicyFile::new(r#"{ "schema_version": "0.1.0" }"#);
+        fs::set_permissions(file.path(), fs::Permissions::from_mode(0o600))
+            .expect("policy file should be restricted");
+        rich_policy()
+            .persist_to_file(file.path())
+            .expect("policy should persist atomically");
+
+        let mode = fs::metadata(file.path())
+            .expect("policy file should exist")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]

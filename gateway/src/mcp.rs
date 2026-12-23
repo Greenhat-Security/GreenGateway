@@ -92,7 +92,7 @@ impl McpState {
 }
 
 pub(crate) async fn mcp_endpoint(
-    State(app): State<crate::AppState>,
+    State(app): State<Arc<crate::AppState>>,
     request: AxumRequest<Body>,
 ) -> Response {
     let (mut parts, body) = request.into_parts();
@@ -105,7 +105,7 @@ pub(crate) async fn mcp_endpoint(
     }
     let request = AxumRequest::from_parts(parts, Body::from(body));
 
-    match app.mcp.service.oneshot(request).await {
+    match app.mcp.service.clone().oneshot(request).await {
         Ok(response) => response.map(Body::new).into_response(),
         Err(error) => match error {},
     }
@@ -2263,7 +2263,7 @@ mod tests {
             .route("/mcp", axum::routing::post(serve_mcp))
             .with_state(state.clone())
             .layer(axum::middleware::from_fn_with_state(
-                rbac_state.clone().with_revision_gate(Arc::new(gate)),
+                Arc::new(rbac_state.clone().with_revision_gate(Arc::new(gate))),
                 crate::middleware::rbac::rbac_middleware,
             ))
             .layer(axum::middleware::from_fn(admit_mcp_caller));

@@ -524,6 +524,46 @@ async fn expired_token_is_rejected() {
 }
 
 #[tokio::test]
+async fn a_token_typed_as_something_else_is_not_a_credential() {
+    let validator = validator(
+        default_cfg(),
+        Arc::new(NoopRevocationStore),
+        TEST_PUBLIC_KEY,
+    );
+    let mut claims = base_claims();
+    claims["exp"] = json!(future_timestamp());
+    for (typ, accepted) in [
+        (None, true),
+        (Some("JWT"), true),
+        (Some("at+jwt"), true),
+        (Some("application/at+JWT"), true),
+        (Some("logout+jwt"), false),
+        (Some("secevent+jwt"), false),
+        (Some("dpop+jwt"), false),
+        (Some("oauth-authz-req+jwt"), false),
+        (Some(""), false),
+    ] {
+        let mut header = Header::new(Algorithm::RS256);
+        header.typ = typ.map(str::to_owned);
+        header.kid = Some(KID.to_owned());
+        let key = EncodingKey::from_rsa_pem(TEST_PRIVATE_KEY.as_bytes())
+            .expect("test RSA private key should parse");
+        let token = encode(&header, &claims, &key).expect("test token should sign");
+        let result = validator
+            .validate_session(&SessionCredential::Bearer(token))
+            .await;
+        if accepted {
+            result.unwrap_or_else(|error| panic!("{typ:?} should be accepted: {error}"));
+        } else {
+            assert_invalid_session(
+                result.expect_err("another token type should be refused"),
+                INVALID_TOKEN,
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn wrong_issuer_is_rejected() {
     let mut cfg = default_cfg();
     cfg.issuer = Some("https://expected.example.test/".to_owned());

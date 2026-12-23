@@ -37,6 +37,28 @@ use super::{
     RepositoryError, RepositoryErrorKind,
 };
 
+const ACQUIRE_SQL: &str = "INSERT INTO greengateway.execution_leases AS l
+     (deployment_id, scope, slot, fence, holder_instance, invocation,
+      acquired_at, renewed_at, expires_at)
+ SELECT $1, $2, s.slot, nextval('greengateway.execution_lease_fence'),
+        $4::text::uuid, $5, now(), now(), now() + make_interval(secs => $6::double precision)
+ FROM generate_series(0, $3::integer - 1) AS s(slot)
+ WHERE NOT EXISTS (
+     SELECT 1 FROM greengateway.execution_leases e
+     WHERE e.deployment_id = $1 AND e.scope = $2 AND e.slot = s.slot
+       AND e.expires_at > now())
+ ORDER BY s.slot
+ LIMIT 1
+ ON CONFLICT (deployment_id, scope, slot) DO UPDATE SET
+     fence = EXCLUDED.fence,
+     holder_instance = EXCLUDED.holder_instance,
+     invocation = EXCLUDED.invocation,
+     acquired_at = now(),
+     renewed_at = now(),
+     expires_at = EXCLUDED.expires_at
+ WHERE l.expires_at <= now()
+ RETURNING l.slot, l.fence";
+
 const OPERATION_ACQUIRE: &str = "execution_lease_acquire";
 const OPERATION_RENEW: &str = "execution_lease_renew";
 const OPERATION_RELEASE: &str = "execution_lease_release";
@@ -153,29 +175,13 @@ impl ExecutionLeaseStore for PostgresExecutionLeaseStore {
         let holder = self.holder.to_string();
         let client = checkout(&self.pool, CheckoutClass::ExecutionLease).await?;
         timed_operation(OPERATION_ACQUIRE, async {
+            let acquire = client
+                .prepare_cached(ACQUIRE_SQL)
+                .await
+                .map_err(|error| classify_query(error, OPERATION_ACQUIRE))?;
             let row = client
                 .query_opt(
-                    "INSERT INTO greengateway.execution_leases AS l
-                         (deployment_id, scope, slot, fence, holder_instance, invocation,
-                          acquired_at, renewed_at, expires_at)
-                     SELECT $1, $2, s.slot, nextval('greengateway.execution_lease_fence'),
-                            $4::text::uuid, $5, now(), now(), now() + make_interval(secs => $6::double precision)
-                     FROM generate_series(0, $3::integer - 1) AS s(slot)
-                     WHERE NOT EXISTS (
-                         SELECT 1 FROM greengateway.execution_leases e
-                         WHERE e.deployment_id = $1 AND e.scope = $2 AND e.slot = s.slot
-                           AND e.expires_at > now())
-                     ORDER BY s.slot
-                     LIMIT 1
-                     ON CONFLICT (deployment_id, scope, slot) DO UPDATE SET
-                         fence = EXCLUDED.fence,
-                         holder_instance = EXCLUDED.holder_instance,
-                         invocation = EXCLUDED.invocation,
-                         acquired_at = now(),
-                         renewed_at = now(),
-                         expires_at = EXCLUDED.expires_at
-                     WHERE l.expires_at <= now()
-                     RETURNING l.slot, l.fence",
+                    &acquire,
                     &[
                         &self.deployment_id,
                         &scope,

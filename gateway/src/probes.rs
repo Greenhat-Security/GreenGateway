@@ -145,7 +145,7 @@ fn commit_storage_canary(connection: &mut rusqlite::Connection) -> rusqlite::Res
     Ok(())
 }
 
-pub(super) async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
+pub(super) async fn health(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
     record_request("/health");
     let upstream = match state.proxy.as_ref() {
         Some(proxy) => Some(proxy.upstream_health_response().await),
@@ -169,7 +169,7 @@ pub(super) async fn livez() -> impl IntoResponse {
     ))
 }
 
-pub(super) async fn startupz(State(state): State<AppState>) -> Response {
+pub(super) async fn startupz(State(state): State<Arc<AppState>>) -> Response {
     record_request("/startupz");
     let response = if state.lifecycle.startup_complete() {
         (
@@ -242,7 +242,7 @@ pub(super) async fn readiness_blocked_reason(
     None
 }
 
-pub(super) async fn readyz(State(state): State<AppState>) -> Response {
+pub(super) async fn readyz(State(state): State<Arc<AppState>>) -> Response {
     record_request("/readyz");
     let reason = readiness_blocked_reason(
         &state.lifecycle,
@@ -273,16 +273,16 @@ pub(super) async fn readyz(State(state): State<AppState>) -> Response {
     operational_response(response)
 }
 
-pub(super) async fn version(State(state): State<AppState>) -> Json<VersionResponse> {
+pub(super) async fn version(State(state): State<Arc<AppState>>) -> Json<VersionResponse> {
     record_request("/version");
     Json(VersionResponse {
         version: env!("CARGO_PKG_VERSION"),
         admin_login_configured: state.admin_login_configured,
-        admin_session: state.admin_session,
+        admin_session: state.admin_session.clone(),
     })
 }
 
-pub(super) async fn metrics_endpoint(State(state): State<AppState>) -> impl IntoResponse {
+pub(super) async fn metrics_endpoint(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     record_request("/metrics");
     publish_scrape_gauges(&state);
     operational_response((
@@ -333,7 +333,7 @@ pub(super) fn publish_scrape_gauges(state: &AppState) {
 }
 
 pub(super) async fn oauth_protected_resource_metadata_endpoint(
-    State(state): State<AppState>,
+    State(state): State<Arc<AppState>>,
 ) -> Response {
     let Some(metadata) = state.protected_resource_metadata.as_ref() else {
         return not_found(
@@ -355,7 +355,7 @@ pub(super) async fn oauth_protected_resource_metadata_endpoint(
 /// built from the current configuration can be served in time does the
 /// gateway answer `503` with `no-store`, so a verifier keeps what it holds.
 pub(super) async fn caller_assertion_jwks_endpoint(
-    State(state): State<AppState>,
+    State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Response {
     let Ok(document) = state.connections.caller_assertion_jwks().await else {
@@ -394,7 +394,7 @@ pub(super) async fn caller_assertion_jwks_endpoint(
 }
 
 pub(super) async fn proxy_fallback(
-    State(state): State<AppState>,
+    State(state): State<Arc<AppState>>,
     request: Request<Body>,
 ) -> Response {
     record_request(PROXY_FALLBACK_ROUTE);
@@ -414,8 +414,9 @@ pub(super) async fn proxy_fallback(
         &state.client_ip_policy,
     );
 
+    let guard = AdminCookieGuard::new(&state.audit_log, &request, &source_ip);
     let mut response = proxy.forward_request(request, &source_ip).await;
-    discard_admin_cookies(response.headers_mut());
+    guard.apply(response.headers_mut());
     // Proxy bodies are data, not trusted code on the gateway/admin origin.
     // A second enforced policy intersects with the upstream's policy.
     response.headers_mut().append(
@@ -425,29 +426,67 @@ pub(super) async fn proxy_fallback(
     response
 }
 
+/// Keeps an upstream's answer from touching the admin console's cookies, and
+/// records each answer that tried.
+pub(super) struct AdminCookieGuard<'a> {
+    audit: &'a audit::AuditLog,
+    source_ip: &'a str,
+    request_id: String,
+    route_id: Option<String>,
+}
+
+impl<'a> AdminCookieGuard<'a> {
+    /// Taken before the request is forwarded, which consumes it.
+    pub(super) fn new<B>(
+        audit: &'a audit::AuditLog,
+        request: &Request<B>,
+        source_ip: &'a str,
+    ) -> Self {
+        Self {
+            audit,
+            source_ip,
+            request_id: client_ip::request_id(request.headers(), request.extensions()),
+            route_id: request
+                .extensions()
+                .get::<upstream_route::ProxyRouteObservationContext>()
+                .and_then(|route| route.route_id.clone()),
+        }
+    }
+
+    /// The caller is not named: the request's own audit event, which has the
+    /// same request ID, does that. The caller did not choose this answer.
+    pub(super) fn apply(self, headers: &mut HeaderMap) {
+        let removed = discard_admin_cookies(headers);
+        if removed > 0 {
+            self.audit.emit(audit::AuditEvent::new(
+                audit::event::UPSTREAM_ADMIN_COOKIE_REJECTED,
+                self.request_id,
+                self.source_ip,
+                None,
+                json!({ "route_id": self.route_id, "removed": removed }),
+            ));
+        }
+    }
+}
+
 /// Removes any upstream `Set-Cookie` that names one of the admin console's own
-/// cookies. A browser files an upstream's cookies under the gateway's host, so
-/// an upstream could otherwise sign an operator in to a session of its choosing
-/// or end the one they have. Every other cookie passes unchanged.
-fn discard_admin_cookies(headers: &mut HeaderMap) {
-    if !headers
+/// cookies, and returns how many it removed. A browser files an upstream's
+/// cookies under the gateway's host, so an upstream could otherwise sign an
+/// operator in to a session of its choosing or end the one they have. Every
+/// other cookie passes unchanged.
+fn discard_admin_cookies(headers: &mut HeaderMap) -> usize {
+    let (removed, kept): (Vec<_>, Vec<_>) = headers
         .get_all(header::SET_COOKIE)
         .iter()
-        .any(names_admin_cookie)
-    {
-        return;
-    }
-    let kept = headers
-        .get_all(header::SET_COOKIE)
-        .iter()
-        .filter(|value| !names_admin_cookie(value))
         .cloned()
-        .collect::<Vec<_>>();
-    headers.remove(header::SET_COOKIE);
-    for value in kept {
-        headers.append(header::SET_COOKIE, value);
+        .partition(names_admin_cookie);
+    if !removed.is_empty() {
+        headers.remove(header::SET_COOKIE);
+        for value in kept {
+            headers.append(header::SET_COOKIE, value);
+        }
     }
-    tracing::warn!("an upstream tried to set an admin console cookie; it was removed");
+    removed.len()
 }
 
 /// Reads the name as loosely as a browser may: leading white space is skipped,
@@ -631,7 +670,7 @@ mod admin_cookie_tests {
         ] {
             headers.append(header::SET_COOKIE, HeaderValue::from_static(value));
         }
-        discard_admin_cookies(&mut headers);
+        assert_eq!(discard_admin_cookies(&mut headers), 4);
         assert_eq!(
             headers
                 .get_all(header::SET_COOKIE)

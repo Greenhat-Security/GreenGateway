@@ -3,6 +3,8 @@
 //! Performs cheap edge checks that can reject clearly invalid requests before
 //! route handlers run.
 
+use std::sync::Arc;
+
 use axum::{
     extract::{Request, State},
     middleware::Next,
@@ -101,7 +103,11 @@ pub(crate) fn request_shape_problem(
     }
 }
 
-pub async fn validate_request(State(config): State<Config>, req: Request, next: Next) -> Response {
+pub async fn validate_request(
+    State(config): State<Arc<Config>>,
+    req: Request,
+    next: Next,
+) -> Response {
     // A reverse proxy has no tunnel to offer, so CONNECT is never legitimate
     // here. This has to be an explicit method check rather than a routing
     // concern: the proxy fallback is registered with `any`, which matches every
@@ -112,6 +118,13 @@ pub async fn validate_request(State(config): State<Config>, req: Request, next: 
     // requests do carry a real `:path`. Rejecting here keeps turning on HTTP/2
     // from silently turning the gateway into an open tunnel.
     if req.method() == Method::CONNECT {
+        return method_not_supported(req.method());
+    }
+
+    // TRACE asks a server to repeat the request it received. Forwarded, it
+    // would show the caller what the gateway adds on the way: route headers
+    // and the addresses of the network behind it.
+    if req.method() == Method::TRACE {
         return method_not_supported(req.method());
     }
 
@@ -254,9 +267,9 @@ fn media_type(value: &str) -> &str {
 
 /// 501 rather than 405: 405 is for a method the server implements but the
 /// target resource does not allow, and it obliges us to send an `Allow` header
-/// enumerating what is permitted. The gateway supports CONNECT on no resource
-/// at all, and the fallback accepts every other method, so there is no honest
-/// `Allow` list to send.
+/// enumerating what is permitted. The gateway supports CONNECT and TRACE on no
+/// resource at all, and the fallback accepts every other method, so there is no
+/// honest `Allow` list to send.
 fn method_not_supported(method: &Method) -> Response {
     (
         StatusCode::NOT_IMPLEMENTED,

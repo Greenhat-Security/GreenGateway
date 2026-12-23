@@ -1774,7 +1774,7 @@ async fn a_paused_replica_stops_answering_while_the_deployment_holds_its_roster(
 /// audit append holds the stream lock.**
 ///
 /// Every audit append takes one deployment-wide advisory lock and holds it
-/// across client round trips until `COMMIT`. A replica frozen inside that
+/// across a client round trip until `COMMIT`. A replica frozen inside that
 /// gap would keep the lock, and every replica's audited requests with it,
 /// until PostgreSQL ended its session. The append's transaction carries an
 /// idle bound ([`AUDIT_APPEND_IDLE_TIMEOUT`]) so that end comes about a

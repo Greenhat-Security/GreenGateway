@@ -5,10 +5,11 @@ use super::*;
 /// outcome. Observe only that explicit rejection signal to avoid duplicate
 /// handler events or treating unrelated 403 responses as CSRF failures.
 pub(super) async fn admin_session_csrf_audit_middleware(
-    State((config, audit)): State<(config::Config, audit::AuditLog)>,
+    State(state): State<Arc<(config::Config, audit::AuditLog)>>,
     request: AxumRequest,
     next: axum::middleware::Next,
 ) -> Response {
+    let (config, audit) = &*state;
     let path = request.uri().path();
     let phase = if request.method() != Method::POST
         || request
@@ -32,7 +33,7 @@ pub(super) async fn admin_session_csrf_audit_middleware(
             client_ip::canonical_client_ip(
                 request.headers(),
                 request.extensions(),
-                &client_ip::ClientIpPolicy::from_config(&config),
+                &client_ip::ClientIpPolicy::from_config(config),
             ),
             None,
             json!({"phase": phase, "outcome": "denied", "reason": "csrf_rejected"}),
@@ -68,7 +69,11 @@ pub(super) async fn admin_auth_login_endpoint(
     let source_ip =
         client_ip::canonical_client_ip(&parts.headers, &parts.extensions, &state.client_ip_policy);
 
-    match state.login.begin_login(&source_ip).await {
+    match state
+        .login
+        .begin_login(&client_ip::client_limit_key(&source_ip))
+        .await
+    {
         Ok(start) => {
             if let Some(sessions) = &state.sessions {
                 if sessions

@@ -99,6 +99,27 @@ async fn strips_spoofed_headers_before_handler() {
 /// the reader they are aimed at. Each is asserted individually so that
 /// dropping one from the list fails here rather than being masked by the
 /// others.
+#[test]
+fn strips_identity_and_override_headers_spelled_with_underscores() {
+    let mut headers = HeaderMap::new();
+    for name in [
+        "x_user_id",
+        "x_remote-user",
+        "x_forwarded_client_cert",
+        "ssl_client_verify",
+        "x_http_method_override",
+        "x-method-override",
+        "x_application",
+    ] {
+        headers.insert(name, "caller".parse().expect("header value"));
+    }
+    strip_spoofable_headers(&mut headers);
+    assert_eq!(
+        headers.keys().map(|name| name.as_str()).collect::<Vec<_>>(),
+        ["x_application"]
+    );
+}
+
 #[tokio::test]
 async fn strips_every_client_certificate_assertion_header() {
     const ASSERTION_HEADERS: &[&str] = &[
@@ -322,6 +343,22 @@ async fn an_upstream_may_lengthen_the_https_policy_but_not_shorten_it() {
         (&["includeSubDomains"], HSTS_VALUE),
         (&["max-age=99999999; max-age=0"], HSTS_VALUE),
         (&["max-age=63072000", "max-age=0"], HSTS_VALUE),
+        (
+            &["max-age=63072000 ; ; future=\"token\""],
+            "max-age=63072000 ; ; future=\"token\"",
+        ),
+        // A browser may ignore all of a header that breaks the grammar.
+        (&["max-age=63072000; max-age"], HSTS_VALUE),
+        (&["max-age=63072000; max-age=63072000"], HSTS_VALUE),
+        (&["max-age=+63072000"], HSTS_VALUE),
+        (&["max-age=\"63072000"], HSTS_VALUE),
+        (
+            &["max-age=63072000; includeSubDomains; IncludeSubDomains"],
+            HSTS_VALUE,
+        ),
+        (&["max-age=63072000; includeSubDomains=true"], HSTS_VALUE),
+        (&["max-age=63072000; two words"], HSTS_VALUE),
+        (&["max-age=63072000; future="], HSTS_VALUE),
         // Not text a browser could read, so the gateway's own policy stands.
         (&["max-age=63072000; \u{e9}"], HSTS_VALUE),
     ] {

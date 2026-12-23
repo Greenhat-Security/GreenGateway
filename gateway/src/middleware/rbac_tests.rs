@@ -2278,7 +2278,7 @@ fn test_router(state: RbacState, principal: Option<Principal>) -> Router {
 
     Router::new()
         .fallback(any(ok))
-        .layer(from_fn_with_state(state, rbac_middleware))
+        .layer(from_fn_with_state(Arc::new(state), rbac_middleware))
         .layer(from_fn_with_state(principal, inject_principal))
         // Later axum layers run earlier, so this runs first. Production always
         // completes proxy-route classification before RBAC can short-circuit a
@@ -3274,7 +3274,7 @@ async fn kernel_adapter_blocks_missing_routing_facts_even_under_shadow_allow() {
     // turn into a contextless/default allow if the middleware order regresses.
     let router = Router::new()
         .fallback(any(unreachable_downstream))
-        .layer(from_fn_with_state(state, rbac_middleware));
+        .layer(from_fn_with_state(Arc::new(state), rbac_middleware));
     let response = router.oneshot(request(Method::GET, "/data")).await.unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(
@@ -3295,7 +3295,7 @@ async fn kernel_adapter_errors_block_without_downstream_effects_or_sensitive_dia
         let (state, capture) = test_state(test_policy(DefaultAction::Allow, &[], &[]), &[]);
         let router = Router::new()
             .fallback(any(unreachable_downstream))
-            .layer(from_fn_with_state(state, rbac_middleware));
+            .layer(from_fn_with_state(Arc::new(state), rbac_middleware));
         let mut req = request(Method::GET, "/data");
         req.extensions_mut()
             .insert(ProxyRouteClassificationCompleted);
@@ -3417,7 +3417,7 @@ fn durable_probe_router(
                 "ok"
             }
         }))
-        .layer(from_fn_with_state(state, rbac_middleware))
+        .layer(from_fn_with_state(Arc::new(state), rbac_middleware))
         .layer(from_fn_with_state(principal, inject_principal))
         .layer(from_fn(mark_routing_classified));
     (router, runs)
@@ -3427,7 +3427,7 @@ fn durable_probe_router(
 fn unreachable_router(state: RbacState, principal: Option<Principal>) -> Router {
     Router::new()
         .fallback(any(unreachable_downstream))
-        .layer(from_fn_with_state(state, rbac_middleware))
+        .layer(from_fn_with_state(Arc::new(state), rbac_middleware))
         .layer(from_fn_with_state(principal, inject_principal))
         .layer(from_fn(mark_routing_classified))
 }
@@ -3619,7 +3619,7 @@ async fn required_durability_holds_every_early_refusal_to_its_record() {
     durable.set(DurableBehaviour::Refuse);
     let response = Router::new()
         .fallback(any(unreachable_downstream))
-        .layer(from_fn_with_state(state, rbac_middleware))
+        .layer(from_fn_with_state(Arc::new(state), rbac_middleware))
         .oneshot(request(Method::GET, "/data"))
         .await
         .expect("request should complete");
@@ -3639,7 +3639,7 @@ async fn required_durability_holds_every_early_refusal_to_its_record() {
         ));
     let response = Router::new()
         .fallback(any(unreachable_downstream))
-        .layer(from_fn_with_state(state, rbac_middleware))
+        .layer(from_fn_with_state(Arc::new(state), rbac_middleware))
         .oneshot(req)
         .await
         .expect("request should complete");

@@ -45,11 +45,24 @@ The Policy Studio's Playwright tests gate its accessibility. They run in the req
 - has an axe violation of WCAG 2.0 or 2.1 level A or AA inside `main.policy-studio-page`, in light or dark theme, or an incomplete axe text-contrast result;
 - scrolls the page horizontally or clips content at 200% zoom (a 640x360 viewport, half the suite's 1280x720);
 - shows no visible focus indicator at a Tab stop of the keyboard flows, in normal colours and under forced colours (the focused style must differ from the same control's unfocused style, read with the pointer parked), or loses the cue of the selected view or section tab under forced colours;
+- still has a transition or an animation when the operator asks for reduced motion;
 - can no longer be driven by keyboard alone through editing and saving a draft, switching views, running a simulation, publishing with confirmation and cancel, running the stored suite, and generating an evidence package and reaching its download link.
 
-Not gated: non-text contrast (WCAG 1.4.11) and focus-appearance contrast (2.4.11 and 2.4.13), which axe does not test; screen-reader output; reduced motion. Each scan writes `axe-<scan>.json` under `test-results/`, which CI uploads as the `admin-ui-test-diagnostics` artifact.
+Not gated: non-text contrast (WCAG 1.4.11) and focus-appearance contrast (2.4.11 and 2.4.13), which axe does not test; the speech of an actual screen reader (the names, roles, states and reading order it is given are compared below). Each scan writes `axe-<scan>.json` under `test-results/`, which CI uploads as the `admin-ui-test-diagnostics` artifact.
 
 Known violations that cannot be fixed small are listed, each with a reason, in `STUDIO_ACCESSIBILITY_ALLOWLIST` in `tests/fixtures/accessibility.ts`. An entry names one rule and one element key in one scan, with how many elements it covers: an unlisted finding fails, a different number of elements fails, and an entry whose violation no longer occurs fails the test as stale. An entry is fixed or removed, never widened. Every check (axe, reflow and clipping) keys an element the same way, by its nearest labelled ancestor, its tag, stable id, role and component classes, and its accessible name, never by a React `useId` value or a position, so unrelated changes to the Studio do not make entries stale; the `findings` in each `axe-<scan>.json` are already keyed and counted. Axe scans run from the top of the page with every sticky element (the top bar, the Studio's aside) laid out as it is when not stuck, so no result depends on where the test scrolled; and each scan runs after explicit assertions on the state it names, never a fixed wait. The focus check compares each focus stop's style with the unfocused style of the same element, so an outline that is painted all the time does not count as a focus indicator, and it parks the pointer first and fails if the control is still hovered, so a hover style does not count either. An incomplete contrast result's key ends with the cause axe gives (for example `(shortTextContent)`), so an entry allows that cause only, and a leading ordinal in a label (a rule card's `#1`) is keyed as `#<n>`. The allowlist is triaged from the Linux CI output only: the system font stack gives different text metrics on other platforms, so a local Windows or macOS run may disagree with it.
+
+## Visual baselines
+
+`tests/policy-studio-visual.screenshot.spec.ts` compares Policy Studio with committed baselines in `tests/__screenshots__/`: a `.png` of the whole page, and a `.yml` of the accessibility tree inside `main`, which is what a screen reader reads from. It covers the rule editor, the rule editor with a gateway diagnostic, a simulation result (wide and narrow), a replay's impact, and the findings in dark theme. It runs in `admin-ui` through `npm run screenshots`. More than 200 differing pixels, any difference in the tree, or a missing baseline fails the job; the expected, actual and diff images are in the `admin-ui-test-diagnostics` artifact.
+
+After an intended change, update the baselines on Linux and review them with the rest of the diff:
+
+```sh
+npm run screenshots -- policy-studio-visual --update-snapshots=changed
+```
+
+The spec replaces the app's system font stack with Liberation and FreeFont, which `playwright install --with-deps` provides on Linux, and `tests/fixtures/fonts.conf` fixes how the browser draws them; the spec is skipped elsewhere. The other `*.screenshot.spec.ts` files capture images for review and compare none of them.
 
 ## Connections, Inventory, and Playground
 

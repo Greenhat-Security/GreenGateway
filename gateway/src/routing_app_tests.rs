@@ -3437,6 +3437,74 @@ async fn proxy_returns_504_when_streaming_upstream_body_idles_before_first_chunk
 }
 
 #[tokio::test]
+async fn an_upstream_answer_that_names_an_admin_cookie_is_audited() {
+    const PLANTED: &str = "__Host-ggw-admin-session-0011223344556677=planted; Path=/; Secure";
+    let upstream_addr = spawn_router(
+        Router::new()
+            .route(
+                "/app/plants",
+                get(|| async { ([(header::SET_COOKIE, PLANTED)], "ok") }),
+            )
+            .route(
+                "/app/own",
+                get(|| async { ([(header::SET_COOKIE, "theme=dark")], "ok") }),
+            ),
+    )
+    .await;
+    let mut route = path_route("/app", upstream_addr);
+    route.id = Some("app-route".to_owned());
+    let capture = audit::sink::tests::CaptureSink::default();
+    let audit_log = audit::AuditLog::new(Arc::new(capture.clone()) as Arc<dyn audit::AuditSink>);
+    let router = proxy_router(routing_proxy_config(vec![route]), audit_log);
+
+    for (path, request_id, cookies) in [
+        ("/app/plants", "plants-1", Vec::new()),
+        ("/app/own", "own-1", vec!["theme=dark"]),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(REQUEST_ID_HEADER, request_id)
+                    .body(Body::empty())
+                    .expect("request should build"),
+            )
+            .await
+            .expect("request should complete");
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(
+            response
+                .headers()
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .collect::<Vec<_>>(),
+            cookies
+        );
+    }
+
+    // The second request's own event comes after anything it could have
+    // recorded, so one rejection by then is all there is.
+    wait_for_delivered_audit_events(&capture, "the second request's event", |events| {
+        events
+            .iter()
+            .any(|event| event.event_type == "http.request_observed" && event.request_id == "own-1")
+    })
+    .await;
+    let rejected = capture
+        .events()
+        .into_iter()
+        .filter(|event| event.event_type == audit::event::UPSTREAM_ADMIN_COOKIE_REJECTED)
+        .collect::<Vec<_>>();
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(rejected[0].request_id, "plants-1");
+    assert_eq!(
+        rejected[0].payload,
+        json!({ "route_id": "app-route", "removed": 1 })
+    );
+}
+
+#[tokio::test]
 async fn proxied_documents_are_sandboxed_without_disabling_the_admin_ui() {
     let (address, _captured) = spawn_capture_upstream().await;
     let config = proxy_config(address);
@@ -4923,10 +4991,10 @@ async fn route_classification_is_marked_completed_for_every_path() {
         let router = Router::new()
             .fallback(axum::routing::get(classified))
             .layer(axum::middleware::from_fn_with_state(
-                ProxyDispatchState {
+                Arc::new(ProxyDispatchState {
                     classifier: None,
                     routes: GatewayRoutes::from_config(&config),
-                },
+                }),
                 crate::routing::proxy_dispatch_context_middleware,
             ));
         let response = router

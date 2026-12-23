@@ -475,6 +475,9 @@ impl JwtValidator {
 
     async fn decode(&self, token: &str) -> Result<JwtClaims, AuthError> {
         let header = decode_header(token).map_err(|_| invalid_token())?;
+        if !is_accepted_token_type(header.typ.as_deref()) {
+            return Err(invalid_token());
+        }
         let kid = header
             .kid
             .ok_or_else(|| AuthError::InvalidSession("unknown kid".to_owned()))?;
@@ -701,6 +704,25 @@ impl SessionValidator for JwtValidator {
     fn supports_bearer(&self) -> bool {
         true
     }
+}
+
+/// Whether a JOSE `typ` may name an access token or an ID token.
+///
+/// An issuer signs other JWTs with the same keys -- logout tokens, security
+/// events, DPoP proofs, signed requests -- and types them so that they are not
+/// taken for a credential (RFC 8725 section 3.11). A missing `typ` and plain
+/// `JWT` stay accepted, because most issuers type their access tokens no
+/// further. Media types compare without case, and `application/` may be left
+/// out (RFC 7515 section 4.1.9).
+fn is_accepted_token_type(typ: Option<&str>) -> bool {
+    let Some(typ) = typ else {
+        return true;
+    };
+    let typ = typ.to_ascii_lowercase();
+    matches!(
+        typ.strip_prefix("application/").unwrap_or(&typ),
+        "jwt" | "at+jwt"
+    )
 }
 
 #[derive(Deserialize)]

@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     audit::AuditLog,
     auth,
-    client_ip::{canonical_client_ip, ClientIpPolicy},
+    client_ip::{canonical_client_ip, client_limit_key, ClientIpPolicy},
     config::Config,
     metrics::{
         LOCK_POISON_RECOVERIES_TOTAL, RATE_LIMIT_BUCKETS, RATE_LIMIT_BUCKET_EVICTIONS_TOTAL,
@@ -834,14 +834,14 @@ const AUTHORITY_INDEPENDENT_PATHS: [&str; 5] =
     ["/health", "/livez", "/readyz", "/startupz", "/metrics"];
 
 pub async fn rate_limit_request(
-    State(state): State<RateLimitState>,
+    State(state): State<Arc<RateLimitState>>,
     req: Request,
     next: Next,
 ) -> Response {
     let lane = lane_for(req.method());
     let path = req.uri().path().to_owned();
     let client_ip = canonical_client_ip(req.headers(), req.extensions(), &state.client_ip_policy);
-    let key = format!("ip:{client_ip}");
+    let key = format!("ip:{}", client_limit_key(&client_ip));
     let limiter = state.global_limiter(lane);
     let shared = if AUTHORITY_INDEPENDENT_PATHS.contains(&path.as_str()) {
         SharedGate::None
@@ -863,7 +863,7 @@ pub async fn rate_limit_request(
 /// A selection the evaluator refuses, or cannot complete, refuses the request
 /// (see [`RateLaneRefusal`]); it never lets the request past unmetered.
 pub async fn policy_rate_limit_request(
-    State(state): State<RateLimitState>,
+    State(state): State<Arc<RateLimitState>>,
     req: Request,
     next: Next,
 ) -> Response {
@@ -1157,7 +1157,7 @@ mod tests {
 
         Router::new()
             .fallback(any(ok))
-            .layer(from_fn_with_state(state, rate_limit_request))
+            .layer(from_fn_with_state(Arc::new(state), rate_limit_request))
     }
 
     fn test_router_with_policy_layer(state: RateLimitState) -> Router {
@@ -1167,9 +1167,12 @@ mod tests {
 
         Router::new()
             .fallback(any(ok))
-            .layer(from_fn_with_state(state.clone(), policy_rate_limit_request))
+            .layer(from_fn_with_state(
+                Arc::new(state.clone()),
+                policy_rate_limit_request,
+            ))
             .layer(from_fn(inject_test_principal))
-            .layer(from_fn_with_state(state, rate_limit_request))
+            .layer(from_fn_with_state(Arc::new(state), rate_limit_request))
     }
 
     async fn inject_test_principal(mut req: Request, next: Next) -> Response {

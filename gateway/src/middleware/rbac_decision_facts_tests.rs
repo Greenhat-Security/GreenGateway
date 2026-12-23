@@ -212,7 +212,7 @@ async fn a_request_the_stage_refuses_to_answer_carries_no_decision_facts() {
     // Unclassified routing leaves a dispatch-scoped rule unanswerable.
     let unclassified = Router::new()
         .fallback(any(|| async { "ok" }))
-        .layer(from_fn_with_state(state, rbac_middleware));
+        .layer(from_fn_with_state(Arc::new(state), rbac_middleware));
     let response = unclassified
         .oneshot(request(Method::POST, "/api/items"))
         .await

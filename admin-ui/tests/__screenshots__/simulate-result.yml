@@ -1,0 +1,242 @@
+- main:
+  - region "Policy Studio":
+    - paragraph: Policy
+    - heading "Policy Studio" [level=2]
+    - text: Draft saved
+    - navigation "Rules workspace":
+      - link "Rulebase":
+        - /url: /admin/rules
+      - link "Builder":
+        - /url: /admin/policy/rules/editor
+      - link "Studio":
+        - /url: /admin/policy/studio
+      - link "Shadow review":
+        - /url: /admin/policy/shadow-review
+      - link "History":
+        - /url: /admin/policy/history
+    - status
+    - region "Your drafts":
+      - paragraph: Workspace
+      - heading "Your drafts" [level=3]
+      - text: 1 of 8
+      - paragraph: Drafts are kept on the gateway, visible only to you, and expire 24 hours after their last save. Editing one changes nothing live; only publishing does.
+      - list "Your policy drafts":
+        - listitem:
+          - code: pd_dddddddddddddddddddddddddddddddd
+          - text: Open Revision 2, saved
+          - time: 2026-10-28T09:30:00Z
+          - text: ", expires"
+          - time: 2026-10-29T09:30:00Z
+          - button "Open draft pd_dddddddddddddddddddddddddddddddd" [disabled]: Open now
+      - button "New draft from live policy"
+      - paragraph: Copies the live policy into a new draft pinned to its current revision.
+    - tablist "Policy Studio views":
+      - tab "Edit"
+      - tab "Suggestions"
+      - tab "Simulate" [selected]
+      - tab "Test"
+      - tab "Impact"
+      - tab "Optimize"
+      - tab "Evidence"
+    - group "Candidate":
+      - text: Candidate
+      - radio "The open draft Draft pd_dddddddddddddddddddddddddddddddd, revision 2." [checked]
+      - text: The open draft Draft pd_dddddddddddddddddddddddddddddddd, revision 2.
+      - radio "The live policy The policy the gateway enforces now, unchanged."
+      - text: The live policy The policy the gateway enforces now, unchanged.
+      - paragraph: Runs are pinned to live revision "sha256:workbench-live"; a candidate is sent as written and never stored.
+    - tabpanel "Simulate":
+      - region "Simulator":
+        - paragraph: Synthetic simulation
+        - heading "Simulator" [level=3]
+        - paragraph: Asks the gateway’s own evaluator what the live policy and the candidate decide for each case. Nothing is written, activated or stored, no rate bucket is charged and no upstream is contacted.
+        - region "Cases":
+          - paragraph: Synthetic cases
+          - heading "Cases" [level=3]
+          - text: 1 case
+          - paragraph: "Each case states a hypothetical request or tool question and the identity facts of a hypothetical caller, never a token, cookie, header or other credential. The Simulator and the Test view share these cases, and they are kept in this page only: copy the suite source to keep it."
+          - group "Case editing mode":
+            - button "Case editor" [pressed]
+            - button "Suite source"
+          - list "Cases":
+            - listitem:
+              - button "Edit case case-1": case-1 HTTP request
+          - text: New case kind
+          - combobox "New case kind":
+            - option "HTTP request" [selected]
+            - option "Tool question"
+            - option "Rendered tool request"
+            - option "Rate-limit selection"
+          - button "Add case"
+          - article "Case case-1":
+            - heading "Case case-1" [level=4]
+            - button "Move up" [disabled]
+            - button "Move down" [disabled]
+            - button "Duplicate"
+            - button "Remove case"
+            - text: Case id
+            - textbox "Case id": case-1
+            - paragraph: Unique in the suite. Results name the case by this id.
+            - text: Case description
+            - textbox "Case description"
+            - paragraph: Optional. Never repeated in results.
+            - text: Case kind
+            - combobox "Case kind":
+              - option "HTTP request" [selected]
+              - option "Tool question"
+              - option "Rendered tool request"
+              - option "Rate-limit selection"
+            - paragraph: "Asks the HTTP lane: direct rules, MCP alias identities, routes, host binding, defaults and shadow enforcement."
+            - text: Request method
+            - combobox "Request method": GET
+            - text: Request path
+            - textbox "Request path": /billing/exports/2026
+            - paragraph: An absolute path with no query, fragment, dot segments or percent-escapes.
+            - text: Request host
+            - textbox "Request host"
+            - paragraph: Optional, without a port. Empty means a request with no Host header.
+            - group "Request target":
+              - text: Request target Target kind
+              - combobox "Target kind":
+                - option "Served by the gateway itself" [selected]
+                - option "MCP endpoint alias"
+                - option "Proxied to an upstream"
+                - option "This gateway's own routing (Simulate only)"
+              - paragraph: "Routing facts are hypothetical: an upstream origin is only compared with rule matchers and is never contacted."
+            - group "Hypothetical caller":
+              - text: Hypothetical caller
+              - checkbox "Anonymous caller"
+              - text: Anonymous caller Subject
+              - textbox "Subject": synthetic-caller
+              - paragraph: A synthetic identifier, not a real user's.
+              - text: Issuer
+              - textbox "Issuer"
+              - paragraph: "Optional. Canonicalized as authentication does: a trailing / is dropped."
+              - text: Caller roles
+              - textbox "Caller roles": support
+              - paragraph: Comma-separated role names.
+              - text: Authentication method
+              - combobox "Authentication method":
+                - option "Bearer token" [selected]
+                - option "Session cookie"
+                - option "Service token"
+                - option "Client certificate"
+        - group "Simulation options":
+          - text: Simulation options Trace level
+          - combobox "Trace level":
+            - option "Outcome only"
+            - option "Outcome and the deciding element"
+            - option "Every HTTP evaluation stage" [selected]
+          - checkbox "As authored" [checked]
+          - text: As authored
+          - paragraph: The policy exactly as written.
+          - checkbox "Every shadow enforced" [checked]
+          - text: Every shadow enforced
+          - paragraph: What would block if every shadow rule and shadow mode were promoted. It cannot preview an allow a shadow rule was meant to become.
+        - button "Run simulation"
+        - status
+        - region "Simulation result":
+          - paragraph: Result
+          - heading "Simulation result" [level=3]
+          - text: 1 case
+          - paragraph:
+            - text: Simulated against draft pd_dddddddddddddddddddddddddddddddd, revision 2. Each answer is compared with live revision
+            - code: "\"sha256:workbench-live\""
+            - text: ; the candidate would be revision
+            - code: "\"sha256:workbench-inline\""
+            - text: .
+          - paragraph: "Each answer is the policy’s decision for the facts a case states, not a prediction that a real request would succeed. Not evaluated: authentication, csrf, request admission, rate capacity, egress, upstream."
+          - table "Candidate answers by projection":
+            - caption: Candidate answers by projection
+            - rowgroup:
+              - row "Projection Would forward Would block Unknown Shadowed denials Changed from live Rate override No rate override Rate undecided":
+                - columnheader "Projection"
+                - columnheader "Would forward"
+                - columnheader "Would block"
+                - columnheader "Unknown"
+                - columnheader "Shadowed denials"
+                - columnheader "Changed from live"
+                - columnheader "Rate override"
+                - columnheader "No rate override"
+                - columnheader "Rate undecided"
+            - rowgroup:
+              - row "As authored 1 0 0 1 1 0 0 0":
+                - rowheader "As authored"
+                - cell "1"
+                - cell "0"
+                - cell "0"
+                - cell "1"
+                - cell "1"
+                - cell "0"
+                - cell "0"
+                - cell "0"
+              - row "Every shadow enforced 0 1 0 0 1 0 0 0":
+                - rowheader "Every shadow enforced"
+                - cell "0"
+                - cell "1"
+                - cell "0"
+                - cell "0"
+                - cell "1"
+                - cell "0"
+                - cell "0"
+                - cell "0"
+          - paragraph: Promoting every shadow changes the candidate’s answer for 1 case.
+          - checkbox "Only cases whose answer changed"
+          - text: Only cases whose answer changed
+          - list "Simulated cases":
+            - listitem:
+              - article "Case case-1":
+                - heading "Case case-1" [level=4]
+                - text: HTTP request Δ Changed from live
+                - region "As authored, case case-1":
+                  - heading "As authored" [level=5]
+                  - paragraph: Live policy
+                  - 'list "Live policy: decision"':
+                    - listitem: Policy decision ✓ Allow
+                    - listitem: "Enforcement Not applicable: nothing to enforce"
+                    - listitem: Effect at this stage → Would forward
+                  - term: Reason
+                  - definition:
+                    - code: matched_rule
+                  - term: Decided by
+                  - definition: "route #1 (position 0), id billing, requires billing:read, permission granted"
+                  - group: Evaluation stages
+                  - paragraph: Candidate
+                  - 'list "Candidate: decision"':
+                    - listitem: Policy decision ✕ Deny
+                    - listitem: "Enforcement Shadow: a would-deny that is only observed"
+                    - listitem: Effect at this stage → Would forward
+                  - paragraph: Forwarded only because enforcement is shadow. A shadowed deny is still a deny, never an allow.
+                  - term: Reason
+                  - definition:
+                    - code: matched_rule
+                  - term: Decided by
+                  - definition: "rule #1 (position 0), id watch-billing-exports, action shadow"
+                - region "Every shadow enforced, case case-1":
+                  - heading "Every shadow enforced" [level=5]
+                  - paragraph: Live policy
+                  - 'list "Live policy: decision"':
+                    - listitem: Policy decision ✓ Allow
+                    - listitem: "Enforcement Not applicable: nothing to enforce"
+                    - listitem: Effect at this stage → Would forward
+                  - term: Reason
+                  - definition:
+                    - code: matched_rule
+                  - term: Decided by
+                  - definition: Not reported at this trace level
+                  - paragraph: Candidate
+                  - 'list "Candidate: decision"':
+                    - listitem: Policy decision ✕ Deny
+                    - listitem: "Enforcement Enforced: the denial blocks"
+                    - listitem: Effect at this stage ■ Would block
+                  - term: Reason
+                  - definition:
+                    - code: matched_rule
+                  - term: Decided by
+                  - definition: Not reported at this trace level
+                - paragraph: Promoting every shadow changes this answer.
+                - button "Expect the answer for case case-1 in tests": Expect this answer in tests
+          - paragraph:
+            - text: Request digest
+            - code: sha256:workbench-request
+            - text: ", evaluator gg-http-alias-v1, gateway 1.0.1."

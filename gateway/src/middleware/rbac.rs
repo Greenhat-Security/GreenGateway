@@ -1936,7 +1936,11 @@ async fn run_pinned(
     next.run(req).await
 }
 
-pub async fn rbac_middleware(State(state): State<RbacState>, req: Request, next: Next) -> Response {
+pub async fn rbac_middleware(
+    State(state): State<Arc<RbacState>>,
+    req: Request,
+    next: Next,
+) -> Response {
     // Pinned for the whole request once the gate admits it (cluster mode):
     // the proxy and the tool executor resolve every Connection target from
     // this snapshot, never from one a later reconcile installed mid-flight.

@@ -256,3 +256,43 @@ jobs:
           path: ${{ runner.temp }}/ha/capacity-raw.json
           if-no-files-found: ignore
           retention-days: 30
+
+  # Issue #243, V-ISO-04: the heaviest replay and analysis load a gateway
+  # admits, beside a steady request rate. Its budgets are absolute, like the
+  # ones above, and live in the script with the reason for each in
+  # `docs/performance/policy-load.md`. A job of its own, so that neither
+  # measurement runs on a machine busy with the other.
+  policy-load:
+    name: policy-load
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pinned build tools
+        uses: ./.github/actions/build-tools
+        with:
+          rust: ci
+          node: 'true'
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Build the release gateway
+        run: cargo build --release -p gateway --locked
+
+      - name: Measure the policy load budget
+        # The script fails when the load did not reach the gateway's bounds,
+        # so an idle run cannot pass.
+        run: node scripts/policy-load-budget.mjs --gateway target/release/gateway --output "${RUNNER_TEMP}/policy-load.json"
+
+      - name: Publish the policy load report
+        # Written before the budgets decide the exit code, so a failed night
+        # still has its numbers.
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: policy-load
+          path: ${{ runner.temp }}/policy-load.json
+          if-no-files-found: error
+          retention-days: 90

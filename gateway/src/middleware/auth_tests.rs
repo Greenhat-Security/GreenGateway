@@ -83,7 +83,7 @@ fn test_router(state: AuthState) -> Router {
         .route("/administrator", get(ok))
         .route("/admin-panel", get(ok))
         .route("/protected", get(principal).options(ok))
-        .layer(from_fn_with_state(state, auth_middleware))
+        .layer(from_fn_with_state(Arc::new(state), auth_middleware))
 }
 
 fn test_state(validator: Option<Arc<dyn SessionValidator>>) -> (AuthState, CaptureSink) {
@@ -589,7 +589,7 @@ async fn an_admitted_request_carries_its_credential_to_be_judged_again() {
                 },
             ),
         )
-        .layer(from_fn_with_state(state, auth_middleware));
+        .layer(from_fn_with_state(Arc::new(state), auth_middleware));
 
     let response = router
         .oneshot(protected_request(Some(&token)))
@@ -981,7 +981,7 @@ fn handler_probe(
                 }
             }),
         )
-        .layer(from_fn_with_state(state, auth_middleware));
+        .layer(from_fn_with_state(Arc::new(state), auth_middleware));
     (router, runs)
 }
 

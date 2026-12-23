@@ -142,6 +142,7 @@ mod lifecycle;
 mod mcp;
 mod metrics;
 mod middleware;
+mod owner_only;
 mod path_match;
 mod policy_analysis;
 #[cfg(test)]

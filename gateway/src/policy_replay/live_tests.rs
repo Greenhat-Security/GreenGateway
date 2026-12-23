@@ -224,7 +224,7 @@ fn live_router(
     Router::new()
         .route("/{*path}", any(ok))
         .layer(from_fn_with_state(
-            RbacState::new_with_mcp_route_paths(
+            Arc::new(RbacState::new_with_mcp_route_paths(
                 policy,
                 Vec::new(),
                 ClientIpPolicy::default(),
@@ -233,13 +233,16 @@ fn live_router(
                     crate::auth::protected_resource::MCP_RESOURCE_PATH.to_owned(),
                     ALIAS.to_owned(),
                 ],
-            ),
+            )),
             rbac_middleware,
         ))
         .layer(from_fn_with_state(classification, classify))
         .layer(from_fn_with_state(principal, authenticate))
         .layer(from_fn_with_state(
-            ObservationState::from_config(&crate::config::Config::test_defaults(), audit.clone()),
+            Arc::new(ObservationState::from_config(
+                &crate::config::Config::test_defaults(),
+                audit.clone(),
+            )),
             observation_middleware,
         ))
 }

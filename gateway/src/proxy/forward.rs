@@ -1477,6 +1477,7 @@ pub(super) fn attempt_headers(
 ) -> HeaderMap {
     let mut headers = strip_hop_by_hop_headers(inbound);
     strip_gateway_credentials(&mut headers);
+    strip_respelled_headers(&mut headers, policy, credential_headers);
     headers.remove(REQUEST_ID_HEADER);
     for credential_header in credential_headers {
         headers.remove(credential_header);
@@ -2513,6 +2514,44 @@ fn strip_gateway_credentials(headers: &mut HeaderMap) {
     headers.remove(header::COOKIE);
 }
 
+/// Removes a caller's header that differs only in `_` for `-` from one the
+/// gateway removes or writes itself.
+///
+/// CGI, WSGI and similar upstreams read `X_Forwarded_For` and
+/// `X-Forwarded-For` as the same variable, so a respelled header would reach
+/// the application as the gateway's own word. Any other header with an
+/// underscore is the application's and passes.
+fn strip_respelled_headers(
+    headers: &mut HeaderMap,
+    policy: &RouteRequestHeaderPolicy,
+    credential_headers: &[HeaderName],
+) {
+    let owned = credential_headers
+        .iter()
+        .chain(&policy.strip_request_headers)
+        .chain(policy.add_request_headers.iter().map(|(name, _)| name))
+        .collect::<Vec<_>>();
+    let respelled = headers
+        .keys()
+        .filter(|name| {
+            let dashed = name.as_str().replace('_', "-");
+            let is_same_variable =
+                |owned: &HeaderName| owned != *name && owned.as_str().replace('_', "-") == dashed;
+            owned.iter().any(|owned| is_same_variable(owned))
+                || dashed != name.as_str()
+                    && HeaderName::from_bytes(dashed.as_bytes()).is_ok_and(|dashed| {
+                        is_hop_by_hop_header(&dashed)
+                            || is_client_forwarding_header(&dashed)
+                            || dashed.as_str() == REQUEST_ID_HEADER
+                    })
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    for name in respelled {
+        headers.remove(name);
+    }
+}
+
 fn apply_route_request_header_policy(headers: &mut HeaderMap, policy: &RouteRequestHeaderPolicy) {
     for name in &policy.strip_request_headers {
         if name.as_str() == REQUEST_ID_HEADER {
@@ -3288,6 +3327,56 @@ mod tests {
         let encoded = serde_json::to_string(&event).unwrap();
         assert!(!encoded.contains("private-cookie-canary"));
         assert!(!encoded.contains("private-csrf-canary"));
+    }
+
+    #[test]
+    fn a_header_respelled_with_underscores_cannot_stand_in_for_the_gateways_own() {
+        let mut inbound = HeaderMap::new();
+        for name in [
+            "x_forwarded_for",
+            "x_forwarded-proto",
+            "x_real_ip",
+            "cf_connecting_ip",
+            "x_request_id",
+            "transfer_encoding",
+            "proxy_authorization",
+            "x_api_key",
+            "x_route_label",
+            "x-internal-flag",
+        ] {
+            inbound.insert(
+                HeaderName::from_static(name),
+                HeaderValue::from_static("caller"),
+            );
+        }
+        inbound.insert("x_application", HeaderValue::from_static("kept"));
+        let policy = RouteRequestHeaderPolicy {
+            cookie_session: None,
+            add_request_headers: vec![(
+                HeaderName::from_static("x-route-label"),
+                HeaderValue::from_static("billing"),
+            )],
+            strip_request_headers: vec![HeaderName::from_static("x_internal_flag")],
+        };
+
+        let forwarded = attempt_headers(
+            &inbound,
+            "203.0.113.8",
+            &policy,
+            &[HeaderName::from_static("x-api-key")],
+        );
+
+        let mut names = forwarded.keys().map(HeaderName::as_str).collect::<Vec<_>>();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                "x-forwarded-for",
+                "x-real-ip",
+                "x-route-label",
+                "x_application"
+            ]
+        );
     }
 
     #[test]

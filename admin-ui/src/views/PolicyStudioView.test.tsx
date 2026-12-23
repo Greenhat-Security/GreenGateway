@@ -828,6 +828,49 @@ describe('PolicyStudioView', () => {
     }
   });
 
+  it('settles a lost publication answer by reading, never by publishing again', async () => {
+    const PUBLISH = `/v1/admin/policy/drafts/${DRAFT_ID}/publish`;
+    const rows = [
+      { applied: true, shows: /The gateway confirms the publication/, live: '"sha256:live-2"' },
+      { applied: false, shows: /As of now the draft is still open/, live: LIVE_ETAG },
+    ];
+    for (const { applied, shows, live } of rows) {
+      cleanup();
+      clearMemoryToken();
+      const gateway = fakeGateway();
+      const fetchNormally = gateway.fetch.getMockImplementation()!;
+      gateway.fetch.mockImplementation(async (input, init) => {
+        const path = new URL(String(input), 'http://localhost').pathname;
+        if (init?.method !== 'POST' || path !== PUBLISH) {
+          return fetchNormally(input, init);
+        }
+        if (applied) {
+          await fetchNormally(input, init);
+        } else {
+          gateway.log.push({ method: 'POST', path, headers: new Headers(init.headers), body: null });
+        }
+        throw new TypeError('Failed to fetch');
+      });
+      renderStudio(gateway);
+      await openDraft();
+      fireEvent.change(screen.getByLabelText('Policy id'), { target: { value: 'next' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+      await screen.findByText('Revision 2 saved. The live policy is unchanged.', undefined, WAIT);
+      const publish = screen.getByRole('button', { name: 'Publish draft' }) as HTMLButtonElement;
+      await waitFor(() => expect(publish.disabled).toBe(false), WAIT);
+      fireEvent.click(publish);
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm publish' }));
+
+      expect(await screen.findByText(/did not confirm the publication/, undefined, WAIT)).toBeTruthy();
+      expect(screen.queryByText('Draft published')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Check the draft on the gateway' }));
+
+      expect(await screen.findByText(shows, undefined, WAIT), `applied: ${applied}`).toBeTruthy();
+      expect(gateway.live.etag).toBe(live);
+      expect(gateway.requests('POST', PUBLISH)).toHaveLength(1);
+    }
+  });
+
   it('keeps the edits of an expired draft and saves them as a new draft only when asked', async () => {
     const gateway = fakeGateway();
     renderStudio(gateway);

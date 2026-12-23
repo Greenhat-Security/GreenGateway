@@ -188,6 +188,10 @@ pub const UPSTREAM_STREAM_TERMINATED: &str = "upstream.stream_terminated";
 pub const UPSTREAM_WEBSOCKET_HANDSHAKE: &str = "upstream.websocket_handshake";
 pub const UPSTREAM_WEBSOCKET_CLOSED: &str = "upstream.websocket_closed";
 pub const UPSTREAM_GRPC_CALL: &str = "upstream.grpc_call";
+/// An upstream's answer named one of the admin console's own cookies, and the
+/// gateway removed it. Carries the route and how many were removed, never a
+/// cookie's name or value.
+pub const UPSTREAM_ADMIN_COOKIE_REJECTED: &str = "upstream.admin_cookie_rejected";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditEvent {
