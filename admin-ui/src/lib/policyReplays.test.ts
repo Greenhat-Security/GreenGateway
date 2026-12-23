@@ -125,6 +125,16 @@ describe('policy replay client', () => {
       projectReplayJob({ ...replayJob('interrupted'), failure: { reason: 'takeover_limit' } }),
     ).toMatchObject({ state: 'interrupted', failure: 'takeover_limit', result: null });
     expect(projectReplayJob(replayJob('interrupted'))).toBeNull();
+    // An older gateway does not compare resources; a malformed comparison is
+    // unreadable, never "unchanged".
+    expect(projectReplayJob(replayJob('queued'))?.resource_freshness).toBeNull();
+    expect(
+      projectReplayJob({
+        ...replayJob('queued'),
+        resource_freshness: { status: 'stale', reasons: ['tools_changed'] },
+      })?.resource_freshness,
+    ).toEqual({ status: 'stale', reasons: ['tools_changed'] });
+    expect(projectReplayJob({ ...replayJob('queued'), resource_freshness: 'current' })).toBeNull();
     expect(projectReplayJob({ ...replayJob('queued'), job_id: 'rpl_../../x' })).toBeNull();
   });
 

@@ -1130,14 +1130,14 @@ fn a_draft_pin_is_judged_from_its_stored_document() {
     let recorded = serde_json::to_value(&base).expect("serialize");
     let empty = PolicyResourceSnapshot::of(&PolicyResourceView::default());
 
-    let judged = draft_resource_freshness(Some(&recorded), &base);
+    let judged = pinned_resource_freshness(Some(&recorded), &base);
     assert_eq!(judged.freshness.status, FreshnessStatus::Current);
     assert!(!judged.resources_changed);
 
     let mut changed = view.clone();
     changed.configuration = Some(format!("sha256:{}", "d".repeat(64)));
     changed.security_revision = Some(7);
-    let judged = draft_resource_freshness(Some(&recorded), &PolicyResourceSnapshot::of(&changed));
+    let judged = pinned_resource_freshness(Some(&recorded), &PolicyResourceSnapshot::of(&changed));
     assert_eq!(judged.freshness.status, FreshnessStatus::Stale);
     assert_eq!(judged.freshness.reasons, vec!["configuration_changed"]);
     assert!(judged.resources_changed);
@@ -1146,14 +1146,14 @@ fn a_draft_pin_is_judged_from_its_stored_document() {
     let mut revisioned = view;
     revisioned.security_revision = Some(7);
     let judged =
-        draft_resource_freshness(Some(&recorded), &PolicyResourceSnapshot::of(&revisioned));
+        pinned_resource_freshness(Some(&recorded), &PolicyResourceSnapshot::of(&revisioned));
     assert_eq!(judged.freshness.status, FreshnessStatus::Current);
 
     // A component that can no longer be read has changed; one that never
     // could has not, though the draft is not current either.
-    assert!(draft_resource_freshness(Some(&recorded), &empty).resources_changed);
+    assert!(pinned_resource_freshness(Some(&recorded), &empty).resources_changed);
     let never_read = serde_json::to_value(&empty).expect("serialize");
-    let judged = draft_resource_freshness(Some(&never_read), &empty);
+    let judged = pinned_resource_freshness(Some(&never_read), &empty);
     assert_eq!(judged.freshness.status, FreshnessStatus::Stale);
     assert_eq!(
         judged.freshness.reasons,
@@ -1165,14 +1165,14 @@ fn a_draft_pin_is_judged_from_its_stored_document() {
     let mut reformatted = recorded;
     reformatted["schema_version"] = json!("0.9.0");
     assert_eq!(
-        draft_resource_freshness(Some(&reformatted), &base)
+        pinned_resource_freshness(Some(&reformatted), &base)
             .freshness
             .reasons,
         vec!["resource_snapshot_schema_changed"]
     );
-    assert!(draft_resource_freshness(Some(&json!({})), &base).resources_changed);
+    assert!(pinned_resource_freshness(Some(&json!({})), &base).resources_changed);
 
-    let judged = draft_resource_freshness(None, &base);
+    let judged = pinned_resource_freshness(None, &base);
     assert_eq!(judged.freshness.status, FreshnessStatus::Unbound);
     assert_eq!(judged.freshness.reasons, vec!["binding_not_recorded"]);
     assert!(!judged.resources_changed);

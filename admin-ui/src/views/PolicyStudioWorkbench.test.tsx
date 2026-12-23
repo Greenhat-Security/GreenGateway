@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { clearMemoryToken } from '../lib/auth';
 import { PolicyStudioView } from './PolicyStudioView';
+import { freshnessReasonText } from './policy-studio/suggestions/model';
 
 const DRAFT_ID = `pd_${'a'.repeat(32)}`;
 const JOB_ID = `rpl_${'b'.repeat(32)}`;
@@ -809,6 +810,9 @@ describe('Policy Studio workbench', () => {
     expect(within(impact).getByText(/No decisions: nothing in this window could be replayed/)).toBeTruthy();
     expect(within(impact).getByText(/does not cover the whole window and satisfies no gate/)).toBeTruthy();
     expect(within(impact).getByText(/The live policy changed since this job was pinned/)).toBeTruthy();
+    const changed = within(impact).getByText(/changed since this job started/);
+    expect(changed.textContent).toContain(freshnessReasonText('tools_changed'));
+    expect(changed.textContent).not.toContain(freshnessReasonText('resource_snapshot_incomplete'));
     expect(within(impact).queryByRole('region', { name: 'HTTP decisions' })).toBeNull();
 
     fireEvent.click(within(impact).getByRole('button', { name: 'Discard replay' }));
@@ -2046,6 +2050,9 @@ function replayJob(state: 'queued' | 'completed_incomplete') {
     request_digest: 'sha256:request',
     base: { source: 'active', etag: LIVE_ETAG, ...(finished ? { current: false } : {}) },
     candidate: { source: 'inline', etag: '"sha256:candidate-text"' },
+    resource_freshness: finished
+      ? { status: 'stale', reasons: ['tools_changed', 'resource_snapshot_incomplete'] }
+      : { status: 'current', reasons: [] },
     window: { from: '2026-10-27T10:00:00Z', to: '2026-10-28T10:00:00Z' },
     cutoff: { high_water: 12, selected_records: 2 },
     limits: { max_records: 500, deadline_ms: 60000 },

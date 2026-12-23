@@ -62,8 +62,8 @@ use super::*;
 use serde_json::value::RawValue;
 use storage::policy_drafts::{
     is_policy_draft_id, NewPolicyDraft, PolicyDraftChange, PolicyDraftCreated, PolicyDraftOwner,
-    PolicyDraftRecord, PolicyDraftResourcePin, PolicyDraftSummary,
-    MAX_POLICY_DRAFT_CANDIDATE_BYTES, POLICY_DRAFT_ID_PREFIX,
+    PolicyDraftRecord, PolicyDraftSummary, PolicyResourcePin, MAX_POLICY_DRAFT_CANDIDATE_BYTES,
+    POLICY_DRAFT_ID_PREFIX,
 };
 
 /// `POST .../policy/drafts`.
@@ -302,25 +302,26 @@ fn rfc3339_from_unix(seconds: i64) -> Option<String> {
 }
 
 /// The policy resource snapshot live now, without running a check.
-fn live_resource_snapshot(
+pub(super) fn live_resource_snapshot(
     rbac_state: &middleware::rbac::RbacState,
 ) -> rbac::policy_resources::PolicyResourceSnapshot {
     rbac::policy_resources::PolicyResourceSnapshot::of(&rbac_state.policy_resource_view())
 }
 
-/// The pin a candidate write records. Read before the candidate is
-/// validated, so a resource that changes in between leaves the draft stale
-/// rather than pinned to something it was not checked against.
-fn draft_resource_pin(
+/// The pin a candidate write or a replay job records. Read before the
+/// candidate is validated, so a resource that changes in between leaves the
+/// draft or job stale rather than pinned to something it was not checked
+/// against.
+pub(super) fn policy_resource_pin(
     snapshot: &rbac::policy_resources::PolicyResourceSnapshot,
-) -> ResponseResult<PolicyDraftResourcePin> {
+) -> ResponseResult<PolicyResourcePin> {
     let document = serde_json::to_value(snapshot).map_err(|error| {
         tracing::error!(error = %error, "failed to serialize a policy resource snapshot");
         Box::new(internal_server_error(
             "policy resource snapshot could not be serialized",
         ))
     })?;
-    Ok(PolicyDraftResourcePin {
+    Ok(PolicyResourcePin {
         digest: snapshot.digest().map(str::to_owned),
         complete: snapshot.is_complete(),
         snapshot: document,
@@ -330,8 +331,8 @@ fn draft_resource_pin(
 fn draft_freshness(
     summary: &PolicyDraftSummary,
     live: &rbac::policy_resources::PolicyResourceSnapshot,
-) -> rbac::policy_resources::DraftResourceFreshness {
-    rbac::policy_resources::draft_resource_freshness(
+) -> rbac::policy_resources::PinnedResourceFreshness {
+    rbac::policy_resources::pinned_resource_freshness(
         summary.resource_pin.as_ref().map(|pin| &pin.snapshot),
         live,
     )
@@ -775,7 +776,7 @@ pub(super) async fn policy_draft_create_endpoint(
         return *response;
     }
     let resources = live_resource_snapshot(rbac_state);
-    let resource_pin = match draft_resource_pin(&resources) {
+    let resource_pin = match policy_resource_pin(&resources) {
         Ok(pin) => pin,
         Err(response) => return *response,
     };
@@ -912,7 +913,7 @@ pub(super) async fn policy_draft_patch_endpoint(
         return *response;
     }
     let resources = live_resource_snapshot(rbac_state);
-    let resource_pin = match draft_resource_pin(&resources) {
+    let resource_pin = match policy_resource_pin(&resources) {
         Ok(pin) => pin,
         Err(response) => return *response,
     };
@@ -1878,7 +1879,7 @@ pub(super) async fn rule_suggestion_draft_endpoint(
         return *response;
     }
     let resources = live_resource_snapshot(rbac_state);
-    let resource_pin = match draft_resource_pin(&resources) {
+    let resource_pin = match policy_resource_pin(&resources) {
         Ok(pin) => pin,
         Err(response) => return *response,
     };

@@ -325,6 +325,7 @@ fn binding_from(spec: &PolicyReplayJobSpec) -> Option<ReplayJobBinding> {
         edit_count: usize::try_from(spec.edit_count).ok()?,
         stored,
         projections,
+        resources: spec.resources.clone(),
     })
 }
 
@@ -397,9 +398,13 @@ fn store_unavailable() -> Response {
     )
 }
 
-fn respond(status: StatusCode, record: &PolicyReplayJobRecord, current: Option<bool>) -> Response {
+fn respond(
+    status: StatusCode,
+    record: &PolicyReplayJobRecord,
+    live: Option<&LiveBindings>,
+) -> Response {
     match ClusterJob::from_record(record) {
-        Some(job) => respond_view(status, &job.view(), current),
+        Some(job) => respond_view(status, &job.view(), live),
         None => {
             tracing::error!("a stored policy replay job is not one this build reads");
             internal_server_error("policy replay job could not be read")
@@ -436,8 +441,8 @@ impl ClusterPolicyReplays {
         match self.store.find_idempotent(&owner(principal), key).await {
             Ok(None) => None,
             Ok(Some(record)) if record.spec.request_digest == request_digest => {
-                let current = base_etag_is_current(state, rbac_state, &record.spec.base_etag).await;
-                Some(respond(StatusCode::OK, &record, current))
+                let live = live_bindings(state, rbac_state, &record.spec.base_etag).await;
+                Some(respond(StatusCode::OK, &record, Some(&live)))
             }
             Ok(Some(_)) => Some(replay_idempotency_conflict()),
             Err(error) => {
@@ -454,6 +459,7 @@ impl ClusterPolicyReplays {
         principal: &auth::Principal,
         parts: &http::request::Parts,
         prepared: PreparedReplay,
+        admitted: &LiveBindings,
     ) -> Response {
         let owner = owner(principal);
         match self.store.precheck(&owner).await {
@@ -546,6 +552,7 @@ impl ClusterPolicyReplays {
             first_position: scope.cutoff.first_id,
             last_position: scope.cutoff.last_id,
             max_records: i32::try_from(scope.max_records).unwrap_or(i32::MAX),
+            resources: binding.resources.clone(),
         };
         let record = match self.store.create(&spec, &documents).await {
             Ok(PolicyReplayCreated::Created(record)) => record,
@@ -591,7 +598,7 @@ impl ClusterPolicyReplays {
             }
         }
         self.wake.notify_one();
-        let mut response = respond(StatusCode::ACCEPTED, &record, Some(true));
+        let mut response = respond(StatusCode::ACCEPTED, &record, Some(admitted));
         if let Ok(location) = HeaderValue::from_str(&format!("{}/{}", parts.uri.path(), id)) {
             response.headers_mut().insert(header::LOCATION, location);
         }
@@ -608,8 +615,8 @@ impl ClusterPolicyReplays {
     ) -> Response {
         match self.store.get(&owner(principal), job_id).await {
             Ok(Some(record)) => {
-                let current = base_etag_is_current(state, rbac_state, &record.spec.base_etag).await;
-                respond(StatusCode::OK, &record, current)
+                let live = live_bindings(state, rbac_state, &record.spec.base_etag).await;
+                respond(StatusCode::OK, &record, Some(&live))
             }
             Ok(None) => replay_job_not_found(),
             Err(error) => {

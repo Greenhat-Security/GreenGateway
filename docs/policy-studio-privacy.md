@@ -147,11 +147,12 @@ Impact replays over retained audit records
 - Standalone journal, in the policy history database
   ([standalone job recovery](policy-replay.md#standalone-job-recovery)): the
   job's owner and retry key as digests, the request digest, cutoff, window,
-  policy bindings and versions, and the aggregate result.
+  policy bindings and versions, the policy resource snapshot (versions and
+  digests), and the aggregate result.
 - Cluster rows of `greengateway.policy_replay_jobs`
   ([cluster jobs](policy-replay.md#cluster-jobs)): the admitting request's
   audit envelope (actor, request id, client address), both pinned policy
-  documents and the checkpoints, for at most 75 minutes after the job
+  documents, the policy resource snapshot and the checkpoints, for at most 75 minutes after the job
   finishes.
 - A result is kept 15 minutes after completion
   (`POLICY_REPLAY_RESULT_TTL` in `gateway/src/admin_policy_replays.rs`), then

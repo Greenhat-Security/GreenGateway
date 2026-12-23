@@ -35,7 +35,7 @@
 //!   from the authorities and the request's own inputs; a caller cannot
 //!   supply a result or a digest. A pinned `publication.etag` that is not the
 //!   stored document's is `409`, and so is a replay job whose candidate is
-//!   not the packaged document.
+//!   not the packaged document or whose policy resources have changed.
 //! - **Stores one run.** Every package is stored as a frozen run owned by
 //!   the caller for one hour, within the run store's per-owner and
 //!   per-deployment caps (a new run at a cap is refused, `429`), and its
@@ -376,6 +376,7 @@ async fn resolve_draft(
 /// policy with itself -- but the report says whether it was.
 async fn bound_replay_job(
     state: &PolicyAdminState,
+    rbac_state: &middleware::rbac::RbacState,
     jobs: &PolicyReplayJobs,
     principal: &auth::Principal,
     job_id: &str,
@@ -418,6 +419,19 @@ async fn bound_replay_job(
                     "reason": "policy_evidence_replay_binding_stale",
                     "candidate_etag": job.candidate_etag,
                     "policy_etag": candidate_etag,
+                })),
+            )
+                .into_response(),
+        ));
+    }
+    if let Some(freshness) = job.stale_resources(&live_resource_snapshot(rbac_state)) {
+        return Err(Box::new(
+            (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": "the policy resources changed after the replay job started; run the replay again",
+                    "reason": "policy_evidence_replay_resources_stale",
+                    "resource_freshness": freshness,
                 })),
             )
                 .into_response(),
@@ -812,6 +826,7 @@ pub(super) async fn policy_evidence_endpoint(
         None => None,
         Some(job_id) => match bound_replay_job(
             &state,
+            rbac_state,
             &replay_jobs,
             &principal,
             job_id,

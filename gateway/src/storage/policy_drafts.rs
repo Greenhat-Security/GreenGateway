@@ -63,9 +63,9 @@ pub const MAX_POLICY_DRAFTS: usize = 128;
 /// The largest candidate a draft stores, as its serialized JSON. With the
 /// deployment bound this caps what drafts can occupy at 128 MiB.
 pub const MAX_POLICY_DRAFT_CANDIDATE_BYTES: usize = 1024 * 1024;
-/// The largest resource snapshot a draft pins, as its serialized JSON
+/// The largest resource snapshot a draft or replay job pins, as its serialized JSON
 /// (migration 38's bound).
-pub(crate) const MAX_POLICY_DRAFT_RESOURCE_SNAPSHOT_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_POLICY_RESOURCE_SNAPSHOT_BYTES: usize = 16 * 1024;
 /// Expired rows removed per create, oldest expiry first, so cleanup work is
 /// bounded by the create rate rather than by how long drafts sat unused.
 pub(crate) const POLICY_DRAFT_PRUNE_BATCH: i64 = 64;
@@ -109,11 +109,12 @@ pub struct PolicyDraftOwner {
 }
 
 /// The policy resource snapshot a draft's candidate was last validated
-/// against (issue #243, items 8 and 9), as the snapshot itself serializes.
+/// against, or a replay job was admitted under (issue #243, items 8 and 9),
+/// as the snapshot itself serializes.
 /// `digest` and `complete` are its own members, held apart because the
 /// PostgreSQL columns constrain them.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PolicyDraftResourcePin {
+pub struct PolicyResourcePin {
     pub digest: Option<String>,
     pub complete: bool,
     pub snapshot: Value,
@@ -126,7 +127,7 @@ pub struct NewPolicyDraft<'a> {
     pub owner: &'a PolicyDraftOwner,
     pub base_etag: &'a str,
     pub candidate: &'a Policy,
-    pub resource_pin: &'a PolicyDraftResourcePin,
+    pub resource_pin: &'a PolicyResourcePin,
 }
 
 /// One compare-and-set write to an open, unexpired draft.
@@ -136,7 +137,7 @@ pub enum PolicyDraftChange<'a> {
     Candidate {
         candidate: &'a Policy,
         base_etag: &'a str,
-        resource_pin: &'a PolicyDraftResourcePin,
+        resource_pin: &'a PolicyResourcePin,
     },
     /// Record that the candidate was published as `published_etag`. Terminal:
     /// a published draft accepts no further change. The TTL is not extended,
@@ -158,7 +159,7 @@ pub struct PolicyDraftSummary {
     pub expires_at: i64,
     pub expired: bool,
     /// `None` for a draft last written by a build that recorded no pin.
-    pub resource_pin: Option<PolicyDraftResourcePin>,
+    pub resource_pin: Option<PolicyResourcePin>,
 }
 
 /// A draft with its validated candidate.
@@ -284,11 +285,11 @@ pub(crate) fn candidate_from_stored(
 
 /// A resource pin's document as both adapters store it.
 pub(crate) fn stored_resource_pin(
-    pin: &PolicyDraftResourcePin,
+    pin: &PolicyResourcePin,
     operation: &'static str,
 ) -> Result<String, RepositoryError> {
     let json = pin.snapshot.to_string();
-    if json.len() > MAX_POLICY_DRAFT_RESOURCE_SNAPSHOT_BYTES || !pin_describes_its_snapshot(pin) {
+    if json.len() > MAX_POLICY_RESOURCE_SNAPSHOT_BYTES || !pin_describes_its_snapshot(pin) {
         return Err(RepositoryError::invalid_parameter(
             operation,
             "resource_pin",
@@ -313,34 +314,72 @@ pub(crate) fn resource_pin_from_stored(
     stored: StoredResourcePin,
     draft_revision: i64,
     operation: &'static str,
-) -> Result<Option<PolicyDraftResourcePin>, RepositoryError> {
+) -> Result<Option<PolicyResourcePin>, RepositoryError> {
+    if stored.revision.is_some() != stored.json.is_some() {
+        return Err(RepositoryError::new(
+            RepositoryErrorKind::InvalidData,
+            operation,
+        ));
+    }
+    let pin = resource_pin_from_columns(stored.digest, stored.complete, stored.json, operation)?;
+    Ok(pin.filter(|_| stored.revision == Some(draft_revision)))
+}
+
+/// A pin read back from its digest, completeness and document columns:
+/// `None` when none was recorded, and refused when it is only partly there or
+/// its columns do not describe its document.
+pub(crate) fn resource_pin_from_columns(
+    digest: Option<String>,
+    complete: Option<bool>,
+    json: Option<String>,
+    operation: &'static str,
+) -> Result<Option<PolicyResourcePin>, RepositoryError> {
     let invalid = || RepositoryError::new(RepositoryErrorKind::InvalidData, operation);
-    let (complete, json, revision) = match (stored.complete, stored.json, stored.revision) {
-        (None, None, None) if stored.digest.is_none() => return Ok(None),
-        (Some(complete), Some(json), Some(revision)) => (complete, json, revision),
+    let (complete, json) = match (complete, json) {
+        (None, None) if digest.is_none() => return Ok(None),
+        (Some(complete), Some(json)) => (complete, json),
         _ => return Err(invalid()),
     };
-    if revision != draft_revision {
-        return Ok(None);
-    }
-    let pin = PolicyDraftResourcePin {
-        digest: stored.digest,
+    let pin = PolicyResourcePin {
+        digest,
         complete,
         snapshot: serde_json::from_str(&json).map_err(|_| invalid())?,
     };
     if !pin_describes_its_snapshot(&pin) {
         tracing::error!(
             operation,
-            "a stored policy draft's resource snapshot does not match its recorded digest; refusing it"
+            "a stored policy resource snapshot does not match its recorded digest; refusing it"
         );
         return Err(invalid());
     }
     Ok(Some(pin))
 }
 
+/// A pin read back from its document alone, whose digest and completeness
+/// are the document's own members.
+pub(crate) fn resource_pin_from_document(
+    json: &str,
+    operation: &'static str,
+) -> Result<PolicyResourcePin, RepositoryError> {
+    let snapshot: Value = serde_json::from_str(json)
+        .map_err(|_| RepositoryError::new(RepositoryErrorKind::InvalidData, operation))?;
+    let pin = PolicyResourcePin {
+        digest: snapshot["digest"].as_str().map(str::to_owned),
+        complete: snapshot["complete"] == true,
+        snapshot,
+    };
+    if !pin_describes_its_snapshot(&pin) {
+        return Err(RepositoryError::new(
+            RepositoryErrorKind::InvalidData,
+            operation,
+        ));
+    }
+    Ok(pin)
+}
+
 /// Whether the pin's digest and completeness are its document's own, and a
 /// complete snapshot has a digest.
-fn pin_describes_its_snapshot(pin: &PolicyDraftResourcePin) -> bool {
+fn pin_describes_its_snapshot(pin: &PolicyResourcePin) -> bool {
     pin.snapshot.get("digest").and_then(Value::as_str) == pin.digest.as_deref()
         && pin.snapshot.get("complete").and_then(Value::as_bool) == Some(pin.complete)
         && (!pin.complete || pin.digest.is_some())
@@ -702,13 +741,13 @@ impl SqlitePolicyDraftStore {
 
 /// A resource pin and its document, already serialized.
 struct SerializedPin {
-    resource_pin: PolicyDraftResourcePin,
+    resource_pin: PolicyResourcePin,
     json: String,
 }
 
 impl SerializedPin {
     fn of(
-        resource_pin: &PolicyDraftResourcePin,
+        resource_pin: &PolicyResourcePin,
         operation: &'static str,
     ) -> Result<Self, RepositoryError> {
         Ok(Self {

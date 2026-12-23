@@ -610,7 +610,8 @@ evaluator refused are all counted, by code.
 An executing worker emits `policy.replay_started` at admission and one of `policy.replay_completed`,
 `policy.replay_cancelled`, `policy.replay_failed` or
 `policy.replay_interrupted` when it ends. They carry
-the job id, the base and candidate ETags, the request digest, the projections,
+the job id, the base and candidate ETags, the request digest, the digest of
+the policy resource snapshot (on the start, `null` when it has none), the projections,
 the window and cutoff (the start also names a stored candidate by its
 `candidate_draft_id` and `candidate_draft_revision`, or its
 `candidate_version`), counts (the completion's `impact` member counts newly
@@ -650,7 +651,9 @@ A job's representation is always sent with `Cache-Control: no-store`.
 
 A job's representation (`policy-replay-job.v1`) states its state, the
 evaluator and gateway versions, the base ETag and whether it is still the
-active one (`base.current`), its `freshness`, the candidate's source and
+active one (`base.current`), its `freshness`, the digest of the policy
+resources it was admitted under (`resource_snapshot_digest`) and its
+`resource_freshness`, the candidate's source and
 ETag (with the `draft_id` and `draft_revision`, or the `version`, of a stored
 candidate), the projections, the window, the cutoff, the limits applied and its
 progress. A finished job adds `result_digest` and `result`, a
@@ -714,6 +717,23 @@ shape. `impact` is described in [Impact comparison](#impact-comparison).)
 | `stale` | `reason: base_changed`: the active policy changed after the job was pinned. The result stays the answer for the policies it was pinned to, but it is not evidence about the live policy, and must not be reused to justify a change to it: start a new job |
 | `unknown` | This response did not check (a cancellation's `202`, or a retry that raced its job's admission) |
 
+`resource_freshness` says whether the
+[policy resources](configuration.md) this gateway checks policies against are
+still the ones live when the job was admitted. It is `{"status", "reasons"}`,
+the form drafts use: `current`; `stale` with `gateway_build_changed`,
+`evaluator_changed`, `configuration_changed`, `egress_changed`,
+`tools_changed`, `connections_changed`, `resource_snapshot_schema_changed` or
+`resource_snapshot_incomplete`; `unbound` with `binding_not_recorded` for a job
+admitted by a release that recorded no snapshot; or `unknown`, as above. The
+cluster security revision alone never makes a job stale. The result does not
+change, but once a resource changed neither a
+[policy evidence package](policy-evidence.md) (`409
+policy_evidence_replay_resources_stale`) nor an
+[analysis](policy-analysis.md#observations-from-a-completed-replay) (`409
+policy_analysis_replay_resources_stale`) takes the job: run the replay again. A
+job that is `unbound`, or stale only because a snapshot was incomplete, is not
+refused.
+
 - **`source`** names what was read -- `standalone_audit_log`, or
   `cluster_audit_stream` for the [cluster reader](#the-cluster-reader), whose
   `high_water` is a stream position rather than a row id -- with the window,
@@ -755,7 +775,8 @@ The bounded worker still reads retained events from `AUDIT_SQLITE_PATH`. A
 start without an audit source returns `503 audit_evidence_unavailable`.
 
 The journal retains the job's owner and retry key as digests, the request
-digest, cutoff, window, policy bindings and versions. A completed audit
+digest, cutoff, window, policy bindings, versions and the policy resource
+snapshot (versions and digests only) the job was admitted under. A completed audit
 receipt precedes the transaction that makes the aggregate result available.
 A fresh process verifies the stored digests before serving a result. A crash
 before that transaction leaves an interrupted job with reason

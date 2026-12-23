@@ -44,8 +44,9 @@ analysis. The API accepts the same ID in the optional `replay_job_id` field
 for JSON output. The caller needs `admin:policy:read`, `admin:policy:analyze`,
 `admin:policy:simulate` and `admin:audit:read`. The gateway checks ownership,
 retention and both policy ETags before attaching the result. It returns 404 for
-an unknown or inaccessible job, 409 for an unfinished result or a different
-policy pair, and 503 if the cluster replay store is unavailable. Requesting
+an unknown or inaccessible job, 409 for an unfinished result, a different
+policy pair or a replay whose policy resources have changed since it started
+(`policy_analysis_replay_resources_stale`: run the replay again), and 503 if the cluster replay store is unavailable. Requesting
 SARIF with a replay ID returns 422.
 
 The optional `observed_replay` section binds the observations to the replay

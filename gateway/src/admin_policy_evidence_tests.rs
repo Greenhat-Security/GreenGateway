@@ -161,6 +161,19 @@ fn evidence_router(
     policy: &TempPolicyFile,
     audit_db: &TempDb,
 ) -> Router {
+    // These tests send more writes than the global write lane's default
+    // burst admits; that lane is not what they test.
+    evidence_router_with_write_burst(audit_log, policy, audit_db, 1_000)
+}
+
+/// [`evidence_router`] under another configuration, which is another
+/// resource snapshot.
+fn evidence_router_with_write_burst(
+    audit_log: audit::AuditLog,
+    policy: &TempPolicyFile,
+    audit_db: &TempDb,
+    write_burst: u32,
+) -> Router {
     let mut config = test_config(Vec::new());
     config.auth_enabled = false;
     // The retained source a replay job reads. The application's own records
@@ -169,9 +182,7 @@ fn evidence_router(
     // The history defaults to a database beside the policy file.
     config.policy_file = Some(policy.path.to_string_lossy().into_owned());
     config.rbac_exempt_paths.push(POLICY_ADMIN_ROUTE.to_owned());
-    // These tests send more writes than the global write lane's default
-    // burst admits; that lane is not what they test.
-    config.rate_limit_write_burst = 1_000;
+    config.rate_limit_write_burst = write_burst;
     let recorder = PrometheusBuilder::new().build_recorder();
     let app = gateway_app_with_process_started_at_and_overrides(
         config,
@@ -2607,4 +2618,94 @@ fn an_analysed_package_keeps_the_suppression_reason_out_of_logs_and_metrics() {
     let summarized = finding_with_code(&report["analysis"]["findings"], "rule_unreachable");
     assert_eq!(summarized["suppression"]["state"], "suppressed");
     assert_no_canary_logged_or_rendered(&canaries, &logged, &rendered);
+}
+
+/// A finished replay is evidence only about the resources it was admitted
+/// under (issue #243, items 8 and 9): once one changed, both routes that
+/// take a job refuse it, and running the replay again clears the refusal.
+#[tokio::test]
+async fn a_replay_whose_resources_changed_is_no_longer_evidence() {
+    let policy = policy_file();
+    let audit_db = TempDb::new("policy-evidence-stale-resources");
+    let audit_log = || {
+        audit::AuditLog::new(
+            Arc::new(audit::sink::tests::CaptureSink::new()) as Arc<dyn audit::AuditSink>
+        )
+    };
+    let router = evidence_router(audit_log(), &policy, &audit_db);
+    let initial = live_etag(&router).await;
+    let base = put_policy(&router, &first_document(), &initial).await;
+    let active = json!({ "source": "active" });
+    let job = finished_replay(&router, &base, active.clone()).await;
+    assert_eq!(
+        job["resource_freshness"],
+        json!({ "status": "current", "reasons": [] })
+    );
+    let pinned = job["resource_snapshot_digest"].clone();
+    assert!(pinned.is_string(), "{job}");
+    let package = |job: &Value| {
+        let mut body = evidence_body(1);
+        body["replay_job_id"] = job["job_id"].clone();
+        body
+    };
+    let analysis = |job: &Value| {
+        policy_admin_request(
+            Method::POST,
+            POLICY_ANALYSES_ADMIN_ROUTE,
+            admin(),
+            Some(
+                json!({
+                    "schema_version": "policy-analysis.v1",
+                    "base_etag": base,
+                    "candidate": active,
+                    "replay_job_id": job["job_id"],
+                })
+                .to_string(),
+            ),
+            None,
+        )
+    };
+    for response in [
+        request_evidence(&router, admin(), &package(&job)).await,
+        send(&router, analysis(&job)).await,
+    ] {
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    drop(router);
+
+    // The gateway restarts with changed configuration, on the same policy.
+    let router = evidence_router_with_write_burst(audit_log(), &policy, &audit_db, 999);
+    let stale = json!({ "status": "stale", "reasons": ["configuration_changed"] });
+    let uri = format!(
+        "{POLICY_REPLAYS_ADMIN_ROUTE}/{}",
+        job["job_id"].as_str().expect("job id")
+    );
+    let read = send(
+        &router,
+        policy_admin_request(Method::GET, &uri, admin(), None, None),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let read = json_body(read).await;
+    assert_eq!(read["resource_freshness"], stale);
+    assert_eq!(read["resource_snapshot_digest"], pinned);
+    assert_eq!(read["freshness"]["state"], "current");
+    assert_eq!(read["result"], job["result"], "the result is immutable");
+
+    let (status, refused) = refusal(request_evidence(&router, admin(), &package(&job)).await).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["reason"], "policy_evidence_replay_resources_stale");
+    assert_eq!(refused["resource_freshness"], stale);
+    let (status, refused) = refusal(send(&router, analysis(&job)).await).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["reason"], "policy_analysis_replay_resources_stale");
+
+    let again = finished_replay(&router, &base, active.clone()).await;
+    assert_ne!(again["resource_snapshot_digest"], pinned);
+    for response in [
+        request_evidence(&router, admin(), &package(&again)).await,
+        send(&router, analysis(&again)).await,
+    ] {
+        assert_eq!(response.status(), StatusCode::OK);
+    }
 }

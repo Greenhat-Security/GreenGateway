@@ -394,7 +394,10 @@ and a sequence on an override runs on the candidate's own limits.
 
 **Historical impact.** A replay job's result describes the candidate it
 replayed, so a job is bound only when its candidate's policy ETag is the
-packaged document's (`409 policy_evidence_replay_binding_stale` otherwise). Its
+packaged document's (`409 policy_evidence_replay_binding_stale` otherwise), and
+only while the policy resources it was admitted under are unchanged (`409
+policy_evidence_replay_resources_stale` otherwise; see
+[the replay's `resource_freshness`](policy-replay.md#the-result)). Its
 impact comparison is against the active policy the job was pinned to, so
 `predecessor_check` says whether that base is what the candidate replaces
 (`matches_predecessor`): a job started before publication, with the draft's
@@ -687,6 +690,7 @@ as before, and no retry key is offered.
 | `409` | `policy_draft_base_stale` | The live policy is no longer the one the draft is pinned to |
 | `409` | `policy_evidence_replay_job_unfinished` | The job holds no result: pending, failed, cancelled, interrupted or expired (`state` names which) |
 | `409` | `policy_evidence_replay_binding_stale` | The job's candidate is not the packaged document |
+| `409` | `policy_evidence_replay_resources_stale` | A policy resource changed after the job was admitted; `resource_freshness` names which. Run the replay again |
 | `410` | `policy_draft_expired` | The draft's TTL has passed |
 | `412` | `policy_draft_stale` | The draft changed since the `draft_etag` you named |
 | `413` | | The body exceeds `MAX_BODY_SIZE` or 2 MiB, whichever is lower |

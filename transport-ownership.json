@@ -7532,7 +7532,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::admin_policy_replays::standalone::recover#1",
-      "sha256": "6a886cc5674e8fe7b8dd073d4e925f1d8b1ab02a4ed1a6c21b02becd4cf320ef",
+      "sha256": "a8baaee0f02a7cdc540d0ad536229b16c9a8cedefdcbc82c7a6e763e54448e74",
       "owner": "GreenGateway maintainers",
       "purpose": "Read bounded and verified binding and result records into the standalone job registry; no network operations."
     },
@@ -14950,7 +14950,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_policy_replays::record_from_row#1",
-      "sha256": "a103ac321f72f345db773ab9e696a8f46201d013d93a27029a76d520aaf8f971",
+      "sha256": "10dc334c7fc5bf4e0dd5e387f75704e650ea93f51d3f9fbf1334e5a24ca72088",
       "owner": "policy replay contexts (#243)",
       "purpose": "PostgreSQL repository operations for cluster policy replay jobs through the shared infrastructure pool, under the policy_replay checkout class; no caller-selected HTTP authority and no new network or process capability."
     },

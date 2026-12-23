@@ -554,28 +554,29 @@ fn changed_components(
         .collect()
 }
 
-/// How the resources a policy draft was last validated against compare with
+/// How the resources pinned to a policy draft or a replay job compare with
 /// the ones live now (issue #243, items 8 and 9).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DraftResourceFreshness {
+pub(crate) struct PinnedResourceFreshness {
     pub(crate) freshness: ResourceFreshness,
-    /// Whether a component the draft was validated against has changed:
-    /// what refuses a publication that does not name the current snapshot.
-    /// A snapshot that is only incomplete does not, because neither saving
-    /// the draft again nor naming a snapshot could clear that, and the
-    /// cross-resource checks report it at publication in any case.
+    /// Whether a pinned component has changed: what refuses a publication
+    /// that does not name the current snapshot, and a replay result offered
+    /// as evidence. A snapshot that is only incomplete does not, because
+    /// neither saving the draft or running the job again nor naming a
+    /// snapshot could clear that, and the cross-resource checks report it at
+    /// publication in any case.
     pub(crate) resources_changed: bool,
 }
 
 /// [`PolicyResourceSnapshot::freshness_against`] for a snapshot read back
-/// from a draft: `recorded` is its serialized form, or `None` for a draft
-/// no pin was recorded for, which is `unbound` and never `current`.
-pub(crate) fn draft_resource_freshness(
+/// from a draft or a replay job: `recorded` is its serialized form, or
+/// `None` when no pin was recorded, which is `unbound` and never `current`.
+pub(crate) fn pinned_resource_freshness(
     recorded: Option<&serde_json::Value>,
     live: &PolicyResourceSnapshot,
-) -> DraftResourceFreshness {
+) -> PinnedResourceFreshness {
     let Some(recorded) = recorded else {
-        return DraftResourceFreshness {
+        return PinnedResourceFreshness {
             freshness: ResourceFreshness {
                 status: FreshnessStatus::Unbound,
                 reasons: vec!["binding_not_recorded"],
@@ -596,7 +597,7 @@ pub(crate) fn draft_resource_freshness(
     } else {
         FreshnessStatus::Stale
     };
-    DraftResourceFreshness {
+    PinnedResourceFreshness {
         freshness: ResourceFreshness { status, reasons },
         resources_changed,
     }

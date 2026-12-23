@@ -49,8 +49,8 @@ use crate::storage::{
     },
     policy_drafts::{
         is_policy_draft_id, NewPolicyDraft, PolicyDraftChange, PolicyDraftCreated,
-        PolicyDraftLimits, PolicyDraftOwner, PolicyDraftResourcePin,
-        MAX_POLICY_DRAFT_RESOURCE_SNAPSHOT_BYTES, POLICY_DRAFT_ID_PREFIX,
+        PolicyDraftLimits, PolicyDraftOwner, PolicyResourcePin, MAX_POLICY_RESOURCE_SNAPSHOT_BYTES,
+        POLICY_DRAFT_ID_PREFIX,
     },
     AnalysisSuppressionStore, AuditEventStore, PolicyDraftStore, PolicyHistory,
     PrincipalDirectoryStore, RepositoryError, RepositoryErrorKind, ServiceTokenStore,
@@ -3804,9 +3804,9 @@ fn contract_etag(policy: &Policy) -> String {
 }
 
 /// A resource pin whose digest is `digit` repeated.
-fn contract_resource_pin(digit: &str) -> PolicyDraftResourcePin {
+fn contract_resource_pin(digit: &str) -> PolicyResourcePin {
     let digest = format!("sha256:{}", digit.repeat(64));
-    PolicyDraftResourcePin {
+    PolicyResourcePin {
         digest: Some(digest.clone()),
         complete: true,
         snapshot: serde_json::json!({
@@ -4162,7 +4162,7 @@ pub(crate) async fn policy_draft_store_contract(
         .expect("the draft is still served");
     assert_eq!(left_behind.summary.revision, 2);
     assert_eq!(left_behind.summary.resource_pin, None);
-    let incomplete = PolicyDraftResourcePin {
+    let incomplete = PolicyResourcePin {
         digest: None,
         complete: false,
         snapshot: serde_json::json!({ "complete": false, "components": {} }),
@@ -4183,18 +4183,18 @@ pub(crate) async fn policy_draft_store_contract(
         .expect("the current revision wins");
     assert_eq!(repinned.summary.resource_pin, Some(incomplete.clone()));
     for misdescribed in [
-        PolicyDraftResourcePin {
+        PolicyResourcePin {
             digest: Some(format!("sha256:{}", "a".repeat(64))),
             ..incomplete.clone()
         },
-        PolicyDraftResourcePin {
+        PolicyResourcePin {
             complete: true,
             ..incomplete.clone()
         },
-        PolicyDraftResourcePin {
+        PolicyResourcePin {
             snapshot: serde_json::json!({
                 "complete": false,
-                "padding": "x".repeat(MAX_POLICY_DRAFT_RESOURCE_SNAPSHOT_BYTES),
+                "padding": "x".repeat(MAX_POLICY_RESOURCE_SNAPSHOT_BYTES),
             }),
             ..incomplete
         },
