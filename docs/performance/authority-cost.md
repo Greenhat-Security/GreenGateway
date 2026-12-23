@@ -20,22 +20,22 @@ authority.
 - **A checkout** is one `deadpool_postgres::Pool::get` through the shared
   boundary in [`storage/postgres.rs`](../../gateway/src/storage/postgres.rs)
   (`checkout`). It waits for a free slot when every connection is in use, then
-  either recycles an idle connection, which costs one `ROLLBACK` round trip
-  (`build_pool` sets `RecyclingMethod::Custom("ROLLBACK")`, sent over the
-  simple query protocol), or opens a new one, which costs a TCP connect, TLS
+  either recycles an idle connection, which costs one `BEGIN; ROLLBACK` round
+  trip (`RECYCLE_STATEMENT`, sent over the simple query protocol), or opens a new one, which costs a TCP connect, TLS
   and session startup. The wait is bounded by `DATABASE_ACQUIRE_TIMEOUT_MS`;
   creating and recycling are bounded by `DATABASE_CONNECT_TIMEOUT_MS`. A
   checkout that fails is classified exactly as before and refuses the caller,
   which answers `503`.
 - **A statement** is one SQL statement a store sends on the held connection.
   What it costs depends on how it is sent:
-  - Every parameterized or row-returning statement on these paths is passed
-    to tokio-postgres as SQL text, through `query`, `query_one`, `query_opt` or
-    `execute`. Nothing on these paths prepares a statement ahead of time or
-    uses `prepare_cached`; the audit sink's batch insert does, and it is not
-    a request-path checkout (see [Work that shares the pool but is not a
-    request](#work-that-shares-the-pool-but-is-not-a-request)). For SQL text,
-    tokio-postgres 0.7 first
+  - The lookups made on every request are prepared once per pooled connection
+    (`prepare_cached`) and then only executed: the rate-limit decision, the
+    JWT denylist lookup, the security-revision read, the service-token
+    verification and the tool lease acquisition. That is **one** round trip
+    each. The first use on a new connection adds one for the prepare.
+  - Every other parameterized or row-returning statement on these paths is
+    passed to tokio-postgres as SQL text, through `query`, `query_one`,
+    `query_opt` or `execute`. For SQL text, tokio-postgres 0.7 first
     prepares the statement (`Parse`, `Describe`, `Sync`) and waits for its
     parameter and row descriptions, then binds and executes it (`Bind`,
     `Execute`, `Sync`) and waits for the rows. That is **two** round trips,
@@ -49,7 +49,8 @@ authority.
   - `BEGIN`, `COMMIT` and `ROLLBACK` go through `batch_execute`, the simple
     query protocol: **one** round trip each.
 - **The rule the tables use**, on a warm pool: one round trip per checkout
-  (the recycle), two per SQL-text statement, one per `BEGIN` or `COMMIT`. A
+  (the recycle), one per prepared statement, two per SQL-text statement, one
+  per `BEGIN` or `COMMIT`. A
   checkout that has to open a connection replaces its recycle with the connect,
   TLS and startup exchanges, which is several round trips.
 - Every authority call takes its own checkout and returns the connection when
@@ -66,24 +67,26 @@ operation class.
 
 | Path | Checkouts | Statements | Round trips | Classes, in order |
 | --- | ---: | ---: | ---: | --- |
-| Protected HTTP route, JWT carrying `jti` | 3 | 3 | 9 | `rate_limit`, `credential_check`, `revision_check` |
-| Protected HTTP route, JWT without `jti` | 2 | 2 | 6 | `rate_limit`, `revision_check` |
-| Protected HTTP route, service token, cached verification | 3 | 3 | 9 | `rate_limit`, `revision_check`, `revision_check` |
-| Protected HTTP route, service token, verification miss | 4 | 4 | 12 | `rate_limit`, `revision_check`, `credential_check`, `revision_check` |
-| MCP `tools/call`, JWT carrying `jti`, tool without its own concurrency limit | 4 | 4 | 12 | `rate_limit`, `credential_check`, `revision_check`, `execution_lease` |
-| Admin policy write (`PUT /v1{ADMIN_PREFIX}/policy`), admin session over a token carrying `jti` | 5 | 12 | 27 | `rate_limit`, `credential_check`, `revision_check`, `security_state_read`, `control_plane_write` |
+| Protected HTTP route, JWT carrying `jti` | 3 | 3 | 6 | `rate_limit`, `credential_check`, `revision_check` |
+| Protected HTTP route, JWT without `jti` | 2 | 2 | 4 | `rate_limit`, `revision_check` |
+| Protected HTTP route, service token, cached verification | 3 | 3 | 6 | `rate_limit`, `revision_check`, `revision_check` |
+| Protected HTTP route, service token, verification miss | 4 | 4 | 8 | `rate_limit`, `revision_check`, `credential_check`, `revision_check` |
+| MCP `tools/call`, JWT carrying `jti`, tool without its own concurrency limit | 4 | 4 | 8 | `rate_limit`, `credential_check`, `revision_check`, `execution_lease` |
+| Admin policy write (`PUT /v1{ADMIN_PREFIX}/policy`), admin session over a token carrying `jti` | 5 | 12 | 24 | `rate_limit`, `credential_check`, `revision_check`, `security_state_read`, `control_plane_write` |
 
-Every statement in the first five rows is SQL text, so each of those checkouts
-costs three round trips: the recycle, the prepare and the execute. The admin
-policy write is four such checkouts and one commit checkout of fifteen (see
-[Admin mutations](#admin-mutations)).
+Every statement in the first five rows is prepared, so each of those checkouts
+costs two round trips: the recycle and the execute. The admin policy write is
+three such checkouts, one of three round trips for an SQL-text read, and one
+commit checkout of fifteen (see [Admin mutations](#admin-mutations)). With
+`AUDIT_DURABILITY=required` a request also waits for its audit commits, which
+[are counted separately](#work-that-shares-the-pool-but-is-not-a-request).
 
-Add one checkout, one statement and three round trips wherever a policy
+Add one checkout, one statement and two round trips wherever a policy
 rate-limit rule matches the request, and the costs in
 [When the replica is behind](#when-the-replica-is-behind) when it is not
 current. A service-token verification for a revoked, expired or unknown token
-is two statements rather than one, so five round trips for that checkout rather
-than three.
+is two statements rather than one, so four round trips for that checkout rather
+than two.
 
 ## The shared front
 
@@ -92,10 +95,10 @@ earlier).
 
 | Layer | When it consults the authority | Checkouts | Statements | Round trips | Class | Operation |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| Global rate limit, [`middleware/rate_limit.rs`](../../gateway/src/middleware/rate_limit.rs) `rate_limit_request` | Every request the local limiter allowed, except `/health`, `/livez`, `/readyz`, `/startupz` and `/metrics` | 1 | 1 | 3 | `rate_limit` | `rate_limit_decide` |
-| Authentication, [`middleware/auth.rs`](../../gateway/src/middleware/auth.rs) | Depends on the credential; see below | 0-2 | 0-3 | 0-8 | see below | see below |
-| Policy rate limit, `policy_rate_limit_request` | Only when a policy rate-limit rule matches the principal, method and path | 1 | 1 | 3 | `rate_limit` | `rate_limit_decide` |
-| RBAC gate, [`middleware/rbac.rs`](../../gateway/src/middleware/rbac.rs) through `ClusterSecurityRuntime::admit` | Protected data-plane and MCP routes; admin routes use the admin gate instead | 1 | 1 | 3 | `revision_check` | `policy_revision_read` |
+| Global rate limit, [`middleware/rate_limit.rs`](../../gateway/src/middleware/rate_limit.rs) `rate_limit_request` | Every request the local limiter allowed, except `/health`, `/livez`, `/readyz`, `/startupz` and `/metrics` | 1 | 1 | 2 | `rate_limit` | `rate_limit_decide` |
+| Authentication, [`middleware/auth.rs`](../../gateway/src/middleware/auth.rs) | Depends on the credential; see below | 0-2 | 0-3 | 0-6 | see below | see below |
+| Policy rate limit, `policy_rate_limit_request` | Only when a policy rate-limit rule matches the principal, method and path | 1 | 1 | 2 | `rate_limit` | `rate_limit_decide` |
+| RBAC gate, [`middleware/rbac.rs`](../../gateway/src/middleware/rbac.rs) through `ClusterSecurityRuntime::admit` | Protected data-plane and MCP routes; admin routes use the admin gate instead | 1 | 1 | 2 | `revision_check` | `policy_revision_read` |
 
 A local-limiter denial spends no round trip. A decision that creates a new
 bucket and pushes the live count past `RATE_LIMIT_MAX_BUCKETS` adds one bounded
@@ -110,17 +113,17 @@ request, and the next key past the bound evicts the excess.
 
 - **JWT bearer.** Signature and claims are verified in process. A token that
   carries a `jti` (required with `JWT_REQUIRE_JTI`) is looked up in the shared
-  denylist: one checkout, one statement, three round trips
+  denylist: one checkout, one statement, two round trips
   ([`postgres_jwt_revocations.rs`](../../gateway/src/storage/postgres_jwt_revocations.rs)
   `is_revoked`, class `credential_check`, operation `jwt_revocation_lookup`).
   A token without one costs nothing here.
 - **Service token** (`ggw_` prefix). The validator reads the security revision
   on every request (class `revision_check`, operation `policy_revision_read`,
-  three round trips), then serves a cached verification only if it was made at
+  two round trips), then serves a cached verification only if it was made at
   that same revision and is inside `SERVICE_TOKEN_CACHE_TTL_MS`. Otherwise it
   verifies: one checkout, then one `UPDATE ... RETURNING` for a live token
-  (three round trips in all), or that plus one `SELECT` to say why a token is
-  not live (five)
+  (two round trips in all), or that plus one SQL-text `SELECT` to say why a
+  token is not live (four)
   ([`postgres_service_tokens.rs`](../../gateway/src/storage/postgres_service_tokens.rs)
   `verify`, class `credential_check`, operation `service_token_verify`).
   Because the cache is keyed by the shared revision, any control-plane commit
@@ -151,8 +154,9 @@ revision, fetches the ones that moved, and reads the counter again:
 | Tools document | `active_tools()`: the whole active document | `active_tools()` again | no |
 | Connections | `state_revision()` | the state revision, every record, the managed MCP and OpenAPI catalogs, and any queued dependency rows | no |
 
-The policy and service-token reads are one checkout and one SQL-text statement
-each, so three round trips apiece, and the counter re-read is three more. The
+The policy read is one checkout and one SQL-text statement, so three round
+trips; the service-token read and the counter re-read are prepared, so two
+each. The
 tools and connections reads follow the same rule per statement.
 
 A commit that lands mid-pass sends the pass round again, still inside the same
@@ -177,14 +181,14 @@ class `execution_lease`):
 
 | Step | When | Checkouts | Statements | Round trips | Operation |
 | --- | --- | ---: | ---: | ---: | --- |
-| Per-tool lease | Only for a tool with its own concurrency limit; taken first | 1 per attempt | 1 per attempt | 3 per attempt | `execution_lease_acquire` |
-| Global lease | Every invocation | 1 per attempt | 1 per attempt | 3 per attempt | `execution_lease_acquire` |
+| Per-tool lease | Only for a tool with its own concurrency limit; taken first | 1 per attempt | 1 per attempt | 2 per attempt | `execution_lease_acquire` |
+| Global lease | Every invocation | 1 per attempt | 1 per attempt | 2 per attempt | `execution_lease_acquire` |
 | Renewal | Every `TOOL_LEASE_TTL_MS / 3` per held lease, while the tool runs | 1 | 1 | 3 | `execution_lease_renew` |
 | Release | Once per held lease, from a spawned task after the invocation | 1 | 1 | 3 | `execution_lease_release` |
 
 A full scope is retried with jittered backoff from 10 ms doubling to 200 ms
 until the queue timeout (`TOOL_RUNTIME_QUEUE_TIMEOUT_MS`, 1 s by default), and
-every retry is another checkout, statement and three round trips. Renewals and
+every retry is another checkout, statement and two round trips. Renewals and
 releases run beside or after the request rather than in front of it, but they
 hold connections from the same pool while they do.
 
@@ -193,7 +197,7 @@ hold connections from the same pool while they do.
 Admin routes go through the global rate limit and authentication like any
 request. The RBAC middleware exempts them; instead
 `routing.rs::admin_revision_gate_middleware` reads the counter once (class
-`revision_check`, three round trips, reconciling inline when behind, as above)
+`revision_check`, two round trips, reconciling inline when behind, as above)
 before any admin endpoint runs.
 
 **Policy write** (`PUT /v1{ADMIN_PREFIX}/policy`, `admin_policy.rs`):
@@ -229,7 +233,7 @@ background poller, or inline on the first request that sees the new revision.
 Per replica, independent of request rate unless noted:
 
 - The background reconcile poller: one counter read every 250 ms, about four a
-  second at idle, in the `revision_check` class, three round trips each.
+  second at idle, in the `revision_check` class, two round trips each.
 - The membership heartbeat and the readiness probe's bounded read (at most one
   per `READINESS_PROBE_CACHE_MS` window that a probe actually asks for).
 - The PostgreSQL audit sink: one batched store call per 200 events or 250 ms
@@ -244,9 +248,9 @@ Per replica, independent of request rate unless noted:
   while it waited for the pool share the commit, during a burst it waits up
   to the last store call's duration (at most 25 ms) for the records behind
   the first, and events nobody waits on ride the next required commit or the
-  interval. Its three statements are prepared once per pooled connection
-  (`prepare_cached`), so a batch is one checkout and six round trips: the
-  recycle, `BEGIN`, one per statement and `COMMIT`. Each commit ends in a WAL
+  interval. Its four statements are prepared once per pooled connection
+  (`prepare_cached`) and sent together, so a batch is one checkout and four
+  round trips: the recycle, `BEGIN`, the statements and `COMMIT`. Each commit ends in a WAL
   flush that the request path's own commits queue behind -- on the shared
   rate-limit bucket's hot row every request's decision is a serialized
   commit -- so a commit per record would lengthen that queue and, with it,
@@ -328,7 +332,7 @@ The stores time their statements in `greengateway_database_operation_seconds`
 starting once the connection is held, so a checkout that never produced one
 records nothing there. A SQL-text statement's time there covers both of its
 round trips, so an operation's floor is about two network round-trip times per
-statement; the acquisition series' floor on a warm pool is one, the recycle.
+SQL-text statement and one per prepared statement; the acquisition series' floor on a warm pool is one, the recycle.
 An operation is recorded when it
 finishes, so one its caller's deadline cut off mid-statement records nothing in
 the operation series. The membership store, the connectivity check and the
@@ -375,7 +379,7 @@ Read the two series together, with the pool gauges:
 | Flat | Rising | `0` | The database is slow for these statements: locks, CPU or I/O. Start with `pg_stat_activity` (see [pool sizing](../deployment/pool-sizing.md#what-to-look-at-when-it-is-3am)). |
 | Rising | Rising | Above `0` | Slow statements are holding connections longer and the queue is following. Fix the statement first; a larger pool only buys time. |
 
-A wait is never zero even on an idle pool: it includes the `ROLLBACK` that
+A wait is never zero even on an idle pool: it includes the `BEGIN; ROLLBACK` that
 recycles the connection, and a checkout that has to open a connection includes
 the connect. Short spikes after a scale-up or a database restart are
 connections being created, not queueing.
@@ -398,11 +402,9 @@ same work this page counts:
 
 The benchmark still measures copies of these statements on one warm
 connection, and it prepares each copy once and then executes it, so one of its
-samples is one execute round trip. The product sends the same SQL text
-unprepared, so every call is a prepare and an execute: two round trips, plus
-the recycle in front of it. The state model's budget table describes the
-revision check as one prepared statement; the product does not prepare it
-today. The product series measure the calls as they run, under whatever load a
+samples is one execute round trip. The product prepares the same statements
+once per pooled connection, so a call is also one execute round trip, plus the
+recycle in front of it. The product series measure the calls as they run, under whatever load a
 replica carries. They answer different questions and are not interchangeable
 evidence for a budget.
 

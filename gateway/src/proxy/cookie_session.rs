@@ -465,7 +465,7 @@ mod tests {
         Router::new()
             .route("/api/project", any(forward))
             .route("/api/legacy", any(legacy_forward))
-            .layer(from_fn_with_state(state, auth_middleware))
+            .layer(from_fn_with_state(Arc::new(state), auth_middleware))
     }
 
     #[tokio::test]

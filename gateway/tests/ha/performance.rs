@@ -71,11 +71,11 @@
 //! is a fixed number of samples on one warm connection with nearest-rank
 //! quantiles, compared night over night. The two do not even time the
 //! same exchange: this tier prepares each copied statement once and then
-//! executes it, so a sample is one execute round trip, while the stores
-//! send the same SQL text unprepared, which tokio-postgres prepares and
-//! then executes on every call -- two round trips, both inside the
-//! product's operation time. A product sample is also recorded only when
-//! its call finishes, so one a request deadline cut off is absent.
+//! executes it, and so do the stores, once per pooled connection -- but the
+//! product's operation time also covers that first prepare, on whichever
+//! of the pool's connections a call happens to get. A product sample is
+//! also recorded only when its call finishes, so one a request deadline
+//! cut off is absent.
 //! Swapping one for the other changes what each budget is measured
 //! against, so it was not a side effect of the change that added the
 //! series. Issue #439's second PR, the capacity matrix in [`capacity`],

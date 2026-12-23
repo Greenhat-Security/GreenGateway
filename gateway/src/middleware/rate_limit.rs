@@ -834,7 +834,7 @@ const AUTHORITY_INDEPENDENT_PATHS: [&str; 5] =
     ["/health", "/livez", "/readyz", "/startupz", "/metrics"];
 
 pub async fn rate_limit_request(
-    State(state): State<RateLimitState>,
+    State(state): State<Arc<RateLimitState>>,
     req: Request,
     next: Next,
 ) -> Response {
@@ -863,7 +863,7 @@ pub async fn rate_limit_request(
 /// A selection the evaluator refuses, or cannot complete, refuses the request
 /// (see [`RateLaneRefusal`]); it never lets the request past unmetered.
 pub async fn policy_rate_limit_request(
-    State(state): State<RateLimitState>,
+    State(state): State<Arc<RateLimitState>>,
     req: Request,
     next: Next,
 ) -> Response {
@@ -1157,7 +1157,7 @@ mod tests {
 
         Router::new()
             .fallback(any(ok))
-            .layer(from_fn_with_state(state, rate_limit_request))
+            .layer(from_fn_with_state(Arc::new(state), rate_limit_request))
     }
 
     fn test_router_with_policy_layer(state: RateLimitState) -> Router {
@@ -1167,9 +1167,12 @@ mod tests {
 
         Router::new()
             .fallback(any(ok))
-            .layer(from_fn_with_state(state.clone(), policy_rate_limit_request))
+            .layer(from_fn_with_state(
+                Arc::new(state.clone()),
+                policy_rate_limit_request,
+            ))
             .layer(from_fn(inject_test_principal))
-            .layer(from_fn_with_state(state, rate_limit_request))
+            .layer(from_fn_with_state(Arc::new(state), rate_limit_request))
     }
 
     async fn inject_test_principal(mut req: Request, next: Next) -> Response {

@@ -99,7 +99,7 @@ pub(super) fn grpc_app(
 
     let router = Router::new()
         .fallback(any(grpc_endpoint))
-        .with_state(app_state.clone());
+        .with_state(Arc::new(app_state.clone()));
 
     Some(GrpcApp {
         address,
@@ -112,7 +112,10 @@ pub(super) fn grpc_app(
     })
 }
 
-pub(super) async fn grpc_endpoint(State(state): State<AppState>, request: AxumRequest) -> Response {
+pub(super) async fn grpc_endpoint(
+    State(state): State<Arc<AppState>>,
+    request: AxumRequest,
+) -> Response {
     record_request(GRPC_FALLBACK_ROUTE);
 
     // The same pair of refusals `proxy_fallback` makes, for the same reasons,
@@ -180,7 +183,8 @@ pub(super) fn unified_router(
         .route(routes.admin.ui_asset_route.as_str(), get(admin_ui_asset));
     let router = add_mcp_routes(router, routes);
 
-    let router = with_proxy_fallback_if_configured(router, &app_state).with_state(app_state);
+    let router =
+        with_proxy_fallback_if_configured(router, &app_state).with_state(Arc::new(app_state));
     let router = add_admin_api_routes(router, routes, admin_api_states);
 
     #[cfg(test)]
@@ -214,13 +218,13 @@ pub(super) fn data_router(app_state: AppState) -> Router {
         );
     let router = add_mcp_routes(router, &app_state.routes);
 
-    with_proxy_fallback_if_configured(router, &app_state).with_state(app_state)
+    with_proxy_fallback_if_configured(router, &app_state).with_state(Arc::new(app_state))
 }
 
 pub(super) fn add_mcp_routes(
-    mut router: Router<AppState>,
+    mut router: Router<Arc<AppState>>,
     routes: &GatewayRoutes,
-) -> Router<AppState> {
+) -> Router<Arc<AppState>> {
     for route_path in &routes.mcp_route_paths {
         router = router.route(route_path.as_str(), any(mcp::mcp_endpoint));
     }
@@ -236,15 +240,15 @@ pub(super) fn admin_router(
         .route(routes.admin.ui_prefix.as_str(), get(admin_ui_index))
         .route(routes.admin.ui_slash_route.as_str(), get(admin_ui_index))
         .route(routes.admin.ui_asset_route.as_str(), get(admin_ui_asset))
-        .with_state(app_state);
+        .with_state(Arc::new(app_state));
 
     add_admin_api_routes(router, routes, admin_api_states)
 }
 
 pub(super) fn with_proxy_fallback_if_configured(
-    router: Router<AppState>,
+    router: Router<Arc<AppState>>,
     app_state: &AppState,
-) -> Router<AppState> {
+) -> Router<Arc<AppState>> {
     if app_state.proxy.is_some() {
         router.fallback(any(proxy_fallback))
     } else {
@@ -932,7 +936,7 @@ pub(super) fn apply_middleware(
     // auth, or RBAC layer can short-circuit the request.
     let router = if let Some(rbac_state) = stack.rbac_state.clone() {
         router.layer(axum::middleware::from_fn_with_state(
-            rbac_state,
+            Arc::new(rbac_state),
             middleware::rbac::rbac_middleware,
         ))
     } else {
@@ -940,13 +944,13 @@ pub(super) fn apply_middleware(
     };
 
     let router = router.layer(axum::middleware::from_fn_with_state(
-        stack.rate_limit_state.clone(),
+        Arc::new(stack.rate_limit_state.clone()),
         middleware::rate_limit::policy_rate_limit_request,
     ));
 
     let router = if let Some(auth_state) = stack.auth_state.clone() {
         router.layer(axum::middleware::from_fn_with_state(
-            auth_state,
+            Arc::new(auth_state),
             middleware::auth::auth_middleware,
         ))
     } else {
@@ -954,12 +958,12 @@ pub(super) fn apply_middleware(
     };
 
     let router = router.layer(axum::middleware::from_fn_with_state(
-        stack.csrf_config.clone(),
+        Arc::new(stack.csrf_config.clone()),
         middleware::csrf::csrf_middleware,
     ));
     let router = if stack.config.admin_session.is_some() {
         router.layer(axum::middleware::from_fn_with_state(
-            (stack.config.clone(), stack.audit_log.clone()),
+            Arc::new((stack.config.clone(), stack.audit_log.clone())),
             admin_session_csrf_audit_middleware,
         ))
     } else {
@@ -967,11 +971,11 @@ pub(super) fn apply_middleware(
     };
     let router = router
         .layer(axum::middleware::from_fn_with_state(
-            stack.config.clone(),
+            Arc::new(stack.config.clone()),
             middleware::validate::validate_request,
         ))
         .layer(axum::middleware::from_fn_with_state(
-            stack.rate_limit_state.clone(),
+            Arc::new(stack.rate_limit_state.clone()),
             middleware::rate_limit::rate_limit_request,
         ));
 
@@ -980,18 +984,18 @@ pub(super) fn apply_middleware(
     // keeps early auth/rate-limit/validation rejections route-aware while still
     // preventing proxy policy from replacing local route policy.
     let router = router.layer(axum::middleware::from_fn_with_state(
-        ProxyDispatchState {
+        Arc::new(ProxyDispatchState {
             routes: stack.proxy_dispatch_state.routes.clone(),
             classifier: proxy_fallback_enabled
                 .then(|| stack.proxy_dispatch_state.classifier.clone())
                 .flatten(),
-        },
+        }),
         proxy_dispatch_context_middleware,
     ));
 
     let router = router
         .layer(axum::middleware::from_fn_with_state(
-            stack.observation_state.clone(),
+            Arc::new(stack.observation_state.clone()),
             middleware::observation::observation_middleware,
         ))
         .layer(axum::middleware::from_fn(
@@ -1008,17 +1012,17 @@ pub(super) fn apply_middleware(
     let router = router.layer(Extension(stack.audit_log.clone()));
     let admin_routes = AdminRoutes::from_prefix(&stack.config.admin_prefix);
     router.layer(axum::middleware::from_fn_with_state(
-        ManagedAdminCacheControlState {
+        Arc::new(ManagedAdminCacheControlState {
             connections_route: admin_routes.connections_route,
             connection_secrets_route: admin_routes.connection_secrets_route,
             tools_route: admin_routes.tools_route,
-        },
+        }),
         managed_admin_cache_control_middleware,
     ))
 }
 
 pub(super) async fn managed_admin_cache_control_middleware(
-    State(state): State<ManagedAdminCacheControlState>,
+    State(state): State<Arc<ManagedAdminCacheControlState>>,
     request: AxumRequest,
     next: axum::middleware::Next,
 ) -> Response {
@@ -1117,7 +1121,7 @@ pub(super) fn is_capability_inventory_path(path: &str, collection_route: &str) -
 }
 
 pub(super) async fn proxy_dispatch_context_middleware(
-    State(state): State<ProxyDispatchState>,
+    State(state): State<Arc<ProxyDispatchState>>,
     mut request: Request<Body>,
     next: axum::middleware::Next,
 ) -> Response {

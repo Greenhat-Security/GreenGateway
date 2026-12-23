@@ -147,7 +147,7 @@ impl AuthState {
 }
 
 pub async fn auth_middleware(
-    State(state): State<AuthState>,
+    State(state): State<Arc<AuthState>>,
     mut req: Request,
     next: Next,
 ) -> Response {

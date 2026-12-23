@@ -8,6 +8,7 @@ import {
   CONTAINER_PORT,
   type GreenGatewayWorkerEnv,
 } from "./config";
+import { hiddenFromInternet } from "./exposure";
 import { containerInstances, InstancePicker, staysUp } from "./instances";
 
 const READINESS_TIMEOUT_MS = 2_000;
@@ -16,6 +17,7 @@ const INSTANCE_STORAGE_KEY = "greengateway:instance";
 export interface Env extends GreenGatewayWorkerEnv {
   GREENGATEWAY_CONTAINER: DurableObjectNamespace<GreenGatewayContainer>;
   GATEWAY_CONTAINER_INSTANCES?: string;
+  GATEWAY_EXPOSE_METRICS?: string;
 }
 
 export class GreenGatewayContainer extends Container<Env> {
@@ -105,6 +107,9 @@ async function gatewayContainer(env: Env) {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    if (hiddenFromInternet(request, env)) {
+      return new Response(null, { status: 404 });
+    }
     const container = await gatewayContainer(env);
     return container.fetch(withForwardedClientIdentity(request));
   },

@@ -160,11 +160,14 @@ impl SecurityRevisionSource {
     pub async fn current(&self) -> Result<i64, RepositoryError> {
         let client = checkout(&self.pool, CheckoutClass::RevisionCheck).await?;
         timed_operation(OPERATION_REVISION, async {
-            let row = client
-                .query_opt(
+            let read = client
+                .prepare_cached(
                     "SELECT last_revision FROM greengateway.security_revision_state WHERE singleton",
-                    &[],
                 )
+                .await
+                .map_err(|error| classify_query(error, OPERATION_REVISION))?;
+            let row = client
+                .query_opt(&read, &[])
                 .await
                 .map_err(|error| classify_query(error, OPERATION_REVISION))?;
             // The counter row is seeded by migration 4 and never deleted;

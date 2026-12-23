@@ -64,6 +64,14 @@ use super::{
     RepositoryError, RepositoryErrorKind,
 };
 
+const LOOKUP_SQL: &str = r#"
+SELECT EXISTS (
+    SELECT 1 FROM greengateway.jwt_revocations
+    WHERE issuer = $1 AND jti_hash = $2
+      AND (expires_at IS NULL OR expires_at > now() - make_interval(secs => $3))
+)
+"#;
+
 const OPERATION_LOOKUP: &str = "jwt_revocation_lookup";
 const OPERATION_REVOKE: &str = "jwt_revocation_revoke";
 const OPERATION_CLEANUP: &str = "jwt_revocation_cleanup";
@@ -426,15 +434,13 @@ impl RevocationStore for PostgresJwtRevocationStore {
             .await
             .map_err(dependency_failure)?;
         timed_operation(OPERATION_LOOKUP, async {
+            let lookup = client
+                .prepare_cached(LOOKUP_SQL)
+                .await
+                .map_err(|error| classify_query(error, OPERATION_LOOKUP))?;
             let row = client
                 .query_one(
-                    r#"
-                    SELECT EXISTS (
-                        SELECT 1 FROM greengateway.jwt_revocations
-                        WHERE issuer = $1 AND jti_hash = $2
-                          AND (expires_at IS NULL OR expires_at > now() - make_interval(secs => $3))
-                    )
-                    "#,
+                    &lookup,
                     &[&self.issuer.as_ref(), &digest, &self.retention_leeway_secs],
                 )
                 .await

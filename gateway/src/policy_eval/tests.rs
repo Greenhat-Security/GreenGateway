@@ -2126,7 +2126,7 @@ fn parity_router(state: RbacState, legacy: bool) -> Router {
             crate::middleware::rbac::legacy::rbac_middleware,
         ))
     } else {
-        router.layer(from_fn_with_state(state, rbac_middleware))
+        router.layer(from_fn_with_state(Arc::new(state), rbac_middleware))
     }
 }
 

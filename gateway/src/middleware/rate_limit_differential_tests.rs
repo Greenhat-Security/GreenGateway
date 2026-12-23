@@ -222,7 +222,7 @@ fn side_with_authorization(policy: &Policy, frozen: bool, authorization: bool) -
         }
     }));
     let router = if authorization {
-        router.layer(from_fn_with_state(rbac.clone(), rbac_middleware))
+        router.layer(from_fn_with_state(Arc::new(rbac.clone()), rbac_middleware))
     } else {
         router
     };
@@ -232,7 +232,10 @@ fn side_with_authorization(policy: &Policy, frozen: bool, authorization: bool) -
             legacy::legacy_policy_rate_limit_request,
         ))
     } else {
-        router.layer(from_fn_with_state(state.clone(), policy_rate_limit_request))
+        router.layer(from_fn_with_state(
+            Arc::new(state.clone()),
+            policy_rate_limit_request,
+        ))
     };
     Side {
         state,
@@ -611,7 +614,10 @@ async fn a_refused_path_is_answered_only_once_its_record_commits_under_required_
                 "downstream"
             }
         }))
-        .layer(from_fn_with_state(state.clone(), policy_rate_limit_request));
+        .layer(from_fn_with_state(
+            Arc::new(state.clone()),
+            policy_rate_limit_request,
+        ));
     let live = Side {
         state,
         rbac,
@@ -1036,7 +1042,10 @@ async fn an_unattached_stage_selects_nothing() {
     let state = unattached_state();
     let router = Router::new()
         .fallback(axum::routing::any(|| async { "downstream" }))
-        .layer(from_fn_with_state(state.clone(), policy_rate_limit_request));
+        .layer(from_fn_with_state(
+            Arc::new(state.clone()),
+            policy_rate_limit_request,
+        ));
     let identity = principal(
         "subject-a",
         "https://idp-a.example.test",
