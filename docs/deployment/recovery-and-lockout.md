@@ -176,11 +176,23 @@ lists them while the gateway runs, and each `config.activated` audit event
 names one. Note the present one before a risky change.
 
 **The ledger is damaged.** `ledger verify` says which check failed, and neither
-the gateway nor `ggctl` will use it. [Restore a backup](../standalone-backup.md#restoring-a-backup).
-Without one, move `config-ledger.sqlite3` and any `-wal` and `-shm` file beside
-it out of the state directory and [seed a new
-ledger](../ggctl.md#ledger-seed) from the last bundle you have. The other
-stores are untouched, and the configuration's history is lost.
+the gateway nor `ggctl` will use it. With the gateway stopped, move
+`config-ledger.sqlite3` and any `-wal` and `-shm` file beside it out of the
+state directory, and keep them. Then [seed a new
+ledger](../ggctl.md#ledger-seed) from the last bundle you know was good. The
+other stores are untouched. The new ledger has no earlier history, and any
+change made since that bundle has to be made again, a removed role included.
+
+Restoring a [backup](../standalone-backup.md#restoring-a-backup) is the last
+resort here, because it replaces the whole state directory, not only the ledger,
+and removes the old one. Audit records written since the backup are lost, and a
+service token revoked since then works again. If you have no bundle to seed from:
+
+1. Copy the whole state directory somewhere only the gateway's account can read.
+2. Restore with `--replace-existing-state`, which a directory that holds stores
+   needs.
+3. Before the gateway takes traffic again, revoke every service token that was
+   revoked after the backup. The copied audit records name them.
 
 Whoever can write the state directory controls the gateway. That is why this
 works without signing in, and why the directory must belong to the gateway's

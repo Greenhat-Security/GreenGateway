@@ -438,7 +438,9 @@ ggctl ledger seed current --state-dir /var/lib/greengateway
 # Start the gateway again.
 ```
 
-Do it while no change waits for a restart. The new history starts at the seed,
+Do it while no change waits for a restart, and allow no change between the
+export and the stop: one made then, such as a removed role, is not in the new
+ledger, and nothing reports it. Export again if you are not sure. The new history starts at the seed,
 so an online rollback cannot reach the old revisions; the kept file can still be
 checked and read. The other stores are untouched.
 

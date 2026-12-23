@@ -60,7 +60,11 @@ Nothing compares an environment file with a bundle, so read `deployment.yaml` ag
 
 The converted bundle uses the `migration` profile, which allows some settings the `production` profile refuses. Change `spec.profile` to `production` once `validate` accepts it.
 
-Then [deploy the bundle](deployment/bundle-rollouts.md), or [seed a ledger](configuration-ledger.md#starting-from-the-ledger) from it to go on making changes through the admin API. To go back, start the gateway with the old environment again. Keep it until you are sure.
+Then [deploy the bundle](deployment/bundle-rollouts.md), or [seed a ledger](configuration-ledger.md#starting-from-the-ledger) from it to go on making changes through the admin API.
+
+To go back, stop the gateway, move each store file from the state directory back to the path its old setting names, with any `-wal` and `-shm` file beside it, and start with the old environment. Policy and tools changes made since the move are not in the old files.
+
+The old environment file can hold secrets. Until you are sure, keep it where only the gateway's account can read it, then delete it.
 
 ## Export and import rules
 
