@@ -635,8 +635,8 @@ impl PostgresAuditEventStore {
                 .prepare_cached(APPEND_STREAM_SQL)
                 .await
                 .map_err(insert_error)?;
-            // `futures_util::join!` polls in the order written (Tokio's own
-            // `join!` rotates it), and a prepared statement is sent whole
+            // `join4` polls in the order written (Tokio's own `join!`
+            // rotates it), and a prepared statement is sent whole
             // when it is first polled, so the server receives and runs them
             // in this order. When one fails, the server refuses the ones
             // after it as part of an aborted transaction, so every answer is
@@ -665,12 +665,13 @@ impl PostgresAuditEventStore {
                 &payload_rule_ids,
                 &payload_jsons,
             ];
-            let (bounded, stored, locked, appended) = futures_util::join!(
+            let (bounded, stored, locked, appended) = futures_util::future::join4(
                 transaction.execute(&bound, &idle_bound),
                 transaction.execute(&insert, &inserted),
                 transaction.execute(&lock, &stream_key),
                 transaction.execute(&append, &stream_events),
-            );
+            )
+            .await;
             bounded
                 .and(stored)
                 .and(locked)
