@@ -6,9 +6,8 @@
 //! sides, at the bound and one past it, through the structural parse
 //! (`parse_v1`) and the typed validator (`validate_condition`); trees inside
 //! the bounds are also evaluated, which checks no bound of its own. The
-//! leaf bounds are exercised on a `query` leaf only, and the `tool_argument`
-//! pointer bounds (256 bytes, 8 tokens) are not covered here: they have
-//! example tests only. The bounds are restated here from
+//! leaf bounds are exercised on a `query` leaf only; a `tool_argument` leaf
+//! adds its pointer's own (256 bytes, 8 tokens). The bounds are restated here from
 //! the documentation (`docs/configuration.md`: four levels, 32 nodes, 16
 //! operands per group; leaves: 32 values of at most 256 bytes, names of at
 //! most 128 bytes), not read from the production constants, so a constant
@@ -42,6 +41,8 @@ const OPERANDS: usize = 16;
 const VALUES: usize = 32;
 const VALUE_BYTES: usize = 256;
 const NAME_BYTES: usize = 128;
+const POINTER_BYTES: usize = 256;
+const POINTER_TOKENS: usize = 8;
 
 fn property_config() -> Config {
     Config {
@@ -211,6 +212,34 @@ fn refused(tree: &Value, code: IssueCode, pointer: &str) -> Result<(), TestCaseE
     prop_assert_eq!(parsed(tree), Err(vec![expected.clone()]), "{}", tree);
     prop_assert_eq!(validated(tree), Err(expected), "{}", tree);
     Ok(())
+}
+
+/// Whether a `tool_argument` leaf with `pointer` is refused, by both readings
+/// at the pointer and by neither otherwise.
+fn pointer_refusal(pointer: &str) -> bool {
+    let leaf = json!({ "tool_argument": { "pointer": pointer, "in": ["read"] } });
+    let mut document = policy(&leaf);
+    let rule = &mut document["rules"][0];
+    rule.as_object_mut().expect("a rule").remove("path");
+    rule["tool_name"] = json!("synthetic.tool");
+    let refusal = (
+        IssueCode::ConditionPointerInvalid,
+        format!("{TREE}/tool_argument/pointer"),
+    );
+    let condition: Condition = serde_json::from_value(leaf).expect("the leaf has a typed reading");
+    let typed = validate_condition(&condition, ConditionTarget::ToolName, TREE, FIELD);
+    match parse_v1(&document) {
+        Ok(_) => {
+            assert!(typed.is_ok(), "{pointer}");
+            false
+        }
+        Err(issues) => {
+            let issues: Vec<_> = issues.into_iter().map(located).collect();
+            assert_eq!(issues, std::slice::from_ref(&refusal), "{pointer}");
+            assert_eq!(typed.map_err(located), Err(refusal), "{pointer}");
+            true
+        }
+    }
 }
 
 /// Refused as too complex where the test's own reading says it first exceeds.
@@ -424,7 +453,7 @@ fn kleene(tree: &Value, query_holds: Option<bool>) -> Kleene {
 /// removes a member; 1 to 5 replace a value with null, a number, a string, an
 /// array or an object; 6 adds the member `x_unknown`; 7 truncates the
 /// serialized bytes.
-type Edit = (u8, u16, u16);
+pub(crate) type Edit = (u8, u16, u16);
 
 #[derive(Clone, Debug)]
 enum Step {
@@ -465,7 +494,7 @@ fn reach<'a>(mut value: &'a mut Value, path: &[Step]) -> Option<&'a mut Value> {
     Some(value)
 }
 
-fn edited(mut document: Value, edits: &[Edit]) -> Vec<u8> {
+pub(crate) fn edited(mut document: Value, edits: &[Edit]) -> Vec<u8> {
     let mut cut = None;
     for &(kind, selector, payload) in edits {
         let mut all = Vec::new();
@@ -736,6 +765,33 @@ proptest! {
             Kleene::Unknown => LogicalDecision::Indeterminate,
         };
         prop_assert_eq!(result.logical(), expected, "{}", tree);
+    }
+
+    /// Statement 5a: a tool argument pointer is `/` and a reference token, at
+    /// most 8 times and 256 bytes; a token escapes `~` and `/` and nothing
+    /// else, and a pointer that does not start with `/` is none.
+    #[test]
+    fn a_tool_argument_pointer_past_a_bound_or_badly_escaped_is_refused(
+        tokens in prop::collection::vec("([a-z0-9_.é-]|~0|~1){1,6}", 1..=10),
+        bytes in 1_usize..=300,
+        bad in prop::sample::select(vec!["~", "~2", "a~", "~a"]),
+        at in any::<prop::sample::Index>(),
+    ) {
+        let pointer = |tokens: &[String]| format!("/{}", tokens.join("/"));
+        for count in [POINTER_TOKENS - 1, POINTER_TOKENS, POINTER_TOKENS + 1, tokens.len()] {
+            let tokens: Vec<String> = tokens.iter().cycle().take(count).cloned().collect();
+            prop_assert_eq!(pointer_refusal(&pointer(&tokens)), count > POINTER_TOKENS);
+        }
+        for bytes in [POINTER_BYTES - 1, POINTER_BYTES, POINTER_BYTES + 1, bytes + 1] {
+            let pointer = format!("/{}", "p".repeat(bytes - 1));
+            prop_assert_eq!(pointer_refusal(&pointer), bytes > POINTER_BYTES);
+        }
+        let mut tokens = tokens;
+        tokens.truncate(POINTER_TOKENS);
+        prop_assert!(pointer_refusal(&tokens.join("/")), "no leading slash");
+        let broken = at.index(tokens.len());
+        tokens[broken] = bad.to_owned();
+        prop_assert!(pointer_refusal(&pointer(&tokens)), "{}", pointer(&tokens));
     }
 
     /// Statement 7: mutated 0.x and v1 documents never panic either reader,
