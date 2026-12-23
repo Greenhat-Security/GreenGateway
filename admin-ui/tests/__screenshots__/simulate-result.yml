@@ -101,6 +101,7 @@
                 - option "Served by the gateway itself" [selected]
                 - option "MCP endpoint alias"
                 - option "Proxied to an upstream"
+                - option "This gateway's own routing (Simulate only)"
               - paragraph: "Routing facts are hypothetical: an upstream origin is only compared with rule matchers and is never contacted."
             - group "Hypothetical caller":
               - text: Hypothetical caller
