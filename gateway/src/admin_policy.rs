@@ -20,7 +20,7 @@ pub(super) async fn policy_get_endpoint(
     };
 
     // A mounted bundle is its policy's only writer, whatever the caller holds.
-    let can_write = state.bundle.is_none()
+    let can_write = require_writable_policy(&state).is_ok()
         && rbac_state.principal_has_permission(principal, ADMIN_POLICY_WRITE_PERMISSION);
 
     // Cluster mode serves the authoritative active document (ETag already
@@ -1570,7 +1570,9 @@ pub(super) fn split_authorized_policy_mutation_request(
 /// neither.
 pub(super) fn require_writable_policy(state: &PolicyAdminState) -> ResponseResult<()> {
     if let Some(owner) = &state.bundle {
-        return Err(Box::new(resource_managed_by(owner)));
+        if !owner.records_edits() {
+            return Err(Box::new(resource_managed_by_bundle()));
+        }
     }
     if !policy_authority_configured(state) {
         return Err(Box::new(policy_not_configured()));
@@ -3155,37 +3157,10 @@ pub(super) async fn commit_policy_mutation(
         };
     }
 
-    let Some(policy_file) = context.state.policy_file.as_deref() else {
-        return Err(PolicyMutationFailure::refused(
-            PolicyCommitRefusal::Failed,
-            match require_writable_policy(context.state) {
-                Err(response) => *response,
-                Ok(()) => policy_not_configured(),
-            },
-        ));
-    };
-
-    // The file is replaced by an atomic rename, so a failed persist leaves
-    // the previous document in place. A candidate whose file would be too
-    // large to read back was refused above, before anything was written,
-    // and the persist measures the same bytes again before it writes them.
-    if let Err(err) = candidate.persist_to_file(policy_file) {
-        tracing::error!(policy_file = %policy_file.display(), error = %err, "failed to persist policy");
-        return Err(PolicyMutationFailure::refused(
-            PolicyCommitRefusal::Failed,
-            internal_server_error("policy persist failed"),
-        ));
-    }
-
-    if let Err(err) = middleware::rbac::reload_policy_from_file_locked(
-        context.rbac_state,
-        policy_file,
-        context.policy_write_guard,
-    ) {
-        tracing::error!(policy_file = %policy_file.display(), error = %err, "failed to reload persisted policy");
-        return Err(PolicyMutationFailure::incomplete(internal_server_error(
-            "policy reload failed",
-        )));
+    if let Some(owner) = &context.state.bundle {
+        record_policy_edit(&context, owner, candidate).await?;
+    } else {
+        write_policy_file(&context, candidate)?;
     }
 
     let after_policy = context.rbac_state.current_policy();
@@ -3221,6 +3196,109 @@ pub(super) async fn commit_policy_mutation(
         new_etag,
         history_append_failed,
     })
+}
+
+/// Ledger mode's commit: the candidate becomes the active revision of the
+/// configuration ledger, and then the live snapshot. The caller holds the
+/// policy write lock, so no other policy change comes between the two, and
+/// installing the committed document cannot fail.
+async fn record_policy_edit(
+    context: &PolicyMutationCommitContext<'_, '_>,
+    owner: &Arc<config::bundle::BundleAuthority>,
+    candidate: &rbac::Policy,
+) -> Result<(), PolicyMutationFailure> {
+    let refused = |response| PolicyMutationFailure::Refused(PolicyCommitRefusal::Failed, response);
+    require_writable_policy(context.state).map_err(refused)?;
+    let actor = ledger_actor(context.principal).map_err(refused)?;
+    // In one member order, so an unchanged part reads the same in every
+    // revision; the size was held to the policy's bound above.
+    let document = serde_json::to_value(candidate)
+        .and_then(|mut value| {
+            sort_json_value(&mut value);
+            serde_json::to_vec_pretty(&value)
+        })
+        .map_err(|error| {
+            tracing::error!(error = %error, "failed to render the policy for the configuration ledger");
+            refused(Box::new(internal_server_error("policy persist failed")))
+        })?;
+    let writer = Arc::clone(owner);
+    let outcome = tokio::task::spawn_blocking(move || {
+        writer.edit(
+            gateway_config::revisions::edits::EditedResource::Policy,
+            document,
+            actor,
+            std::time::SystemTime::now(),
+        )
+    })
+    .await
+    .map_err(|error| {
+        tracing::error!(error = %error, "a policy change did not finish in the configuration ledger");
+        PolicyMutationFailure::incomplete(internal_server_error("policy persist failed"))
+    })?;
+    let edit = match outcome {
+        Ok(Some(edit)) => edit,
+        // The ledger already holds this policy, and it is the live one.
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            return Err(match edit_problems(&error) {
+                Some(problems) => PolicyMutationFailure::refused(
+                    PolicyCommitRefusal::CandidateInvalid,
+                    policy_validation_failed(problems),
+                ),
+                None => refused(configuration_refusal(error)),
+            })
+        }
+    };
+    if let Some(policy) = &edit.served.policy {
+        context
+            .rbac_state
+            .install_policy_locked(policy.clone(), context.policy_write_guard);
+    }
+    emit_configuration_edited(
+        &context.state.audit,
+        &context.state.client_ip_policy,
+        context.parts,
+        context.principal,
+        &edit,
+    );
+    Ok(())
+}
+
+/// Standalone's commit with a policy file: replace it, then reload it.
+fn write_policy_file(
+    context: &PolicyMutationCommitContext<'_, '_>,
+    candidate: &rbac::Policy,
+) -> Result<(), PolicyMutationFailure> {
+    let Some(policy_file) = context.state.policy_file.as_deref() else {
+        return Err(PolicyMutationFailure::refused(
+            PolicyCommitRefusal::Failed,
+            policy_not_configured(),
+        ));
+    };
+
+    // The file is replaced by an atomic rename, so a failed persist leaves
+    // the previous document in place. A candidate whose file would be too
+    // large to read back was refused above, before anything was written,
+    // and the persist measures the same bytes again before it writes them.
+    if let Err(err) = candidate.persist_to_file(policy_file) {
+        tracing::error!(policy_file = %policy_file.display(), error = %err, "failed to persist policy");
+        return Err(PolicyMutationFailure::refused(
+            PolicyCommitRefusal::Failed,
+            internal_server_error("policy persist failed"),
+        ));
+    }
+
+    if let Err(err) = middleware::rbac::reload_policy_from_file_locked(
+        context.rbac_state,
+        policy_file,
+        context.policy_write_guard,
+    ) {
+        tracing::error!(policy_file = %policy_file.display(), error = %err, "failed to reload persisted policy");
+        return Err(PolicyMutationFailure::incomplete(internal_server_error(
+            "policy reload failed",
+        )));
+    }
+    Ok(())
 }
 
 /// Ask the cluster's operation gate before committing a document that an

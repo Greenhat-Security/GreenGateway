@@ -534,7 +534,9 @@ async fn tools_openapi_register(state: ToolAdminState, request: AxumRequest) -> 
         return tool_admin_authz_error_response(error);
     }
     if let Some(owner) = &state.bundle {
-        return resource_managed_by(owner);
+        if !owner.records_edits() {
+            return resource_managed_by_bundle();
+        }
     }
     let authority = match tools_authority(&state) {
         Ok(authority) => authority,
@@ -583,85 +585,46 @@ async fn tools_openapi_register(state: ToolAdminState, request: AxumRequest) -> 
     // cluster mode serializes at the authority's compare-and-swap and holds
     // no process-local lock across its awaits.
     match &authority {
-        // Refused above, before the request body was read.
-        ToolsAuthority::Bundle(owner, _) => resource_managed_by(owner),
-        ToolsAuthority::File(tools_file) => {
-            // Standalone: the write guard spans the local read-modify-write
-            // (there is no authority to serialize it). Validate, write the
-            // file, swap; the restore-on-reject path re-installs the
-            // previous lane so the connection dependency validator sees the
-            // pre-rejection state again.
-            let _tools_write_guard = match state.write_lock.lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            // Sync read under the guard: the file branch never awaits
-            // between its read and its write.
-            let (current_value, current_document) = match read_tools_file_document(tools_file) {
-                Ok(document) => document,
-                Err(error) => {
-                    tracing::error!(tools_file = %tools_file.display(), error = %error, "failed to read current tools file for OpenAPI registration");
-                    return internal_server_error("tools file read failed");
-                }
-            };
-            let current_etag = match tools_file_etag(&current_value) {
-                Ok(etag) => etag,
-                Err(err) => {
-                    tracing::error!(error = %err, "failed to compute current tools file ETag");
-                    return internal_server_error("tools file ETag computation failed");
-                }
-            };
-            let merged = match merge_tools_candidate(
-                &parts.headers,
-                &current_etag,
-                current_document,
-                selected,
-            ) {
-                Ok(merged) => merged,
+        // The file or the ledger is written on a blocking thread, under the
+        // write guard its read-modify-write needs.
+        ToolsAuthority::File(_) | ToolsAuthority::Bundle(_) => {
+            let actor = match ledger_actor(&principal) {
+                Ok(actor) => actor,
                 Err(response) => return *response,
             };
-            if let Err(error) = state.registry.replace_local_definitions_with_persist(
-                merged.candidate_local_tools.clone(),
-                || fs::write(tools_file, &merged.candidate_contents),
-            ) {
-                if let Err(restore_error) = state
-                    .registry
-                    .replace_local_definitions_with_persist(merged.previous_local_tools, || {
-                        Ok::<(), Infallible>(())
-                    })
-                {
-                    tracing::error!(
-                        tools_file = %tools_file.display(),
-                        error = ?restore_error,
-                        "failed to restore Connection dependency validation after rejected tools update"
+            let (writer, headers) = (state.clone(), parts.headers.clone());
+            let registered = tokio::task::spawn_blocking(move || {
+                register_tools_locally(&writer, &headers, selected, actor)
+            })
+            .await
+            .unwrap_or_else(|error| {
+                tracing::error!(error = %error, "a tools registration did not finish");
+                Err(Box::new(internal_server_error(
+                    "tools registration did not finish",
+                )))
+            });
+            match registered {
+                Ok((merged, edit)) => {
+                    let response = tools_register_response(
+                        &state,
+                        &parts,
+                        &principal,
+                        &authority.audit_source_label(),
+                        merged,
                     );
+                    if let Some(edit) = edit {
+                        emit_configuration_edited(
+                            &state.audit,
+                            &state.client_ip_policy,
+                            &parts,
+                            &principal,
+                            &edit,
+                        );
+                    }
+                    response
                 }
-                return match error {
-                    tools::definitions::McpCatalogPublishError::Registry(error) => {
-                        tracing::warn!(
-                            tools_file = %tools_file.display(),
-                            error = %error,
-                            "merged OpenAPI tools conflicted with the active tool registry"
-                        );
-                        conflict("OpenAPI tools conflict with the active tool registry")
-                    }
-                    tools::definitions::McpCatalogPublishError::Persist(error) => {
-                        tracing::error!(
-                            tools_file = %tools_file.display(),
-                            error = %error,
-                            "failed to persist merged tools file"
-                        );
-                        internal_server_error("tools file persist failed")
-                    }
-                };
+                Err(response) => *response,
             }
-            tools_register_response(
-                &state,
-                &parts,
-                &principal,
-                &authority.audit_source_label(),
-                merged,
-            )
         }
         #[cfg(feature = "postgres")]
         ToolsAuthority::Postgres(control_plane) => {
@@ -701,6 +664,95 @@ async fn tools_openapi_register(state: ToolAdminState, request: AxumRequest) -> 
             }
         }
     }
+}
+
+/// Standalone's register flow, for the tools file and the ledger alike. The
+/// write guard spans the read-modify-write, because no authority serializes it.
+/// Validate, write, swap; the restore-on-reject path re-installs the previous
+/// lane so the connection dependency validator sees the pre-rejection state
+/// again. Answers with the ledger's record of the change, when it made one.
+/// Blocking.
+fn register_tools_locally(
+    state: &ToolAdminState,
+    headers: &HeaderMap,
+    selected: Vec<tools::definitions::ToolDefinition>,
+    actor: gateway_config::ledger::LedgerActor,
+) -> ResponseResult<(MergedToolsCandidate, Option<config::bundle::RecordedEdit>)> {
+    /// Why the candidate was not written.
+    enum Unwritten {
+        File(std::io::Error),
+        Ledger(gateway_config::revisions::RevisionError),
+    }
+
+    let _tools_write_guard = match state.write_lock.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let authority = tools_authority(state)?;
+    let source = authority.audit_source_label();
+    let (_, current_document, current_etag) = local_tools_document(&authority)?;
+    let merged = merge_tools_candidate(headers, &current_etag, current_document, selected)?;
+    let mut recorded = None;
+    let written = state.registry.replace_local_definitions_with_persist(
+        merged.candidate_local_tools.clone(),
+        || match &authority {
+            ToolsAuthority::Bundle(owner) => {
+                recorded = owner
+                    .edit(
+                        gateway_config::revisions::edits::EditedResource::Tools,
+                        merged.candidate_contents.clone().into_bytes(),
+                        actor,
+                        std::time::SystemTime::now(),
+                    )
+                    .map_err(Unwritten::Ledger)?;
+                Ok(())
+            }
+            ToolsAuthority::File(tools_file) => {
+                fs::write(tools_file, &merged.candidate_contents).map_err(Unwritten::File)
+            }
+            #[cfg(feature = "postgres")]
+            ToolsAuthority::Postgres(_) => {
+                Err(Unwritten::File(std::io::ErrorKind::Unsupported.into()))
+            }
+        },
+    );
+    let Err(error) = written else {
+        return Ok((merged, recorded));
+    };
+    if let Err(restore_error) = state
+        .registry
+        .replace_local_definitions_with_persist(merged.previous_local_tools, || {
+            Ok::<(), Infallible>(())
+        })
+    {
+        tracing::error!(
+            source,
+            error = ?restore_error,
+            "failed to restore Connection dependency validation after rejected tools update"
+        );
+    }
+    Err(match error {
+        tools::definitions::McpCatalogPublishError::Registry(error) => {
+            tracing::warn!(
+                source,
+                error = %error,
+                "merged OpenAPI tools conflicted with the active tool registry"
+            );
+            Box::new(conflict(
+                "OpenAPI tools conflict with the active tool registry",
+            ))
+        }
+        tools::definitions::McpCatalogPublishError::Persist(Unwritten::File(error)) => {
+            tracing::error!(source, error = %error, "failed to persist merged tools file");
+            Box::new(internal_server_error("tools file persist failed"))
+        }
+        tools::definitions::McpCatalogPublishError::Persist(Unwritten::Ledger(error)) => {
+            match edit_problems(&error) {
+                Some(problems) => Box::new(bad_request(&problems.join("; "))),
+                None => configuration_refusal(error),
+            }
+        }
+    })
 }
 
 /// The cluster-mode register flow: validate the merged candidate against
@@ -991,9 +1043,9 @@ pub(super) fn tools_authority(state: &ToolAdminState) -> Result<ToolsAuthority<'
     if let Some(tools_file) = state.tools_file.as_deref() {
         return Ok(ToolsAuthority::File(tools_file));
     }
-    if let Some(owner) = state.bundle.as_deref() {
-        if let Some(tools) = owner.tools() {
-            return Ok(ToolsAuthority::Bundle(owner, tools));
+    if let Some(owner) = &state.bundle {
+        if owner.served().tools.is_some() {
+            return Ok(ToolsAuthority::Bundle(owner));
         }
     }
     #[cfg(feature = "postgres")]
@@ -1011,34 +1063,7 @@ pub(super) async fn current_tools_document(
     authority: &ToolsAuthority<'_>,
 ) -> Result<(Value, ToolsFileAdminDocument, String), Box<Response>> {
     match authority {
-        ToolsAuthority::Bundle(_, tools) => {
-            let unreadable = |error: serde_json::Error| {
-                tracing::error!(error = %error, "failed to present the bundle's tools document");
-                Box::new(internal_server_error("tools document read failed"))
-            };
-            let document = serde_json::from_value(tools.document.clone()).map_err(unreadable)?;
-            let etag = tools_file_etag(&tools.document).map_err(unreadable)?;
-            Ok((tools.document.clone(), document, etag))
-        }
-        ToolsAuthority::File(tools_file) => {
-            let (current_value, current_document) = match read_tools_file_document(tools_file) {
-                Ok(document) => document,
-                Err(error) => {
-                    tracing::error!(tools_file = %tools_file.display(), error = %error, "failed to read current tools file");
-                    return Err(Box::new(internal_server_error("tools file read failed")));
-                }
-            };
-            let current_etag = match tools_file_etag(&current_value) {
-                Ok(etag) => etag,
-                Err(err) => {
-                    tracing::error!(error = %err, "failed to compute current tools file ETag");
-                    return Err(Box::new(internal_server_error(
-                        "tools file ETag computation failed",
-                    )));
-                }
-            };
-            Ok((current_value, current_document, current_etag))
-        }
+        ToolsAuthority::File(_) | ToolsAuthority::Bundle(_) => local_tools_document(authority),
         #[cfg(feature = "postgres")]
         ToolsAuthority::Postgres(control_plane) => {
             let active = match control_plane.active_tools().await {
@@ -1072,6 +1097,40 @@ pub(super) async fn current_tools_document(
             Ok((active.document, document, active.etag))
         }
     }
+}
+
+/// [`current_tools_document`] for the authorities this process holds itself.
+fn local_tools_document(
+    authority: &ToolsAuthority<'_>,
+) -> Result<(Value, ToolsFileAdminDocument, String), Box<Response>> {
+    let (value, document) = match authority {
+        ToolsAuthority::Bundle(owner) => {
+            let value = owner
+                .served()
+                .tools
+                .as_ref()
+                .map(|tools| tools.document.clone())
+                .unwrap_or_default();
+            let document = serde_json::from_value(value.clone()).map_err(|error| {
+                tracing::error!(error = %error, "failed to present the bundle's tools document");
+                Box::new(internal_server_error("tools document read failed"))
+            })?;
+            (value, document)
+        }
+        ToolsAuthority::File(tools_file) => read_tools_file_document(tools_file).map_err(|error| {
+            tracing::error!(tools_file = %tools_file.display(), error = %error, "failed to read current tools file");
+            Box::new(internal_server_error("tools file read failed"))
+        })?,
+        #[cfg(feature = "postgres")]
+        ToolsAuthority::Postgres(_) => {
+            return Err(Box::new(internal_server_error("tools document read failed")))
+        }
+    };
+    let etag = tools_file_etag(&value).map_err(|error| {
+        tracing::error!(error = %error, "failed to compute current tools ETag");
+        Box::new(internal_server_error("tools file ETag computation failed"))
+    })?;
+    Ok((value, document, etag))
 }
 
 pub(super) fn openapi_tools_preview_response(

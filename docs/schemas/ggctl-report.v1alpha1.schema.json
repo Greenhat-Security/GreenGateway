@@ -1307,7 +1307,7 @@
           "minimum": 0
         },
         "appliedOnline": {
-          "description": "The revision records the online request it was applied under; false for a seed and for an offline command's revision.",
+          "description": "The revision was recorded through the admin API; false for a seed and for an offline command's revision.",
           "type": "boolean"
         },
         "changedSections": {

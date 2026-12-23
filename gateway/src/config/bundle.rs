@@ -6,12 +6,14 @@
 //! module already reads. The policy and tools documents have no file and no
 //! store the gateway could write, so they travel here, beside it, and the
 //! admin API refuses every change to them
-//! (`admin_responses::resource_managed_by`): the bundle is their only
+//! (`admin_responses::resource_managed_by_bundle`): the bundle is their only
 //! writer, and a change written anywhere else would be discarded by the next
 //! rollout.
 //!
 //! In ledger mode the same bundle is the desired revision of the state
-//! directory's revision ledger, and the ledger is the only writer.
+//! directory's revision ledger, and the ledger is the only writer. A policy or
+//! tools change made through its own admin API is recorded there as a new
+//! revision and served from then on ([`BundleAuthority::edit`]).
 //!
 //! [`BundleAuthority`] also owns the locked state directory the deployment's
 //! standalone stores live in, so the lock is held for as long as anything
@@ -22,13 +24,18 @@
 use std::{
     fmt,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::SystemTime,
 };
 
+use arc_swap::ArcSwap;
 use gateway_config::{
     bundle::{BundledResource, FileRole, ProductionBundle},
     capabilities::SourceMode,
-    ledger::{RevisionId, RevisionLedger},
-    revisions::{bundle_semantic_digest, ProductionCompiler, RevisionError, RevisionService},
+    ledger::{LedgerActor, RevisionId, RevisionLedger, RevisionSummary},
+    revisions::{
+        bundle_semantic_digest, edits::EditedResource, ProductionCompiler, RevisionError,
+        RevisionService,
+    },
     state_dir::StateDirectory,
 };
 use serde_json::{json, Value};
@@ -37,30 +44,26 @@ use crate::{audit, rbac::Policy, tools::definitions::ToolDefinition};
 
 /// The bundle a gateway serves, and the resources it owns.
 pub struct BundleAuthority {
-    api_version: &'static str,
-    source_digest: String,
-    semantic_digest: String,
-    policy: Option<Policy>,
-    tools: Option<BundledTools>,
+    /// Replaced only by [`Self::edit`], under the ledger's lock.
+    served: ArcSwap<ServedBundle>,
     state_directory: Option<StateDirectory>,
     owns_resources: bool,
-    ledger: Option<ServedRevision>,
+    ledger: Option<Mutex<ConfigRevisions>>,
+}
+
+/// One generation of the bundle, as this process serves it.
+pub(crate) struct ServedBundle {
+    pub(crate) api_version: &'static str,
+    pub(crate) source_digest: String,
+    pub(crate) semantic_digest: String,
+    pub(crate) policy: Option<Policy>,
+    pub(crate) tools: Option<BundledTools>,
+    /// The ledger revision it is; `None` for a mounted bundle.
+    pub(crate) revision: Option<RevisionId>,
 }
 
 /// The plans and revisions of the ledger a gateway serves from.
 pub(crate) type ConfigRevisions = RevisionService<ProductionCompiler>;
-
-/// The ledger revision a gateway serves, with the ledger it came from.
-struct ServedRevision {
-    revision: RevisionId,
-    ledger: Mutex<ConfigRevisions>,
-}
-
-impl ServedRevision {
-    fn lock(&self) -> MutexGuard<'_, ConfigRevisions> {
-        self.ledger.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
 
 /// The bundle's tools document as written, and as its validator built it.
 pub struct BundledTools {
@@ -87,67 +90,41 @@ impl BundleAuthority {
         ledger: RevisionLedger,
         revision: RevisionId,
     ) -> Option<Arc<Self>> {
-        let served = ServedRevision {
-            revision,
-            ledger: Mutex::new(RevisionService::new(ledger, ProductionCompiler)),
-        };
-        Self::build(bundle, Some(state_directory), Some(served))
+        let ledger = RevisionService::new(ledger, ProductionCompiler);
+        Self::build(bundle, Some(state_directory), Some((ledger, revision)))
     }
 
     fn build(
         bundle: ProductionBundle,
         state_directory: Option<StateDirectory>,
-        ledger: Option<ServedRevision>,
+        ledger: Option<(ConfigRevisions, RevisionId)>,
     ) -> Option<Arc<Self>> {
         let semantic_digest = bundle_semantic_digest(&bundle)?;
-        let tools_document = bundle
-            .source_files()
-            .iter()
-            .find(|file| file.role == FileRole::Tools)
-            .map(|file| serde_json::from_slice(&file.bytes))
-            .transpose()
-            .ok()?;
-        let policy = match bundle.policy {
-            Some(BundledResource::Bundle { document, .. }) => Some(document),
-            Some(BundledResource::Server) | None => None,
-        };
-        let tools = match (bundle.tools, tools_document) {
-            (
-                Some(BundledResource::Bundle {
-                    document: definitions,
-                    ..
-                }),
-                Some(document),
-            ) => Some(BundledTools {
-                document,
-                definitions,
-            }),
-            _ => None,
-        };
+        let (ledger, revision) = ledger.unzip();
         Some(Arc::new(Self {
-            api_version: bundle.api_version.as_str(),
-            source_digest: bundle.source_digest,
-            semantic_digest,
-            policy,
-            tools,
+            served: ArcSwap::from_pointee(ServedBundle::of(&bundle, semantic_digest, revision)?),
             state_directory,
             owns_resources: !bundle.deployment.cluster,
-            ledger,
+            ledger: ledger.map(Mutex::new),
         }))
     }
 
-    pub(crate) fn policy(&self) -> Option<&Policy> {
-        self.policy.as_ref()
-    }
-
-    pub(crate) fn tools(&self) -> Option<&BundledTools> {
-        self.tools.as_ref()
+    /// What this process serves now. Read once for one answer: an edit may
+    /// replace it between two calls.
+    pub(crate) fn served(&self) -> Arc<ServedBundle> {
+        self.served.load_full()
     }
 
     /// Whether the bundle is the only writer of the policy and tools. A
     /// cluster's PostgreSQL control planes are theirs, and stay writable.
     pub(crate) fn owns_resources(&self) -> bool {
         self.owns_resources
+    }
+
+    /// Whether an edit made through the policy or tools admin API has a place
+    /// to be recorded: a ledger. A mounted bundle takes none.
+    pub(crate) fn records_edits(&self) -> bool {
+        self.ledger.is_some()
     }
 
     pub(crate) fn state_directory(&self) -> Option<&StateDirectory> {
@@ -164,50 +141,141 @@ impl BundleAuthority {
     /// Records in the ledger that this process compiled the revision and is
     /// about to serve it. Nothing to do for a mounted bundle.
     pub(crate) fn record_activation(&self) -> Result<(), RevisionError> {
-        let Some(served) = &self.ledger else {
-            return Ok(());
+        let served = self.served();
+        match (self.revisions(), &served.revision) {
+            (Some(mut ledger), Some(revision)) => ledger.activate(revision).map(drop),
+            _ => Ok(()),
+        }
+    }
+
+    /// Records `document`, the policy or tools document this gateway is
+    /// about to serve, as the active revision of its ledger, and answers with
+    /// what is served from now on. `Ok(None)` when the document means what the
+    /// served one does: nothing was written.
+    ///
+    /// The caller holds the resource's own write lock, has checked the change
+    /// as its admin API does, and installs the returned document next, which
+    /// cannot fail. Everything that can be refused is refused before the
+    /// commit.
+    ///
+    /// Blocking: it compiles bundles and writes SQLite.
+    pub(crate) fn edit(
+        &self,
+        resource: EditedResource,
+        document: Vec<u8>,
+        actor: LedgerActor,
+        now: SystemTime,
+    ) -> Result<Option<RecordedEdit>, RevisionError> {
+        // The routes refuse an edit outside ledger mode before they get here.
+        let mut ledger = self.revisions().ok_or(RevisionError::BaseInvalid)?;
+        let current = self.served();
+        let base = current
+            .revision
+            .as_ref()
+            .ok_or(RevisionError::BaseInvalid)?;
+        let Some(edit) = ledger.prepare_edit(base, resource, document)? else {
+            return Ok(None);
         };
-        served.lock().activate(&served.revision).map(drop)
+        let digest = edit.semantic_digest().to_owned();
+        let mut served =
+            ServedBundle::of(edit.bundle(), digest, None).ok_or(RevisionError::NotNormalizable)?;
+        let revision = ledger.commit_edit(&edit, actor, now)?;
+        served.revision = Some(revision.revision.clone());
+        let served = Arc::new(served);
+        self.served.store(Arc::clone(&served));
+        Ok(Some(RecordedEdit { served, revision }))
     }
 
     /// The ledger, held for as long as the guard lives; `None` for a mounted
     /// bundle. It reads SQLite and compiles bundles: take it off the async
     /// workers.
     pub(crate) fn revisions(&self) -> Option<MutexGuard<'_, ConfigRevisions>> {
-        self.ledger.as_ref().map(ServedRevision::lock)
-    }
-
-    pub(crate) fn api_version(&self) -> &'static str {
-        self.api_version
-    }
-
-    pub(crate) fn source_digest(&self) -> &str {
-        &self.source_digest
-    }
-
-    pub(crate) fn semantic_digest(&self) -> &str {
-        &self.semantic_digest
+        self.ledger
+            .as_ref()
+            .map(|ledger| ledger.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// `config.activated`: this process compiled the bundle and is about to
     /// serve it. Digests and versions only, never a value or a path.
     pub(crate) fn activated_event(&self) -> audit::AuditEvent {
-        let mut payload = json!({
-            "source_mode": self.source_mode().as_str(),
-            "api_version": self.api_version,
-            "source_digest": self.source_digest,
-            "semantic_digest": self.semantic_digest,
-        });
-        if let Some(served) = &self.ledger {
-            payload["revision"] = served.revision.as_str().into();
-        }
         audit::AuditEvent::new(
             audit::event::CONFIG_ACTIVATED,
             "startup",
             "internal",
             None::<audit::Actor>,
-            payload,
+            self.served().activated_payload(self.source_mode()),
         )
+    }
+}
+
+impl ServedBundle {
+    fn of(
+        bundle: &ProductionBundle,
+        semantic_digest: String,
+        revision: Option<RevisionId>,
+    ) -> Option<Self> {
+        let policy = match &bundle.policy {
+            Some(BundledResource::Bundle { document, .. }) => Some(document.clone()),
+            Some(BundledResource::Server) | None => None,
+        };
+        let tools = match &bundle.tools {
+            Some(BundledResource::Bundle { document, .. }) => {
+                let source = bundle
+                    .source_files()
+                    .iter()
+                    .find(|file| file.role == FileRole::Tools)?;
+                Some(BundledTools {
+                    document: serde_json::from_slice(&source.bytes).ok()?,
+                    definitions: document.clone(),
+                })
+            }
+            Some(BundledResource::Server) | None => None,
+        };
+        Some(Self {
+            api_version: bundle.api_version.as_str(),
+            source_digest: bundle.source_digest.clone(),
+            semantic_digest,
+            policy,
+            tools,
+            revision,
+        })
+    }
+
+    /// The payload of `config.activated`: digests, versions and an opaque
+    /// ID, never a value or a path.
+    fn activated_payload(&self, mode: SourceMode) -> Value {
+        let mut payload = json!({
+            "source_mode": mode.as_str(),
+            "api_version": self.api_version,
+            "source_digest": self.source_digest,
+            "semantic_digest": self.semantic_digest,
+        });
+        if let Some(revision) = &self.revision {
+            payload["revision"] = revision.as_str().into();
+        }
+        payload
+    }
+}
+
+/// An edit the ledger recorded, and what this process serves from now on.
+pub(crate) struct RecordedEdit {
+    pub(crate) served: Arc<ServedBundle>,
+    pub(crate) revision: RevisionSummary,
+}
+
+impl RecordedEdit {
+    /// The payload of `config.activated` for this edit: what
+    /// [`BundleAuthority::activated_event`] says, and what changed, by codes.
+    pub(crate) fn activated_payload(&self) -> Value {
+        let mut payload = self.served.activated_payload(SourceMode::Ledger);
+        payload["parent"] = json!(self
+            .revision
+            .parent
+            .as_ref()
+            .map(|parent| parent.revision.as_str()));
+        payload["changed_sections"] = json!(self.revision.codes.changed_sections());
+        payload["risk_codes"] = json!(self.revision.codes.risk_codes());
+        payload
     }
 }
 
@@ -215,17 +283,18 @@ impl BundleAuthority {
 /// values, and a state directory is a host path.
 impl fmt::Debug for BundleAuthority {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let served = self.served();
         formatter
             .debug_struct("BundleAuthority")
-            .field("source_digest", &self.source_digest)
-            .field("semantic_digest", &self.semantic_digest)
+            .field("source_digest", &served.source_digest)
+            .field("semantic_digest", &served.semantic_digest)
             .finish_non_exhaustive()
     }
 }
 
-/// Two authorities are the same when they came from the same bundle bytes.
+/// Two authorities are the same when they serve the same bundle bytes.
 impl PartialEq for BundleAuthority {
     fn eq(&self, other: &Self) -> bool {
-        self.source_digest == other.source_digest
+        self.served().source_digest == other.served().source_digest
     }
 }

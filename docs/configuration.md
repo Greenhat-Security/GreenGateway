@@ -1220,7 +1220,7 @@ Both routes, with their permission, statuses and every response field, are descr
 
 A ledger that cannot be read answers `503` with its `ledger.*` code as the `reason`.
 
-<a id="configuration-changes"></a>**Changing the configuration.** In ledger mode a change is planned, then recorded as the ledger's desired revision. Recording it changes nothing in the running gateway: the next start activates it, and until then `GET /v1{ADMIN_PREFIX}/config` reports `restartPending`. In environment and bundle modes only `validate` works, and the other routes answer `409` with reason `config_source_read_only`: change the environment or the bundle and restart.
+<a id="configuration-changes"></a>**Changing the configuration.** Policy and tools edits made through their own routes take effect at once and [become revisions](configuration-ledger.md#policy-and-tools-edits) in ledger mode. Any other change is planned, then recorded as the ledger's desired revision. Recording it changes nothing in the running gateway: the next start activates it, and until then `GET /v1{ADMIN_PREFIX}/config` reports `restartPending`. In environment and bundle modes only `validate` works, and the other routes answer `409` with reason `config_source_read_only`: change the environment or the bundle and restart.
 
 | Route | Needs | Does |
 | --- | --- | --- |

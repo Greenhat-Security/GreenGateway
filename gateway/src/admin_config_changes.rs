@@ -203,7 +203,7 @@ pub(super) async fn config_plans_endpoint(
             (Some(files), None) => PlanSubject::Bundle(files.0),
             (None, Some(target)) => PlanSubject::Rollback(
                 RevisionId::parse(&target)
-                    .ok_or_else(|| refusal(RevisionError::RollbackTargetUnknown))?,
+                    .ok_or_else(|| configuration_refusal(RevisionError::RollbackTargetUnknown))?,
             ),
             _ => return Err(invalid_body()),
         };
@@ -264,7 +264,7 @@ pub(super) async fn config_acknowledgements_endpoint(
         require_ledger(&state)?;
         let actor = ledger_actor(&principal)?;
         let body: AcknowledgeBody = json_body(&headers, body, MAX_SMALL_BODY_BYTES).await?;
-        let id = plan_id(id).ok_or_else(|| refusal(RevisionError::PlanUnknown))?;
+        let id = plan_id(id).ok_or_else(|| configuration_refusal(RevisionError::PlanUnknown))?;
         let plan = with_ledger(&state, move |ledger| {
             ledger.acknowledge(&id, &actor, &body.risk_codes, SystemTime::now())
         })
@@ -311,7 +311,7 @@ pub(super) async fn config_rollback_endpoint(
         let target = target
             .ok()
             .and_then(|Path(target)| RevisionId::parse(&target))
-            .ok_or_else(|| refusal(RevisionError::RollbackTargetUnknown))?;
+            .ok_or_else(|| configuration_refusal(RevisionError::RollbackTargetUnknown))?;
         let subject = PlanSubject::Rollback(target);
         stage(&state, caller, &parts, &body.plan_id, subject).await
     };
@@ -338,7 +338,8 @@ async fn stage(
         }
     };
     let request = ApplyRequest {
-        plan: PlanId::parse(plan).ok_or_else(|| refusal(RevisionError::PlanUnknown))?,
+        plan: PlanId::parse(plan)
+            .ok_or_else(|| configuration_refusal(RevisionError::PlanUnknown))?,
         actor: ledger_actor(&principal)?,
         if_match,
         idempotency_key: idempotency_key(&parts.headers)?,
@@ -436,12 +437,13 @@ async fn with_ledger<T: Send + 'static>(
 ) -> ResponseResult<T> {
     match read_ledger(state, move |ledger| Ok(change(ledger))).await? {
         Some(Ok(value)) => Ok(value),
-        Some(Err(error)) => Err(refusal(error)),
+        Some(Err(error)) => Err(configuration_refusal(error)),
         None => Err(unfinished()),
     }
 }
 
-fn refusal(error: RevisionError) -> Box<Response> {
+/// A refused change as ADR-0008 answers it, with a stable `reason`.
+pub(super) fn configuration_refusal(error: RevisionError) -> Box<Response> {
     let status = match &error {
         RevisionError::PreconditionRequired(_) => StatusCode::PRECONDITION_REQUIRED,
         RevisionError::IdempotencyKeyInvalid => StatusCode::BAD_REQUEST,
@@ -543,7 +545,7 @@ fn idempotency_key(headers: &HeaderMap) -> ResponseResult<Option<String>> {
     };
     match (value.to_str(), values.next()) {
         (Ok(value), None) => Ok(Some(value.to_owned())),
-        _ => Err(refusal(RevisionError::IdempotencyKeyInvalid)),
+        _ => Err(configuration_refusal(RevisionError::IdempotencyKeyInvalid)),
     }
 }
 
@@ -563,7 +565,7 @@ fn new_plan_id() -> ResponseResult<PlanId> {
 
 /// The identity a plan belongs to and a revision records: subject, canonical
 /// issuer and kind, never a role, an email address or a credential.
-fn ledger_actor(principal: &auth::Principal) -> ResponseResult<LedgerActor> {
+pub(super) fn ledger_actor(principal: &auth::Principal) -> ResponseResult<LedgerActor> {
     let actor = auth::change_actor::ChangeActor::from_principal(principal);
     let mode = match principal.auth_method {
         auth::AuthMethod::Cookie => AuthMode::SessionCookie,
@@ -603,6 +605,39 @@ fn applied_response(status: StatusCode, applied: &Applied) -> ResponseResult<Res
     *response.status_mut() = status;
     response.headers_mut().insert(header::ETAG, etag);
     Ok(response)
+}
+
+/// What is wrong with a document the ledger refused, for a route that answers
+/// in its own form: where, and a fixed text, never a value. `None` when the
+/// document was not the reason.
+pub(super) fn edit_problems(error: &RevisionError) -> Option<Vec<String>> {
+    let RevisionError::Invalid(diagnostics) = error else {
+        return None;
+    };
+    Some(
+        diagnostics
+            .iter()
+            .map(|diagnostic| format!("{}: {}", diagnostic.pointer, diagnostic.code.message()))
+            .collect(),
+    )
+}
+
+/// `config.activated` for a policy or tools change this gateway recorded in
+/// its ledger and serves: who made it, and what changed by codes.
+pub(super) fn emit_configuration_edited(
+    audit_log: &audit::AuditLog,
+    client_ip_policy: &client_ip::ClientIpPolicy,
+    parts: &http::request::Parts,
+    principal: &auth::Principal,
+    edit: &config::bundle::RecordedEdit,
+) {
+    audit_log.emit(audit::AuditEvent::new(
+        audit::event::CONFIG_ACTIVATED,
+        client_ip::request_id(&parts.headers, &parts.extensions),
+        client_ip::canonical_client_ip(&parts.headers, &parts.extensions, client_ip_policy),
+        Some(auth::actor_from_principal(principal)),
+        edit.activated_payload(),
+    ));
 }
 
 /// `config.revision_staged` or `config.rolled_back`: opaque IDs, section names

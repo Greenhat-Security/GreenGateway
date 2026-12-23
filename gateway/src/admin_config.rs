@@ -109,10 +109,11 @@ pub(super) async fn config_endpoint(
             .config
             .bundle
             .as_ref()
-            .map(|bundle| ServedBundleRecord {
-                api_version: bundle.api_version().to_owned(),
-                source_digest: bundle.source_digest().to_owned(),
-                semantic_digest: bundle.semantic_digest().to_owned(),
+            .map(|bundle| bundle.served())
+            .map(|served| ServedBundleRecord {
+                api_version: served.api_version.to_owned(),
+                source_digest: served.source_digest.clone(),
+                semantic_digest: served.semantic_digest.clone(),
             }),
         ledger: pointer.as_ref().map(LedgerRecord::of),
     });

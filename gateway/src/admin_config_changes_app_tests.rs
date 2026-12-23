@@ -34,7 +34,20 @@ fn ledger_router() -> (
     tokio::sync::broadcast::Receiver<audit::AuditEvent>,
     std::path::PathBuf,
 ) {
+    let (router, events, root, _) = served_ledger_router();
+    (router, events, root)
+}
+
+/// [`ledger_router`], with the ledger it serves from.
+#[allow(clippy::type_complexity)]
+fn served_ledger_router() -> (
+    Router,
+    tokio::sync::broadcast::Receiver<audit::AuditEvent>,
+    std::path::PathBuf,
+    Arc<config::bundle::BundleAuthority>,
+) {
     let (config, root) = ledger_config();
+    let authority = config.bundle.clone().expect("a ledger");
     // Holds every request's own event, so no configuration event is dropped.
     let (sender, events) = tokio::sync::broadcast::channel(1024);
     let audit_log = audit::AuditLog::new(
@@ -44,7 +57,7 @@ fn ledger_router() -> (
     let router =
         app_with_process_started_at(config, recorder.handle(), audit_log, sender, Instant::now())
             .expect("app should build");
-    (router, events, root)
+    (router, events, root, authority)
 }
 
 /// The next `config.*` event, which the audit writer delivers in its own time.
@@ -111,6 +124,19 @@ impl<'a> Call<'a> {
     /// The status, `ETag` and body, once the body validates against the
     /// schema the document names for the route and that status.
     async fn send(self, router: &Router) -> (StatusCode, Option<String>, Value) {
+        let (method, route) = (self.method.as_str().to_ascii_lowercase(), self.route);
+        let (status, etag, body) = self.answer(router).await;
+        let document = admin_openapi_document();
+        let operation = &document["paths"][route][&method];
+        let schema = response_schema_name(&document, operation, status.as_str());
+        let validator = admin_openapi_validator(&document, &schema);
+        assert_valid(&validator, &body, &format!("{method} {route} {status}"));
+        (status, etag, body)
+    }
+
+    /// [`Self::send`] for the policy and tools routes, whose own tests hold
+    /// their answers to the document.
+    async fn answer(self, router: &Router) -> (StatusCode, Option<String>, Value) {
         let mut request = Request::builder()
             .method(self.method.clone())
             .uri(self.route.replace("{id}", self.id))
@@ -143,16 +169,6 @@ impl<'a> Call<'a> {
             .get(header::ETAG)
             .map(|etag| etag.to_str().expect("ASCII").to_owned());
         let body = json_body(response).await;
-        let document = admin_openapi_document();
-        let method = self.method.as_str().to_ascii_lowercase();
-        let operation = &document["paths"][self.route][&method];
-        let schema = response_schema_name(&document, operation, status.as_str());
-        let validator = admin_openapi_validator(&document, &schema);
-        assert_valid(
-            &validator,
-            &body,
-            &format!("{method} {} {status}", self.route),
-        );
         (status, etag, body)
     }
 }
@@ -583,4 +599,261 @@ async fn the_change_routes_need_their_permission() {
             assert_eq!(status, expected, "{method} {route} as {role:?}");
         }
     }
+}
+
+/// The policy and tools documents the next start would read from the ledger.
+fn recorded(authority: &config::bundle::BundleAuthority) -> (Value, Value) {
+    let mut ledger = authority.revisions().expect("a ledger");
+    let desired = ledger.state().expect("state").desired.revision;
+    let stored = ledger.content(&desired).expect("read").expect("stored");
+    let document = |role| {
+        let file = stored
+            .iter()
+            .find(|file| file.role == role)
+            .expect("a file");
+        serde_json::from_slice(&file.bytes).expect("JSON")
+    };
+    (
+        document(gateway_config::bundle::FileRole::Policy),
+        document(gateway_config::bundle::FileRole::Tools),
+    )
+}
+
+/// The policy and tools admin APIs keep working in ledger mode: each change is
+/// the ledger's active revision before it is served, needs only the
+/// resource's own permission, and takes effect without a restart.
+#[tokio::test]
+async fn policy_and_tools_edits_become_active_revisions() {
+    let (router, mut events, root, authority) = served_ledger_router();
+    let state = || Call::get(CONFIG_ADMIN_ROUTE, "").send(&router);
+    let (_, _, before) = state().await;
+
+    // The viewer may not read the configuration until the policy says so.
+    let viewer = || Call::get(CONFIG_ADMIN_ROUTE, "").by(someone("user-3", "viewer"));
+    assert_eq!(viewer().send(&router).await.0, StatusCode::FORBIDDEN);
+    let mut next: Value = serde_json::from_str(&policy()).expect("JSON");
+    next["roles"]["viewer"]["permissions"]
+        .as_array_mut()
+        .expect("permissions")
+        .push(json!(ADMIN_CONFIG_READ_PERMISSION));
+    // An editor of the policy who may change no other configuration.
+    next["roles"]["editor"] = json!({"permissions": [
+        ADMIN_STATUS_READ_PERMISSION,
+        ADMIN_POLICY_READ_PERMISSION,
+        ADMIN_POLICY_WRITE_PERMISSION
+    ]});
+    let (_, etag, _) = Call::get(POLICY_ADMIN_ROUTE, "").answer(&router).await;
+    let etag = etag.expect("an ETag");
+    let put = |document: &Value, etag: &str, role: &str| {
+        let (document, etag) = (document.clone(), etag.to_owned());
+        let (router, by) = (router.clone(), someone("user-1", role));
+        async move {
+            Call {
+                method: Method::PUT,
+                ..Call::post(POLICY_ADMIN_ROUTE, document)
+            }
+            .by(by)
+            .with(&[("if-match", &etag)])
+            .answer(&router)
+            .await
+        }
+    };
+    let (status, first_etag, body) = put(&next, &etag, OWNER).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(viewer().send(&router).await.0, StatusCode::OK);
+
+    let (_, _, after) = state().await;
+    let active = after["ledger"]["active"].clone();
+    assert_eq!(after["ledger"]["restartPending"], false);
+    assert_eq!(after["ledger"]["desired"]["revision"], active);
+    assert_eq!(after["ledger"]["desired"]["activation"], "live");
+    assert_eq!(after["ledger"]["desired"]["appliedOnline"], true);
+    assert_eq!(
+        after["ledger"]["desired"]["bundle"]["sourceDigest"],
+        after["bundle"]["sourceDigest"]
+    );
+    assert_ne!(
+        after["bundle"]["sourceDigest"],
+        before["bundle"]["sourceDigest"]
+    );
+    let event = next_config_event(&mut events).await;
+    assert_eq!(event.event_type, "config.activated");
+    assert_eq!(event.payload["revision"], active);
+    assert_eq!(event.payload["parent"], before["ledger"]["active"]);
+    assert_eq!(event.payload["changed_sections"], json!(["policy"]));
+    assert_eq!(event.actor.expect("an actor").user_id, "user-1");
+
+    // Someone who holds only the policy's permission edits it too, and an
+    // edit of what is no longer served is refused.
+    let (status, _, body) = put(&next, &etag, "editor").await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{body}");
+    next["id"] = json!("edited-again");
+    let first_etag = first_etag.expect("an ETag");
+    let (status, second_etag, body) = put(&next, &first_etag, "editor").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        next_config_event(&mut events).await.event_type,
+        "config.activated"
+    );
+
+    // The tools document, through the registry a call would use.
+    let preview = Call::post(
+        TOOLS_OPENAPI_PREVIEW_ADMIN_ROUTE,
+        json!(widget_openapi_spec()),
+    );
+    let (status, tools_etag, body) = preview.answer(&router).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tools_etag = tools_etag.expect("an ETag");
+    let register = |name: &str| {
+        Call::post(
+            TOOLS_OPENAPI_REGISTER_ADMIN_ROUTE,
+            json!({"spec": widget_openapi_spec(), "selected_tool_names": [name]}),
+        )
+    };
+    let (status, _, body) = register("createWidget")
+        .with(&[("if-match", &tools_etag)])
+        .answer(&router)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let event = next_config_event(&mut events).await;
+    assert_eq!(event.payload["changed_sections"], json!(["tools"]));
+    let (_, _, listed) = Call::get("/v1/admin/tools", "").answer(&router).await;
+    assert!(listed.to_string().contains("createWidget"), "{listed}");
+
+    // What is served is what the next start reads.
+    let (policy_document, tools_document) = recorded(&authority);
+    assert_eq!(policy_document["id"], "edited-again");
+    assert_eq!(tools_document["tools"][0]["name"], "createWidget");
+    let (_, _, state_now) = state().await;
+    assert_eq!(state_now["ledger"]["revisions"], 4);
+    let served = authority.served();
+    assert_eq!(
+        served
+            .revision
+            .as_ref()
+            .map(|revision| json!(revision.as_str())),
+        Some(state_now["ledger"]["active"].clone())
+    );
+    assert_eq!(
+        served.tools.as_ref().expect("tools").document,
+        tools_document
+    );
+
+    // The same policy again records nothing.
+    let second_etag = second_etag.expect("an ETag");
+    let (status, _, body) = put(&next, &second_etag, OWNER).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, _, unchanged) = state().await;
+    assert_eq!(unchanged["ledger"], state_now["ledger"]);
+
+    // The policy's own history and drafts work beside the ledger. A rollback
+    // there is one more revision.
+    let (status, _, history) = Call::get(POLICY_HISTORY_ADMIN_ROUTE, "")
+        .answer(&router)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    let versions = history["versions"].as_array().expect("versions");
+    let first = versions.last().expect("a version")["version"].to_string();
+    let (_, etag, _) = Call::get(POLICY_ADMIN_ROUTE, "").answer(&router).await;
+    let rollback = format!("{POLICY_ADMIN_ROUTE}/rollback/{first}");
+    let (status, _, body) = Call::post(&rollback, json!({}))
+        .with(&[("if-match", &etag.expect("an ETag"))])
+        .answer(&router)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(recorded(&authority).0["id"], "bundled-policy");
+    let (_, _, rolled_back) = state().await;
+    assert_eq!(rolled_back["ledger"]["revisions"], 5);
+    let (status, _, body) = Call::get("/v1/admin/policy/drafts", "")
+        .answer(&router)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    drop(router);
+    std::fs::remove_dir_all(root).expect("the directory should be removed");
+}
+
+/// What a running ledger gateway cannot serve is refused with nothing
+/// recorded and nothing changed.
+#[tokio::test]
+async fn an_edit_the_ledger_cannot_activate_is_refused() {
+    let (router, _events, root, authority) = served_ledger_router();
+    let (_, etag, _) = Call::get(POLICY_ADMIN_ROUTE, "").answer(&router).await;
+    let etag = etag.expect("an ETag");
+    let put = |document: Value| {
+        let etag = etag.clone();
+        let router = router.clone();
+        async move {
+            Call {
+                method: Method::PUT,
+                ..Call::post(POLICY_ADMIN_ROUTE, document)
+            }
+            .with(&[("if-match", &etag)])
+            .answer(&router)
+            .await
+        }
+    };
+    let served: Value = serde_json::from_str(&policy()).expect("JSON");
+    // The production profile holds for an edit as it does for a bundle.
+    let mut open = served.clone();
+    open["default_action"] = json!("allow");
+    let (status, _, body) = put(open).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("/default_action"), "{body}");
+    let mut egress = served.clone();
+    egress["egress"] = json!({"hosts": ["api.example.test"]});
+    let (status, _, body) = put(egress).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // While a staged revision waits for a restart, an edit of what is
+    // served now would be lost at that restart.
+    let (status, _, plan) = Call::post(
+        CONFIG_PLANS_ADMIN_ROUTE,
+        json!({"files": files(&renamed_policy())}),
+    )
+    .send(&router)
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{plan}");
+    let (status, _, staged) = Call::post(
+        CONFIG_REVISIONS_ADMIN_ROUTE,
+        json!({"planId": plan["id"], "files": files(&renamed_policy())}),
+    )
+    .with(&[
+        ("if-match", text(&plan, "baseEtag")),
+        ("idempotency-key", "stage-before-edit"),
+    ])
+    .send(&router)
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{staged}");
+    let mut edited = served;
+    edited["id"] = json!("edited");
+    let (status, _, body) = put(edited).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["reason"], "apply.restart_pending");
+    let (_, tools_etag, _) = Call::post(
+        TOOLS_OPENAPI_PREVIEW_ADMIN_ROUTE,
+        json!(widget_openapi_spec()),
+    )
+    .answer(&router)
+    .await;
+    let (status, _, body) = Call::post(
+        TOOLS_OPENAPI_REGISTER_ADMIN_ROUTE,
+        json!({"spec": widget_openapi_spec(), "selected_tool_names": ["createWidget"]}),
+    )
+    .with(&[("if-match", &tools_etag.expect("an ETag"))])
+    .answer(&router)
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["reason"], "apply.restart_pending");
+    let (_, _, listed) = Call::get("/v1/admin/tools", "").answer(&router).await;
+    assert!(!listed.to_string().contains("createWidget"), "{listed}");
+
+    let (_, unchanged, _) = Call::get(POLICY_ADMIN_ROUTE, "").answer(&router).await;
+    assert_eq!(unchanged, Some(etag));
+    assert_eq!(recorded(&authority).0["id"], "bundled-policy-2");
+    let (_, _, state) = Call::get(CONFIG_ADMIN_ROUTE, "").send(&router).await;
+    assert_eq!(state["ledger"]["revisions"], 2);
+
+    drop(router);
+    std::fs::remove_dir_all(root).expect("the directory should be removed");
 }

@@ -285,9 +285,13 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
             .map(|store| Arc::new(store) as Arc<dyn storage::PolicyHistory>);
     // Replay reads the audit log but commits its bounded journal beside the
     // other policy resources, independently of audit sink buffering.
+    let ledger = config
+        .bundle
+        .as_ref()
+        .is_some_and(|bundle| bundle.records_edits());
     let replay_path = policy_history_sqlite_path(&config).filter(|_| {
         config.state_backend == config::StateBackend::Sqlite
-            && config.policy_file.is_some()
+            && (config.policy_file.is_some() || ledger)
             && config.audit_sqlite_path.is_some()
     });
     #[cfg(feature = "postgres")]
@@ -1670,6 +1674,14 @@ pub(crate) fn policy_history_sqlite_path(config: &config::Config) -> Option<Path
                 .policy_file
                 .as_deref()
                 .map(default_policy_history_sqlite_path)
+        })
+        .or_else(|| {
+            let ledger = config.bundle.as_ref().filter(|it| it.records_edits())?;
+            Some(
+                ledger
+                    .state_directory()?
+                    .file(gateway_config::state_dir::StateFile::PolicyHistory),
+            )
         })
 }
 

@@ -151,7 +151,8 @@ impl ToolRegistry {
         config: &Config,
         audit: AuditLog,
     ) -> Result<Self, ToolRegistryError> {
-        if let Some(tools) = config.bundle.as_ref().and_then(|bundle| bundle.tools()) {
+        let served = config.bundle.as_ref().map(|bundle| bundle.served());
+        if let Some(tools) = served.as_ref().and_then(|served| served.tools.as_ref()) {
             return Ok(Self::from_definitions_with_audit(
                 tools.definitions.clone(),
                 Some(audit),

@@ -850,6 +850,12 @@ impl RbacState {
         self.policy.store(snapshot);
     }
 
+    /// [`Self::replace_policy`] for a policy its authority committed and
+    /// already validated, while the caller keeps the policy write lane.
+    pub(crate) fn install_policy_locked(&self, policy: Policy, _guard: &PolicyWriteGuard<'_>) {
+        self.replace_policy(policy);
+    }
+
     /// Install a snapshot compiled for a specific authoritative security
     /// revision (cluster mode). The swap is monotonic: a snapshot for a
     /// revision the state already holds or has passed is a no-op, so a slow

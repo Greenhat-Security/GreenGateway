@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use super::*;
+use super::{edits::EditedResource, *};
 use crate::{
     bundle::{Code, ProductionBundle},
     ledger::{AuthMode, LedgerActor, PlanId, RevisionLedger},
@@ -281,4 +281,152 @@ fn a_production_apply_records_the_policy_revision_under_the_union_of_permissions
         applied.revision.codes.risk_codes(),
         ["risk.policy_broadened"]
     );
+}
+
+fn persisted(source: &str) -> Vec<u8> {
+    Policy::from_source(source.as_bytes(), None)
+        .expect("a valid policy")
+        .persisted_bytes()
+        .expect("a policy within its bound")
+}
+
+/// Every policy example, as the policy admin API writes it, survives being an
+/// edit, a v1 document in place of a 0.x one included.
+#[test]
+fn a_policy_edit_becomes_the_active_revision() {
+    let state = TempDir::new();
+    let mut service = production_service(&state);
+    let v1 = "{\"schema_version\": \"1.0.0\", \"default_action\": \"deny\", \"roles\": {\"a\": {\"description\": \"b\", \"permissions\": [\"mcp:tools\"]}}}";
+    for (step, example) in [
+        repository_text("docs/examples/policy.starter.json").replace("\"allow\"", "\"deny\""),
+        v1.to_owned(),
+        DENY.to_owned(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let document = persisted(&example);
+        let served = service.state().expect("state").desired.revision;
+        let edit = service
+            .prepare_edit(&served, EditedResource::Policy, document.clone())
+            .unwrap_or_else(|error| panic!("{example}: {error:?}"))
+            .expect("a change");
+        // Preparing writes nothing.
+        assert_eq!(service.state().expect("state").desired.revision, served);
+        let digest = edit.bundle().source_digest.clone();
+        let revision = service
+            .commit_edit(&edit, admin(), at(step as u64 + 1))
+            .expect("the edit commits");
+        assert_eq!(revision.activation, ActivationClass::Live);
+        assert_eq!(revision.operation, Operation::Apply);
+        assert_eq!(revision.bundle.source_digest, digest);
+        assert_eq!(revision.codes.required_permissions(), [ADMIN_POLICY_WRITE]);
+        assert!(revision.request.is_none());
+        let now = service.state().expect("state");
+        assert_eq!(now.active, Some(revision.revision.clone()));
+        assert!(!now.restart_pending());
+
+        // What the next start reads is exactly what was written.
+        let stored = service
+            .ledger
+            .revision(&revision.revision)
+            .expect("read")
+            .expect("stored");
+        let bundle = production_bundle(stored_files(stored.files));
+        let policy = bundle
+            .source_files()
+            .iter()
+            .find(|file| file.name == name("policy.json"))
+            .expect("a policy file");
+        assert_eq!(policy.bytes, document, "{example}");
+
+        // The same document again changes nothing.
+        assert!(service
+            .prepare_edit(&revision.revision, EditedResource::Policy, document)
+            .expect("it compiles")
+            .is_none());
+    }
+    service.ledger.verify().expect("the ledger verifies");
+}
+
+#[test]
+fn an_edit_that_cannot_take_effect_now_is_refused_and_records_nothing() {
+    let state = TempDir::new();
+    let mut service = production_service(&state);
+    let seed = service.state().expect("state").desired.revision;
+    let edit = |service: &mut RevisionService<ProductionCompiler>, document: &str| {
+        service
+            .prepare_edit(&seed, EditedResource::Policy, document.as_bytes().to_vec())
+            .map(|edit| edit.is_some())
+            .map_err(|error| error.code())
+    };
+    let egress = "{\"schema_version\": \"0.1.0\", \"egress\": {\"hosts\": [\"a.example\"]}}";
+    assert_eq!(
+        edit(&mut service, egress),
+        Err(RevisionError::RestartRequired.code())
+    );
+    for invalid in [
+        "{",
+        "{\"schema_version\": \"9.9.9\"}",
+        "{\"schema_version\": \"0.1.0\\\"\\n\"}",
+        "{\"default_action\": \"deny\"}",
+    ] {
+        assert_eq!(
+            edit(&mut service, invalid),
+            Err(RevisionError::Invalid(Vec::new()).code()),
+            "{invalid}"
+        );
+    }
+    assert_eq!(service.state().expect("state").revisions, 1);
+
+    // An edit prepared before another revision was recorded loses to it.
+    let role = persisted(
+        "{\"schema_version\": \"0.1.0\", \"roles\": {\"a\": {\"permissions\": [\"mcp:tools\"]}}}",
+    );
+    let late = service
+        .prepare_edit(&seed, EditedResource::Policy, role.clone())
+        .expect("it compiles")
+        .expect("a change");
+    let actor = LedgerActor::system("ggctl-ledger").expect("system");
+    let id = PlanId::from_random([7; 16]);
+    let plan = service
+        .create_plan(id, admin(), PlanSubject::Bundle(files(egress)), at(5))
+        .expect("a plan");
+    service
+        .acknowledge(&plan.id, &admin(), &plan.risk_codes, at(6))
+        .expect("acknowledged");
+    service
+        .apply(
+            ApplyRequest {
+                plan: plan.id,
+                actor: admin(),
+                if_match: Some(plan.base_etag),
+                idempotency_key: Some("0192f0c1-2b3c-7d4e-8f50-123456789abc".to_owned()),
+                subject: PlanSubject::Bundle(files(egress)),
+                stage_only: true,
+            },
+            |_| true,
+            at(7),
+        )
+        .expect("staged");
+    let pending = RevisionError::RestartPending.code();
+    assert_eq!(
+        service
+            .commit_edit(&late, actor, at(8))
+            .map_err(|error| error.code())
+            .map(drop),
+        Err(pending)
+    );
+    // Neither the served revision nor the staged one takes an edit now.
+    let staged = service.state().expect("state").desired.revision;
+    for revision in [&seed, &staged] {
+        assert_eq!(
+            service
+                .prepare_edit(revision, EditedResource::Policy, role.clone())
+                .map_err(|error| error.code())
+                .map(drop),
+            Err(pending)
+        );
+    }
+    assert_eq!(service.state().expect("state").revisions, 2);
 }

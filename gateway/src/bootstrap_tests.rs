@@ -308,7 +308,8 @@ fn mounted_bundles_are_checked_before_any_startup_stage() {
         let config = stages.activated.expect("activation gets the configuration");
         let bundle = config.bundle.clone().expect("the bundle supplied it");
         assert_eq!(bundle.state_directory().is_some(), with_state);
-        assert!(bundle.policy().is_some() && bundle.tools().is_some());
+        let served = bundle.served();
+        assert!(served.policy.is_some() && served.tools.is_some());
         started.set(started.get() + 1);
         config
     };

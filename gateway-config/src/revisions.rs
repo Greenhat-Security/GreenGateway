@@ -51,6 +51,9 @@
 //!   recompiled the same way, with every risk code acknowledged explicitly,
 //!   `risk.admin_access_path_removed` included, and no online request. Only
 //!   a system actor may use it.
+//! - **Edits.** [`RevisionService::prepare_edit`] and
+//!   [`RevisionService::commit_edit`] record a change the policy or tools
+//!   admin API made while the gateway runs ([`edits`]).
 //! - **History and operations.** [`RevisionService::history`] pages the
 //!   ledger newest first, and [`RevisionService::operation`] reads what a
 //!   request with a given idempotency key made, which is what a client reads
@@ -69,6 +72,7 @@
 //! service reads no clock, no environment and no randomness: callers pass the
 //! time and the plan ID.
 
+pub mod edits;
 pub mod report;
 
 #[cfg(test)]
@@ -86,7 +90,7 @@ use serde_json::{json, Value};
 
 use crate::bundle::{
     read_bundle_files, sha256_pin, Bundle, BundleDiagnostic, BundledResource, FileName,
-    ProductionValidators, PublishedSchemasOnly, ReadOptions, ResourceValidators,
+    ProductionValidators, PublishedSchemasOnly, ReadOptions, ResourceValidators, SourceFile,
 };
 use crate::canonical_json;
 use crate::ledger::{
@@ -1003,6 +1007,12 @@ impl<C: PlanCompiler> RevisionService<C> {
         }))
     }
 
+    /// The files of one revision, exactly as recorded, or `None` when this
+    /// ledger has no such revision.
+    pub fn content(&mut self, id: &RevisionId) -> Result<Option<Vec<SourceFile>>, RevisionError> {
+        Ok(self.ledger.revision(id)?.map(|stored| stored.files))
+    }
+
     /// What the request with idempotency key `key` made, if any revision
     /// records it: what a client reads after an ambiguous outcome instead of
     /// sending the request again.
@@ -1061,7 +1071,16 @@ impl<C: PlanCompiler> RevisionService<C> {
                 (Operation::Rollback { target }, candidate)
             }
         };
-        let diff = diff(&base, &candidate);
+        Self::compare(operation, &base, candidate)
+    }
+
+    /// Assesses the change from `base` to `candidate`.
+    fn compare(
+        operation: Operation,
+        base: &Compiled<PolicyOf<C>, ToolsOf<C>>,
+        candidate: Compiled<PolicyOf<C>, ToolsOf<C>>,
+    ) -> Result<Assessment<PolicyOf<C>, ToolsOf<C>>, RevisionError> {
+        let diff = diff(base, &candidate);
         if diff.is_empty() && base.semantic_digest != candidate.semantic_digest {
             return Err(RevisionError::Unclassified);
         }

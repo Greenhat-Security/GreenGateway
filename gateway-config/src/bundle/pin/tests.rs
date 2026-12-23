@@ -323,3 +323,36 @@ fn the_read_back_check_refuses_a_bundle_that_changed_after_planning() {
     let bundle = read.bundle.expect("valid");
     assert!(!plan.is_read_back_by(&bundle));
 }
+
+/// An edit replaces the pin and the version where the operator wrote them,
+/// even of another length, and keeps everything else.
+#[test]
+fn a_new_document_replaces_only_its_own_pin_and_version() {
+    let policy = "{\"schema_version\": \"1.0.0-longer\"}";
+    let next = "{\"schema_version\": \"1.0.0\"}";
+    let pins = |text: &str, policy: &str| {
+        text.replace("DEPLOYMENT", &sha256_pin(DEPLOYMENT.as_bytes()))
+            .replace("POLICY", &sha256_pin(policy.as_bytes()))
+            .replace("TOOLS", &sha256_pin(TOOLS.as_bytes()))
+    };
+    let mut manifest = pins(MANIFEST, POLICY).into_bytes();
+    let file = super::replace_document(&mut manifest, FileRole::Policy, next.as_bytes())
+        .expect("both values are written in quotes");
+    let mut expected = pins(MANIFEST, next);
+    let block = expected.find("policy:").expect("a policy");
+    let version = block + expected[block..].find("0.1.0").expect("its version");
+    expected.replace_range(version..version + 5, "1.0.0");
+    assert_eq!(String::from_utf8(manifest.clone()).expect("text"), expected);
+    assert_eq!(file.as_str(), "policy.json");
+
+    // A version with any other character is never written into the manifest.
+    let kept = |manifest: &[u8]| String::from_utf8_lossy(manifest).contains("longer");
+    super::replace_document(&mut manifest, FileRole::Policy, policy.as_bytes())
+        .expect("the pin is replaced");
+    assert!(!kept(&manifest));
+
+    // Only a policy or tools document the bundle brings.
+    for role in [FileRole::Manifest, FileRole::Deployment] {
+        assert!(super::replace_document(&mut manifest, role, next.as_bytes()).is_none());
+    }
+}

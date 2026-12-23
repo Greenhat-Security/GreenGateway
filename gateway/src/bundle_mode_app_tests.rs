@@ -218,37 +218,6 @@ pub(super) fn ledger_config() -> (config::Config, std::path::PathBuf) {
     (config, root)
 }
 
-/// Ledger mode serves the same documents and refuses the same writes, with
-/// its own reason and source mode.
-#[tokio::test]
-async fn a_ledger_revisions_documents_are_read_only() {
-    let (config, root) = ledger_config();
-    let router = status_router(config, Instant::now());
-    for uri in ["/v1/admin/policy", "/v1/admin/tools"] {
-        let (status, _) = call(&router, Method::GET, uri, "owner").await;
-        assert_eq!(status, StatusCode::OK, "{uri}");
-    }
-    for (method, uri) in [
-        (Method::PUT, "/v1/admin/policy"),
-        (Method::POST, "/v1/admin/tools/openapi/register"),
-    ] {
-        let (status, body) = call(&router, method, uri, "owner").await;
-        assert_eq!(status, StatusCode::CONFLICT, "{uri}: {body}");
-        assert_eq!(body["reason"], "config_source_read_only", "{uri}");
-    }
-    let (status, body) = call(
-        &router,
-        Method::GET,
-        CONFIG_CAPABILITIES_ADMIN_ROUTE,
-        "owner",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["sourceMode"], "ledger");
-    drop(router);
-    std::fs::remove_dir_all(root).expect("the directory should be removed");
-}
-
 #[tokio::test]
 async fn bundled_documents_are_served_and_the_source_is_reported() {
     let router = bundle_router();

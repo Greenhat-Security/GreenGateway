@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Applied, Plan};
-use crate::ledger::{LedgerState, Operation, RevisionSummary};
+use crate::ledger::{ActorKind, LedgerState, Operation, RevisionSummary};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// One revision.
@@ -28,7 +28,8 @@ pub struct RevisionRecord {
     /// `live` or `restart`.
     pub activation: String,
     pub recorded_at_ms: u64,
-    /// The revision was applied online, under a request it records.
+    /// The revision was recorded through the admin API, not by an offline
+    /// operator command.
     pub applied_online: bool,
     pub changed_sections: Vec<String>,
     pub risk_codes: Vec<String>,
@@ -59,7 +60,7 @@ impl RevisionRecord {
             actor_kind: summary.actor.kind().as_str().to_owned(),
             activation: summary.activation.as_str().to_owned(),
             recorded_at_ms: summary.recorded_at_ms,
-            applied_online: summary.request.is_some(),
+            applied_online: summary.actor.kind() != ActorKind::System,
             changed_sections: summary.codes.changed_sections().to_vec(),
             risk_codes: summary.codes.risk_codes().to_vec(),
             bundle: RecordedBundleRecord {

@@ -736,6 +736,7 @@ fn a_complete_manifest_is_typed() {
     let Some(ResourceSource::Bundle {
         reference,
         schema_version,
+        ..
     }) = &manifest.policy
     else {
         panic!("policy should come from the bundle");

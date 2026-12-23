@@ -4745,7 +4745,7 @@
           },
           "409": {
             "$ref": "#/components/responses/PolicyChangeConflict",
-            "description": "As for every policy change; and for a `shadow_review` patch, the rule is no longer an enabled shadow rule (`shadow_review_rule_not_shadow`) or its evidence has changed (`shadow_evidence_window_stale`, `shadow_evidence_digest_stale`). Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added."
+            "description": "As for every policy change; and for a `shadow_review` patch, the rule is no longer an enabled shadow rule (`shadow_review_rule_not_shadow`) or its evidence has changed (`shadow_evidence_window_stale`, `shadow_evidence_digest_stale`). Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added."
           },
           "412": {
             "description": "If-Match names no current ETag (AdminError), or the policy changed after the shadow review was read (reason `shadow_review_revision_stale`). Nothing was changed.",
@@ -5369,7 +5369,7 @@
             "$ref": "#/components/responses/PolicyNotConfigured"
           },
           "409": {
-            "description": "The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or the candidate changes the egress allowlist, which only a restart applies (AdminError). Nothing was changed.",
+            "description": "The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`), or the candidate changes the egress allowlist, which only a restart applies (AdminError). Nothing was changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5549,7 +5549,7 @@
             "$ref": "#/components/responses/PolicyDraftNotFound"
           },
           "409": {
-            "description": "The draft is already published (reason `policy_draft_published`). The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or the candidate changes the egress allowlist, which only a restart applies (AdminError). Nothing was changed.",
+            "description": "The draft is already published (reason `policy_draft_published`). The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`), or the candidate changes the egress allowlist, which only a restart applies (AdminError). Nothing was changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5648,7 +5648,7 @@
             "$ref": "#/components/responses/PolicyDraftNotFound"
           },
           "409": {
-            "description": "The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`).",
+            "description": "The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -5789,7 +5789,7 @@
             "description": "The caller owns no draft with this id (reason `policy_draft_not_found`); or the bound suggestion was not found, this deployment keeps no suggestions, or no POLICY_FILE is set (AdminError)."
           },
           "409": {
-            "description": "Nothing was changed: the draft is already published (`policy_draft_published`), its base is no longer the live policy (`policy_draft_base_stale`), its resources have changed (`policy_draft_resources_stale`), its risks are not confirmed (PolicyRisksRefused), the bound suggestion has moved (`suggestion_stale`) or is not in the draft (`suggestion_rule_absent`), or any refusal a policy change can get. Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
+            "description": "Nothing was changed: the draft is already published (`policy_draft_published`), its base is no longer the live policy (`policy_draft_base_stale`), its resources have changed (`policy_draft_resources_stale`), its risks are not confirmed (PolicyRisksRefused), the bound suggestion has moved (`suggestion_stale`) or is not in the draft (`suggestion_rule_absent`), or any refusal a policy change can get. Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6250,7 +6250,7 @@
             "$ref": "#/components/responses/SuggestionNotFound"
           },
           "409": {
-            "description": "The suggestion is not open (`suggestion_not_open`) or not at the revision sent (`suggestion_revision_mismatch`); it was generated against a policy or resources that are no longer live (`suggestion_binding_stale`, `suggestion_binding_unrecorded`); the policy already holds its rule (`suggestion_rule_already_present`); or its traffic cannot be described by a direct rule (AdminError). Nothing was changed. The one exception is reason `suggestion_transitioned_concurrently`: the rule was created, but the suggestion had moved. Also any refusal a policy change can get. Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
+            "description": "The suggestion is not open (`suggestion_not_open`) or not at the revision sent (`suggestion_revision_mismatch`); it was generated against a policy or resources that are no longer live (`suggestion_binding_stale`, `suggestion_binding_unrecorded`); the policy already holds its rule (`suggestion_rule_already_present`); or its traffic cannot be described by a direct rule (AdminError). Nothing was changed. The one exception is reason `suggestion_transitioned_concurrently`: the rule was created, but the suggestion had moved. Also any refusal a policy change can get. Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6417,7 +6417,7 @@
             "description": "The caller owns no draft with this id (reason `policy_draft_not_found`); or the suggestion was not found, or this deployment keeps no suggestions or has no policy (AdminError)."
           },
           "409": {
-            "description": "The suggestion is not open (`suggestion_not_open`) or not at the revision sent (`suggestion_revision_mismatch`); its traffic cannot be described by a direct rule (AdminError); the draft already holds its rule (`suggestion_rule_already_present`) or a rule with its id (`suggestion_rule_id_taken`), is already published (`policy_draft_published`), or is not based on the live policy (`policy_draft_base_stale`). The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or the candidate changes the egress allowlist, which only a restart applies (AdminError). Nothing was changed.",
+            "description": "The suggestion is not open (`suggestion_not_open`) or not at the revision sent (`suggestion_revision_mismatch`); its traffic cannot be described by a direct rule (AdminError); the draft already holds its rule (`suggestion_rule_already_present`) or a rule with its id (`suggestion_rule_id_taken`), is already published (`policy_draft_published`), or is not based on the live policy (`policy_draft_base_stale`). The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`), or the candidate changes the egress allowlist, which only a restart applies (AdminError). Nothing was changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10307,7 +10307,7 @@
         }
       },
       "PolicyChangeConflict": {
-        "description": "Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
+        "description": "Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
         "content": {
           "application/json": {
             "schema": {
@@ -14104,7 +14104,7 @@
             "minimum": 0
           },
           "appliedOnline": {
-            "description": "It was applied through the admin API, under a request it records.",
+            "description": "It was recorded through the admin API, not by an offline operator command.",
             "type": "boolean"
           },
           "changedSections": {

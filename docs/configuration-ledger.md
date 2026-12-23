@@ -45,11 +45,40 @@ It refuses to start, and moves no pointer, when:
   standalone only;
 - `GATEWAY_CONFIG_BUNDLE`, or any setting the revision replaces, is set.
 
-The ledger is the only writer of its policy and tools. In this build the admin
-API reads both and refuses every change to them with `409` and the reason
-`config_source_read_only`. To change one, stop the gateway and roll back to an
-earlier revision, or start from a mounted bundle; applying a new revision to a
-running gateway is a later slice.
+## Policy and tools edits
+
+The ledger is the only writer of its policy and tools, and their own admin APIs
+write to it. `PUT /v1{ADMIN_PREFIX}/policy`, its rule, rollback and draft
+publication routes, accepted suggestions and the OpenAPI tools registration keep
+their permissions, `If-Match` and checks. In ledger mode each change is first
+recorded as a new revision, desired and active in one transaction, and then
+served, with no restart. The rest of the bundle is unchanged: the edit replaces
+one document, its pin and, when it differs, its `schema_version` in the
+manifest.
+
+- **It has to be a valid bundle.** The whole bundle is compiled with the edit
+  in it, so the deployment profile's rules hold here too: a production
+  deployment refuses a default-allow policy it does not acknowledge, with
+  `400`.
+- **No plan is involved.** The change needs `admin:policy:write` or
+  `admin:tools:write`, not `admin:config:write`. The revision records the actor,
+  that permission, the changed sections and the risk codes. The policy's own
+  risk and lockout checks have already run.
+- **A pending restart blocks edits.** While a staged revision waits, an edit
+  would be made on content the next start discards. It is refused with `409` and
+  the reason `apply.restart_pending`: restart, or
+  [roll back](#offline-rollback) and restart, first.
+- **Egress still needs a restart.** A change to the policy's egress section is
+  refused with `409`, as in environment mode. Plan and stage it instead.
+- **Nothing to record.** A document that means what the served one does records
+  no revision.
+
+Each recorded edit emits `config.activated` with the revision, its parent, the
+actor and the changed sections, beside the policy's or tools' own event. An
+edit through another path does not exist: ledger mode watches no file and
+ignores `SIGHUP`. To undo one, use the policy history, or plan a rollback to an
+earlier revision. The policy history, drafts and test suite of the policy admin
+API are kept in `policy-history.sqlite3` in the state directory.
 
 ## Layout
 
@@ -391,5 +420,5 @@ it does not compile.
 
 ## Not yet
 
-Publishing a live revision's runtime snapshot, online activation of a staged revision, delivery of the revisions' own evidence
+Online activation of a planned or staged revision, delivery of the revisions' own evidence
 to the audit pipeline, protected status, and pruning are later #242 slices.

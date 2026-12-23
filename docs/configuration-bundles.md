@@ -1310,7 +1310,7 @@ use the same admission and locking rules.
 | `principals.sqlite3` | The principal directory | `PRINCIPAL_SQLITE_PATH` |
 | `connections.sqlite3` | Connections and their credential bindings | `CONNECTIONS_SQLITE_PATH` |
 | `service-tokens.sqlite3` | Service tokens | `SERVICE_TOKEN_SQLITE_PATH` |
-| `policy-history.sqlite3` | Policy publication history | `POLICY_HISTORY_SQLITE_PATH` |
+| `policy-history.sqlite3` | Policy publication history, drafts and test suite | `POLICY_HISTORY_SQLITE_PATH` |
 | `config-ledger.sqlite3` | The [configuration revision ledger](configuration-ledger.md) | none |
 | `state.lock` | The directory's lock file | none |
 | `restore-marker.json` | The [restore marker](standalone-backup.md#the-restore-marker) `ggctl backup restore` leaves for the next gateway start, which records it and removes it | none |
@@ -1323,9 +1323,10 @@ the standalone store (`ADMIN_SESSION_MODE=standalone_memory`) lives in process
 memory, so a restart still ends every session
 ([ADR-0009](adr/0009-shared-admin-sessions.md)). Connections key files stay
 under `CONNECTION_SECRETS_ROOT`, outside the state directory. The policy history
-name is fixed now so no later store can take it. Bundle mode will decide
-whether it keeps a policy history beside a bundle-owned policy; in ledger mode
-the ledger is the history.
+holds the published versions, drafts, stored test suite and analysis
+suppressions of the policy admin API. A gateway in ledger mode always keeps it;
+the ledger alone decides which policy is served. Bundle mode has none, because
+no policy change is made there.
 
 **Admission.** The state directory must be a real directory: not a symbolic
 link, junction or other reparse point, and on Unix not writable by group or
