@@ -21,14 +21,14 @@
 
 use std::{
     fmt,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use gateway_config::{
     bundle::{BundledResource, FileRole, ProductionBundle},
     capabilities::SourceMode,
-    ledger::{LedgerError, RevisionId, RevisionLedger},
-    revisions::bundle_semantic_digest,
+    ledger::{RevisionId, RevisionLedger},
+    revisions::{bundle_semantic_digest, ProductionCompiler, RevisionError, RevisionService},
     state_dir::StateDirectory,
 };
 use serde_json::{json, Value};
@@ -47,10 +47,19 @@ pub struct BundleAuthority {
     ledger: Option<ServedRevision>,
 }
 
+/// The plans and revisions of the ledger a gateway serves from.
+pub(crate) type ConfigRevisions = RevisionService<ProductionCompiler>;
+
 /// The ledger revision a gateway serves, with the ledger it came from.
 struct ServedRevision {
     revision: RevisionId,
-    ledger: Mutex<RevisionLedger>,
+    ledger: Mutex<ConfigRevisions>,
+}
+
+impl ServedRevision {
+    fn lock(&self) -> MutexGuard<'_, ConfigRevisions> {
+        self.ledger.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// The bundle's tools document as written, and as its validator built it.
@@ -80,7 +89,7 @@ impl BundleAuthority {
     ) -> Option<Arc<Self>> {
         let served = ServedRevision {
             revision,
-            ledger: Mutex::new(ledger),
+            ledger: Mutex::new(RevisionService::new(ledger, ProductionCompiler)),
         };
         Self::build(bundle, Some(state_directory), Some(served))
     }
@@ -154,16 +163,30 @@ impl BundleAuthority {
 
     /// Records in the ledger that this process compiled the revision and is
     /// about to serve it. Nothing to do for a mounted bundle.
-    pub(crate) fn record_activation(&self) -> Result<(), LedgerError> {
+    pub(crate) fn record_activation(&self) -> Result<(), RevisionError> {
         let Some(served) = &self.ledger else {
             return Ok(());
         };
-        served
-            .ledger
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .activate(&served.revision)
-            .map(drop)
+        served.lock().activate(&served.revision).map(drop)
+    }
+
+    /// The ledger, held for as long as the guard lives; `None` for a mounted
+    /// bundle. It reads SQLite and compiles bundles: take it off the async
+    /// workers.
+    pub(crate) fn revisions(&self) -> Option<MutexGuard<'_, ConfigRevisions>> {
+        self.ledger.as_ref().map(ServedRevision::lock)
+    }
+
+    pub(crate) fn api_version(&self) -> &'static str {
+        self.api_version
+    }
+
+    pub(crate) fn source_digest(&self) -> &str {
+        &self.source_digest
+    }
+
+    pub(crate) fn semantic_digest(&self) -> &str {
+        &self.semantic_digest
     }
 
     /// `config.activated`: this process compiled the bundle and is about to

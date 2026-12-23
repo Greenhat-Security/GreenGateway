@@ -69,6 +69,8 @@
 //! service reads no clock, no environment and no randomness: callers pass the
 //! time and the plan ID.
 
+pub mod report;
+
 #[cfg(test)]
 mod production_tests;
 #[cfg(test)]
@@ -331,6 +333,15 @@ impl Applied {
             restart_pending: state.restart_pending(),
         }
     }
+}
+
+/// One revision, as history shows it.
+#[derive(Clone, Debug)]
+pub struct RevisionView {
+    pub summary: RevisionSummary,
+    /// The redacted semantic diff from the parent; see
+    /// [`RevisionService::revision`].
+    pub change: Option<Result<SemanticDiff, RevisionError>>,
 }
 
 /// What a request with one idempotency key made, read after an ambiguous
@@ -954,6 +965,42 @@ impl<C: PlanCompiler> RevisionService<C> {
         Ok(self
             .ledger
             .revisions(before, limit.min(MAX_REVISION_PAGE))?)
+    }
+
+    /// Records that a process compiled the revision `desired` and serves it.
+    pub fn activate(&mut self, desired: &RevisionId) -> Result<LedgerState, RevisionError> {
+        Ok(self.ledger.activate(desired)?)
+    }
+
+    /// One revision with its redacted change against its parent, or `None`
+    /// when this ledger has no such revision.
+    ///
+    /// Both sides are compiled again with the current validators. `change` is
+    /// `None` for the seed, which has no parent, and
+    /// [`RevisionError::BaseInvalid`] when either side's stored content no
+    /// longer passes them; the record itself is still sound.
+    pub fn revision(&mut self, id: &RevisionId) -> Result<Option<RevisionView>, RevisionError> {
+        let Some(stored) = self.ledger.revision(id)? else {
+            return Ok(None);
+        };
+        let change = match &stored.summary.parent {
+            None => None,
+            Some(parent) => {
+                let parent = self
+                    .ledger
+                    .revision(&parent.revision)?
+                    .ok_or(RevisionError::BaseInvalid)?;
+                let compiled = |files| compile(&self.compiler, stored_files(files));
+                Some(match (compiled(parent.files), compiled(stored.files)) {
+                    (Ok(base), Ok(candidate)) => Ok(diff(&base, &candidate)),
+                    _ => Err(RevisionError::BaseInvalid),
+                })
+            }
+        };
+        Ok(Some(RevisionView {
+            summary: stored.summary,
+            change,
+        }))
     }
 
     /// What the request with idempotency key `key` made, if any revision

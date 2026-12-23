@@ -795,6 +795,8 @@ async fn the_admin_openapi_status_schemas_accept_every_body_the_routes_send() {
             schema_name == "AdminError"
                 || schema_name.starts_with("Cluster")
                 || STATUS_FAMILY_SCHEMAS.contains(&schema_name.as_str())
+                || super::admin_config_openapi_tests::CONFIG_FAMILY_SCHEMAS
+                    .contains(&schema_name.as_str())
                 || super::admin_audit_openapi_tests::AUDIT_FAMILY_SCHEMAS
                     .contains(&schema_name.as_str())
                 || super::admin_tokens_openapi_tests::TOKEN_FAMILY_SCHEMAS

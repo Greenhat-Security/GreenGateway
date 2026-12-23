@@ -604,6 +604,15 @@ fn admin_routes_keep_default_api_prefix_and_remap_custom_api_under_v1() {
         default_routes.config_capabilities_route,
         CONFIG_CAPABILITIES_ADMIN_ROUTE
     );
+    assert_eq!(default_routes.config_route, CONFIG_ADMIN_ROUTE);
+    assert_eq!(
+        default_routes.config_revisions_route,
+        CONFIG_REVISIONS_ADMIN_ROUTE
+    );
+    assert_eq!(
+        default_routes.config_revision_route,
+        CONFIG_REVISION_ADMIN_ROUTE
+    );
     assert_eq!(default_routes.cluster_route, CLUSTER_ADMIN_ROUTE);
     assert_eq!(
         default_routes.cluster_replicas_route,
@@ -754,6 +763,15 @@ fn admin_routes_keep_default_api_prefix_and_remap_custom_api_under_v1() {
     assert_eq!(
         custom_routes.config_capabilities_route,
         "/v1/ops/config/capabilities"
+    );
+    assert_eq!(custom_routes.config_route, "/v1/ops/config");
+    assert_eq!(
+        custom_routes.config_revisions_route,
+        "/v1/ops/config/revisions"
+    );
+    assert_eq!(
+        custom_routes.config_revision_route,
+        "/v1/ops/config/revisions/{id}"
     );
     assert_eq!(custom_routes.cluster_route, "/v1/ops/cluster");
     assert_eq!(

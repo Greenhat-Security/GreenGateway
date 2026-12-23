@@ -17,6 +17,9 @@ pub(super) const ADMIN_AUTH_LOGIN_ROUTE: &str = "/v1/admin/auth/login";
 pub(super) const ADMIN_AUTH_CALLBACK_ROUTE: &str = "/v1/admin/auth/callback";
 pub(super) const ADMIN_CAPABILITIES_ROUTE: &str = "/v1/admin/capabilities";
 pub(super) const STATUS_ADMIN_ROUTE: &str = "/v1/admin/status";
+pub(super) const CONFIG_ADMIN_ROUTE: &str = "/v1/admin/config";
+pub(super) const CONFIG_REVISIONS_ADMIN_ROUTE: &str = "/v1/admin/config/revisions";
+pub(super) const CONFIG_REVISION_ADMIN_ROUTE: &str = "/v1/admin/config/revisions/{id}";
 pub(super) const CONFIG_CAPABILITIES_ADMIN_ROUTE: &str = "/v1/admin/config/capabilities";
 /// Credential-free MCP client configuration templates (issue #242).
 pub(super) const MCP_CLIENT_CONFIGS_ADMIN_ROUTE: &str = "/v1/admin/mcp/client-configs";
@@ -328,7 +331,10 @@ pub(super) struct AdminRoutes {
     pub(super) auth_login_route: String,
     pub(super) auth_callback_route: String,
     pub(super) status_route: String,
+    pub(super) config_route: String,
     pub(super) config_capabilities_route: String,
+    pub(super) config_revisions_route: String,
+    pub(super) config_revision_route: String,
     pub(super) mcp_client_configs_route: String,
     pub(super) cluster_route: String,
     pub(super) cluster_replicas_route: String,
@@ -455,7 +461,10 @@ impl AdminRoutes {
             auth_login_route: format!("{api_prefix}/auth/login"),
             auth_callback_route: format!("{api_prefix}/auth/callback"),
             status_route: format!("{api_prefix}/status"),
+            config_route: format!("{api_prefix}/config"),
             config_capabilities_route: format!("{api_prefix}/config/capabilities"),
+            config_revisions_route: format!("{api_prefix}/config/revisions"),
+            config_revision_route: format!("{api_prefix}/config/revisions/{{id}}"),
             mcp_client_configs_route: format!("{api_prefix}/mcp/client-configs"),
             cluster_route: format!("{api_prefix}/cluster"),
             cluster_replicas_route: format!("{api_prefix}/cluster/replicas"),

@@ -286,6 +286,15 @@ pub(super) fn add_admin_api_routes(
                     routes.admin.config_capabilities_route.as_str(),
                     get(config_capabilities_endpoint),
                 )
+                .route(routes.admin.config_route.as_str(), get(config_endpoint))
+                .route(
+                    routes.admin.config_revisions_route.as_str(),
+                    get(config_revisions_endpoint),
+                )
+                .route(
+                    routes.admin.config_revision_route.as_str(),
+                    get(config_revision_endpoint),
+                )
                 .route(
                     routes.admin.mcp_client_configs_route.as_str(),
                     get(mcp_client_configs_endpoint),

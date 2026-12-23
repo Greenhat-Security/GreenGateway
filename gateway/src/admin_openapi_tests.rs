@@ -37,6 +37,10 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     ("/v1{ADMIN_PREFIX}/status", Documented),
     ("/v1{ADMIN_PREFIX}/config/capabilities", Documented),
     ("/v1{ADMIN_PREFIX}/capabilities", Documented),
+    // Configuration state and revisions.
+    ("/v1{ADMIN_PREFIX}/config", Documented),
+    ("/v1{ADMIN_PREFIX}/config/revisions", Documented),
+    ("/v1{ADMIN_PREFIX}/config/revisions/{id}", Documented),
     // Audit.
     ("/v1{ADMIN_PREFIX}/audit", Documented),
     ("/v1{ADMIN_PREFIX}/events/stream", Documented),
@@ -306,7 +310,10 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         auth_login_route,
         auth_callback_route,
         status_route,
+        config_route,
         config_capabilities_route,
+        config_revisions_route,
+        config_revision_route,
         mcp_client_configs_route,
         cluster_route,
         cluster_replicas_route,
@@ -388,7 +395,10 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         ("auth_login_route", auth_login_route),
         ("auth_callback_route", auth_callback_route),
         ("status_route", status_route),
+        ("config_route", config_route),
         ("config_capabilities_route", config_capabilities_route),
+        ("config_revisions_route", config_revisions_route),
+        ("config_revision_route", config_revision_route),
         ("mcp_client_configs_route", mcp_client_configs_route),
         ("cluster_route", cluster_route),
         ("cluster_replicas_route", cluster_replicas_route),
@@ -1227,6 +1237,10 @@ fn check_operation_security(
 /// pointer (`#/...`) of the schema: the code omits each of them when unset,
 /// never sending null (spec s19d, owner decision 2).
 const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
+    // Only a rollback names what it restored, and only a set or list counts
+    // its entries.
+    ("#/components/schemas/ConfigRevisionRecord", "rollbackOf"),
+    ("#/components/schemas/ConfigChange", "entries"),
     ("#/components/schemas/ServiceTokenRecord", "expires_at"),
     ("#/components/schemas/ServiceTokenRecord", "last_used_at"),
     ("#/components/schemas/ServiceTokenRecord", "revoked_at"),

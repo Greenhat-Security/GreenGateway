@@ -3,7 +3,7 @@
   "info": {
     "title": "GreenGateway Admin API",
     "version": "0.1.0",
-    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, the legacy tool registration (tools-file import) routes, and the observability routes (schema coverage and inference, signals and their acknowledge and dismiss transitions, traffic inventory and review, principal directory and delegated-token purge). Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
+    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the configuration state and revision routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, the legacy tool registration (tools-file import) routes, and the observability routes (schema coverage and inference, signals and their acknowledge and dismiss transitions, traffic inventory and review, principal directory and delegated-token purge). Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Policy Studio routes are not yet described. Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
   },
   "servers": [
     {
@@ -25,6 +25,9 @@
     },
     {
       "name": "Status"
+    },
+    {
+      "name": "Configuration"
     },
     {
       "name": "Audit"
@@ -290,7 +293,7 @@
           "Status"
         ],
         "summary": "Get the gateway's configuration capabilities",
-        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. A gateway in environment or bundle mode lists no documents and no operations. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. A gateway lists no documents and no operations. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
         "x-greengateway-permission": "admin:config:read",
         "responses": {
           "200": {
@@ -319,6 +322,238 @@
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config": {
+      "get": {
+        "operationId": "getConfigState",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Get where the served configuration came from",
+        "description": "Requires admin:config:read. Reports the source mode, the digests of the bundle this gateway serves and, in ledger mode, the ledger's pointer. It holds no setting's value, path or document content. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "x-greengateway-permission": "admin:config:read",
+        "responses": {
+          "200": {
+            "description": "The configuration's source and identity.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ConfigETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigState"
+                },
+                "example": {
+                  "sourceMode": "ledger",
+                  "bundle": {
+                    "apiVersion": "greengateway.dev/v1alpha1",
+                    "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "semanticDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "ledger": {
+                    "revisions": 1,
+                    "desired": {
+                      "revision": "rev-00000000000000000000000000000000",
+                      "sequence": 1,
+                      "recordHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                      "operation": "seed",
+                      "actorKind": "system",
+                      "activation": "restart",
+                      "recordedAtMs": 1767225600000,
+                      "appliedOnline": false,
+                      "changedSections": [],
+                      "riskCodes": [],
+                      "bundle": {
+                        "apiVersion": "greengateway.dev/v1alpha1",
+                        "name": "example",
+                        "profile": "production",
+                        "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    },
+                    "active": "rev-00000000000000000000000000000000",
+                    "restartPending": false
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config/revisions": {
+      "get": {
+        "operationId": "listConfigRevisions",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "List configuration revisions",
+        "description": "Requires admin:config:read. Lists the configuration ledger's revisions, newest first. A gateway in environment or bundle mode has none. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "x-greengateway-permission": "admin:config:read",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "Only revisions with a smaller sequence: `nextBefore` of the previous page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "The most revisions to return.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of revisions.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigRevisionPage"
+                },
+                "example": {
+                  "revisions": [
+                    {
+                      "revision": "rev-00000000000000000000000000000000",
+                      "sequence": 1,
+                      "recordHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                      "operation": "seed",
+                      "actorKind": "system",
+                      "activation": "restart",
+                      "recordedAtMs": 1767225600000,
+                      "appliedOnline": false,
+                      "changedSections": [],
+                      "riskCodes": [],
+                      "bundle": {
+                        "apiVersion": "greengateway.dev/v1alpha1",
+                        "name": "example",
+                        "profile": "production",
+                        "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "nextBefore": null
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ConfigQueryBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config/revisions/{id}": {
+      "get": {
+        "operationId": "getConfigRevision",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Get one configuration revision",
+        "description": "Requires admin:config:read. Returns a revision and its redacted change from its parent, compiled again with this gateway's validators. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden`. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "x-greengateway-permission": "admin:config:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConfigRevisionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The revision.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigRevisionDetail"
+                },
+                "example": {
+                  "revision": {
+                    "revision": "rev-00000000000000000000000000000000",
+                    "sequence": 1,
+                    "recordHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "operation": "seed",
+                    "actorKind": "system",
+                    "activation": "restart",
+                    "recordedAtMs": 1767225600000,
+                    "appliedOnline": false,
+                    "changedSections": [],
+                    "riskCodes": [],
+                    "bundle": {
+                      "apiVersion": "greengateway.dev/v1alpha1",
+                      "name": "example",
+                      "profile": "production",
+                      "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                    }
+                  },
+                  "parent": null,
+                  "comparison": "first_revision",
+                  "diff": null
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRevisionNotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
           }
         }
       }
@@ -3316,6 +3551,15 @@
         "schema": {
           "type": "string"
         }
+      },
+      "ConfigRevisionId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The revision's ID, as `revision` in its record.",
+        "schema": {
+          "type": "string"
+        }
       }
     },
     "headers": {
@@ -3351,6 +3595,14 @@
       },
       "ToolsETag": {
         "description": "The tools document's ETag; send it as If-Match. Its format is not pinned.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "\"sha256:0000000000000000000000000000000000000000000000000000000000000000\""
+      },
+      "ConfigETag": {
+        "description": "In ledger mode only: the strong validator of the desired revision. Opaque; compare it byte for byte.",
+        "required": false,
         "schema": {
           "type": "string"
         },
@@ -4124,6 +4376,48 @@
                   "$ref": "#/components/schemas/AdminReasonedError"
                 }
               ]
+            }
+          }
+        }
+      },
+      "ConfigLedgerUnavailable": {
+        "description": "The configuration ledger could not be read (`reason` is its ledger.* code), the admin API could not prove a current policy revision (cluster mode, `policy state unavailable`), or the request pipeline could not verify the credential or reach its rate limiter.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "the configuration ledger is unavailable",
+              "reason": "ledger.unavailable"
+            }
+          }
+        }
+      },
+      "ConfigQueryBadRequest": {
+        "description": "The query has an unknown or repeated parameter, or a value out of range. Nothing of it is echoed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigError"
+            },
+            "example": {
+              "error": "the query accepts before, a revision sequence, and limit, 1 to 100, each at most once",
+              "reason": "invalid_query"
+            }
+          }
+        }
+      },
+      "ConfigRevisionNotFound": {
+        "description": "This gateway has no such revision, which is every ID outside ledger mode (`reason` `revision_not_found`), or RBAC is not configured: no POLICY_FILE is set.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "this gateway has no such configuration revision",
+              "reason": "revision_not_found"
             }
           }
         }
@@ -7468,6 +7762,492 @@
             "description": "Cache entries this replica purged anyway; those are gone."
           }
         }
+      },
+      "ConfigState": {
+        "description": "Where the configuration this gateway serves came from.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceMode",
+          "bundle",
+          "ledger"
+        ],
+        "properties": {
+          "sourceMode": {
+            "description": "The source mode selected by GATEWAY_CONFIG_SOURCE.",
+            "type": "string",
+            "enum": [
+              "environment",
+              "bundle",
+              "ledger"
+            ]
+          },
+          "bundle": {
+            "description": "The bundle this process compiled and serves; null when the process environment is the configuration.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfigServedBundle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ledger": {
+            "description": "The ledger's pointer; null outside ledger mode.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfigLedger"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ConfigServedBundle": {
+        "description": "The identity of the bundle a gateway serves, by digest.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "apiVersion",
+          "sourceDigest",
+          "semanticDigest"
+        ],
+        "properties": {
+          "apiVersion": {
+            "description": "The bundle's document version.",
+            "type": "string"
+          },
+          "sourceDigest": {
+            "description": "The digest of the manifest, and through its pins of every file.",
+            "type": "string"
+          },
+          "semanticDigest": {
+            "description": "The digest of the validated, normalized bundle, insensitive to formatting and member order.",
+            "type": "string"
+          }
+        }
+      },
+      "ConfigLedger": {
+        "description": "The configuration ledger's pointer.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revisions",
+          "desired",
+          "active",
+          "restartPending"
+        ],
+        "properties": {
+          "revisions": {
+            "description": "How many revisions the ledger holds.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "desired": {
+            "$ref": "#/components/schemas/ConfigRevisionRecord"
+          },
+          "active": {
+            "description": "The ID of the revision a gateway last activated, or null when none has.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "restartPending": {
+            "description": "The desired revision is not the active one: the next start activates it.",
+            "type": "boolean"
+          }
+        }
+      },
+      "ConfigRevisionRecord": {
+        "description": "One ledger revision. It never names the actor or holds document content.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "sequence",
+          "recordHash",
+          "operation",
+          "actorKind",
+          "activation",
+          "recordedAtMs",
+          "appliedOnline",
+          "changedSections",
+          "riskCodes",
+          "bundle"
+        ],
+        "properties": {
+          "revision": {
+            "description": "The opaque revision ID.",
+            "type": "string"
+          },
+          "sequence": {
+            "description": "The revision's place in the ledger; the first is 1.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "recordHash": {
+            "description": "The hash of the revision's record, which its successor's record names.",
+            "type": "string"
+          },
+          "operation": {
+            "description": "What the revision did.",
+            "type": "string",
+            "enum": [
+              "seed",
+              "apply",
+              "rollback"
+            ]
+          },
+          "rollbackOf": {
+            "description": "The revision a rollback restored; absent for any other operation.",
+            "type": "string"
+          },
+          "actorKind": {
+            "description": "The kind of actor that recorded it.",
+            "type": "string",
+            "enum": [
+              "principal",
+              "service_token",
+              "system"
+            ]
+          },
+          "activation": {
+            "description": "Whether the change can take effect in a running gateway or needs a restart.",
+            "type": "string",
+            "enum": [
+              "live",
+              "restart"
+            ]
+          },
+          "recordedAtMs": {
+            "description": "When it was recorded, in milliseconds since the Unix epoch.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "appliedOnline": {
+            "description": "It was applied through the admin API, under a request it records.",
+            "type": "boolean"
+          },
+          "changedSections": {
+            "description": "The sorted names of the changed sections.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "riskCodes": {
+            "description": "The sorted risk codes of the change.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bundle": {
+            "$ref": "#/components/schemas/ConfigRecordedBundle"
+          }
+        }
+      },
+      "ConfigRecordedBundle": {
+        "description": "The bundle a revision recorded.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "apiVersion",
+          "name",
+          "profile",
+          "sourceDigest"
+        ],
+        "properties": {
+          "apiVersion": {
+            "description": "The bundle's document version.",
+            "type": "string"
+          },
+          "name": {
+            "description": "metadata.name in the manifest.",
+            "type": "string"
+          },
+          "profile": {
+            "description": "The deployment's profile.",
+            "type": "string"
+          },
+          "sourceDigest": {
+            "description": "The digest of the manifest, and through its pins of every file.",
+            "type": "string"
+          }
+        }
+      },
+      "ConfigRevisionPage": {
+        "description": "A page of revisions, newest first.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revisions",
+          "nextBefore"
+        ],
+        "properties": {
+          "revisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigRevisionRecord"
+            }
+          },
+          "nextBefore": {
+            "description": "The `before` of the next page, or null on the last one.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        }
+      },
+      "ConfigRevisionDetail": {
+        "description": "One revision and its redacted change from its parent.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "parent",
+          "comparison",
+          "diff"
+        ],
+        "properties": {
+          "revision": {
+            "$ref": "#/components/schemas/ConfigRevisionRecord"
+          },
+          "parent": {
+            "description": "The parent's revision ID, or null for the first revision.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "comparison": {
+            "description": "Whether diff is present: compared; first_revision, which has no parent; or not_comparable, when this gateway's validators no longer accept the stored content of the revision or its parent.",
+            "type": "string",
+            "enum": [
+              "compared",
+              "first_revision",
+              "not_comparable"
+            ]
+          },
+          "diff": {
+            "description": "The change from the parent, or null unless comparison is compared.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfigDiff"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ConfigDiff": {
+        "description": "The redacted semantic diff, as ggctl diff reports it.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "changed",
+          "severity",
+          "riskCodes",
+          "sections",
+          "changes"
+        ],
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "severity": {
+            "description": "The highest severity of any change, or none.",
+            "type": "string"
+          },
+          "riskCodes": {
+            "description": "The sorted risk codes of the changes.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sections": {
+            "description": "The sections with a change.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigChange"
+            }
+          }
+        }
+      },
+      "ConfigChange": {
+        "description": "One changed setting or rule group.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "section",
+          "kind",
+          "class",
+          "effect",
+          "severity",
+          "riskCodes",
+          "value"
+        ],
+        "properties": {
+          "field": {
+            "description": "The stable ID of what changed.",
+            "type": "string"
+          },
+          "section": {
+            "description": "Its section.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "added, removed or changed.",
+            "type": "string"
+          },
+          "class": {
+            "description": "When and how a change like this takes effect.",
+            "type": "string"
+          },
+          "effect": {
+            "description": "Whether it loosens or tightens the configuration.",
+            "type": "string"
+          },
+          "severity": {
+            "description": "Its severity, or none.",
+            "type": "string"
+          },
+          "riskCodes": {
+            "description": "Its sorted risk codes.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "value": {
+            "$ref": "#/components/schemas/ConfigChangeValue"
+          },
+          "entries": {
+            "$ref": "#/components/schemas/ConfigEntryCounts"
+          }
+        }
+      },
+      "ConfigChangeValue": {
+        "description": "What may be shown of the value: before and after for a closed, harmless vocabulary; withheld; or, for a secret, only that its reference changed.",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "display",
+              "before",
+              "after"
+            ],
+            "properties": {
+              "display": {
+                "const": "shown"
+              },
+              "before": {
+                "type": [
+                  "boolean",
+                  "string",
+                  "number",
+                  "null"
+                ]
+              },
+              "after": {
+                "type": [
+                  "boolean",
+                  "string",
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "display"
+            ],
+            "properties": {
+              "display": {
+                "enum": [
+                  "withheld",
+                  "reference"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "ConfigEntryCounts": {
+        "description": "How many entries of a set or list changed.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "added",
+          "removed",
+          "changed"
+        ],
+        "properties": {
+          "added": {
+            "description": "Entries added.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "removed": {
+            "description": "Entries removed.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "changed": {
+            "description": "Entries changed.",
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ConfigError": {
+        "description": "A refusal with a stable reason.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "reason"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "A stable code. The list is open: treat an unknown one as a refusal.",
+            "type": "string"
+          }
+        }
+      },
+      "ConfigRefusal": {
+        "description": "A refusal by the configuration API, or by the admin API's own layers, which give no reason.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AdminError"
+          },
+          {
+            "$ref": "#/components/schemas/ConfigError"
+          }
+        ]
       }
     }
   }

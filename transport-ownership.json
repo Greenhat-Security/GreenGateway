@@ -6995,7 +6995,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::routing::add_admin_api_routes#1",
-      "sha256": "8e919b0fca9876b7939a2b7a9935c362309b11bfc911bc4c07bf0d1f44f208df",
+      "sha256": "287dc5d822c8ce53e0277c65808ad2c297a5c5608e671614a042d7750ae978ce",
       "owner": "GreenGateway maintainers",
       "purpose": "Registers authenticated approval, keyed preparation and token revocation routes alongside the owner-scoped policy replay registry."
     },
