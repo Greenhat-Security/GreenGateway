@@ -265,7 +265,6 @@ export function TokensView() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Authentication</p>
             <h2 id="tokens-heading">Service tokens</h2>
           </div>
           <span className="result-count">{resultCount}</span>
@@ -287,7 +286,6 @@ export function TokensView() {
           onSubmit={submitCreateToken}
         >
           <div className="section-heading">
-            <p className="eyebrow">Lifecycle</p>
             <h3 id="token-create-heading">Create token</h3>
           </div>
           <div className="filter-grid signal-filter-grid">
@@ -343,7 +341,7 @@ export function TokensView() {
         {tokens.length > 0 ? (
           <>
             <div className="table-scroll">
-              <table className="logs-table rule-table">
+              <table className="logs-table stack-table">
                 <thead>
                   <tr>
                     <th>Token</th>
@@ -362,7 +360,7 @@ export function TokensView() {
                       className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
                       key={token.id}
                     >
-                      <td>
+                      <td data-label="Token">
                         <div className="traffic-endpoint-cell">
                           <span>{token.id}</span>
                           <code className="endpoint-template">
@@ -370,22 +368,22 @@ export function TokensView() {
                           </code>
                         </div>
                       </td>
-                      <td>
+                      <td data-label="Scopes">
                         <ScopeList token={token} />
                       </td>
-                      <td>{token.created_by}</td>
-                      <td>{formatUtcTimestamp(token.created_at)}</td>
-                      <td>{formatOptionalTimestamp(token.expires_at, 'Never')}</td>
-                      <td>
+                      <td data-label="Created by">{token.created_by}</td>
+                      <td data-label="Created">{formatUtcTimestamp(token.created_at)}</td>
+                      <td data-label="Expires">{formatOptionalTimestamp(token.expires_at, 'Never')}</td>
+                      <td data-label="Last used">
                         {formatOptionalTimestamp(
                           token.last_used_at,
                           'Never used',
                         )}
                       </td>
-                      <td>
+                      <td data-label="Status">
                         <TokenStatusBadge token={token} />
                       </td>
-                      <td>
+                      <td data-label="Actions">
                         <div className="signal-actions">
                           <TokenRevokeControl
                             token={token}

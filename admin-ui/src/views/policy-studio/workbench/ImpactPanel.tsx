@@ -335,7 +335,6 @@ export function ImpactPanel({
     <section className="workbench-panel" aria-labelledby={headingId}>
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Historical replay</p>
           <h3 id={headingId}>Impact</h3>
         </div>
       </div>
@@ -567,7 +566,6 @@ function JobView({
     <article className="workbench-results" aria-labelledby={headingId}>
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Replay job</p>
           <h3 id={headingId}>
             Job <code>{job.job_id}</code>
           </h3>
@@ -818,7 +816,7 @@ function ComparisonView({ comparison }: { comparison: PolicyReplayComparison | n
             <p>This replay does not establish whether any requests would be newly allowed.</p>
           ) : null}
           <div className="table-scroll">
-            <table className="logs-table workbench-table">
+            <table className="logs-table workbench-table stack-table">
               <caption>Changes from the pinned base to the candidate</caption>
               <thead><tr>
                 <th scope="col">Measure</th><th scope="col">HTTP</th><th scope="col">Tools</th>
@@ -826,9 +824,9 @@ function ComparisonView({ comparison }: { comparison: PolicyReplayComparison | n
               <tbody>
                 {COMPARISON_ROWS.map(([key, label]) => (
                   <tr key={key}>
-                    <th scope="row">{label}</th>
+                    <th scope="row" data-label="Measure">{label}</th>
                     {[comparison.http, comparison.tool].map((lane, index) => (
-                      <td key={index}>
+                      <td key={index} data-label={index === 0 ? 'HTTP' : 'Tools'}>
                         {lane.compared === 0 && key !== 'compared' && key !== 'indeterminate' &&
                           key !== 'unsupported_context' ? 'No comparison' : lane[key]}
                       </td>
@@ -863,7 +861,7 @@ function LaneView({ title, lane }: { title: string; lane: PolicyReplayLane }) {
           />
           {lane.outcomes.length > 0 ? (
             <div className="table-scroll">
-              <table className="logs-table workbench-table">
+              <table className="logs-table workbench-table stack-table">
                 <caption className="sr-only">{title} by outcome</caption>
                 <thead>
                   <tr>
@@ -879,13 +877,13 @@ function LaneView({ title, lane }: { title: string; lane: PolicyReplayLane }) {
                     <tr
                       key={`${outcome.logical}:${outcome.enforcement}:${outcome.effective_action}:${outcome.reason}`}
                     >
-                      <td>{logicalLabel(outcome.logical).text}</td>
-                      <td>{codeLabel(outcome.enforcement)}</td>
-                      <td>{effectLabel(outcome.effective_action).text}</td>
-                      <td>
+                      <td data-label="Decision">{logicalLabel(outcome.logical).text}</td>
+                      <td data-label="Enforcement">{codeLabel(outcome.enforcement)}</td>
+                      <td data-label="Effect">{effectLabel(outcome.effective_action).text}</td>
+                      <td data-label="Reason">
                         <code>{outcome.reason}</code>
                       </td>
-                      <td>{outcome.count}</td>
+                      <td data-label="Records">{outcome.count}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -1,4 +1,4 @@
-import { CSSProperties, useEffect, useState } from 'react';
+import { CSSProperties, useEffect, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { AdminApiError } from '../lib/api';
@@ -19,6 +19,7 @@ import {
   MethodBadge,
   ReviewBadge,
 } from './trafficBadges';
+import { EventTime } from './EventTime';
 
 type TrafficDetailLoadError = {
   kind:
@@ -152,7 +153,6 @@ export function TrafficEndpointDetail() {
       >
         <div className="section-heading logs-heading traffic-detail-heading">
           <div>
-            <p className="eyebrow">Discovery</p>
             <h2 id="traffic-detail-heading">{heading}</h2>
           </div>
           <Link className="secondary-button" to="/traffic">
@@ -177,7 +177,6 @@ export function TrafficEndpointDetail() {
               aria-labelledby="traffic-charts-heading"
             >
               <div className="section-heading">
-                <p className="eyebrow">Charts</p>
                 <h3 id="traffic-charts-heading">Status and latency</h3>
               </div>
               <div className="traffic-chart-grid">
@@ -221,7 +220,6 @@ function EndpointSummary({
       aria-labelledby="traffic-summary-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Endpoint</p>
         <h3 id="traffic-summary-heading">Summary</h3>
       </div>
 
@@ -254,9 +252,9 @@ function EndpointSummary({
         </div>
 
         <dl className="traffic-metadata-grid">
-          <SpecRow label="First seen" value={endpoint.first_seen} />
-          <SpecRow label="Last seen" value={endpoint.last_seen} />
-          <SpecRow label="Updated" value={endpoint.updated_at} />
+          <SpecRow label="First seen" value={<EventTime value={endpoint.first_seen} />} />
+          <SpecRow label="Last seen" value={<EventTime value={endpoint.last_seen} />} />
+          <SpecRow label="Updated" value={<EventTime value={endpoint.updated_at} />} />
           <SpecRow label="Reviewed by" value={endpoint.reviewed_by ?? '-'} />
         </dl>
 
@@ -290,13 +288,12 @@ function RoutingContexts({ contexts }: { contexts: TrafficRoutingContext[] }) {
     >
       <div className="section-heading logs-heading">
         <div>
-          <p className="eyebrow">Routing</p>
           <h3 id="routing-context-heading">Upstream contexts</h3>
         </div>
         <span className="result-count">{contexts.length} contexts</span>
       </div>
       <div className="table-scroll">
-        <table className="logs-table traffic-detail-table routing-context-table">
+        <table className="logs-table traffic-detail-table routing-context-table stack-table">
           <thead>
             <tr>
               <th>Host</th>
@@ -313,17 +310,17 @@ function RoutingContexts({ contexts }: { contexts: TrafficRoutingContext[] }) {
                 className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
                 key={`${context.route_host ?? ''}\n${context.route_path_prefix ?? ''}\n${context.upstream_origin ?? ''}`}
               >
-                <td>{context.route_host ?? '-'}</td>
-                <td>{context.route_path_prefix ?? '-'}</td>
-                <td
+                <td data-label="Host">{context.route_host ?? '-'}</td>
+                <td data-label="Path prefix">{context.route_path_prefix ?? '-'}</td>
+                <td data-label="Upstream"
                   className="routing-origin"
                   title={context.upstream_origin ?? undefined}
                 >
                   {context.upstream_origin ?? 'No proxy dispatch'}
                 </td>
-                <td>{formatCount(context.call_count)}</td>
-                <td>{formatCount(context.distinct_principal_count)}</td>
-                <td>
+                <td data-label="Calls">{formatCount(context.call_count)}</td>
+                <td data-label="Principals">{formatCount(context.distinct_principal_count)}</td>
+                <td data-label="Coverage">
                   {context.coverage_scope === 'endpoint' ? (
                     <span className="badge success">ENDPOINT</span>
                   ) : (
@@ -366,7 +363,7 @@ function StatCard({ label, value }: { label: string; value: string }) {
   );
 }
 
-function SpecRow({ label, value }: { label: string; value: string }) {
+function SpecRow({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="spec-row">
       <dt className="k">{label}</dt>
@@ -488,7 +485,6 @@ function PrincipalBreakdown({
     >
       <div className="section-heading logs-heading">
         <div>
-          <p className="eyebrow">Principals</p>
           <h3 id="principal-breakdown-heading">Principal breakdown</h3>
         </div>
         <span className="result-count">{principals.length} principals</span>
@@ -499,7 +495,7 @@ function PrincipalBreakdown({
       ) : (
         <>
           <div className="table-scroll">
-            <table className="logs-table traffic-detail-table">
+            <table className="logs-table traffic-detail-table stack-table">
               <thead>
                 <tr>
                   <th>User ID</th>
@@ -515,18 +511,14 @@ function PrincipalBreakdown({
                     className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
                     key={`${principal.user_id}\n${principal.issuer ?? ''}\n${principal.auth_method ?? ''}`}
                   >
-                    <td>{principal.user_id}</td>
-                    <td>{principal.issuer ?? 'Legacy / unknown'}</td>
-                    <td>{principal.auth_method || 'Legacy / unknown'}</td>
-                    <td>
-                      <time dateTime={principal.first_seen}>
-                        {principal.first_seen}
-                      </time>
+                    <td data-label="User ID">{principal.user_id}</td>
+                    <td data-label="Issuer">{principal.issuer ?? 'Legacy / unknown'}</td>
+                    <td data-label="Auth method">{principal.auth_method || 'Legacy / unknown'}</td>
+                    <td data-label="First seen">
+                      <EventTime value={principal.first_seen} />
                     </td>
-                    <td>
-                      <time dateTime={principal.last_seen}>
-                        {principal.last_seen}
-                      </time>
+                    <td data-label="Last seen">
+                      <EventTime value={principal.last_seen} />
                     </td>
                   </tr>
                 ))}
@@ -563,7 +555,6 @@ function AuditActivity({ audit }: { audit: TrafficEndpointAuditEnrichment }) {
       aria-labelledby="audit-activity-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Audit</p>
         <h3 id="audit-activity-heading">Recent calls and time series</h3>
       </div>
 
@@ -644,7 +635,9 @@ function TimeSeriesChart({
               role="listitem"
               key={point.bucket_start}
             >
-              <span className="traffic-bar-label">{point.bucket_start}</span>
+              <span className="traffic-bar-label">
+                <EventTime value={point.bucket_start} />
+              </span>
               <div className="traffic-bar-track" aria-hidden="true">
                 <span
                   className="traffic-bar-fill"
@@ -676,7 +669,7 @@ function RecentEventsTable({ events }: { events: TrafficEndpointRecentEvent[] })
         <div className="empty-state">No recent audit events matched.</div>
       ) : (
         <div className="table-scroll">
-          <table className="logs-table traffic-detail-table">
+          <table className="logs-table traffic-detail-table stack-table">
             <thead>
               <tr>
                 <th>Timestamp</th>
@@ -693,14 +686,14 @@ function RecentEventsTable({ events }: { events: TrafficEndpointRecentEvent[] })
                   className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
                   key={event.id}
                 >
-                  <td>
-                    <time dateTime={event.timestamp}>{event.timestamp}</time>
+                  <td data-label="Timestamp">
+                    <EventTime value={event.timestamp} />
                   </td>
-                  <td>{event.method}</td>
-                  <td className="endpoint-template">{event.path}</td>
-                  <td>{event.status ?? '-'}</td>
-                  <td>{event.actor ?? '-'}</td>
-                  <td>{event.event_id}</td>
+                  <td data-label="Method">{event.method}</td>
+                  <td data-label="Path" className="endpoint-template">{event.path}</td>
+                  <td data-label="Status">{event.status ?? '-'}</td>
+                  <td data-label="Actor">{event.actor ?? '-'}</td>
+                  <td data-label="Event ID">{event.event_id}</td>
                 </tr>
               ))}
             </tbody>

@@ -596,7 +596,6 @@ export function ConnectionEditor() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Connections</p>
             <h2 id="connection-editor-heading">
               {isEditing
                 ? 'Edit connection'

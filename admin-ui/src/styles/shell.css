@@ -1,0 +1,334 @@
+/* The frame around every view: sidebar (a drawer on small screens), top bar
+   and page header. */
+.admin-shell {
+  min-height: 100vh;
+}
+
+.skip-link {
+  position: fixed;
+  inset-block-start: 8px;
+  inset-inline-start: 8px;
+  z-index: 60;
+  border-radius: var(--gh-comp-button-radius);
+  padding: 10px 16px;
+  color: var(--gh-sys-on-primary);
+  background: var(--gh-sys-primary);
+  font-size: var(--gh-type-body-sm);
+  font-weight: 600;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+.sidebar {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  z-index: 50;
+  display: flex;
+  width: var(--gh-comp-sidebar-w);
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--gh-comp-sidebar-fg);
+  background: var(--gh-comp-sidebar-bg);
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+  scrollbar-width: thin;
+}
+
+[data-theme="dark"] .sidebar {
+  border-inline-end: 1px solid var(--gh-sys-border);
+}
+
+.sidebar-head {
+  display: flex;
+  min-height: var(--gh-comp-topbar-h);
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 4px 18px;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #ffffff;
+  font-family: var(--gh-ref-font-display);
+  font-size: 16px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.logo svg {
+  flex: none;
+  color: var(--gh-comp-sidebar-accent);
+}
+
+.nav-section {
+  padding: 6px 10px 20px;
+}
+
+.nav-group + .nav-group {
+  margin-top: 14px;
+}
+
+.nav-label {
+  margin: 0;
+  padding: 0 10px 4px;
+  color: var(--gh-comp-sidebar-label);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: var(--gh-lh-caption);
+}
+
+.nav-item {
+  display: flex;
+  min-height: 33px;
+  align-items: center;
+  gap: 10px;
+  border-radius: var(--gh-ref-radius-sm);
+  padding: 0 10px;
+  color: var(--gh-comp-sidebar-fg);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-decoration: none;
+  transition:
+    background var(--gh-ref-duration-fast) var(--gh-ref-ease-standard),
+    color var(--gh-ref-duration-fast) var(--gh-ref-ease-standard);
+}
+
+.nav-item svg {
+  flex: none;
+  opacity: 0.8;
+}
+
+.nav-item:hover {
+  color: #ffffff;
+  background: var(--gh-comp-sidebar-hover);
+}
+
+.nav-item.active {
+  color: #ffffff;
+  background: var(--gh-comp-sidebar-active);
+  font-weight: 600;
+}
+
+.nav-item.active svg {
+  color: var(--gh-comp-sidebar-accent);
+  opacity: 1;
+}
+
+.nav-item:focus-visible,
+.sidebar .icon-button:focus-visible {
+  outline: 2px solid var(--gh-comp-sidebar-accent);
+  outline-offset: -2px;
+}
+
+/* Forced colours drop the background that marks the current page. */
+@media (forced-colors: active) {
+  .nav-item.active {
+    outline: 1px solid;
+    outline-offset: -1px;
+  }
+}
+
+.icon-button {
+  display: inline-grid;
+  width: var(--gh-comp-control-h);
+  height: var(--gh-comp-control-h);
+  flex: none;
+  place-content: center;
+  border: 0;
+  border-radius: var(--gh-comp-button-radius);
+  padding: 0;
+  color: inherit;
+  background: transparent;
+}
+
+.icon-button:hover {
+  background: var(--gh-sys-bg-hover);
+}
+
+.sidebar .icon-button:hover {
+  background: var(--gh-comp-sidebar-hover);
+}
+
+.nav-open,
+.nav-close,
+.nav-scrim {
+  display: none;
+}
+
+.main {
+  min-width: 0;
+  margin-inline-start: var(--gh-comp-sidebar-w);
+}
+
+/* Lists choose between columns and cards by the width they really have. */
+.main-content {
+  container: page / inline-size;
+}
+
+.main-content:focus {
+  outline: none;
+}
+
+.topbar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 30;
+  display: flex;
+  min-height: var(--gh-comp-topbar-h);
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--gh-sys-border);
+  padding: 4px 24px 4px 32px;
+  color: var(--gh-sys-fg-muted);
+  background: var(--gh-sys-bg-surface);
+}
+
+.topbar-trail {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--gh-type-body-sm);
+}
+
+.topbar-trail p {
+  flex: none;
+  margin: 0;
+}
+
+.topbar-trail p::after {
+  margin-inline-start: 8px;
+  color: var(--gh-sys-fg-subtle);
+  content: "/" / "";
+}
+
+.topbar h1 {
+  overflow: hidden;
+  font-size: inherit;
+  font-weight: 600;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-sign-in {
+  color: var(--gh-sys-primary-text);
+  font-size: var(--gh-type-body-sm);
+  font-weight: 600;
+}
+
+/* Every view: one centred column. The outermost panel is the page itself,
+   not a box, so tables and forms sit straight on the page. */
+.page-content,
+.logs-page,
+.single-page {
+  width: min(1440px, 100%);
+  margin: 0 auto;
+  padding: 28px 32px 64px;
+}
+
+.logs-page > .panel:first-child {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.logs-page > .panel + .panel {
+  margin-top: 20px;
+}
+
+.logs-page > .logs-panel:first-child > p:not([class]) {
+  max-width: 72ch;
+  margin: -8px 0 0;
+  color: var(--gh-sys-fg-muted);
+}
+
+@media (max-width: 959px) {
+  .sidebar {
+    width: min(300px, calc(100vw - 56px));
+    box-shadow: var(--gh-sys-shadow-4);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition:
+      transform var(--gh-ref-duration-slow) var(--gh-ref-ease-standard),
+      visibility 0s linear var(--gh-ref-duration-slow);
+  }
+
+  .admin-shell.is-nav-open .sidebar {
+    transform: none;
+    visibility: visible;
+    transition: transform var(--gh-ref-duration-slow) var(--gh-ref-ease-standard);
+  }
+
+  .nav-close {
+    display: inline-grid;
+  }
+
+  .nav-item {
+    min-height: 44px;
+    font-size: 15px;
+  }
+
+  .admin-shell.is-nav-open .nav-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    display: block;
+    width: 100%;
+    border: 0;
+    background: var(--gh-sys-scrim);
+  }
+
+  /* The page behind an open drawer stays where it is. */
+  html:has(.is-nav-open) {
+    overflow: hidden;
+  }
+
+  .main {
+    margin-inline-start: 0;
+  }
+
+  .nav-open {
+    display: inline-grid;
+  }
+
+  .topbar {
+    padding: 4px 8px;
+    padding-inline-start: max(8px, env(safe-area-inset-left));
+  }
+
+  .topbar-trail p {
+    display: none;
+  }
+
+  .topbar h1 {
+    color: var(--gh-sys-fg);
+    font-size: 16px;
+  }
+
+  .page-content,
+  .logs-page,
+  .single-page {
+    padding: 20px 24px 56px;
+  }
+}
+
+@media (max-width: 640px) {
+  .page-content,
+  .logs-page,
+  .single-page {
+    padding: 18px 16px 48px;
+  }
+}

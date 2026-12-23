@@ -146,6 +146,43 @@ describe('AdminShell', () => {
     ).toBeTruthy();
   });
 
+  it('follows the theme of the device until one is chosen', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(prefers-color-scheme: dark)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    render(<MemoryRouter initialEntries={['/']}><AdminShell /></MemoryRouter>);
+
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(window.localStorage.getItem('greengateway_admin_theme')).toBeNull();
+  });
+
+  it('opens the menu over an inert page and returns focus when it is dismissed', () => {
+    render(<MemoryRouter initialEntries={['/tokens']}><AdminShell /></MemoryRouter>);
+    const open = screen.getByRole('button', { name: 'Open menu' });
+    const page = open.closest('.main')!;
+
+    fireEvent.click(open);
+    expect(open.getAttribute('aria-expanded')).toBe('true');
+    expect(page.hasAttribute('inert')).toBe(true);
+    expect(document.activeElement?.textContent).toBe('Tokens');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(page.hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(open);
+  });
+
+  it('closes the menu when a link is followed', () => {
+    render(<MemoryRouter initialEntries={['/tokens']}><AdminShell /></MemoryRouter>);
+    const open = screen.getByRole('button', { name: 'Open menu' });
+
+    fireEvent.click(open);
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Admin sections' })).getByRole('link', { name: 'Status' }));
+    expect(open.getAttribute('aria-expanded')).toBe('false');
+    expect(open.closest('.main')!.hasAttribute('inert')).toBe(false);
+  });
+
   it('rehydrates the selected color theme from localStorage on mount', () => {
     window.localStorage.setItem('greengateway_admin_theme', 'dark');
 
@@ -673,7 +710,7 @@ describe('AdminShell', () => {
     // panel into a bearer panel without Log out.
     discoveryFails = true;
     fireEvent.click(screen.getByRole('link', { name: 'Status' }));
-    fireEvent.click(screen.getByRole('link', { name: 'Token/Dashboard' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Dashboard' }));
 
     expect(await screen.findByRole('heading', { level: 2, name: 'SSO session' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Log out' })).toBeTruthy();
@@ -697,7 +734,7 @@ describe('AdminShell', () => {
 
     // A remounted panel reuses the answer rather than asking on its own.
     fireEvent.click(screen.getByRole('link', { name: 'Status' }));
-    fireEvent.click(screen.getByRole('link', { name: 'Token/Dashboard' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Dashboard' }));
     await screen.findByRole('button', { name: 'Retry sign-in options' });
     expect(discoveries()).toBe(1);
 

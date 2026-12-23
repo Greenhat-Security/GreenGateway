@@ -81,7 +81,7 @@ test('captures the Policy Studio simulator, replay and findings views', async ({
       local: Object.keys(localStorage),
       session: Object.keys(sessionStorage),
     })),
-  ).toEqual({ local: ['greengateway_admin_theme'], session: [] });
+  ).toEqual({ local: [], session: [] });
 
   await page.screenshot({ path: path.join(screenshotDir, 'policy-workbench-simulate-light.png'), fullPage: true });
 

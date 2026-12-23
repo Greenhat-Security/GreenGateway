@@ -134,6 +134,7 @@ import {
 } from './policy-studio/suggestions/SuggestionsPanel';
 import { useSuggestionList } from './policy-studio/suggestions/useSuggestionList';
 import { RuleWorkspaceNav } from './RuleWorkspaceNav';
+import { EventTime } from './EventTime';
 
 export const POLICY_VALIDATE_DEBOUNCE_MS = 400;
 
@@ -1983,7 +1984,6 @@ export function PolicyStudioView() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Policy</p>
             <h2 id="policy-studio-heading">Policy Studio</h2>
           </div>
           <span className="result-count">
@@ -2610,7 +2610,6 @@ function DraftListPanel({
     <section className="policy-studio-drafts" aria-labelledby="policy-studio-drafts-heading">
       <div className="section-heading logs-heading">
         <div>
-          <p className="eyebrow">Workspace</p>
           <h3 id="policy-studio-drafts-heading">Your drafts</h3>
         </div>
         <span className="result-count">
@@ -2638,8 +2637,8 @@ function DraftListPanel({
                 ) : null}
                 <span className="rule-hint">
                   Revision {summary.revision}, saved{' '}
-                  <time dateTime={summary.updated_at}>{summary.updated_at}</time>, expires{' '}
-                  <time dateTime={summary.expires_at}>{summary.expires_at}</time>
+                  <EventTime value={summary.updated_at} />, expires{' '}
+                  <EventTime value={summary.expires_at} />
                 </span>
                 <button
                   type="button"
@@ -2792,7 +2791,7 @@ function RevisionSummary({
       <div>
         <dt>Expires</dt>
         <dd>
-          <time dateTime={summary.expires_at}>{summary.expires_at}</time>
+          <EventTime value={summary.expires_at} />
         </dd>
       </div>
     </dl>
@@ -2890,7 +2889,6 @@ function DiagnosticsPanel({
   return (
     <section className="policy-studio-diagnostics" aria-labelledby="policy-studio-diagnostics-heading">
       <div className="section-heading">
-        <p className="eyebrow">Validation</p>
         <h3 id="policy-studio-diagnostics-heading">Diagnostics</h3>
       </div>
       <p className="policy-studio-validation-status" role="status" aria-live="polite">
@@ -2985,7 +2983,6 @@ function ChangesPanel({
   return (
     <section className="policy-studio-changes" aria-labelledby="policy-studio-changes-heading">
       <div className="section-heading">
-        <p className="eyebrow">Compared with live</p>
         <h3 id="policy-studio-changes-heading">Changes</h3>
       </div>
       {live === null ? (

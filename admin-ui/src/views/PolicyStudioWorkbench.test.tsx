@@ -188,9 +188,9 @@ describe('Policy Studio workbench', () => {
     const result = await screen.findByRole('region', { name: 'Evidence package' }, WAIT);
     await within(result).findByRole('link', { name: 'Download canonical JSON' }, WAIT);
     expect(within(result).getByText((_, element) => element?.tagName === 'P' &&
-      element.textContent === `Stored on the gateway as ${RUN_ID} until ${RUN_EXPIRES}.`)).toBeTruthy();
+      element.textContent === `Stored on the gateway as ${RUN_ID} until 2026-12-01 11:00:00 UTC.`)).toBeTruthy();
     const expiry = result.querySelector(`time[datetime="${RUN_EXPIRES}"]`);
-    expect(expiry?.textContent).toBe(RUN_EXPIRES);
+    expect(expiry?.textContent).toBe('2026-12-01 11:00:00 UTC');
 
     gateway.evidence = () => packageResponse(source, { run: false });
     generatePublication();
@@ -548,7 +548,10 @@ describe('Policy Studio workbench', () => {
     expect(within(region).queryByRole('status')).toBeNull();
     const times = list.querySelectorAll('time');
     expect(times).toHaveLength(2);
-    for (const time of times) expect(time.getAttribute('datetime')).toBe(time.textContent);
+    expect([...times].map(time => [time.getAttribute('datetime'), time.textContent])).toEqual([
+      ['2026-12-01T10:00:00Z', '2026-12-01 10:00:00 UTC'],
+      [RUN_EXPIRES, '2026-12-01 11:00:00 UTC'],
+    ]);
     const button = within(list).getByRole('button', { name: `Fetch package ${RUN_ID}` });
     expect(button.textContent).toBe('Fetch package');
     expect(button.getAttribute('type')).toBe('button');

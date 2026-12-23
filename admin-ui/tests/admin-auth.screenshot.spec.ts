@@ -17,7 +17,7 @@ test('keeps the memory-only sign-in controls usable on desktop and mobile', asyn
   await expect(input).toHaveValue('');
   await expect(input).toHaveAttribute('type', 'password');
   expect((await page.content()).includes(token)).toBe(false);
-  expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: ['greengateway_admin_theme'], session: [] });
+  expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: [], session: [] });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     await expect(page.getByRole('button', { name: 'Clear', exact: true })).toBeVisible();
@@ -62,7 +62,7 @@ test('defaults to an advertised cookie session and keeps bearer mode explicit', 
   await page.getByRole('button', { name: 'Use bearer token', exact: true }).click();
   await expect(page.getByLabel('Token', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Use SSO session', exact: true })).toBeFocused();
-  expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: ['greengateway_admin_theme'], session: [] });
+  expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: [], session: [] });
 });
 
 test('keeps a cookie sign-in whose completion answers after the first permissions rejection', async ({ page }) => {
@@ -97,7 +97,7 @@ test('keeps a cookie sign-in whose completion answers after the first permission
   await expect(page.getByLabel('Endpoint', { exact: true })).toBeVisible();
   expect(completions).toEqual([JSON.stringify({ code: 'code', state: 'state', mode: 'cookie' })]);
   expect(await page.evaluate(() => document.cookie.includes('gg_test_session'))).toBe(false);
-  expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: ['greengateway_admin_theme'], session: [] });
+  expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: [], session: [] });
 });
 
 test('keeps a bearer sign-in whose token answers after the first permissions rejection', async ({ page }) => {
@@ -130,5 +130,5 @@ test('keeps a bearer sign-in whose token answers after the first permissions rej
   await expect(page.getByLabel('Endpoint', { exact: true })).toBeVisible();
   expect(completions).toEqual([JSON.stringify({ code: 'code', state: 'state' })]);
   expect((await page.content()).includes(token)).toBe(false);
-  expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: ['greengateway_admin_theme'], session: [] });
+  expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: [], session: [] });
 });

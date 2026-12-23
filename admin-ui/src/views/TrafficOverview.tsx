@@ -23,7 +23,7 @@ export function TrafficOverview() {
   // until the grant is confirmed. Identity changes and denials drop the data.
   const retain = granted || (capabilities.status === 'loading' && grantedIdentity === identity);
   return <section className="panel traffic-overview" aria-label="Traffic overview">
-    <div className="flow-heading"><div><p className="eyebrow">Observe your gateway</p><h2 id="traffic-overview-heading">Traffic overview</h2>
+    <div className="flow-heading"><div><h2 id="traffic-overview-heading">Traffic overview</h2>
       <p className="body-copy">See where requests go and where rules match.</p></div><Link to="/traffic">Explore inventory →</Link></div>
     {retain && <div hidden={!granted}><TrafficOverviewData key={identity} /></div>}
     {!granted &&
@@ -91,8 +91,8 @@ export function TrafficOverviewData() {
       </div>
       <div className="flow-section-title"><div><h3>Request movement</h3><p>Request methods → observed upstream destinations</p></div>
         <div className="flow-view-toggle" aria-label="Traffic display"><button type="button" aria-pressed={view === 'flow'} onClick={() => setView('flow')}>Flow</button><button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')}>Table</button></div></div>
-      {flows.length ? view === 'flow' ? <Sankey flows={flows} /> : <div className="flow-table-wrap"><table className="flow-table"><caption>Request movement by method and destination</caption><thead><tr><th>Method</th><th>Destination</th><th>Requests</th></tr></thead><tbody>
-        {flowDiagram(flows).ribbons.map(row => <tr key={JSON.stringify([row.source, row.target])}><td>{row.source}</td><td>{row.target}</td><td>{number(row.count)}</td></tr>)}
+      {flows.length ? view === 'flow' ? <Sankey flows={flows} /> : <div className="flow-table-wrap"><table className="flow-table stack-table"><caption>Request movement by method and destination</caption><thead><tr><th>Method</th><th>Destination</th><th>Requests</th></tr></thead><tbody>
+        {flowDiagram(flows).ribbons.map(row => <tr key={JSON.stringify([row.source, row.target])}><td data-label="Method">{row.source}</td><td data-label="Destination">{row.target}</td><td data-label="Requests">{number(row.count)}</td></tr>)}
       </tbody></table></div> : <div className="flow-empty"><h3>No matching observations</h3><button type="button" onClick={() => { setMethod(''); setDestination(''); setSearch(''); }}>Clear filters</button></div>}
       <div className="flow-section-title"><div><h3>Destination breakdown</h3><p>Request counts grouped by current rule coverage, not historical allow/deny decisions.</p></div></div>
       <div className="flow-legend"><span><i className="covered" />Rule covered</span><span><i className="uncovered" />No matching rule</span><span><i className="unknown" />Partial / unknown</span></div>
@@ -109,15 +109,35 @@ export function TrafficOverviewData() {
   </>;
 }
 
+// The chart is drawn at the size it is shown, so its text stays readable on a phone.
+const WIDE_CHART = { width: 960, from: 152, to: 688, nameLength: 29 };
+const COMPACT_CHART = { width: 348, from: 82, to: 220, nameLength: 15 };
+const COMPACT_LAYOUT = '(max-width: 700px)';
+const BAR = 12;
+
+function useCompactLayout() {
+  const [compact, setCompact] = useState(() => window.matchMedia?.(COMPACT_LAYOUT).matches ?? false);
+  useEffect(() => {
+    const media = window.matchMedia?.(COMPACT_LAYOUT);
+    const update = () => setCompact(media.matches);
+    media?.addEventListener('change', update);
+    return () => media?.removeEventListener('change', update);
+  }, []);
+  return compact;
+}
+
 function Sankey({ flows }: { flows: Flow[] }) {
-  const diagram = flowDiagram(flows);
+  const chart = useCompactLayout() ? COMPACT_CHART : WIDE_CHART;
+  const diagram = flowDiagram(flows, chart);
   const id = useId();
   const color = (source: string) => COLORS[diagram.sources.findIndex(n => n.name === source) % COLORS.length];
-  return <div className="flow-canvas"><svg viewBox={`0 0 960 ${diagram.height}`} role="img" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`}>
+  const sourceLabel = chart.from - BAR - 10, targetLabel = chart.to + BAR + 12;
+  const shorten = (name: string) => name.length > chart.nameLength ? `${name.slice(0, chart.nameLength - 3)}…` : name;
+  return <div className="flow-canvas"><svg viewBox={`0 0 ${chart.width} ${diagram.height}`} role="img" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`}>
     <title id={`${id}-title`}>Request flow by method and destination</title><desc id={`${id}-description`}>Ribbon widths represent request counts. Use the Table display for exact counts and the destination breakdown for endpoint links. Smaller destinations are grouped into Other destinations.</desc>
-    <text x="136" y="18" textAnchor="end" className="flow-column-label">METHOD</text><text x="710" y="18" className="flow-column-label">DESTINATION</text>
+    <text x={sourceLabel} y="18" textAnchor="end" className="flow-column-label">Method</text><text x={targetLabel} y="18" className="flow-column-label">Destination</text>
     {diagram.ribbons.map(r => <path key={JSON.stringify([r.source, r.target])} d={r.path} fill={color(r.source)} className="flow-ribbon"><title>{r.source} → {r.target}: {number(r.count)} requests</title></path>)}
-    {diagram.sources.map(n => <g key={n.name}><rect x="140" y={n.y} width="12" height={Math.max(n.height, 1)} rx="3" fill={color(n.name)} /><text x="126" y={n.y + n.height / 2 - 2} textAnchor="end" className="flow-node-name">{n.name}</text><text x="126" y={n.y + n.height / 2 + 16} textAnchor="end" className="flow-node-count">{number(n.value)}</text></g>)}
-    {diagram.targets.map(n => <g key={n.name}><rect x="688" y={n.y} width="12" height={Math.max(n.height, 1)} rx="3" fill="var(--gh-sys-primary)" /><text x="716" y={n.y + n.height / 2 - 2} className="flow-node-name"><title>{n.name}</title>{n.name.length > 29 ? `${n.name.slice(0, 26)}…` : n.name}</text><text x="716" y={n.y + n.height / 2 + 16} className="flow-node-count">{number(n.value)} requests</text></g>)}
+    {diagram.sources.map(n => <g key={n.name}><rect x={chart.from - BAR} y={n.y} width={BAR} height={Math.max(n.height, 1)} rx="3" fill={color(n.name)} /><text x={sourceLabel} y={n.y + n.height / 2 - 2} textAnchor="end" className="flow-node-name">{n.name}</text><text x={sourceLabel} y={n.y + n.height / 2 + 16} textAnchor="end" className="flow-node-count">{number(n.value)}</text></g>)}
+    {diagram.targets.map(n => <g key={n.name}><rect x={chart.to} y={n.y} width={BAR} height={Math.max(n.height, 1)} rx="3" fill="var(--gh-sys-primary)" /><text x={targetLabel} y={n.y + n.height / 2 - 2} className="flow-node-name"><title>{n.name}</title>{shorten(n.name)}</text><text x={targetLabel} y={n.y + n.height / 2 + 16} className="flow-node-count">{number(n.value)} requests</text></g>)}
   </svg></div>;
 }

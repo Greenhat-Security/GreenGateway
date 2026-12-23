@@ -154,6 +154,17 @@ export function displaySignalTarget(signal: DiscoverySignal): string {
     return `${endpointTarget.method} ${endpointTarget.endpoint_template}`;
   }
 
+  // The issuer and auth method that complete this identity are in the evidence.
+  const { method, endpoint_template: endpoint, principal } = signal.target.identity;
+  if (
+    signal.target.kind === 'principal_endpoint' &&
+    typeof method === 'string' &&
+    typeof endpoint === 'string' &&
+    typeof principal === 'string'
+  ) {
+    return `${method} ${endpoint} by ${principal}`;
+  }
+
   return `${signal.target.kind} ${JSON.stringify(signal.target.identity)}`;
 }
 

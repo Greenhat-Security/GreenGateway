@@ -8,6 +8,9 @@ import {
   emptyAuditFilters,
   fetchAuditEvents,
 } from '../lib/audit';
+import { FilterBar } from './FilterBar';
+import { Icon } from '../navigation';
+import { EventTime } from './EventTime';
 
 type AuditLoadError = {
   kind:
@@ -125,13 +128,12 @@ export function LogExplorer() {
       <section className="panel logs-panel" aria-labelledby="logs-heading">
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Audit</p>
             <h2 id="logs-heading">Log explorer</h2>
           </div>
           <span className="result-count">{events.length} events</span>
         </div>
 
-        <form className="filter-form" onSubmit={applyFilters}>
+        <FilterBar applied={appliedFilters} onSubmit={applyFilters}>
           <div className="filter-grid">
             <label>
               From
@@ -205,7 +207,7 @@ export function LogExplorer() {
               Clear
             </button>
           </div>
-        </form>
+        </FilterBar>
 
         {error ? <AuditErrorMessage error={error} /> : null}
 
@@ -222,13 +224,13 @@ export function LogExplorer() {
         {events.length > 0 ? (
           <>
             <div className="table-scroll">
-              <table className="logs-table">
+              <table className="logs-table stack-table">
                 <thead>
                   <tr>
                     <th>
                       <span className="sr-only">Expand</span>
                     </th>
-                    <th>Timestamp</th>
+                    <th>Time (UTC)</th>
                     <th>Event type</th>
                     <th>Principal</th>
                     <th>Path</th>
@@ -242,9 +244,9 @@ export function LogExplorer() {
                     return (
                       <Fragment key={event.event_id}>
                         <tr
-                          className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
+                          className={`event-row expandable-row ${index % 2 === 1 ? 'is-even' : ''}`}
                         >
-                          <td>
+                          <td className="expand-cell">
                             <button
                               type="button"
                               className="expand-button"
@@ -252,15 +254,19 @@ export function LogExplorer() {
                               aria-label={`${isExpanded ? 'Collapse' : 'Expand'} event ${event.event_id}`}
                               onClick={() => toggleExpanded(event.event_id)}
                             >
-                              {isExpanded ? '-' : '+'}
+                              <Icon name="chevron" />
                             </button>
                           </td>
-                          <td>{event.timestamp}</td>
-                          <td>{event.event_type}</td>
-                          <td>{event.actor?.user_id ?? '-'}</td>
-                          <td>{displayPayloadField(event, 'path')}</td>
-                          <td>{displayPayloadField(event, 'status')}</td>
-                          <td>{event.request_id}</td>
+                          <td data-label="Time (UTC)">
+                          <EventTime value={event.timestamp} precise />
+                        </td>
+                          <td data-label="Event type">{event.event_type}</td>
+                          <td data-label="Principal">{event.actor?.user_id ?? '-'}</td>
+                          <td data-label="Path">{displayPayloadField(event, 'path')}</td>
+                          <td data-label="Status">{displayPayloadField(event, 'status')}</td>
+                          <td data-label="Request ID">
+                          <code className="request-id">{event.request_id}</code>
+                        </td>
                         </tr>
                         {isExpanded ? (
                           <tr className="event-json-row">

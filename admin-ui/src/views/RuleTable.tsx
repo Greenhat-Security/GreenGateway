@@ -337,7 +337,6 @@ export function RuleTable() {
       <section className="panel logs-panel rule-panel" aria-labelledby="rule-heading">
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Policy</p>
             <h2 id="rule-heading">Rulebase</h2>
           </div>
           <span className="result-count">{rows.length} rules</span>
@@ -377,7 +376,7 @@ export function RuleTable() {
 
         {rows.length > 0 ? (
           <div className="table-scroll">
-            <table className="logs-table rule-table">
+            <table className="logs-table rule-table stack-table">
               <thead>
                 <tr>
                   <th>Priority</th>
