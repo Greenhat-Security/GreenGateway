@@ -19,6 +19,8 @@ mod admin_openapi_tests;
 mod admin_policy_app_tests;
 #[path = "admin_policy_drafts_tests.rs"]
 mod admin_policy_drafts_tests;
+#[path = "admin_policy_openapi_tests.rs"]
+mod admin_policy_openapi_tests;
 #[path = "admin_session_app_tests.rs"]
 mod admin_session_app_tests;
 #[path = "admin_sign_in_openapi_tests.rs"]

@@ -4,9 +4,12 @@ import { isPolicyDraftId } from './policyDrafts';
 import { isBoundedText, isCode, isCount, isJsonObject } from './policyRuns';
 
 export const POLICY_EVIDENCE_READ = 'admin:policy:evidence:read';
+export const POLICY_EVIDENCE_EXPORT = 'admin:policy:evidence:export';
 const MEDIA_TYPE = 'application/vnd.greengateway.policy-evidence+json';
+const ATTESTATION_MEDIA_TYPE = 'application/vnd.dsse.envelope.v1+json';
 const HEADER = 'x-greengateway-policy-evidence-';
 const MAX_PACKAGE_BYTES = 4 * 1024 * 1024;
+const MAX_ATTESTATION_BYTES = 64 * 1024;
 const MAX_LISTED_RUNS = 256;
 const RUN_ID_PATTERN = /^evr_[0-9a-f]{32}$/;
 const TIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/;
@@ -36,6 +39,20 @@ export type EvidencePackage = {
   // The stored run the gateway reported for these bytes, or null when the
   // response did not name one in well-formed headers.
   run: { id: string; expiresAt: string } | null;
+};
+
+// What a valid signature shows, and what it does not: the gateway's own words
+// (LIMITATION in gateway-config/src/evidence_signature.rs), which every
+// attestation carries. One that says anything else is refused.
+export const SIGNATURE_LIMITATION = 'The signature proves that the evidence package was produced by the holder of the trusted signing key and was not changed afterward. It does not prove that the mutable SQLite/PostgreSQL audit source was complete or untampered before export.';
+
+// A detached signature over a stored package. The page checks that it is
+// about this package; whether the signature verifies under a trusted key is
+// for `ggctl evidence verify` to say.
+export type EvidenceAttestation = {
+  blob: Blob;
+  keyId: string;
+  signedAt: string;
 };
 
 // One stored run as `GET .../policy/evidence` lists it: metadata only,
@@ -114,6 +131,41 @@ export async function fetchStoredPolicyEvidence(
   return body;
 }
 
+// The request has no body: the gateway signs the stored run and nothing the
+// caller sends.
+export async function signPolicyEvidence(
+  evidence: EvidencePackage,
+  signal: AbortSignal,
+): Promise<EvidenceAttestation> {
+  if (evidence.run === null || !RUN_ID_PATTERN.test(evidence.run.id)) throw invalidAttestation();
+  const { body } = await adminFetchResponse(
+    adminApiUrl(`/policy/evidence/${evidence.run.id}/attestation`),
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { Accept: ATTESTATION_MEDIA_TYPE, 'Content-Type': 'application/json' },
+      signal,
+    },
+    response => readAttestation(response, evidence),
+  );
+  return body;
+}
+
+export const SIGN_REFUSED = 'This session cannot sign this package.';
+
+export function signFailure(error: unknown): string {
+  if (!(error instanceof AdminApiError)) return 'The signature could not be read. The package is unchanged.';
+  switch (error.status) {
+    case 401: return 'Sign in again to sign this package.';
+    case 403: return SIGN_REFUSED;
+    case 404: case 410: return 'This stored package has expired. Generate it again to sign it.';
+    case 409: return 'This gateway has no evidence signing key. The package remains unsigned.';
+    case 429: return 'The gateway is busy signing. Try again later.';
+    case 503: return 'The gateway could not sign the package right now. The package remains unsigned.';
+    default: return `The gateway could not sign the package (HTTP ${error.status}).`;
+  }
+}
+
 export const STORED_LIST_REFUSED = 'This session cannot list stored evidence packages.';
 export const STORED_FETCH_REFUSED = 'This session lacks a permission this stored package requires.';
 
@@ -147,14 +199,14 @@ function invalidPackage(): Error {
   return new Error('The gateway returned an invalid or mismatched evidence package.');
 }
 
-async function readPackage(response: Response, expected: ExpectedPackage): Promise<EvidencePackage> {
-  const { headers } = response;
-  const invalid = invalidPackage;
-  if (!response.body || headers.get('content-type')?.split(';')[0] !== MEDIA_TYPE) {
-    throw invalid();
-  }
-  // Stop even a chunked response at the gateway's documented limit. Save
-  // the bytes received, so downloading never reserializes the report.
+function invalidAttestation(): Error {
+  return new Error('The gateway returned an invalid or mismatched attestation.');
+}
+
+// Reads a body up to `limit` bytes, as received: a chunked response is
+// stopped at the limit, and the download never reserializes it.
+async function readBounded(response: Response, limit: number, type: string, invalid: () => Error): Promise<Blob> {
+  if (!response.body || response.headers.get('content-type')?.split(';')[0] !== type) throw invalid();
   const reader = response.body.getReader();
   const chunks: BlobPart[] = [];
   let bytes = 0;
@@ -163,7 +215,7 @@ async function readPackage(response: Response, expected: ExpectedPackage): Promi
       const chunk = await reader.read();
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
-      if (bytes > MAX_PACKAGE_BYTES) {
+      if (bytes > limit) {
         await reader.cancel();
         throw invalid();
       }
@@ -172,7 +224,45 @@ async function readPackage(response: Response, expected: ExpectedPackage): Promi
   } finally {
     reader.releaseLock();
   }
-  const packageBlob = new Blob(chunks, { type: MEDIA_TYPE });
+  return new Blob(chunks, { type });
+}
+
+async function readAttestation(response: Response, evidence: EvidencePackage): Promise<EvidenceAttestation> {
+  const invalid = invalidAttestation;
+  const blob = await readBounded(response, MAX_ATTESTATION_BYTES, ATTESTATION_MEDIA_TYPE, invalid);
+  let envelope: unknown;
+  let statement: unknown;
+  try {
+    envelope = JSON.parse(await blob.text()) as unknown;
+    if (!isJsonObject(envelope) || typeof envelope.payload !== 'string') throw invalid();
+    const payload = Uint8Array.from(atob(envelope.payload), (character) => character.charCodeAt(0));
+    statement = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload)) as unknown;
+  } catch {
+    throw invalid();
+  }
+  const signature: unknown = Array.isArray(envelope.signatures) && envelope.signatures.length === 1
+    ? envelope.signatures[0] : null;
+  if (envelope.payloadType !== 'application/vnd.in-toto+json' || !isJsonObject(signature) ||
+      !isJsonObject(statement) || !isJsonObject(statement.predicate)) {
+    throw invalid();
+  }
+  const { package: signed, signer, signed_at: signedAt, limitation, completeness } = statement.predicate;
+  const manifest: unknown = isJsonObject(signed) && Array.isArray(signed.manifest) ? signed.manifest[0] : null;
+  if (!isJsonObject(signed) || signed.size !== evidence.packageBlob.size ||
+      !isJsonObject(manifest) || manifest.name !== 'report' || manifest.digest !== evidence.digest ||
+      completeness !== evidence.completeness || limitation !== SIGNATURE_LIMITATION ||
+      !isJsonObject(signer) || typeof signer.key_id !== 'string' || !DIGEST_PATTERN.test(signer.key_id) ||
+      signature.keyid !== signer.key_id ||
+      typeof signedAt !== 'string' || !TIME_PATTERN.test(signedAt)) {
+    throw invalid();
+  }
+  return { blob, keyId: signer.key_id, signedAt };
+}
+
+async function readPackage(response: Response, expected: ExpectedPackage): Promise<EvidencePackage> {
+  const { headers } = response;
+  const invalid = invalidPackage;
+  const packageBlob = await readBounded(response, MAX_PACKAGE_BYTES, MEDIA_TYPE, invalid);
   let value: unknown;
   try {
     value = JSON.parse(await packageBlob.text()) as unknown;

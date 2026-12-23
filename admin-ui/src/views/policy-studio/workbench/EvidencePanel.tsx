@@ -3,8 +3,9 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { AdminApiError } from '../../../lib/api';
 import type { PolicyDraft } from '../../../lib/policyDrafts';
 import {
-  fetchPolicyEvidence, fetchStoredPolicyEvidence, fetchStoredPolicyEvidenceRuns, STORED_FETCH_REFUSED,
-  STORED_LIST_REFUSED, storedFailure, storedListFailure, type EvidenceCandidate, type EvidencePackage,
+  fetchPolicyEvidence, fetchStoredPolicyEvidence, fetchStoredPolicyEvidenceRuns, POLICY_EVIDENCE_EXPORT,
+  SIGN_REFUSED, SIGNATURE_LIMITATION, signFailure, signPolicyEvidence, STORED_FETCH_REFUSED, STORED_LIST_REFUSED,
+  storedFailure, storedListFailure, type EvidenceAttestation, type EvidenceCandidate, type EvidencePackage,
   type StoredEvidenceRun, type StoredEvidenceRunList,
 } from '../../../lib/policyEvidence';
 import { CheckboxOption, formatDuration } from './common';
@@ -16,10 +17,10 @@ import {
   type SuiteParse,
 } from './suite';
 
-type EvidenceRejection = 'list' | 'fetch' | null;
+type EvidenceRejection = 'list' | 'fetch' | 'sign' | null;
 
 export function EvidencePanel({
-  draft, draftBlocked, suite, canSimulate, canAnalyze, canReplay, evidenceRejected, onEvidenceRejected,
+  draft, draftBlocked, suite, canSimulate, canAnalyze, canReplay, canSign, evidenceRejected, onEvidenceRejected,
 }: {
   draft: PolicyDraft | null;
   draftBlocked: boolean;
@@ -27,6 +28,7 @@ export function EvidencePanel({
   canSimulate: boolean;
   canAnalyze: boolean;
   canReplay: boolean;
+  canSign: boolean;
   // A stored-evidence 403 the view keeps across the remount that the
   // capability reload causes, so the refused request is not repeated.
   evidenceRejected: EvidenceRejection;
@@ -40,7 +42,8 @@ export function EvidencePanel({
   const [replay, setReplay] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<EvidencePackage | null>(null);
-  const [error, setError] = useState(() => evidenceRejected === 'fetch' ? STORED_FETCH_REFUSED : '');
+  const [error, setError] = useState(() => evidenceRejected === 'fetch' ? STORED_FETCH_REFUSED
+    : evidenceRejected === 'sign' ? SIGN_REFUSED : '');
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   const [stored, setStored] = useState<StoredEvidenceRunList | null>(null);
@@ -82,8 +85,8 @@ export function EvidencePanel({
   useEffect(() => {
     // The rejection is read once, on mount: a refused list waits for the
     // operator (Try again, or a generated package, which reloads it), and a
-    // refused fetch is shown once and then forgotten.
-    if (evidenceRejected === 'fetch') onEvidenceRejected(null);
+    // refused fetch or signature is shown once and then forgotten.
+    if (evidenceRejected === 'fetch' || evidenceRejected === 'sign') onEvidenceRejected(null);
     if (evidenceRejected !== 'list') void loadStored();
     return () => listRequest.current?.abort();
   }, []);
@@ -222,7 +225,10 @@ export function EvidencePanel({
         </button>
       </form>
       {error && <p className="error-panel alert" role="alert">{error}</p>}
-      {result && <EvidenceResult result={result} />}
+      {result && (
+        <EvidenceResult key={result.run?.id ?? result.digest} result={result} canSign={canSign}
+          onRefused={() => onEvidenceRejected('sign')} />
+      )}
       <StoredEvidenceRuns
         list={stored}
         loading={listLoading}
@@ -352,7 +358,11 @@ function evidenceFailure(error: unknown): string {
   }
 }
 
-function EvidenceResult({ result }: { result: EvidencePackage }) {
+function EvidenceResult({ result, canSign, onRefused }: {
+  result: EvidencePackage;
+  canSign: boolean;
+  onRefused: () => void;
+}) {
   const [download, setDownload] = useState('');
   useEffect(() => {
     const url = URL.createObjectURL(result.packageBlob);
@@ -381,7 +391,87 @@ function EvidenceResult({ result }: { result: EvidencePackage }) {
         <pre>{result.markdown}</pre>
       </details>
       {download && <a href={download} download={result.filename}>Download canonical JSON</a>}
+      {result.run && <EvidenceSignature evidence={result} canSign={canSign} onRefused={onRefused} />}
       <p className="rule-hint">Check artifact integrity offline with <code>ggctl evidence verify {result.filename}</code>.</p>
     </section>
+  );
+}
+
+// Asks the gateway to sign the stored package. The signature is a separate
+// file: the package itself still says that it is unsigned.
+function EvidenceSignature({ evidence, canSign, onRefused }: {
+  evidence: EvidencePackage;
+  canSign: boolean;
+  onRefused: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [attestation, setAttestation] = useState<EvidenceAttestation | null>(null);
+  const [download, setDownload] = useState('');
+  const pending = useRef<AbortController | null>(null);
+  const button = useRef<HTMLButtonElement | null>(null);
+  const settled = useRef(false);
+  useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    if (!attestation) return;
+    const url = URL.createObjectURL(attestation.blob);
+    setDownload(url);
+    return () => URL.revokeObjectURL(url);
+  }, [attestation]);
+  // The button is disabled while it signs, which drops its focus.
+  useEffect(() => {
+    if (busy || !settled.current) return;
+    settled.current = false;
+    if (document.activeElement === document.body) button.current?.focus();
+  }, [busy]);
+
+  async function sign() {
+    if (pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
+    setBusy(true);
+    setError('');
+    setAttestation(null);
+    setDownload('');
+    try {
+      const signed = await signPolicyEvidence(evidence, request.signal);
+      if (!request.signal.aborted) setAttestation(signed);
+    } catch (failure) {
+      if (failure instanceof AdminApiError && failure.status === 403) onRefused();
+      if (!request.signal.aborted) setError(signFailure(failure));
+    } finally {
+      pending.current = null;
+      if (!request.signal.aborted) {
+        settled.current = true;
+        setBusy(false);
+      }
+    }
+  }
+
+  return (
+    <>
+      <div className="form-actions">
+        <button ref={button} type="button" className="secondary-button" disabled={!canSign || busy}
+          onClick={() => void sign()}>
+          {busy ? 'Signing package…' : 'Sign package'}
+        </button>
+      </div>
+      {!canSign && <p className="rule-hint">Signing requires {POLICY_EVIDENCE_EXPORT}.</p>}
+      {error && <p className="error-panel alert" role="alert">{error}</p>}
+      {attestation && (
+        <div role="group" aria-label="Package signature">
+          <p role="status">
+            Signed at <time dateTime={attestation.signedAt}>{attestation.signedAt}</time> with key{' '}
+            <code>{attestation.keyId}</code>. This page does not check the signature.
+          </p>
+          <p>{SIGNATURE_LIMITATION}</p>
+          {download && <a href={download} download="policy-evidence.attestation.json">Download signature</a>}
+          <p className="rule-hint">
+            Check it offline with <code>ggctl evidence verify {evidence.filename} --attestation
+            {' '}policy-evidence.attestation.json --trust TRUST_BUNDLE</code>.
+          </p>
+        </div>
+      )}
+    </>
   );
 }
