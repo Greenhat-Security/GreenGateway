@@ -48,7 +48,7 @@ fn document(title: &str, step: Option<usize>, main: &str) -> String {
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
             "<title>{title} - GreenGateway setup</title>",
             "<link rel=\"stylesheet\" href=\"/style.css\"></head>",
-            "<body>{steps}<main><h1>{title}</h1>{main}</main></body></html>\n",
+            "<body><p class=\"brand\">GreenGateway setup</p>{steps}<main><h1>{title}</h1>{main}</main></body></html>\n",
         ),
         title = escaped(title),
         steps = steps,

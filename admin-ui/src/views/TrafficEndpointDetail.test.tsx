@@ -105,7 +105,7 @@ describe('TrafficEndpointDetail', () => {
     expect(screen.getByText('reader-2')).toBeTruthy();
     expect(screen.getByText('https://idp-a.example')).toBeTruthy();
     expect(screen.getByText('bearer_token')).toBeTruthy();
-    expect(screen.getByText('2026-07-04T09:00:00Z')).toBeTruthy();
+    expect(screen.getByText('2026-07-04 09:00:00 UTC')).toBeTruthy();
     expect(screen.getByText('/users/123')).toBeTruthy();
     expect(screen.getByText('event-2')).toBeTruthy();
     expect(

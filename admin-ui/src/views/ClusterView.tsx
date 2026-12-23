@@ -224,7 +224,6 @@ export function ClusterView() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Deployment</p>
             <h2 id="cluster-heading">Cluster status</h2>
           </div>
           {visibleStatus ? <ClusterModeBadge status={visibleStatus} /> : null}
@@ -566,7 +565,7 @@ function LeaderTaskTable({
         aria-label="Leader task health"
         tabIndex={0}
       >
-        <table className="logs-table cluster-table">
+        <table className="logs-table cluster-table stack-table">
           <thead>
             <tr>
               <th scope="col">Job</th>
@@ -582,8 +581,8 @@ function LeaderTaskTable({
                 className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
                 key={`${task.name}-${task.fence}-${index}`}
               >
-                <td>{task.name}</td>
-                <td>
+                <td data-label="Job">{task.name}</td>
+                <td data-label="Health">
                   <span
                     className={`badge ${
                       task.last_failure_code === null ? 'success' : 'danger'
@@ -594,7 +593,7 @@ function LeaderTaskTable({
                       : `Failing: ${failureCodeLabel(task.last_failure_code)}`}
                   </span>
                 </td>
-                <td>
+                <td data-label="Held by">
                   {/*
                    * `held_by_this_instance` is one bit about this
                    * process. It says nothing about any other replica, so
@@ -609,8 +608,8 @@ function LeaderTaskTable({
                     ? 'This replica'
                     : 'Not this replica'}
                 </td>
-                <td>{formatAge(task.last_success_age_secs)}</td>
-                <td>{task.fence}</td>
+                <td data-label="Last success">{formatAge(task.last_success_age_secs)}</td>
+                <td data-label="Fence">{task.fence}</td>
               </tr>
             ))}
           </tbody>

@@ -80,7 +80,6 @@ export function ConnectionIdentitySection({
       aria-labelledby="connection-basics-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Identity</p>
         <h3 id="connection-basics-heading">Connection basics</h3>
       </div>
       <div className="filter-grid connection-form-grid">
@@ -215,7 +214,6 @@ export function AuthenticationSection({
       aria-labelledby="connection-auth-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Credentials</p>
         <h3 id="connection-auth-heading">Authentication</h3>
       </div>
       <div className="filter-grid connection-form-grid">
@@ -733,7 +731,6 @@ export function AdditionalHeadersSection({
     >
       <div className="section-heading connection-additional-headers-heading">
         <div>
-          <p className="eyebrow">Proxy identity</p>
           <h3 id="connection-additional-headers-heading">
             Additional secret headers
           </h3>
@@ -918,7 +915,6 @@ export function CallerAssertionSection({
         aria-labelledby="connection-caller-assertion-heading"
       >
         <div className="section-heading">
-          <p className="eyebrow">Caller attestation</p>
           <h3 id="connection-caller-assertion-heading">Subject token</h3>
         </div>
         {problemAlert}
@@ -936,7 +932,6 @@ export function CallerAssertionSection({
         aria-labelledby="connection-caller-assertion-heading"
       >
         <div className="section-heading">
-          <p className="eyebrow">Caller attestation</p>
           <h3 id="connection-caller-assertion-heading">Caller assertion</h3>
         </div>
         {problemAlert}
@@ -971,7 +966,6 @@ export function CallerAssertionSection({
       aria-labelledby="connection-caller-assertion-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Caller attestation</p>
         <h3 id="connection-caller-assertion-heading">Caller assertion</h3>
       </div>
       {problemAlert}
@@ -1500,7 +1494,6 @@ export function SubjectTokenSection({
       aria-labelledby="connection-subject-token-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Caller attestation</p>
         <h3 id="connection-subject-token-heading">Subject token</h3>
       </div>
       <p className="capability-description">
@@ -1663,7 +1656,6 @@ export function TlsSection({
       aria-labelledby="connection-tls-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Transport</p>
         <h3 id="connection-tls-heading">TLS identity</h3>
       </div>
       <BindingControl
@@ -2263,7 +2255,6 @@ export function LocalSecretManager({
         aria-labelledby="local-secret-heading"
       >
         <div className="section-heading">
-          <p className="eyebrow">Secret lifecycle</p>
           <h3 id="local-secret-heading">Local encrypted secrets</h3>
         </div>
         <div className="alert info" role="status">
@@ -2280,7 +2271,6 @@ export function LocalSecretManager({
       aria-labelledby="local-secret-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Secret lifecycle</p>
         <h3 id="local-secret-heading">Local encrypted secrets</h3>
       </div>
       <p>
@@ -2579,7 +2569,6 @@ export function TimeoutsAndDiscoverySection({
       aria-labelledby="connection-discovery-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Behavior</p>
         <h3 id="connection-discovery-heading">Timeouts and discovery</h3>
       </div>
       <label className="rule-check-row">
@@ -2715,7 +2704,6 @@ export function TestProfileSection({
       aria-labelledby="connection-test-profile-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Verification</p>
         <h3 id="connection-test-profile-heading">Test profile</h3>
       </div>
       <label className="rule-check-row">

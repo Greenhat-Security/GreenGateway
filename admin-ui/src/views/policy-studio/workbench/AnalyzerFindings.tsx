@@ -170,8 +170,8 @@ function ReplayObservations({ replay }: { replay: ObservedReplay }) {
         <caption>Replay coverage</caption>
         <thead><tr><th>Projection</th><th>Lane</th><th>Records</th><th>Compared</th><th>Indeterminate</th><th>Unsupported</th></tr></thead>
         <tbody>{replay.coverage.map((row) => (
-          <tr key={`${row.projection}-${row.lane}`}><td>{projectionName(row.projection)}</td><td>{row.lane}</td>
-            <td>{row.records}</td><td>{row.compared}</td><td>{row.indeterminate}</td><td>{row.unsupported}</td></tr>
+          <tr key={`${row.projection}-${row.lane}`}><td data-label="Projection">{projectionName(row.projection)}</td><td data-label="Lane">{row.lane}</td>
+            <td data-label="Records">{row.records}</td><td data-label="Compared">{row.compared}</td><td data-label="Indeterminate">{row.indeterminate}</td><td data-label="Unsupported">{row.unsupported}</td></tr>
         ))}</tbody>
       </table>
       <p className="rule-hint">Outside replay coverage: {replay.notReplayed.join(', ')}.</p>

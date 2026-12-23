@@ -321,7 +321,6 @@ export function SetupCenterView() {
       <section className="panel logs-panel setup-center-panel" aria-labelledby="setup-heading">
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Setup</p>
             <h2 id="setup-heading">Setup Center</h2>
           </div>
           {canRead ? (
@@ -657,8 +656,8 @@ function SourceFacts({ state }: { state: ConfigState }) {
       {settings.length > 0 ? (
         <details>
           <summary>Settings that differ from their defaults ({settings.length})</summary>
-          <table className="tokens-table">
-            <caption className="visually-hidden">Where each setting came from</caption>
+          <table className="logs-table stack-table">
+            <caption className="sr-only">Where each setting came from</caption>
             <thead>
               <tr>
                 <th scope="col">Setting</th>
@@ -668,10 +667,10 @@ function SourceFacts({ state }: { state: ConfigState }) {
             <tbody>
               {settings.map(({ setting, source }) => (
                 <tr key={setting}>
-                  <th scope="row" className="endpoint-template">
+                  <th data-label="Setting" scope="row" className="endpoint-template">
                     {setting}
                   </th>
-                  <td>{SETTING_SOURCES[source] ?? source}</td>
+                  <td data-label="Set by">{SETTING_SOURCES[source] ?? source}</td>
                 </tr>
               ))}
             </tbody>
@@ -757,7 +756,7 @@ function DiffTable({ diff, label }: { diff: ConfigDiff; label: string }) {
   if (!diff.changed) return <p>Nothing would change.</p>;
   return (
     <div className="table-scroll" tabIndex={0} role="region" aria-label={label}>
-      <table className="logs-table">
+      <table className="logs-table stack-table">
         <thead>
           <tr>
             <th scope="col">Setting</th>
@@ -769,12 +768,12 @@ function DiffTable({ diff, label }: { diff: ConfigDiff; label: string }) {
         <tbody>
           {diff.changes.map((change) => (
             <tr key={`${change.section}/${change.field}`}>
-              <th scope="row">{change.field}</th>
-              <td>{described(change)}</td>
-              <td>
+              <th data-label="Setting" scope="row">{change.field}</th>
+              <td data-label="Change">{described(change)}</td>
+              <td data-label="Effect">
                 {change.effect}, {change.class}
               </td>
-              <td>{change.riskCodes.length > 0 ? change.riskCodes.join(', ') : 'none'}</td>
+              <td data-label="Risks">{change.riskCodes.length > 0 ? change.riskCodes.join(', ') : 'none'}</td>
             </tr>
           ))}
         </tbody>
@@ -818,7 +817,7 @@ function RevisionTable({
 }) {
   return (
     <div className="table-scroll" tabIndex={0} role="region" aria-label="Configuration revisions">
-      <table className="logs-table">
+      <table className="logs-table stack-table">
         <thead>
           <tr>
             <th scope="col">Revision</th>
@@ -831,19 +830,19 @@ function RevisionTable({
         <tbody>
           {revisions.map((one) => (
             <tr key={one.revision}>
-              <th scope="row">
+              <th data-label="Revision" scope="row">
                 {one.sequence}{' '}
                 {one.revision === ledger.active ? <span className="badge success">Active</span> : null}{' '}
                 {one.revision === ledger.desired.revision ? <span className="badge neutral">Newest</span> : null}
               </th>
-              <td>
+              <td data-label="Recorded">
                 <Time ms={one.recordedAtMs} />
               </td>
-              <td>
+              <td data-label="How">
                 {one.operation}, {one.appliedOnline ? 'admin API' : 'on the host'}
               </td>
-              <td>{one.changedSections.join(', ') || 'none'}</td>
-              <td>
+              <td data-label="Sections">{one.changedSections.join(', ') || 'none'}</td>
+              <td data-label="Actions">
                 <div className="setup-row-actions">
                   <button
                     type="button"

@@ -10,6 +10,7 @@ import {
   type ConnectionSummary,
   listConnections,
 } from '../lib/connections';
+import { FilterBar } from './FilterBar';
 
 type FilterDraft = {
   state: '' | ConnectionOperationalState;
@@ -226,7 +227,6 @@ export function ConnectionsView() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Upstreams</p>
             <h2 id="connections-heading">Connections</h2>
           </div>
           <div className="connection-actions">
@@ -261,11 +261,8 @@ export function ConnectionsView() {
           them.
         </p>
 
-        <form
-          className="filter-form connections-filter-form"
-          onSubmit={applyFilters}
-        >
-          <div className="filter-grid connections-filter-grid">
+        <FilterBar applied={appliedFilters} onSubmit={applyFilters}>
+          <div className="filter-grid">
             <label>
               Operational state
               <select
@@ -340,7 +337,7 @@ export function ConnectionsView() {
               Clear
             </button>
           </div>
-        </form>
+        </FilterBar>
 
         {omittedLegacyCount > 0 ? (
           <div className="alert warning" role="status">
@@ -391,7 +388,7 @@ export function ConnectionsView() {
         {connections.length > 0 ? (
           <>
             <div className="table-scroll">
-              <table className="logs-table connections-table">
+              <table className="logs-table connections-table stack-table">
                 <thead>
                   <tr>
                     <th>Connection</th>

@@ -21,6 +21,8 @@ import {
   fetchSignals,
   signalMatchesFilters,
 } from '../lib/signals';
+import { FilterBar } from './FilterBar';
+import { EventTime } from './EventTime';
 
 type SignalsLoadError = {
   kind:
@@ -336,14 +338,13 @@ export function SignalsView() {
       <section className="panel logs-panel signals-panel" aria-labelledby="signals-heading">
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Discovery</p>
             <h2 id="signals-heading">Signals</h2>
           </div>
           <span className="result-count">{signals.length} signals</span>
         </div>
 
-        <form className="filter-form signal-filter-form" onSubmit={applyFilters}>
-          <div className="filter-grid signal-filter-grid">
+        <FilterBar applied={appliedFilters} onSubmit={applyFilters}>
+          <div className="filter-grid">
             <label>
               State
               <select
@@ -392,7 +393,7 @@ export function SignalsView() {
               Clear
             </button>
           </div>
-        </form>
+        </FilterBar>
 
         <SignalToastRegion toasts={toasts} />
         {loadError ? <SignalsErrorMessage error={loadError} /> : null}
@@ -413,7 +414,7 @@ export function SignalsView() {
         {signals.length > 0 ? (
           <>
             <div className="table-scroll">
-              <table className="logs-table signals-table">
+              <table className="logs-table signals-table stack-table">
                 <thead>
                   <tr>
                     <th>Signal</th>
@@ -433,38 +434,35 @@ export function SignalsView() {
                         className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
                         key={signal.id}
                       >
-                        <td>
+                        <td data-label="Signal">
                           <div className="signal-primary-cell">
                             <span className="badge neutral">{signal.signal_type}</span>
                             <span>{signal.explanation}</span>
                           </div>
                         </td>
-                        <td className="endpoint-template">
+                        <td data-label="Target" className="endpoint-template">
                           {displaySignalTarget(signal)}
                         </td>
-                        <td>
+                        <td data-label="State">
                           <span className={`badge ${signalStateBadgeClass(signal.state)}`}>
                             {signal.state}
                           </span>
                         </td>
-                        <td>
-                          <pre
-                            className="signal-evidence"
-                            data-testid={`signal-evidence-${signal.id}`}
-                          >
-                            {JSON.stringify(signal.evidence, null, 2)}
-                          </pre>
+                        <td data-label="Evidence">
+                          <details>
+                            <summary>Show evidence</summary>
+                            <pre
+                              className="signal-evidence"
+                              data-testid={`signal-evidence-${signal.id}`}
+                            >
+                              {JSON.stringify(signal.evidence, null, 2)}
+                            </pre>
+                          </details>
                         </td>
-                        <td>
-                          <time
-                            className="timestamp-cell"
-                            dateTime={signal.updated_at}
-                            title={signal.updated_at}
-                          >
-                            {signal.updated_at}
-                          </time>
+                        <td data-label="Updated">
+                          <EventTime value={signal.updated_at} />
                         </td>
-                        <td>
+                        <td data-label="Actions">
                           <div className="signal-actions">
                             {endpointTarget ? (
                               <button

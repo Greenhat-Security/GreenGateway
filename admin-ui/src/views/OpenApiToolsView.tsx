@@ -167,7 +167,6 @@ export function OpenApiToolsView() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Tools</p>
             <h2 id="openapi-tools-heading">OpenAPI tools</h2>
           </div>
           <span className="result-count">{resultCount}</span>
@@ -227,7 +226,7 @@ export function OpenApiToolsView() {
         {preview ? (
           <>
             <div className="table-scroll">
-              <table className="logs-table rule-table">
+              <table className="logs-table stack-table">
                 <thead>
                   <tr>
                     <th>Select</th>
@@ -284,7 +283,7 @@ function OpenApiToolRow({
 
   return (
     <tr className={`event-row ${rowIndex % 2 === 1 ? 'is-even' : ''}`}>
-      <td>
+      <td data-label="Select">
         <input
           className="rule-checkbox"
           type="checkbox"
@@ -294,16 +293,16 @@ function OpenApiToolRow({
           onChange={onToggle}
         />
       </td>
-      <td>
+      <td data-label="Tool">
         <code className="endpoint-template">{tool.name}</code>
       </td>
-      <td>{tool.description}</td>
-      <td>
+      <td data-label="Description">{tool.description}</td>
+      <td data-label="Upstream">
         <span className="badge neutral">
           {tool.upstream.method} {tool.upstream.path_template}
         </span>
       </td>
-      <td>
+      <td data-label="Auth">
         {authRequirement ? (
           <span
             className="badge warning"
@@ -331,11 +330,10 @@ function SkippedOperationsList({
   return (
     <section className="status-section" aria-labelledby="skipped-heading">
       <div className="section-heading">
-        <p className="eyebrow">Review</p>
         <h3 id="skipped-heading">Skipped operations</h3>
       </div>
       <div className="table-scroll">
-        <table className="logs-table rule-table">
+        <table className="logs-table stack-table">
           <thead>
             <tr>
               <th>Operation</th>
@@ -348,7 +346,7 @@ function SkippedOperationsList({
                 className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
                 key={`${operation.method}:${operation.path_template}:${operation.original_operation_id ?? index}`}
               >
-                <td>
+                <td data-label="Operation">
                   <div className="traffic-endpoint-cell">
                     <span>
                       {operation.method} {operation.path_template}
@@ -358,7 +356,7 @@ function SkippedOperationsList({
                     </code>
                   </div>
                 </td>
-                <td>{skippedReasonText(operation)}</td>
+                <td data-label="Reason">{skippedReasonText(operation)}</td>
               </tr>
             ))}
           </tbody>

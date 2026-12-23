@@ -292,7 +292,6 @@ export function ToolPlayground() {
       >
         <div className="section-heading logs-heading traffic-detail-heading">
           <div>
-            <p className="eyebrow">Constrained execution</p>
             <h2 id="tool-playground-heading">Tool playground</h2>
             {detail ? <p className="body-copy">{heading}</p> : null}
           </div>
@@ -347,7 +346,6 @@ export function ToolPlayground() {
                 aria-labelledby="tool-arguments-heading"
               >
                 <div className="section-heading">
-                  <p className="eyebrow">Input</p>
                   <h3 id="tool-arguments-heading">Arguments</h3>
                 </div>
                 <label htmlFor="tool-playground-arguments">
@@ -408,7 +406,6 @@ export function ToolPlayground() {
               aria-labelledby="tool-playground-schema-heading"
             >
               <div className="section-heading">
-                <p className="eyebrow">Server contract</p>
                 <h3 id="tool-playground-schema-heading">Input JSON schema</h3>
               </div>
               {detail.input_json_schema === undefined ? (
@@ -469,7 +466,6 @@ function ToolAnnotationsPanel({
       aria-labelledby="tool-playground-annotations-heading"
     >
       <div className="section-heading">
-        <p className="eyebrow">Client hints</p>
         <h3 id="tool-playground-annotations-heading">MCP annotations</h3>
       </div>
       <dl className="traffic-metadata-grid">
@@ -515,7 +511,6 @@ function ToolResult({
       ref={resultRef}
     >
       <div className="section-heading">
-        <p className="eyebrow">Latest bounded output</p>
         <h3 id="tool-playground-result-heading">Tool result</h3>
       </div>
       {result.kind === 'http' ? (

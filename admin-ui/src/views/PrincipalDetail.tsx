@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { AdminApiError } from '../lib/api';
@@ -11,6 +11,7 @@ import {
 import { type DiscoverySignal, displaySignalTarget } from '../lib/signals';
 import { PrincipalAuthMethodBadge } from './IdentitiesView';
 import { MethodBadge } from './trafficBadges';
+import { EventTime } from './EventTime';
 
 type PrincipalDetailLoadError = {
   kind:
@@ -100,7 +101,6 @@ export function PrincipalDetail() {
       >
         <div className="section-heading logs-heading traffic-detail-heading">
           <div>
-            <p className="eyebrow">Authentication</p>
             <h2 id="principal-detail-heading">{heading}</h2>
           </div>
           <Link className="secondary-button" to="/identities">
@@ -140,7 +140,6 @@ function PrincipalSummary({ detail }: { detail: PrincipalDetailResponse }) {
     >
       <div className="section-heading logs-heading">
         <div>
-          <p className="eyebrow">Principal</p>
           <h3 id="principal-summary-heading">Summary</h3>
         </div>
         <Link
@@ -192,8 +191,8 @@ function PrincipalSummary({ detail }: { detail: PrincipalDetailResponse }) {
             label="Request count"
             value={formatRequestCount(principal.request_count)}
           />
-          <SpecRow label="First seen" value={principal.first_seen} />
-          <SpecRow label="Last seen" value={principal.last_seen} />
+          <SpecRow label="First seen" value={<EventTime value={principal.first_seen} />} />
+          <SpecRow label="Last seen" value={<EventTime value={principal.last_seen} />} />
         </dl>
       </div>
     </section>
@@ -212,7 +211,6 @@ function EndpointsTouched({
     >
       <div className="section-heading logs-heading">
         <div>
-          <p className="eyebrow">Traffic</p>
           <h3 id="principal-endpoints-heading">Endpoints touched</h3>
         </div>
         <span className="result-count">
@@ -226,7 +224,7 @@ function EndpointsTouched({
         </div>
       ) : (
         <div className="table-scroll">
-          <table className="logs-table traffic-detail-table">
+          <table className="logs-table traffic-detail-table stack-table">
             <thead>
               <tr>
                 <th>Method</th>
@@ -241,15 +239,13 @@ function EndpointsTouched({
                   className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
                   key={`${endpoint.method}\n${endpoint.path}`}
                 >
-                  <td>
+                  <td data-label="Method">
                     <MethodBadge method={endpoint.method} />
                   </td>
-                  <td className="endpoint-template">{endpoint.path}</td>
-                  <td>{formatRequestCount(endpoint.request_count)}</td>
-                  <td>
-                    <time dateTime={endpoint.last_seen}>
-                      {endpoint.last_seen}
-                    </time>
+                  <td data-label="Path" className="endpoint-template">{endpoint.path}</td>
+                  <td data-label="Requests">{formatRequestCount(endpoint.request_count)}</td>
+                  <td data-label="Last seen">
+                    <EventTime value={endpoint.last_seen} />
                   </td>
                 </tr>
               ))}
@@ -269,7 +265,6 @@ function RulesHit({ ruleIds }: { ruleIds: string[] }) {
     >
       <div className="section-heading logs-heading">
         <div>
-          <p className="eyebrow">Policy</p>
           <h3 id="principal-rules-heading">Rules hit</h3>
         </div>
         <span className="result-count">
@@ -306,7 +301,6 @@ function SignalsRaised({ signals }: { signals: DiscoverySignal[] }) {
     >
       <div className="section-heading logs-heading">
         <div>
-          <p className="eyebrow">Discovery</p>
           <h3 id="principal-signals-heading">Signals raised</h3>
         </div>
         <span className="result-count">
@@ -318,7 +312,7 @@ function SignalsRaised({ signals }: { signals: DiscoverySignal[] }) {
         <div className="empty-state">No signals raised for this principal.</div>
       ) : (
         <div className="table-scroll">
-          <table className="logs-table signals-table">
+          <table className="logs-table signals-table stack-table">
             <thead>
               <tr>
                 <th>Signal</th>
@@ -334,38 +328,35 @@ function SignalsRaised({ signals }: { signals: DiscoverySignal[] }) {
                   className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
                   key={signal.id}
                 >
-                  <td>
+                  <td data-label="Signal">
                     <div className="signal-primary-cell">
                       <span className="badge neutral">{signal.signal_type}</span>
                       <span>{signal.explanation}</span>
                     </div>
                   </td>
-                  <td className="endpoint-template">
+                  <td data-label="Target" className="endpoint-template">
                     {displaySignalTarget(signal)}
                   </td>
-                  <td>
+                  <td data-label="State">
                     <span
                       className={`badge ${signalStateBadgeClass(signal.state)}`}
                     >
                       {signal.state}
                     </span>
                   </td>
-                  <td>
-                    <pre
-                      className="signal-evidence"
-                      data-testid={`principal-signal-evidence-${signal.id}`}
-                    >
-                      {JSON.stringify(signal.evidence, null, 2)}
-                    </pre>
+                  <td data-label="Evidence">
+                    <details>
+                      <summary>Show evidence</summary>
+                      <pre
+                        className="signal-evidence"
+                        data-testid={`principal-signal-evidence-${signal.id}`}
+                      >
+                        {JSON.stringify(signal.evidence, null, 2)}
+                      </pre>
+                    </details>
                   </td>
-                  <td>
-                    <time
-                      className="timestamp-cell"
-                      dateTime={signal.updated_at}
-                      title={signal.updated_at}
-                    >
-                      {signal.updated_at}
-                    </time>
+                  <td data-label="Updated">
+                    <EventTime value={signal.updated_at} />
                   </td>
                 </tr>
               ))}
@@ -385,7 +376,6 @@ function ToolsCalled({ tools }: { tools: unknown[] }) {
     >
       <div className="section-heading logs-heading">
         <div>
-          <p className="eyebrow">MCP</p>
           <h3 id="principal-tools-heading">Tools called</h3>
         </div>
         <span className="result-count">
@@ -399,7 +389,7 @@ function ToolsCalled({ tools }: { tools: unknown[] }) {
         </div>
       ) : (
         <div className="table-scroll">
-          <table className="logs-table traffic-detail-table">
+          <table className="logs-table traffic-detail-table stack-table">
             <thead>
               <tr>
                 <th>#</th>
@@ -412,8 +402,8 @@ function ToolsCalled({ tools }: { tools: unknown[] }) {
                   className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
                   key={`${index}-${JSON.stringify(tool)}`}
                 >
-                  <td>{index + 1}</td>
-                  <td>
+                  <td data-label="#">{index + 1}</td>
+                  <td data-label="Tool call">
                     <pre className="signal-evidence">
                       {JSON.stringify(tool, null, 2)}
                     </pre>
@@ -437,7 +427,7 @@ function StatCard({ label, value }: { label: string; value: string }) {
   );
 }
 
-function SpecRow({ label, value }: { label: string; value: string }) {
+function SpecRow({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="spec-row">
       <dt className="k">{label}</dt>
