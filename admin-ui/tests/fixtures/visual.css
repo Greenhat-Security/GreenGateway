@@ -7,3 +7,11 @@
   --gh-ref-font-display: "Liberation Sans", "FreeSans";
   --gh-ref-font-mono: "Liberation Mono", "FreeMono";
 }
+
+/* From the top of the page these look the same unstuck and unblurred, and are
+   then painted with the page instead of over it. */
+.topbar,
+.policy-studio-aside {
+  position: static !important;
+  backdrop-filter: none !important;
+}
