@@ -56,7 +56,6 @@ pub struct Principal {
     /// Role claims used by policy rules.
     pub roles: Vec<String>,
     /// Opaque session or credential identifier supplied by the validator.
-    // Request policy and audit enrichment will consume this identifier later.
     pub session_id: String,
     /// Authentication mechanism used for this principal.
     pub auth_method: AuthMethod,

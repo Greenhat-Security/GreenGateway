@@ -70,8 +70,6 @@ pub enum PolicyCommitPrecondition {
     Expected { etag: String },
     /// The caller believes no active document exists and may install the
     /// initial one. A deployment is initialized exactly once.
-    // standalone-to-cluster import workflow of #241 PR 15; no production
-    // endpoint installs an initial document in this PR.
     Initialize,
 }
 

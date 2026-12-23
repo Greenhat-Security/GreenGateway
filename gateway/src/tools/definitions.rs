@@ -666,8 +666,6 @@ impl ToolRegistry {
     /// commits the candidate to the authority between this validation and
     /// [`ToolRegistry::install_local_definitions`]; the install
     /// re-validates against the lanes current at install time.
-    // cluster-mode register path calls it; the file path validates inside
-    // `replace_local_definitions_with_persist`.
     pub fn validate_local_definitions(
         &self,
         local_definitions: &[ToolDefinition],
@@ -695,7 +693,6 @@ impl ToolRegistry {
     /// (managed lanes may have moved since validation) and swaps. A
     /// rejected install keeps the existing registry active -- fail
     /// closed, exactly like a rejected file reload.
-    // cluster-mode register path and the tools reconciler call it.
     pub fn install_local_definitions(
         &self,
         local_definitions: Vec<ToolDefinition>,
@@ -751,7 +748,6 @@ impl ToolRegistry {
     /// The currently installed local lane (the document-owned tools), in
     /// document order. Tests and cluster wiring observe reconciliation
     /// through this; serving paths use the merged snapshot.
-    // consumer (cluster status) arrives with #241 PR 14.
     #[cfg(test)]
     pub fn current_local_definitions(&self) -> Vec<ToolDefinition> {
         self.state.load().local_definitions.clone()

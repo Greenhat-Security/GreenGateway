@@ -331,8 +331,8 @@ mod gate {
         NotRequired,
         /// The operation needs the named backfill recorded verified in the
         /// backfill ledger (`schema_backfills`, migration 20).
-        #[allow(dead_code)]
         // Constructed only by tests: no shipped operation needs a backfill.
+        #[allow(dead_code)]
         Required { name: &'static str },
     }
 

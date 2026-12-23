@@ -138,7 +138,6 @@ pub(crate) async fn active_policy_tool_names_in(
 /// (later) notification consumers read these; the payload is identifiers
 /// and revisions only.
 #[derive(Clone, Debug, PartialEq, Eq)]
-// retention consumers that poll it in production arrive with #241 PR 13.
 #[cfg(test)]
 pub struct SecurityOutboxEntry {
     pub revision: i64,
@@ -256,7 +255,6 @@ impl PostgresPolicyStore {
     /// Outbox entries after a revision, oldest-first. The durable half of
     /// reconciliation: correctness never depends on notifications, only on
     /// these rows plus the revision counter.
-    // consumers (notification relay, retention) arrive with #241 PR 13.
     #[cfg(test)]
     pub async fn outbox_after(
         &self,

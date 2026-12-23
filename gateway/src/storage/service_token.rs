@@ -154,9 +154,6 @@ pub trait ServiceTokenStore: Send + Sync {
 
     async fn verify(&self, plaintext_token: &str) -> Result<TokenVerification, RepositoryError>;
 
-    // standalone admin endpoint touches usage independently. The method
-    // stays in the contract for the PostgreSQL store (PR 9) and is covered
-    // by the contract tests.
     #[cfg(test)]
     async fn touch_last_used(&self, id: &str) -> Result<Option<TokenRecord>, RepositoryError>;
 }

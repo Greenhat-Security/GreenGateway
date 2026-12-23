@@ -24,9 +24,6 @@ use super::{
 /// semantics are testable against any backend and reusable for import.
 #[async_trait]
 pub trait PrincipalDirectoryStore: Send + Sync {
-    // this method pins the merge semantics as part of the contract for the
-    // PostgreSQL implementations (PR 11) and the import workflow, and the
-    // contract tests exercise it.
     #[cfg(test)]
     async fn upsert_principals(
         &self,

@@ -179,7 +179,6 @@ pub enum RepositoryErrorKind {
     /// The request data, or data read back from the store, was not valid.
     InvalidData,
     /// The store's schema is not one this binary can use.
-    // no standalone SQLite path produces it today.
     IncompatibleSchema,
     /// An unexpected failure with no more specific classification.
     Internal,
@@ -283,7 +282,6 @@ impl RepositoryError {
         self.kind
     }
 
-    // classified Display already carries the operation for today's callers.
     pub fn operation(&self) -> &'static str {
         self.operation
     }
