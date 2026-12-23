@@ -1412,3 +1412,72 @@ async fn diagnostics_do_not_get_past_the_egress_policy() {
         assert_eq!(check["reason"], reason, "{body}");
     }
 }
+
+// --- metrics --------------------------------------------------------------------------
+
+#[test]
+fn recorded_changes_are_counted_by_operation_and_result_and_nothing_else() {
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let (plan, root) = ::metrics::with_local_recorder(&recorder, || {
+        runtime.block_on(async {
+            let (router, _events, root) = ledger_router();
+            let candidate = files(&renamed_policy());
+            let (_, _, plan) = Call::post(CONFIG_PLANS_ADMIN_ROUTE, json!({"files": candidate}))
+                .send(&router)
+                .await;
+            let stage = || {
+                Call::post(
+                    CONFIG_REVISIONS_ADMIN_ROUTE,
+                    json!({"planId": plan["id"], "files": candidate}),
+                )
+            };
+            // Without If-Match and Idempotency-Key it is refused.
+            let (status, _, _) = stage().send(&router).await;
+            assert_eq!(status, StatusCode::PRECONDITION_REQUIRED);
+            let (status, _, body) = stage()
+                .with(&[("if-match", text(&plan, "baseEtag"))])
+                .with(&[("idempotency-key", "counted-1")])
+                .send(&router)
+                .await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            publish_ledger(Some((true, 2)));
+            (plan, root)
+        })
+    });
+    let lines = handle.render();
+    for line in [
+        r#"greengateway_config_changes_total{operation="apply",result="refused"} 1"#,
+        r#"greengateway_config_changes_total{operation="apply",result="recorded"} 1"#,
+        "greengateway_config_restart_pending 1",
+        "greengateway_config_ledger_healthy 1",
+        "greengateway_config_ledger_revisions 2",
+    ] {
+        assert!(lines.contains(line), "{line} is missing from:\n{lines}");
+    }
+    assert!(!lines.contains(text(&plan, "id")));
+    assert!(!lines.contains("counted-1"));
+    // A ledger that stops answering keeps the last known restart state.
+    ::metrics::with_local_recorder(&recorder, || publish_ledger(None));
+    let lines = handle.render();
+    assert!(lines.contains("greengateway_config_ledger_healthy 0"));
+    assert!(lines.contains("greengateway_config_restart_pending 1"));
+    std::fs::remove_dir_all(root).expect("the directory is removed");
+}
+
+/// What a gateway leaves running does not hold its ledger open. Windows
+/// refuses to delete or replace a file that is, and no other platform says so.
+#[tokio::test]
+async fn a_dropped_gateway_closes_its_ledger() {
+    let (router, _events, root, authority) = served_ledger_router();
+    let (status, _, body) = Call::get(CONFIG_ADMIN_ROUTE, "").send(&router).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ledger = Arc::downgrade(&authority);
+    drop((router, authority));
+    assert_eq!(ledger.strong_count(), 0, "the ledger is still held");
+    std::fs::remove_dir_all(root).expect("the directory should be removed");
+}

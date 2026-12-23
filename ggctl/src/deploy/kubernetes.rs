@@ -493,8 +493,10 @@ fn readme(release: &Release<'_>) -> String {
     }
     text.push_str("## Change or roll back\n\nRender the changed bundle, or the earlier one, and apply it the same way. Each bundle has a ConfigMap of its own, named by its digest, so the pods roll when the bundle changes and an earlier one is still there to return to. ");
     if needs.cluster {
-        text.push_str(
-            "Pods that refuse the new bundle never become ready, and the old ones keep serving.\n",
+        let _ = write!(
+            text,
+            "Pods that refuse the new bundle never become ready, and the old ones keep serving.\n\nReplicas serve only beside replicas with the same static settings. A new image without a schema change rolls on its own. **A change of the deployment document, or a new schema, does not**: the new pods wait at `config_fingerprint_mismatch`, or cannot use the schema, while an old one runs. Stop the old pods first, which is an outage until the new ones are ready:\n\n```sh\nkubectl scale deployment/{name} --replicas=0\nkubectl wait --for=delete pod -l app.kubernetes.io/instance={name},app.kubernetes.io/component=gateway --timeout=120s\n```\n\nThen run the migration Job if the schema changes, and apply. Run `ggctl validate --strict` first.\n",
+            name = release.name(),
         );
     } else {
         text.push_str("The old pod stops before the new one starts, because one process owns the state: a bundle the gateway refuses is an outage until you apply the earlier one, so run `ggctl validate --strict` first.\n");

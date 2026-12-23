@@ -3748,7 +3748,9 @@ fn status_commit_refreshes_busy_timeout_from_current_deadline_budget() {
 
     let mut connection = store.connection_guard();
     let started = Instant::now();
-    let deadline = started + Duration::from_millis(500);
+    // Below the store's default busy timeout, which caps the budget, and long
+    // enough that a machine that oversleeps by seconds has not reached it.
+    let deadline = started + Duration::from_secs(4);
     refresh_status_busy_timeout(&connection, &path, Some(deadline))
         .expect("initial timeout should configure");
     // What the connection was actually told to wait, read back from
@@ -3761,15 +3763,10 @@ fn status_commit_refreshes_busy_timeout_from_current_deadline_budget() {
             .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
             .expect("SQLite reports the busy timeout in force")
     };
-    // Essentially the whole 500ms budget: the refresh spends a sliver
-    // of it computing `deadline - now`, and SQLite stores whole
-    // milliseconds, so 499 is as legitimate as 500. The distinction
-    // this test rests on is 500-ish versus 150-or-less, which no
-    // rounding blurs.
     let initial_budget_ms = configured_busy_timeout(&connection);
     assert!(
-        (450..=500).contains(&initial_budget_ms),
-        "the first refresh configures the whole 500ms budget, got {initial_budget_ms}ms"
+        (3_651..=4_000).contains(&initial_budget_ms),
+        "the first refresh configures the whole 4s budget, got {initial_budget_ms}ms"
     );
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -3783,10 +3780,10 @@ fn status_commit_refreshes_busy_timeout_from_current_deadline_budget() {
         .expect("commit timeout should use only the fresh remaining budget");
     // The property, measured directly: the budget the commit will wait
     // under is what is LEFT of the deadline, not the full initial one.
-    // At least 350ms of the 500ms deadline is gone, so a refreshed
-    // budget cannot exceed 150ms however loaded the machine is -- an
+    // At least 350ms of the 4s deadline is gone, so a refreshed budget
+    // cannot exceed 3650ms however loaded the machine is -- an
     // over-running sleep only makes it smaller -- while a commit that
-    // reused the stale timeout would still report 500.
+    // reused the stale timeout would still report more.
     //
     // This replaces timing the commit itself. That measurement was
     // still load-sensitive after b62bed9 narrowed it to the commit:
@@ -3797,15 +3794,14 @@ fn status_commit_refreshes_busy_timeout_from_current_deadline_budget() {
     // not the budget's, and the budget is what this test guards.
     let refreshed_budget_ms = configured_busy_timeout(&transaction);
     assert!(
-        refreshed_budget_ms <= 150,
-        "commit must not reuse the stale initial 500ms busy timeout; \
+        refreshed_budget_ms <= 3_650,
+        "commit must not reuse the stale initial 4s busy timeout; \
              it was configured with {refreshed_budget_ms}ms"
     );
-    assert!(
-        refreshed_budget_ms < initial_budget_ms,
-        "the refreshed budget must be smaller than the initial one \
-             ({refreshed_budget_ms}ms is not below {initial_budget_ms}ms)"
-    );
+    // The budget is proved, so the blocked commit need not wait it out.
+    transaction
+        .busy_timeout(Duration::from_millis(50))
+        .expect("the commit's wait should shorten");
     let commit_error = transaction
         .commit()
         .expect_err("the blocked commit must not persist after its deadline");

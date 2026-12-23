@@ -269,10 +269,16 @@ async fn probe(state: &StatusAdminState, probe: &Probe) -> Result<(), &'static s
 fn record(
     check: CheckId,
     target: Option<String>,
-    status: &str,
+    status: &'static str,
     reason: &str,
     took: Duration,
 ) -> DiagnosticRecord {
+    ::metrics::counter!(
+        metrics::CONFIG_DIAGNOSTICS_TOTAL,
+        "check" => check.as_str(),
+        "status" => status
+    )
+    .increment(1);
     DiagnosticRecord {
         id: check.as_str().to_owned(),
         target,

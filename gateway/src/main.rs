@@ -100,6 +100,8 @@ mod admin_setup;
 use admin_setup::*;
 mod admin_mcp_clients;
 use admin_mcp_clients::*;
+mod admin_openapi_document;
+use admin_openapi_document::admin_openapi_endpoint;
 mod admin_responses;
 use admin_responses::*;
 mod admin_policy_test_runs;

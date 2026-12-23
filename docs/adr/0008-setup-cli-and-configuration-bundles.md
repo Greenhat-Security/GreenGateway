@@ -558,16 +558,15 @@ All routes live under `/v1{ADMIN_PREFIX}` on the admin listener, honoring a cust
 | `POST /config/comparisons` | Compare a submitted bundle with the configured one and keep nothing (`ggctl diff --server`; bundle and ledger mode) | `admin:config:validate` and `admin:config:read` |
 | `POST /config/plans`, `GET /config/plans/{id}` | Create an owner-scoped plan from a submitted bundle or a rollback target, or read one | `admin:config:validate` and `admin:config:read` |
 | `POST /config/plans/{id}/acknowledgements` | Bind an acknowledgment of the exact risk set | `admin:config:write` |
-| `POST /config/revisions` | Stage a plan; `If-Match` and `Idempotency-Key` required | `admin:config:write` and the union of touched permissions |
+| `POST /config/revisions` | Stage a plan, or with `stageOnly: false` record and activate a `live`-class one in one transaction; `If-Match` and `Idempotency-Key` required | `admin:config:write` and the union of touched permissions |
 | `GET /config/revisions`, `GET /config/revisions/{id}` | Paginated metadata; one revision's metadata and redacted diff against its parent | `admin:config:read` |
-| `POST /config/revisions/{id}/activate` | Activate a staged `live`-class revision | `admin:config:write` and the union |
 | `POST /config/rollback/{id}` | Create a new forward revision from a prior one, bound to a rollback plan; `If-Match` and `Idempotency-Key` required | `admin:config:write` and the union |
 | `GET /config/operations/{id}` | Desired, active, restart, and readiness state of one operation | `admin:config:read` |
 | `POST /config/exports` | Release a reference-only export; the `config.exported` event is accepted before any byte is released | `admin:config:export`, and `admin:policy:read` and `admin:tools:read` for the documents it holds |
 | `GET /setup/status` | Readiness checklist derived from authoritative state | `admin:config:read` |
 | `POST /diagnostics` | Run fixed check IDs against the targets the served configuration names; managed Connections keep their own test route | `admin:diagnostics:run` |
 | `GET /mcp/client-configs` | Credential-free client templates | `admin:mcp:clients:read` |
-| `GET /openapi.json` | The OpenAPI 3.1 admin contract with the configured prefix | Any authenticated admin principal; PR 12 fixes the exact permission |
+| `GET /openapi.json` | The OpenAPI 3.1 admin contract with the configured prefix | `admin:config:read` |
 
 Mode availability: in environment mode and bundle mode, `POST /config/revisions`, activation, and rollback answer `409` with `config_source_read_only`, and every read, validate, plan, and export route works. In cluster mode the same applies to deployment configuration, and resource-content revisions answer `unsupported` until PR 17. `GET /config/capabilities` advertises exactly what the mode allows, and the Setup Center renders actions only from server-provided booleans.
 
@@ -648,9 +647,9 @@ Rendered manifests carry the bundle source digest and image digest so that `ggct
 
 ### Audit, status, and metrics
 
-Events: `config.revision_staged`, `config.activation_requested`, `config.activated`, `config.activation_failed`, `config.rolled_back`, `config.exported`, `config.backup_created`, `config.backup_verified`, `config.restore_detected`, and `diagnostic.run`. Allowed fields: opaque revision and plan IDs, exact document versions, parent revision, source kind, changed section names, stable risk and reason codes, result, restart-pending flag, bounded counts and durations, and the existing authenticated actor and request envelope. Forbidden: configuration values; variable names that identify secrets; locators, host paths, and archive names; URLs with userinfo or query; host topology, addresses, DNS answers, DSNs, and SQL; secrets, ciphertext, secret fingerprints, key IDs, tokens, cookies, certificates, private keys, headers, bodies, and raw library errors. Offline `ggctl` commands never write gateway audit events.
+Events: `config.revision_staged`, `config.activated`, `config.rolled_back`, `config.exported`, `config.restore_detected`, and `diagnostic.run`. The issue also sketches four that no component could record truthfully: activation is one transaction with the revision, so there is no request to record apart from it and a failed one changed nothing (its refusal is on the request's own audit record), and backups are made and verified by offline `ggctl`, which never writes gateway audit events. Allowed fields: opaque revision and plan IDs, exact document versions, parent revision, source kind, changed section names, stable risk and reason codes, result, restart-pending flag, bounded counts and durations, and the existing authenticated actor and request envelope. Forbidden: configuration values; variable names that identify secrets; locators, host paths, and archive names; URLs with userinfo or query; host topology, addresses, DNS answers, DSNs, and SQL; secrets, ciphertext, secret fingerprints, key IDs, tokens, cookies, certificates, private keys, headers, bodies, and raw library errors. Offline `ggctl` commands never write gateway audit events.
 
-Protected status shows the source mode, supported document versions, opaque active and desired revisions, source and semantic digests, restart-pending, drift, the last activation time and result, and a safe failure class. Public probes keep exposing coarse lifecycle state only. Metrics use bounded source, result, reason, document-version, and check-class labels, and never label by actor, principal, revision, digest, path, Git reference, Connection ID, URL, tool name, or raw error.
+Protected status shows the source mode, supported document versions, opaque active and desired revisions, source and semantic digests, restart-pending, drift, and each revision's time. Public probes keep exposing coarse lifecycle state only. Metrics use bounded source, result, reason, document-version, and check-class labels, and never label by actor, principal, revision, digest, path, Git reference, Connection ID, URL, tool name, or raw error.
 
 ## Threat model
 

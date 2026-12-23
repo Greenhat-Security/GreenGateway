@@ -27,6 +27,13 @@ const policyStudioClusterServer = path.join(
   'fixtures',
   'policy-studio-cluster-live-server.mjs',
 );
+// A real ledger-mode gateway for the Setup Center (#242).
+const setupCenterServer = path.join(
+  adminUiRoot,
+  'tests',
+  'fixtures',
+  'setup-center-live-server.mjs',
+);
 // Real HTTPS gateways with admin sessions behind a disposable OIDC provider.
 const adminSessionServer = path.join(
   adminUiRoot,
@@ -46,6 +53,7 @@ export default defineConfig({
     'admin-session-live.spec.ts',
     'policy-studio-live.spec.ts',
     'policy-studio-cluster-live.spec.ts',
+    'setup-center-live.spec.ts',
   ],
   fullyParallel: false,
   workers: 1,
@@ -105,6 +113,18 @@ export default defineConfig({
       // SIGTERM lets the fixture stop its replicas, remove the database
       // container and delete the run's state; Playwright would otherwise
       // SIGKILL it. Ignored on Windows.
+      gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },
+      reuseExistingServer: false,
+      timeout: 300_000,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+    {
+      name: 'setup-center-real-gateway',
+      command: `"${process.execPath}" "${setupCenterServer}"`,
+      cwd: adminUiRoot,
+      url: 'http://127.0.0.1:43241/__fixture/ready',
+      // As above: SIGTERM lets the fixture stop its gateway and clean up.
       gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },
       reuseExistingServer: false,
       timeout: 300_000,

@@ -18,6 +18,7 @@ an exit code. Implementation is grouped by responsibility:
 | `admin_diagnostics` | The connection checks route: fixed checks of the configured identity providers, upstreams and MCP servers, recorded in the audit log before anything is sent |
 | `admin_config_exports` | The configuration admin API's export: this gateway's configuration as a new bundle of references, recorded in the audit log before it is released |
 | `admin_config` | The configuration admin API's reads: the `config/capabilities` version handshake `ggctl` reads, the configuration's source and digests, and the ledger's pointer and revisions |
+| `admin_openapi_document` | The admin API's OpenAPI document (`openapi.json`): the committed documents as one, with the configured prefix |
 | `admin_mcp_clients` | The credential-free MCP client configuration templates (`mcp/client-configs`) the admin UI and `ggctl mcp-config` read, rendered by `gateway-config` |
 | `admin_connections`, `admin_tools`, `admin_tokens`, `admin_policy`, `admin_policy_drafts` | Domain-specific handlers and mutations; policy drafts, including a discovery suggestion opened in one, publish only through `admin_policy`'s mutation path. `admin_policy_risks` holds the risk acknowledgement a draft publication needs |
 | `admin_observability`, `admin_events` | Audit, traffic, signals, suggestions and change telemetry |

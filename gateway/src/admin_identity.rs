@@ -403,41 +403,10 @@ pub(super) async fn admin_capabilities_endpoint(
     let Some(rbac) = state.rbac_state.as_ref() else {
         return service_unavailable("policy state unavailable");
     };
-    let permissions: Vec<&str> = [
-        ADMIN_AUDIT_READ_PERMISSION,
-        ADMIN_AUDIT_STREAM_PERMISSION,
-        ADMIN_STATUS_READ_PERMISSION,
-        ADMIN_CLUSTER_READ_PERMISSION,
-        ADMIN_MCP_CLIENTS_READ_PERMISSION,
-        ADMIN_POLICY_READ_PERMISSION,
-        ADMIN_POLICY_WRITE_PERMISSION,
-        ADMIN_POLICY_SIMULATE_PERMISSION,
-        ADMIN_POLICY_EVIDENCE_READ_PERMISSION,
-        ADMIN_POLICY_EVIDENCE_EXPORT_PERMISSION,
-        ADMIN_POLICY_ANALYZE_PERMISSION,
-        ADMIN_TOKENS_READ_PERMISSION,
-        ADMIN_TOKENS_WRITE_PERMISSION,
-        ADMIN_CONNECTIONS_READ_PERMISSION,
-        ADMIN_CONNECTIONS_WRITE_PERMISSION,
-        ADMIN_CONNECTIONS_SECRETS_WRITE_PERMISSION,
-        ADMIN_CONNECTIONS_TEST_PERMISSION,
-        ADMIN_CONNECTIONS_REFRESH_PERMISSION,
-        ADMIN_TOOLS_READ_PERMISSION,
-        ADMIN_TOOLS_WRITE_PERMISSION,
-        ADMIN_TOOLS_EXECUTE_PERMISSION,
-        ADMIN_SCHEMA_READ_PERMISSION,
-        ADMIN_SIGNALS_READ_PERMISSION,
-        ADMIN_SIGNALS_WRITE_PERMISSION,
-        ADMIN_SUGGESTIONS_READ_PERMISSION,
-        ADMIN_SUGGESTIONS_WRITE_PERMISSION,
-        ADMIN_TRAFFIC_READ_PERMISSION,
-        ADMIN_TRAFFIC_WRITE_PERMISSION,
-        ADMIN_PRINCIPALS_READ_PERMISSION,
-        ADMIN_PRINCIPALS_WRITE_PERMISSION,
-    ]
-    .into_iter()
-    .filter(|permission| rbac.principal_has_permission(&principal, permission))
-    .collect();
+    let permissions: Vec<&str> = ADMIN_PERMISSIONS
+        .into_iter()
+        .filter(|permission| rbac.principal_has_permission(&principal, permission))
+        .collect();
     let can_simulate = permissions.contains(&ADMIN_POLICY_READ_PERMISSION)
         && permissions.contains(&ADMIN_POLICY_SIMULATE_PERMISSION);
     let mut capabilities = json!({ "permissions": permissions });

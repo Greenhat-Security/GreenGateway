@@ -349,6 +349,10 @@ pub(super) fn add_admin_api_routes(
                     get(mcp_client_configs_endpoint),
                 )
                 .route(
+                    routes.admin.openapi_route.as_str(),
+                    get(admin_openapi_endpoint),
+                )
+                .route(
                     &format!("{}/capabilities", routes.admin.api_prefix),
                     get(admin_capabilities_endpoint),
                 )

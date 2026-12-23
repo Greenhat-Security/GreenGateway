@@ -366,10 +366,9 @@ transaction as the pointer move: the actor, the operation and target, the
 plan, the request's binding and key digests, the risk codes acknowledged and
 the stage-only flag, with the changed sections, risk codes and permissions.
 A refused or failed apply writes neither the revision nor any evidence, and a
-committed one cannot lose its evidence. Delivering that evidence to the
-gateway's audit pipeline as `config.revision_staged`, `config.activated` and
-`config.rolled_back` events is part of the admin routes and ledger startup
-slices.
+committed one cannot lose its evidence. The gateway also
+emits an [audit event](configuration-events.md#audit-events) for each change
+once it is committed.
 
 ## Offline commands
 
@@ -420,7 +419,33 @@ it does not compile.
     only the desired pointer moves, and the next start activates it. History
     is never rewritten.
 
+## A full ledger
+
+A ledger holds at most 1,024 revisions. Every recorded change is one, each edit
+of the policy or tools in the admin UI included. At the limit every further
+change is refused with `ledger.full`, tightening ones too, and the gateway goes
+on serving the active revision. Watch
+[`greengateway_config_ledger_revisions`](configuration-events.md#metrics) and
+start a fresh ledger well before that:
+
+```sh
+ggctl export --server https://gateway.example.test/v1/admin --token-file admin.token --output current
+ggctl validate current --strict
+# Stop the gateway. Keep the old ledger: it is the history of every change.
+mkdir -m 0700 /var/backups/greengateway-ledger
+mv /var/lib/greengateway/config-ledger.sqlite3* /var/backups/greengateway-ledger/
+ggctl ledger seed current --state-dir /var/lib/greengateway
+# Start the gateway again.
+```
+
+Do it while no change waits for a restart, and allow no change between the
+export and the stop: one made then, such as a removed role, is not in the new
+ledger, and nothing reports it. Export again if you are not sure. The new history starts at the seed,
+so an online rollback cannot reach the old revisions; the kept file can still be
+checked and read. The other stores are untouched.
+
 ## Not yet
 
-Online activation of a planned or staged revision, delivery of the revisions' own evidence
-to the audit pipeline, protected status, and pruning are later #242 slices.
+Old revisions cannot be pruned; see [a full ledger](#a-full-ledger). Ledger mode does not satisfy
+`AUTHORITY_EVIDENCE_DURABILITY=required`, which refuses to start in every mode
+([authority evidence](authority-evidence.md#required-durability-mode)).

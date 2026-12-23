@@ -41,19 +41,6 @@ const STATUS_FAMILY_SCHEMAS: [&str; 16] = [
     "PolicySimulationCapabilities",
 ];
 
-/// The permissions `ADMIN_PERMISSIONS` names that `/capabilities` never
-/// lists. The schema's `permissions` description says so, and test 4 fails
-/// when that stops being true.
-const PERMISSIONS_CAPABILITIES_OMIT: [&str; 7] = [
-    "admin:config:read",
-    "admin:config:validate",
-    "admin:config:export",
-    "admin:diagnostics:run",
-    "admin:config:write",
-    "admin:config:secrets:write",
-    "admin:tools:approvals:review",
-];
-
 /// A policy whose roles hold each route's permission, the two simulation
 /// permissions, and everything, with `default_action` and no route. `nobody`
 /// is a role it does not define.
@@ -890,8 +877,8 @@ async fn the_admin_openapi_status_schemas_accept_every_body_the_routes_send() {
 
 /// `/capabilities` lists, in the handler's order, every permission the
 /// schema's closed enum names, adds the simulation limits only to a holder
-/// of both simulation permissions, and never lists the four permissions
-/// the schema says it omits.
+/// of both simulation permissions, and leaves out no permission this build
+/// checks: the admin UI locks a page whose permission is missing here.
 #[tokio::test]
 async fn the_admin_openapi_capabilities_permissions_match_the_handler() {
     let document = admin_openapi_document();
@@ -937,19 +924,5 @@ async fn the_admin_openapi_capabilities_permissions_match_the_handler() {
     let nobody = capabilities("nobody").await;
     assert_eq!(nobody, json!({"permissions": []}));
 
-    let listed: BTreeSet<&str> = listed.into_iter().collect();
-    let admin_permissions: BTreeSet<&str> = ADMIN_PERMISSIONS.into_iter().collect();
-    assert!(
-        listed.is_subset(&admin_permissions),
-        "{:?} are not admin API permissions",
-        listed.difference(&admin_permissions).collect::<Vec<_>>()
-    );
-    assert_eq!(
-        admin_permissions
-            .difference(&listed)
-            .copied()
-            .collect::<BTreeSet<_>>(),
-        BTreeSet::from(PERMISSIONS_CAPABILITIES_OMIT),
-        "the permissions /capabilities never lists"
-    );
+    assert_eq!(listed, ADMIN_PERMISSIONS);
 }

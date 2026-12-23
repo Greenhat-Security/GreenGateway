@@ -37,6 +37,7 @@ RUN mkdir -p gateway/src gateway-config/src ggctl/src \
 
 COPY admin-ui admin-ui
 COPY docs/schemas docs/schemas
+COPY docs/openapi docs/openapi
 COPY gateway-config gateway-config
 COPY gateway gateway
 

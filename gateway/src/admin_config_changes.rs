@@ -375,7 +375,11 @@ pub(super) async fn config_stage_endpoint(
         )
         .await
     };
-    document_change_to_completion(pins, Box::pin(async { settle(staged.await) })).await
+    document_change_to_completion(
+        pins,
+        Box::pin(async { counted("apply", settle(staged.await)) }),
+    )
+    .await
 }
 
 /// `POST /v1{ADMIN_PREFIX}/config/rollback/{id}`: as
@@ -408,7 +412,27 @@ pub(super) async fn config_rollback_endpoint(
         )
         .await
     };
-    document_change_to_completion(pins, Box::pin(async { settle(staged.await) })).await
+    document_change_to_completion(
+        pins,
+        Box::pin(async { counted("rollback", settle(staged.await)) }),
+    )
+    .await
+}
+
+/// Counts a request to record a revision by how it ended.
+fn counted(operation: &'static str, response: Response) -> Response {
+    let result = match response.status() {
+        status if status.is_success() => "recorded",
+        status if status.is_server_error() => "failed",
+        _ => "refused",
+    };
+    ::metrics::counter!(
+        metrics::CONFIG_CHANGES_TOTAL,
+        "operation" => operation,
+        "result" => result
+    )
+    .increment(1);
+    response
 }
 
 /// Records a planned revision as the desired one. With `stage_only` unset it

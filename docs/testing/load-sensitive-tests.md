@@ -25,7 +25,6 @@ Each of these has been seen to fail under parallel load and pass in isolation. N
 
 | Test | Why it is timing-dependent |
 | --- | --- |
-| `connections::store::tests::status_commit_refreshes_busy_timeout_from_current_deadline_budget` | Asserts on a deadline budget computed from wall-clock time. |
 | `middleware::observation::tests::inferred_conformance_refreshes_cached_schema_after_ttl` | Depends on a cache TTL elapsing. |
 | `proxy::forward::tests::retryable_connect_failure_prefers_a_different_endpoint` | Depends on connect failure and retry ordering. |
 | `tests::admin_observability_app_tests::traffic_endpoint_lifecycle_flags_rule_coverage_and_hot_reload` | Depends on a file-watch reload being observed. |

@@ -31,7 +31,7 @@ pub(super) use gateway_config::capabilities::SourceMode;
 const DEFAULT_REVISION_PAGE: usize = 50;
 
 /// Every configuration read needs a principal holding `admin:config:read`.
-fn authorize_read(
+pub(super) fn authorize_read(
     state: &StatusAdminState,
     principal: Option<Extension<auth::Principal>>,
 ) -> ResponseResult<()> {
