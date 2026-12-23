@@ -1,6 +1,6 @@
 # Keeping a configuration bundle in Git
 
-**Status: alpha.** This page describes how to keep a [configuration bundle](configuration-bundles.md) in a Git repository and check every change to it offline in CI with [`ggctl`](ggctl.md), using only the commands `ggctl` has today. It is part of issue #242 and follows [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md), which is still Proposed. It covers authoring, review and drift checks; it does not cover [planning and applying](ggctl.md#plan-apply-and-rollback) a change to a running gateway or [rendering deployment files](ggctl.md#deploy-render).
+**Status: alpha.** This page describes how to keep a [configuration bundle](configuration-bundles.md) in a Git repository and check every change to it offline in CI with [`ggctl`](ggctl.md), using only the commands `ggctl` has today. It is part of issue #242 and follows [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md). It covers authoring, review and drift checks; it does not cover [planning and applying](ggctl.md#plan-apply-and-rollback) a change to a running gateway or [rendering deployment files](ggctl.md#deploy-render).
 
 ## What the gateway does and does not do
 
