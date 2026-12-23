@@ -175,6 +175,11 @@ const COMMAND_NAMES: &[&str] = &[
     "convert",
     "doctor",
     "diff",
+    "plan",
+    "apply",
+    "status",
+    "history",
+    "rollback",
     "ledger seed",
     "ledger verify",
     "ledger rollback",
@@ -201,6 +206,11 @@ pub(crate) const HELP_TOPICS: &[&str] = &[
     "convert",
     "doctor",
     "diff",
+    "plan",
+    "apply",
+    "status",
+    "history",
+    "rollback",
     "ledger",
     "backup",
     "policy",
@@ -305,11 +315,17 @@ const DOCTOR_SOURCE: ArgumentSpec = ArgumentSpec {
     required: false,
     help: "the bundle directory, which holds bundle.yaml; give it, --env FILE or --state-dir DIR, or give it beside --state-dir to compare the ledger with it",
 };
+const PLAN_SOURCE: ArgumentSpec = ArgumentSpec {
+    name: "BUNDLE",
+    kind: ValueKind::Path,
+    required: false,
+    help: "the bundle directory, which holds bundle.yaml; give it or --rollback REVISION",
+};
 const REVISION: ArgumentSpec = ArgumentSpec {
     name: "REVISION",
     kind: ValueKind::Text,
     required: true,
-    help: "the revision to roll back to: rev- and 32 lowercase hexadecimal digits, as ggctl ledger verify reports one",
+    help: "the revision to roll back to: rev- and 32 lowercase hexadecimal digits, as ggctl history or ggctl ledger verify reports one",
 };
 const SERVER: OptionSpec = OptionSpec {
     name: "--server",
@@ -419,6 +435,43 @@ const ACKNOWLEDGE: OptionSpec = OptionSpec {
     value: Some(("RISK_CODE", ValueKind::Choice(RISK_CODES))),
     repeatable: true,
     help: "acknowledge one risk code of the rollback; give it once for each code, since every code must be named",
+};
+const CHANGE_ACKNOWLEDGE: OptionSpec = OptionSpec {
+    name: "--acknowledge",
+    value: Some(("RISK_CODE", ValueKind::Choice(RISK_CODES))),
+    repeatable: true,
+    help: "acknowledge one risk code of the plan; give it once for each code, since every code must be named",
+};
+const PLAN_ID: OptionSpec = OptionSpec {
+    name: "--plan",
+    value: Some(("PLAN_ID", ValueKind::Text)),
+    repeatable: false,
+    help: "the plan to record (required), as ggctl plan reports it",
+};
+const IF_MATCH: OptionSpec = OptionSpec {
+    name: "--if-match",
+    value: Some(("ETAG", ValueKind::Text)),
+    repeatable: false,
+    help: "the plan's ETag (required), quotes included: the change is refused if the configuration changed since",
+};
+const PLAN_ROLLBACK: OptionSpec = OptionSpec {
+    name: "--rollback",
+    value: Some(("REVISION", ValueKind::Text)),
+    repeatable: false,
+    help:
+        "plan restoring this revision instead of a BUNDLE: rev- and 32 lowercase hexadecimal digits",
+};
+const LIMIT: OptionSpec = OptionSpec {
+    name: "--limit",
+    value: Some(("N", ValueKind::Number)),
+    repeatable: false,
+    help: "the most revisions to list, 1 to 1000 (default 20)",
+};
+const CHANGE_WAIT: OptionSpec = OptionSpec {
+    name: "--wait",
+    value: None,
+    repeatable: false,
+    help: "poll until the gateway serves the recorded revision, for at most 10 minutes; it needs a restart for that",
 };
 const BACKUP_OUTPUT: OptionSpec = OptionSpec {
     name: "--output",
@@ -784,6 +837,129 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
             VALIDATE_FORMAT,
         ],
         run: crate::diff::run,
+    },
+    CommandSpec {
+        name: "plan",
+        summary: "Plan a change to a running gateway's configuration",
+        description: &[
+            "Reads the bundle in the directory BUNDLE strictly, with the gateway's own bundle \
+             reader, and sends it to the gateway --server names, which compares it with its \
+             desired revision. With --rollback REVISION, plans restoring an earlier revision \
+             instead. Reports each change with its risk codes and no value, the permissions the \
+             change needs, and the plan ID and ETag that ggctl apply or ggctl rollback takes. \
+             The plan lasts 15 minutes and only the same caller can use it. Nothing is changed.",
+            "Works only with a gateway that serves from its configuration ledger. Needs \
+             admin:config:validate and admin:config:read. Exits 0 when planned, 3 when the \
+             bundle is invalid, REVISION is unknown or the gateway cannot plan, 6 when it holds \
+             too many plans and 8 when the request is refused.",
+        ],
+        arguments: &[PLAN_SOURCE],
+        options: &[
+            REQUIRED_SERVER,
+            PLAN_ROLLBACK,
+            CA_FILE,
+            TOKEN_STDIN,
+            TOKEN_FILE,
+            TIMEOUT,
+            FORMAT,
+        ],
+        run: crate::change::plan,
+    },
+    CommandSpec {
+        name: "apply",
+        summary: "Record a planned bundle as a running gateway's desired configuration",
+        description: &[
+            "Records BUNDLE, which must be what --plan planned, as the gateway's desired \
+             revision, if --if-match is still its current one. Every risk code of the plan must \
+             be named with --acknowledge; when they are not, nothing is sent and the plan is \
+             reported. The gateway keeps serving its active revision until it restarts, and \
+             --wait polls until it serves the new one. ggctl restarts nothing.",
+            "The change is sent once. Running the same command again answers with the revision \
+             already recorded. Needs admin:config:read, admin:config:write and every permission \
+             the plan names. Exits 0 when recorded, 3 for an invalid bundle or a risk that is \
+             not acknowledged, 5 when the plan or ETag no longer holds, 8 when a permission is \
+             missing and 1 when the outcome is unknown or --wait ran out.",
+        ],
+        arguments: &[BUNDLE],
+        options: &[
+            REQUIRED_SERVER,
+            PLAN_ID,
+            IF_MATCH,
+            CHANGE_ACKNOWLEDGE,
+            CHANGE_WAIT,
+            CA_FILE,
+            TOKEN_STDIN,
+            TOKEN_FILE,
+            TIMEOUT,
+            FORMAT,
+        ],
+        run: crate::change::apply,
+    },
+    CommandSpec {
+        name: "status",
+        summary: "Show which configuration a running gateway serves",
+        description: &[
+            "Reports the gateway's configuration source mode, the digests of the bundle it \
+             serves and, for a gateway that serves from its configuration ledger, the desired \
+             and active revisions and whether a restart is pending. Reads only. Needs \
+             admin:config:read. Exits 0 when read.",
+        ],
+        arguments: &[],
+        options: &[
+            REQUIRED_SERVER,
+            CA_FILE,
+            TOKEN_STDIN,
+            TOKEN_FILE,
+            TIMEOUT,
+            FORMAT,
+        ],
+        run: crate::change::status,
+    },
+    CommandSpec {
+        name: "history",
+        summary: "List a running gateway's configuration revisions",
+        description: &[
+            "Lists the revisions of the gateway's configuration ledger, newest first: each \
+             one's ID, operation, bundle name and changed sections. Lists nothing for a gateway \
+             that does not serve from a ledger. Reads only. Needs admin:config:read. Exits 0 \
+             when read.",
+        ],
+        arguments: &[],
+        options: &[
+            REQUIRED_SERVER,
+            LIMIT,
+            CA_FILE,
+            TOKEN_STDIN,
+            TOKEN_FILE,
+            TIMEOUT,
+            FORMAT,
+        ],
+        run: crate::change::history,
+    },
+    CommandSpec {
+        name: "rollback",
+        summary: "Record an earlier revision's content as a running gateway's desired one",
+        description: &[
+            "Records the content of REVISION again as a new revision, under a plan made with \
+             ggctl plan --rollback REVISION. History is never rewritten. Everything else is as \
+             for ggctl apply: the risk codes, the ETag, --wait and the exit codes.",
+            "To recover a gateway that no administrator can reach, stop it and use ggctl ledger \
+             rollback instead.",
+        ],
+        arguments: &[REVISION],
+        options: &[
+            REQUIRED_SERVER,
+            PLAN_ID,
+            IF_MATCH,
+            CHANGE_ACKNOWLEDGE,
+            CHANGE_WAIT,
+            CA_FILE,
+            TOKEN_STDIN,
+            TOKEN_FILE,
+            TIMEOUT,
+            FORMAT,
+        ],
+        run: crate::change::rollback,
     },
     CommandSpec {
         name: "ledger seed",

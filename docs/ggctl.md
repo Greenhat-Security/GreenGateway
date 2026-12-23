@@ -2,7 +2,7 @@
 
 `ggctl` is GreenGateway's operator command-line tool (issue #242, [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md)). It is a separate binary: the `gateway` server keeps its name, its no-argument startup, its Docker entrypoint and its one-shot commands (`gateway migrate`, `gateway healthcheck`, `gateway import-standalone`, ...) unchanged.
 
-**Status: alpha.** This build implements `version`, `schema`, `init`, `validate`, `pin`, `convert`, `doctor`, `diff`, `ledger seed`, `ledger verify`, `ledger rollback`, `backup create`, `backup verify`, `backup restore`, the `policy` commands (`lint`, `test`, `explain`, `replay`), `evidence verify`, `mcp-config`, `completion` and `help`, the output contract, the exit codes, secure bearer-token input and the version handshake with a running gateway. `init` writes a new [configuration bundle](configuration-bundles.md) for a deployment profile, `validate` and `doctor` check one offline with the gateway's own bundle reader, `pin` rewrites its SHA-256 pins once its files validate, `convert` converts one between document versions, and `diff` compares two bundles semantically and classifies each change's risk. `validate`, `doctor` and `diff` also take an [environment file](#environment-files) instead of a bundle (`--env`, `--against-env`), for a deployment that stays in environment mode, and run the gateway's own configuration compiler over it. `doctor --state-dir` checks a stopped standalone state directory and its stores offline, under the directory's lock. The `ledger` commands seed, verify and roll back a standalone state directory's [configuration revision ledger](configuration-ledger.md) offline, under the directory's lock. The `backup` commands back up the stores beneath a standalone state directory offline, under the directory's lock, verify a backup completely, and restore one into an empty or stopped state directory, which they leave as it was on any failure ([standalone backups](standalone-backup.md)). The [policy commands](#policy-commands) ask a gateway's own policy validator and evaluator (issue #243), and [`evidence verify`](#evidence-verify) checks a policy evidence package's integrity offline. `mcp-config` writes a credential-free MCP client configuration template from a running gateway. `ggctl` cannot yet plan, apply or export anything, it has no browser wizard (`init --web`), and it cannot yet convert an environment file (`convert --env`) or diff against a server (`diff --server`): those are later #242 slices (see the ADR's [rollout](adr/0008-setup-cli-and-configuration-bundles.md#rollout)), and a name this build does not implement is refused as an unknown command (exit 2). Native gateway startup verifies a selected bundle and its state-directory declaration. Bundle and ledger activation remain unavailable.
+**Status: alpha.** This build implements `version`, `schema`, `init`, `validate`, `pin`, `convert`, `doctor`, `diff`, `plan`, `apply`, `status`, `history`, `rollback`, `ledger seed`, `ledger verify`, `ledger rollback`, `backup create`, `backup verify`, `backup restore`, the `policy` commands (`lint`, `test`, `explain`, `replay`), `evidence verify`, `mcp-config`, `completion` and `help`, the output contract, the exit codes, secure bearer-token input and the version handshake with a running gateway. `init` writes a new [configuration bundle](configuration-bundles.md) for a deployment profile, `validate` and `doctor` check one offline with the gateway's own bundle reader, `pin` rewrites its SHA-256 pins once its files validate, `convert` converts one between document versions, and `diff` compares two bundles semantically and classifies each change's risk. `validate`, `doctor` and `diff` also take an [environment file](#environment-files) instead of a bundle (`--env`, `--against-env`), for a deployment that stays in environment mode, and run the gateway's own configuration compiler over it. `doctor --state-dir` checks a stopped standalone state directory and its stores offline, under the directory's lock. The `ledger` commands seed, verify and roll back a standalone state directory's [configuration revision ledger](configuration-ledger.md) offline, under the directory's lock. The `backup` commands back up the stores beneath a standalone state directory offline, under the directory's lock, verify a backup completely, and restore one into an empty or stopped state directory, which they leave as it was on any failure ([standalone backups](standalone-backup.md)). The [policy commands](#policy-commands) ask a gateway's own policy validator and evaluator (issue #243), and [`evidence verify`](#evidence-verify) checks a policy evidence package's integrity offline. `mcp-config` writes a credential-free MCP client configuration template from a running gateway. [`plan`, `apply` and `rollback`](#plan-apply-and-rollback) change the configuration of a running gateway that serves from its ledger, and [`status` and `history`](#status-and-history) read it. `ggctl` cannot yet export a configuration, it has no browser wizard (`init --web`), and it cannot yet convert an environment file (`convert --env`) or diff against a server (`diff --server`): those are later #242 slices (see the ADR's [rollout](adr/0008-setup-cli-and-configuration-bundles.md#rollout)), and a name this build does not implement is refused as an unknown command (exit 2). A gateway [serves a bundle](configuration-bundles.md) or its [ledger](configuration-ledger.md#starting-from-the-ledger) from its start.
 
 ## Building
 
@@ -104,6 +104,11 @@ ggctl pin BUNDLE [--strict] [--format human|json]
 ggctl convert BUNDLE --to VERSION (--output DIR | --in-place) [--strict] [--format human|json]
 ggctl doctor (BUNDLE | --env FILE | [BUNDLE] --state-dir DIR) [--format human|json]
 ggctl diff (BUNDLE | --env FILE) (--against BUNDLE | --against-env FILE) [--check] [--strict] [--format human|json|sarif]
+ggctl plan (BUNDLE | --rollback REVISION) --server URL [REMOTE] [--format human|json]
+ggctl apply BUNDLE --server URL [REMOTE] --plan PLAN_ID --if-match ETAG [--acknowledge RISK_CODE]... [--wait] [--format human|json]
+ggctl status --server URL [REMOTE] [--format human|json]
+ggctl history --server URL [REMOTE] [--limit N] [--format human|json]
+ggctl rollback REVISION --server URL [REMOTE] --plan PLAN_ID --if-match ETAG [--acknowledge RISK_CODE]... [--wait] [--format human|json]
 ggctl ledger seed BUNDLE --state-dir DIR [--format human|json]
 ggctl ledger verify --state-dir DIR [--format human|json]
 ggctl ledger rollback REVISION --state-dir DIR [--acknowledge RISK_CODE]... [--format human|json]
@@ -379,13 +384,40 @@ Inspect `result.diff.changes` in `change.json` to see which fields triggered the
 
 When editing a referenced document, run `ggctl pin` on the candidate during authoring and commit the manifest alongside the document. CI verifies those committed pins. A successful review checks the proposed files. Host-bound settings, state and activation still need verification on the deployment target.
 
+### `plan`, `apply` and `rollback`
+
+These change the configuration of a running gateway that [serves from its ledger](configuration-ledger.md#starting-from-the-ledger), through its [admin API](configuration.md#configuration-changes). With any other gateway they exit `3` (`remote.operation_unavailable`).
+
+```sh
+S="--server https://gateway.example.test/v1/admin --token-file admin.token"
+ggctl plan ./bundle $S                    # what would change, its risks, the plan ID and ETag
+ggctl apply ./bundle $S --plan plan-0f... --if-match '"sha256:..."' \
+  --acknowledge risk.policy_broadened     # record exactly that
+ggctl plan --rollback rev-0f... $S        # the same, for an earlier revision
+ggctl rollback rev-0f... $S --plan plan-1f... --if-match '"sha256:..."'
+```
+
+- **`plan`** changes nothing. It holds the bundle to `ggctl validate --strict` first, so an invalid one is never sent. A plan lasts 15 minutes, and only the caller that made it can use it.
+- **Every risk is acknowledged by name.** `--acknowledge` must name exactly the plan's risk codes; otherwise nothing is sent and the plan is reported. There is no option that accepts them all. A risk such as `risk.admin_access_path_removed` cannot be accepted online at all (`change.not_acknowledgeable_online`).
+- **A recorded revision is not served yet.** The gateway keeps serving its active one until it restarts, and `ggctl` restarts nothing. `--wait` polls for at most 10 minutes until the gateway serves the new one, so run it beside the restart.
+- **A change is sent once and is safe to repeat.** The same command run again answers with the revision already recorded. When an answer is lost, `ggctl` asks the gateway what it recorded, and reports `change.outcome_unknown` (exit `1`) if that does not settle it.
+- `rollback` records the content of `REVISION` again as a new revision. To recover a gateway no administrator can reach, use [`ledger rollback`](#ledger-rollback) with it stopped.
+
+The caller needs `admin:config:read`; `plan` also needs `admin:config:validate`, and `apply` and `rollback` need `admin:config:write` and every permission the plan lists. `--format json` writes one `GgctlReport`: `plan`'s `result` holds the `bundle` and the `plan`, and the others' the `plan` and the recorded `change`. A refusal is `result.refusal`, with its HTTP status and reason.
+
+Exit codes: `0` planned or recorded, `2` for a malformed plan ID, ETag or revision, `3` for an invalid bundle, an unknown revision or a risk not acknowledged, `5` when the plan or ETag no longer holds, `6` when nothing was done and it is safe to retry, `8` when a permission is missing, `1` when the outcome is unknown or `--wait` ran out.
+
+### `status` and `history`
+
+`status` reports the gateway's source mode, the digests of the bundle it serves and, in ledger mode, the desired and active revisions and whether a restart is pending. `history` lists the ledger's revisions, newest first: 20, or `--limit N` up to 1000. It lists nothing outside ledger mode. Both only read, need `admin:config:read`, and exit `0` when they could.
+
 ### `ledger seed`
 
 Creates the [configuration revision ledger](configuration-ledger.md) of the standalone state directory `--state-dir` (required) names, with the bundle in the directory `BUNDLE` as its first revision ([ADR-0008, "Seeding a ledger"](adr/0008-setup-cli-and-configuration-bundles.md#bootstrap-model)). The bundle is read with the gateway's own bundle reader strictly, as `validate --strict` reads it, so an entry the manifest does not reference is an error; an invalid bundle is reported like `validate` reports it, and the state directory is not touched. Then `ggctl` takes the state directory's [exclusive lock](configuration-bundles.md#the-state-directory) without waiting, and `RevisionLedger::seed` builds the ledger under a temporary name, commits and flushes it, and links it into place without replacing anything, so an interrupted seed leaves no ledger. The new revision is desired and not active, records `ggctl-ledger` as its system actor, no request and the `restart` activation class: no gateway has compiled it yet.
 
 - A state directory that already holds `config-ledger.sqlite3`, or a previous ledger's `-wal`, `-shm` or `-journal` file, which a new ledger could replay, is refused with `ledger.exists` (exit `5`) and left exactly as it was. A ledger is created only once; there is no option that replaces one.
 - A state directory a gateway or another `ggctl` holds is `state_dir.locked` (exit `5`); one that is missing, a link, not a directory or, on Unix, writable by group or other is refused with its [`state_dir` code](#state_dir-diagnostics) (exit `3`).
-- The bundled policy and tools documents are held to the production validators, as `validate` holds them. A gateway starting from the ledger compiles its desired revision again, with the same validators, and refuses to start if it does not compile (`ledger.gateway_recompiles_at_start`). Ledger mode itself (`GATEWAY_CONFIG_SOURCE=ledger`) is a later #242 slice: no gateway starts from a ledger yet.
+- The bundled policy and tools documents are held to the production validators, as `validate` holds them. A gateway starting from the ledger compiles its desired revision again, with the same validators, and refuses to start if it does not compile (`ledger.gateway_recompiles_at_start`). `GATEWAY_CONFIG_SOURCE=ledger` starts one ([starting from the ledger](configuration-ledger.md#starting-from-the-ledger)).
 - The human result names the bundle as `validate` does, then the desired revision (its `rev-` ID, sequence and operation) and the active one (`none`). `--format json` writes one `GgctlReport` whose `result` holds `valid`, `seeded`, `bundle` and, once seeded, `ledger`: the revision count, the `desired` revision, `active` (`null`) and `restartPending`.
 
 Exit codes: `0` seeded, `3` for an invalid bundle or an unusable state directory, `5` when the state directory is locked or already holds a ledger or a ledger's journal file, `1` when the bundle or the ledger could not be read or written.
@@ -597,7 +629,7 @@ Writes a completion script to standard output. It completes commands, a family's
 - **Diagnostics go to standard error** in human form. With `--format json` or `--format sarif` they are in the document instead and standard error stays empty. A JUnit report has no place for them, so with `--format junit` they stay on standard error.
 - **An argument error found before a command runs** (an unknown option, a refused secret or insecure option, a malformed `--server`) is written to standard error only, exits `2`, and writes no report.
 - **No color, no prompts, no progress output.** `ggctl` reads no configuration file of its own and no environment variable, reads only the files and directories its arguments name, and makes no network request unless a command is given `--server`.
-- **Files are written only where a command is told to.** `init` and `convert --output` create the one directory `--output` names, and never write anything else, overwrite anything, or echo the path. `pin` replaces only `BUNDLE`'s `bundle.yaml`. The `ledger` commands write only beneath `--state-dir`: its lock file, which they create if it is missing; `ledger seed` creates the ledger and never replaces one, `ledger rollback` appends one revision to it, and `ledger verify` writes nothing in it. `backup create` creates the archive at `--output` and nothing else that stays: in `--state-dir` it writes only the lock file, if that is missing, and the hidden working, partial and verification entries it makes beside `--output` are removed. `backup verify` writes only a hidden staging directory beside `FILE`, which it removes. `doctor --state-dir` writes nothing in a store: in `--state-dir` it creates only the lock file, if that is missing, and SQLite may create a write-ahead store's `-wal` and `-shm` files to read it. `backup restore` writes only a hidden staging directory beside `--state-dir`, which becomes `--state-dir` or is removed, and the lock file in `--state-dir`, which it removes again when the restore fails and the directory had none; the replaced directory, renamed aside, is removed. `mcp-config` writes only to standard output and never opens a client's configuration file.
+- **Files are written only where a command is told to.** `init` and `convert --output` create the one directory `--output` names, and never write anything else, overwrite anything, or echo the path. `pin` replaces only `BUNDLE`'s `bundle.yaml`. The `ledger` commands write only beneath `--state-dir`: its lock file, which they create if it is missing; `ledger seed` creates the ledger and never replaces one, `ledger rollback` appends one revision to it, and `ledger verify` writes nothing in it. `backup create` creates the archive at `--output` and nothing else that stays: in `--state-dir` it writes only the lock file, if that is missing, and the hidden working, partial and verification entries it makes beside `--output` are removed. `backup verify` writes only a hidden staging directory beside `FILE`, which it removes. `doctor --state-dir` writes nothing in a store: in `--state-dir` it creates only the lock file, if that is missing, and SQLite may create a write-ahead store's `-wal` and `-shm` files to read it. `backup restore` writes only a hidden staging directory beside `--state-dir`, which becomes `--state-dir` or is removed, and the lock file in `--state-dir`, which it removes again when the restore fails and the directory had none; the replaced directory, renamed aside, is removed. `plan`, `apply`, `rollback`, `status` and `history` write no file. `mcp-config` writes only to standard output and never opens a client's configuration file.
 
 A report always has `apiVersion: greengateway.dev/v1alpha1`, `kind: GgctlReport`, the `command`, the process `exitCode` and its stable `outcome` name, the `diagnostics`, and a command-specific `result`. Every diagnostic has a stable `code`, a `severity` (`error`, `warning` or `info`), fixed `message` text, an optional fixed `hint`, a `remediation` anchor and at most one location: when it concerns one argument, that argument's 1-based `location.argument` position; when the bundle reader found it, the bundle-relative `location.file`, a `location.pointer` built from member names the reader defines, and the 1-based `location.line` and `location.column` where the reader has them. Diagnostics are value-free by construction: they never contain an argument, token, URL, path, address, document value, server response or library error text. An unknown option is reported by its position, never by its spelling, because the spelling may be a mistyped secret. A published code never changes meaning; renaming or removing one needs a new report version.
 
@@ -647,7 +679,7 @@ printf '%s' "$ADMIN_TOKEN" | ggctl version --server https://gateway.example.test
 - A user name or password, a query, a fragment, percent-escapes, backslashes, `.` or `..` segments, and any space, tab, line break or other control character are refused, so the base used is exactly the one written.
 - Redirects are refused, never followed. Ambient proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) are ignored. Requests use HTTP/1.1 without compression or `Referer`.
 - Each request is bounded by `--timeout` (default 30 seconds, at most 300; the connection phase at most 10), and a response body by 8 MiB or less (64 KiB for the capability document). Requests are sequential.
-- An idempotent read is retried at most twice, and only when the connection was never established. Nothing that reached the server is resent, and mutations (later slices) are never retried.
+- An idempotent read is retried at most twice, and only when the connection was never established. Nothing that reached the server is resent, and mutations are never retried.
 
 ## Version handshake
 
@@ -657,7 +689,7 @@ A gateway serves its configuration capability document at `GET /v1{ADMIN_PREFIX}
 {"methods": ["GET"], "path_prefix": "/v1/admin/config", "permission": "admin:config:read"}
 ```
 
-The document states the gateway version, the configuration source mode, the configuration document versions the server accepts and the configuration operations it has enabled. Today a gateway reports environment or bundle mode with no documents and no operations, because nothing in the admin API accepts configuration yet.
+The document states the gateway version, the configuration source mode, the configuration document versions the server accepts and the configuration operations it has enabled. Every gateway accepts a bundle to validate (`validate`); one that serves from its ledger also reports `plan`, `stage` and `rollback`, which `ggctl plan`, `apply` and `rollback` need.
 
 Compatibility is exact. `ggctl` reads only the capability document versions it implements, and only as a closed document: a member it does not define, a duplicate member or a value outside its grammar makes the document unreadable as a whole (`compat.capabilities_invalid`), and another document version is `compat.unsupported_capabilities_version`. Both exit `3`, and a server that does not serve the document at all is `compat.capabilities_unavailable`. `version --server` still reports the gateway version when the document stated a well-formed one. The lists of documents and operations are open: a configuration command (later slices) asks only whether the one document version and operation it is about to use are listed, and refuses to proceed when they are not.
 
@@ -729,6 +761,7 @@ Each code below is stable. The exit column is the exit code the diagnostic produ
 | `remote.unexpected_status` | 1 | Any other HTTP status. |
 | `remote.response_too_large` | 1 | The response is larger than `ggctl` accepts. |
 | `remote.unexpected_content_type` | 1 | The response is not `application/json` (for `policy test --format junit`, `application/xml`). |
+| `remote.operation_unavailable` | 3 | The gateway serves from its environment or a mounted bundle, so there is no ledger to plan against or change. Change its environment or bundle instead. |
 
 ### Input diagnostics
 
@@ -738,6 +771,20 @@ Each code below is stable. The exit column is the exit code the diagnostic produ
 | `input.not_regular_file` | 2 | A document file is not a regular file, such as a directory, FIFO or device. |
 | `input.too_large` | 3 | A document file is larger than 2 MiB, the gateway's request bound. |
 | `input.not_json` | 3 | A document `ggctl` embeds in a request is not exactly one JSON value in UTF-8. Nothing was sent. |
+
+### Change diagnostics
+
+| Code | Exit | Meaning |
+| --- | --- | --- |
+| `change.refused` | 3 | HTTP 400, 404, 413, 415 or 422: for example an unknown revision (`plan.rollback_target_unknown`) or a bundle over the gateway's `MAX_BODY_SIZE`. `result.refusal` holds the status and reason. |
+| `change.conflict` | 5 | HTTP 409, 410, 412 or 428: the configuration changed, or the plan expired, belongs to someone else or describes another bundle. Plan again. |
+| `change.busy` | 6 | HTTP 408 or 429: too many live plans, or the caller is rate limited. Safe to retry. |
+| `change.acknowledgement_required` | 3 | `--acknowledge` did not name exactly the plan's risk codes. Nothing was sent, and the plan is reported. |
+| `change.not_acknowledgeable_online` | 3 | The plan carries a risk such as `risk.admin_access_path_removed`, which no online request can acknowledge. Nothing was sent. |
+| `change.response_invalid` | 3 | The gateway's answer is not the record this `ggctl` reads, or holds a control or bidirectional formatting character. |
+| `change.outcome_unknown` | 1 | The change reached the gateway, its answer was lost, and the gateway could not say what it recorded. Nothing was resent; running the same command again is safe. |
+| `change.wait_timed_out` | 1 | The revision is recorded, but the gateway did not serve it within 10 minutes: it probably has not restarted. |
+| `change.superseded` | 5 | While `--wait` waited, a later revision became the desired one, or the gateway came back without a ledger. |
 
 ### Policy diagnostics
 

@@ -2629,3 +2629,477 @@ fn doctor_with_a_bundle_beside_a_state_directory_matches_the_report_schema() {
     assert!(output.stderr.is_empty(), "{}", text(&output.stderr));
     assert_no_canary(&output);
 }
+
+const PLAN_ID: &str = "plan-0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f";
+const BASE_REVISION: &str = "rev-00000000000000000000000000000001";
+const NEW_REVISION: &str = "rev-00000000000000000000000000000002";
+const BASE_ETAG: &str =
+    "\"sha256:0000000000000000000000000000000000000000000000000000000000000001\"";
+
+fn digest_of(digit: char) -> String {
+    format!("sha256:{}", digit.to_string().repeat(64))
+}
+
+/// The capability document of a gateway in `mode`, as one serves it.
+fn serving(mode: gateway_config::capabilities::SourceMode) -> Vec<u8> {
+    let document = gateway_config::capabilities::GatewayCapabilities::serving("2.0.0", mode);
+    json_response("200 OK", "", &json!(document))
+}
+
+fn plan_answer(status: &str, risks: &[&str], online: bool) -> Vec<u8> {
+    let changes: Vec<Value> = risks
+        .iter()
+        .map(|risk| {
+            json!({
+                "field": "policy.roles", "section": "policy", "kind": "added", "class": "live",
+                "effect": "loosened", "severity": "high", "riskCodes": [risk],
+                "value": {"display": "withheld"}
+            })
+        })
+        .collect();
+    let severity = if risks.is_empty() { "none" } else { "high" };
+    json_response(
+        status,
+        "",
+        &json!({
+            "id": PLAN_ID, "operation": "apply", "base": BASE_REVISION, "baseEtag": BASE_ETAG,
+            "sourceDigest": digest_of('a'), "semanticDigest": digest_of('b'),
+            "diff": {"changed": true, "severity": severity, "riskCodes": risks,
+                     "sections": ["policy"], "changes": changes},
+            "riskCodes": risks, "acknowledgeableOnline": online, "changedSections": ["policy"],
+            "requiredPermissions": ["admin:config:write", "admin:policy:write"],
+            "activation": "live", "createdAtMs": 1, "expiresAtMs": 2, "acknowledgement": null
+        }),
+    )
+}
+
+fn revision_record(revision: &str, sequence: u64, source_digest: &str) -> Value {
+    json!({
+        "revision": revision, "sequence": sequence, "recordHash": digest_of('c'),
+        "operation": if sequence == 1 { "seed" } else { "apply" }, "actorKind": "principal",
+        "activation": "live", "recordedAtMs": 1, "appliedOnline": true,
+        "changedSections": ["policy"], "riskCodes": [],
+        "bundle": {"apiVersion": "greengateway.dev/v1alpha1", "name": "payments-production",
+                   "profile": "production", "sourceDigest": source_digest}
+    })
+}
+
+fn applied(source_digest: &str, replayed: bool) -> Value {
+    json!({
+        "revision": revision_record(NEW_REVISION, 2, source_digest), "replayed": replayed,
+        "desired": true, "active": false, "restartPending": true
+    })
+}
+
+fn state(active: &str, source_digest: &str) -> Vec<u8> {
+    json_response(
+        "200 OK",
+        "",
+        &json!({
+            "sourceMode": "ledger",
+            "bundle": {"apiVersion": "greengateway.dev/v1alpha1",
+                       "sourceDigest": source_digest, "semanticDigest": digest_of('b')},
+            "ledger": {"revisions": 2, "active": active, "restartPending": active != NEW_REVISION,
+                       "desired": revision_record(NEW_REVISION, 2, source_digest)}
+        }),
+    )
+}
+
+fn refused(status: &str, reason: &str) -> Vec<u8> {
+    json_response(
+        status,
+        "",
+        &json!({"error": format!("text near {CANARY}"), "reason": reason}),
+    )
+}
+
+/// Runs `words` against `gateway` with the canary as the token, and returns
+/// the exit code and the report.
+fn remote_report(gateway: &ScriptedGateway, words: &[&str]) -> (i32, Value) {
+    let base = gateway.base();
+    let mut arguments = words.to_vec();
+    arguments.extend(["--server", &base, "--token-stdin", "--format", "json"]);
+    let output = ggctl(&arguments, Some(CANARY.as_bytes()));
+    assert_no_canary(&output);
+    assert!(output.stderr.is_empty(), "{}", text(&output.stderr));
+    let reported = report(&output);
+    (output.status.code().expect("an exit code"), reported)
+}
+
+fn request_lines(gateway: &ScriptedGateway) -> Vec<String> {
+    gateway
+        .requests()
+        .iter()
+        .map(|(head, _)| {
+            let line = head.lines().next().unwrap_or_default();
+            line.trim_end_matches(" HTTP/1.1")
+                .replace("/v1/admin/config", "")
+        })
+        .collect()
+}
+
+fn source_digest(bundle: &Bundle) -> String {
+    let read = gateway_config::bundle::read_bundle(
+        &bundle.0,
+        gateway_config::bundle::ReadOptions { strict: true },
+        &gateway_config::bundle::ProductionValidators,
+    );
+    read.bundle.expect("the bundle reads").source_digest
+}
+
+#[test]
+fn a_bundle_is_planned_acknowledged_and_recorded_once() {
+    use gateway_config::capabilities::SourceMode;
+    let bundle = Bundle::new(&roles_policy(&["owner"]));
+    let digest = source_digest(&bundle);
+    let risks = ["risk.policy_broadened"];
+
+    let gateway = ScriptedGateway::start(vec![
+        serving(SourceMode::Ledger),
+        plan_answer("201 Created", &risks, true),
+    ]);
+    let (exit, reported) = remote_report(&gateway, &["plan", bundle.path()]);
+    assert_eq!(exit, 0, "{reported:#}");
+    assert_eq!(reported["result"]["plan"]["id"], PLAN_ID);
+    assert_eq!(reported["result"]["bundle"]["sourceDigest"], json!(digest));
+    assert_eq!(
+        request_lines(&gateway),
+        ["GET /capabilities", "POST /plans"]
+    );
+    // Every file is sent exactly as it was read.
+    let sent: Value = serde_json::from_slice(&gateway.requests()[1].1).expect("JSON");
+    let files = sent["files"].as_object().expect("files");
+    assert_eq!(files.len(), 4);
+    for (name, contents) in files {
+        let read = std::fs::read_to_string(bundle.0.join(name)).expect("a bundle file");
+        assert_eq!(contents, &json!(read), "{name}");
+    }
+
+    let change = [
+        "apply",
+        bundle.path(),
+        "--plan",
+        PLAN_ID,
+        "--if-match",
+        BASE_ETAG,
+    ];
+    // An unnamed risk code stops it before anything is sent.
+    let gateway = ScriptedGateway::start(vec![
+        serving(SourceMode::Ledger),
+        plan_answer("200 OK", &risks, true),
+    ]);
+    let (exit, reported) = remote_report(&gateway, &change);
+    assert_eq!(exit, 3);
+    assert_eq!(
+        reported["diagnostics"][0]["code"],
+        "change.acknowledgement_required"
+    );
+    let lookup = format!("GET /plans/{PLAN_ID}");
+    assert_eq!(
+        request_lines(&gateway),
+        ["GET /capabilities", lookup.as_str()]
+    );
+    // So does one that no online request can acknowledge, named or not.
+    let locked = ["risk.admin_access_path_removed"];
+    let gateway = ScriptedGateway::start(vec![
+        serving(SourceMode::Ledger),
+        plan_answer("200 OK", &locked, false),
+    ]);
+    let mut words = change.to_vec();
+    words.extend(["--acknowledge", locked[0]]);
+    let (exit, reported) = remote_report(&gateway, &words);
+    assert_eq!(exit, 3);
+    assert_eq!(
+        reported["diagnostics"][0]["code"],
+        "change.not_acknowledgeable_online"
+    );
+    assert_eq!(gateway.requests().len(), 2);
+
+    let gateway = ScriptedGateway::start(vec![
+        serving(SourceMode::Ledger),
+        plan_answer("200 OK", &risks, true),
+        plan_answer("200 OK", &risks, true),
+        json_response("201 Created", "", &applied(&digest, false)),
+        // Restarting, then serving the old revision, then the new one.
+        b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            .to_vec(),
+        state(BASE_REVISION, &digest),
+        state(NEW_REVISION, &digest),
+    ]);
+    let mut words = change.to_vec();
+    words.extend(["--acknowledge", risks[0], "--wait"]);
+    let (exit, reported) = remote_report(&gateway, &words);
+    assert_eq!(exit, 0, "{reported:#}");
+    let recorded = &reported["result"]["change"];
+    assert_eq!(recorded["revision"]["revision"], NEW_REVISION);
+    assert_eq!(recorded["active"], true);
+    assert_eq!(recorded["restartPending"], false);
+    let acknowledge = format!("POST /plans/{PLAN_ID}/acknowledgements");
+    assert_eq!(
+        request_lines(&gateway),
+        [
+            "GET /capabilities",
+            lookup.as_str(),
+            acknowledge.as_str(),
+            "POST /revisions",
+            "GET ",
+            "GET ",
+            "GET "
+        ]
+    );
+    let (head, body) = gateway.requests()[3].clone();
+    let head = head.to_ascii_lowercase();
+    assert!(
+        head.contains(&format!("if-match: {BASE_ETAG}\r\n")),
+        "{head}"
+    );
+    assert!(
+        head.contains(&format!("idempotency-key: ggctl.{PLAN_ID}\r\n")),
+        "{head}"
+    );
+    let body: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(body["planId"], PLAN_ID);
+    assert_eq!(body["files"], sent["files"]);
+}
+
+/// A lost answer is looked up by its key and never resent.
+#[test]
+fn a_change_whose_answer_is_lost_is_looked_up_and_never_resent() {
+    use gateway_config::capabilities::SourceMode;
+    let bundle = Bundle::new(&roles_policy(&["owner"]));
+    let digest = source_digest(&bundle);
+    let change = [
+        "apply",
+        bundle.path(),
+        "--plan",
+        PLAN_ID,
+        "--if-match",
+        BASE_ETAG,
+    ];
+    let gone = || refused("404 Not Found", "operation_not_found");
+    let found = |digest: &str| json_response("200 OK", "", &applied(digest, true));
+    let garbled = || json_response("201 Created", "", &json!({"revision": "\u{1b}[2J"}));
+    let unavailable = || refused("503 Service Unavailable", "ledger.unavailable");
+    for (answer, lookup, exit, code) in [
+        (garbled(), found(&digest), 0, None),
+        // The connection closed without an answer.
+        (Vec::new(), found(&digest), 0, None),
+        (garbled(), gone(), 1, Some("change.outcome_unknown")),
+        (Vec::new(), gone(), 1, Some("change.outcome_unknown")),
+        // What the key recorded is not this bundle.
+        (
+            garbled(),
+            found(&digest_of('d')),
+            1,
+            Some("change.outcome_unknown"),
+        ),
+        (unavailable(), gone(), 6, Some("remote.server_unavailable")),
+        (unavailable(), found(&digest), 0, None),
+        (
+            unavailable(),
+            unavailable(),
+            1,
+            Some("change.outcome_unknown"),
+        ),
+    ] {
+        let gateway = ScriptedGateway::start(vec![
+            serving(SourceMode::Ledger),
+            // The plan is gone, as it is once an earlier run used it.
+            refused("404 Not Found", "plan.unknown"),
+            answer,
+            lookup,
+        ]);
+        let (observed, reported) = remote_report(&gateway, &change);
+        assert_eq!(observed, exit, "{reported:#}");
+        assert_eq!(
+            reported["diagnostics"][0]["code"].as_str(),
+            code,
+            "{reported:#}"
+        );
+        let lines = request_lines(&gateway);
+        let posts = lines.iter().filter(|line| line.starts_with("POST"));
+        assert_eq!(posts.count(), 1, "{lines:?}");
+        assert_eq!(lines[3], format!("GET /operations/ggctl.{PLAN_ID}"));
+    }
+}
+
+#[test]
+fn a_refused_change_keeps_its_reason_and_exit_code() {
+    use gateway_config::capabilities::SourceMode;
+    let bundle = Bundle::new(&roles_policy(&["owner"]));
+    for (status, reason, exit, code) in [
+        ("409 Conflict", "plan.stale", 5, "change.conflict"),
+        (
+            "412 Precondition Failed",
+            "apply.precondition_failed",
+            5,
+            "change.conflict",
+        ),
+        (
+            "422 Unprocessable Content",
+            "plan.candidate_invalid",
+            3,
+            "change.refused",
+        ),
+        (
+            "429 Too Many Requests",
+            "plan.quota_exceeded",
+            6,
+            "change.busy",
+        ),
+    ] {
+        let gateway =
+            ScriptedGateway::start(vec![serving(SourceMode::Ledger), refused(status, reason)]);
+        let (observed, reported) = remote_report(&gateway, &["plan", bundle.path()]);
+        assert_eq!(observed, exit, "{status}");
+        assert_eq!(reported["diagnostics"][0]["code"], code);
+        assert_eq!(reported["result"]["refusal"]["reason"], reason);
+    }
+    // Only a gateway that serves from a ledger is asked at all.
+    for mode in [SourceMode::Environment, SourceMode::Bundle] {
+        let gateway = ScriptedGateway::start(vec![serving(mode)]);
+        let (exit, reported) = remote_report(&gateway, &["plan", "--rollback", BASE_REVISION]);
+        assert_eq!(exit, 3);
+        assert_eq!(
+            reported["diagnostics"][0]["code"],
+            "remote.operation_unavailable"
+        );
+        assert_eq!(gateway.requests().len(), 1);
+    }
+    // An invalid bundle never leaves.
+    bundle.write("policy.json", "{}");
+    let gateway = ScriptedGateway::start(vec![serving(SourceMode::Ledger)]);
+    let (exit, _) = remote_report(&gateway, &["plan", bundle.path()]);
+    assert_eq!(exit, 3);
+    assert!(gateway.requests().is_empty());
+}
+
+#[test]
+fn a_rollback_names_its_revision_and_is_recorded_under_its_plan() {
+    use gateway_config::capabilities::SourceMode;
+    let mut recorded = applied(&digest_of('a'), false);
+    recorded["revision"]["operation"] = json!("rollback");
+    recorded["revision"]["rollbackOf"] = json!(BASE_REVISION);
+    let gateway = ScriptedGateway::start(vec![
+        serving(SourceMode::Ledger),
+        plan_answer("200 OK", &[], true),
+        json_response("201 Created", "", &recorded),
+    ]);
+    let (exit, reported) = remote_report(
+        &gateway,
+        &[
+            "rollback",
+            BASE_REVISION,
+            "--plan",
+            PLAN_ID,
+            "--if-match",
+            BASE_ETAG,
+        ],
+    );
+    assert_eq!(exit, 0, "{reported:#}");
+    assert_eq!(
+        reported["result"]["change"]["revision"]["rollbackOf"],
+        BASE_REVISION
+    );
+    assert_eq!(
+        request_lines(&gateway)[2],
+        format!("POST /rollback/{BASE_REVISION}")
+    );
+}
+
+#[test]
+fn status_and_history_only_read() {
+    let digest = digest_of('a');
+    let gateway = ScriptedGateway::start(vec![state(BASE_REVISION, &digest)]);
+    let (exit, reported) = remote_report(&gateway, &["status"]);
+    assert_eq!(exit, 0, "{reported:#}");
+    assert_eq!(reported["result"]["state"]["sourceMode"], "ledger");
+    let output = ggctl(&["status", "--server", &gateway.base()], None);
+    let shown = text(&output.stdout);
+    assert!(shown.contains("source mode: ledger\n"), "{shown}");
+    assert!(shown.contains("once it restarts\n"), "{shown}");
+
+    let page = |revisions: Vec<Value>, next: Value| {
+        json_response(
+            "200 OK",
+            "",
+            &json!({"revisions": revisions, "nextBefore": next}),
+        )
+    };
+    let gateway = ScriptedGateway::start(vec![
+        page(vec![revision_record(NEW_REVISION, 2, &digest)], json!(2)),
+        page(
+            vec![revision_record(BASE_REVISION, 1, &digest)],
+            json!(null),
+        ),
+    ]);
+    let (exit, reported) = remote_report(&gateway, &["history"]);
+    assert_eq!(exit, 0, "{reported:#}");
+    assert_eq!(reported["result"]["more"], false);
+    assert_eq!(
+        reported["result"]["revisions"].as_array().map(Vec::len),
+        Some(2)
+    );
+    assert_eq!(
+        request_lines(&gateway),
+        [
+            "GET /revisions?limit=20",
+            "GET /revisions?limit=19&before=2"
+        ]
+    );
+    // A page that does not go further back is refused, not followed.
+    let gateway = ScriptedGateway::start(vec![page(
+        vec![revision_record(NEW_REVISION, 2, &digest)],
+        json!(2),
+    )]);
+    let (exit, reported) = remote_report(&gateway, &["history"]);
+    assert_eq!(exit, 3);
+    assert_eq!(
+        reported["diagnostics"][0]["code"],
+        "change.response_invalid"
+    );
+    assert_eq!(gateway.requests().len(), 2);
+}
+
+#[test]
+fn a_change_with_bad_arguments_sends_nothing() {
+    let gateway = ScriptedGateway::start(vec![refused("500 Internal Server Error", "unused")]);
+    let base = gateway.base();
+    let weak = format!("W/{BASE_ETAG}");
+    for words in [
+        &["plan"][..],
+        &["plan", "bundle", "--rollback", BASE_REVISION],
+        &["plan", "--rollback", "rev-1"],
+        &["apply", "bundle", "--if-match", BASE_ETAG],
+        &["apply", "bundle", "--plan", PLAN_ID],
+        &[
+            "apply",
+            "bundle",
+            "--plan",
+            "plan-1",
+            "--if-match",
+            BASE_ETAG,
+        ],
+        &["apply", "bundle", "--plan", PLAN_ID, "--if-match", &weak],
+        &[
+            "rollback",
+            "rev-1",
+            "--plan",
+            PLAN_ID,
+            "--if-match",
+            BASE_ETAG,
+        ],
+        &["history", "--limit", "0"],
+        &["history", "--limit", "1001"],
+    ] {
+        let mut arguments = words.to_vec();
+        arguments.extend(["--server", &base]);
+        let output = ggctl(&arguments, None);
+        assert_eq!(output.status.code(), Some(2), "{words:?}");
+        assert!(output.stdout.is_empty(), "{words:?}");
+    }
+    for words in [&["status"][..], &["history"], &["plan", "bundle"]] {
+        assert_eq!(ggctl(words, None).status.code(), Some(2), "{words:?}");
+    }
+    assert!(gateway.requests().is_empty());
+}

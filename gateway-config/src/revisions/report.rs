@@ -97,6 +97,37 @@ impl LedgerRecord {
     }
 }
 
+/// `GET /config`: which configuration a gateway serves.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StateRecord {
+    /// `environment`, `bundle` or `ledger`.
+    pub source_mode: String,
+    /// The bundle the process compiled and serves; `null` when the process
+    /// environment is the configuration.
+    pub bundle: Option<ServedBundleRecord>,
+    /// The ledger's pointer; `null` outside ledger mode.
+    pub ledger: Option<LedgerRecord>,
+}
+
+/// The identity of a bundle a gateway compiled.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServedBundleRecord {
+    pub api_version: String,
+    pub source_digest: String,
+    pub semantic_digest: String,
+}
+
+/// `GET /config/revisions`, newest first.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RevisionPageRecord {
+    pub revisions: Vec<RevisionRecord>,
+    /// The `before` of the next page; `null` on the last one.
+    pub next_before: Option<u64>,
+}
+
 /// A plan, as its creator sees it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

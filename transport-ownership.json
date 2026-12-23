@@ -17258,7 +17258,7 @@
         "network-or-process-reference"
       ],
       "scope": "ggctl::remote::impl  AdminClient::send#1",
-      "sha256": "692a3e4a7b2a667d13dafd50802407a04b1d17b4597ee8ae2bfd19477c32d793",
+      "sha256": "4eafa60c9283652ee17c7290d3830f7eacbbd56d839d6682db10e969c0933cbf",
       "owner": "GreenGateway maintainers: operator CLI (#242)",
       "purpose": "Reviewed for #243 (ggctl policy commands): the one request path of ggctl's admin API client, its only network capability. One reqwest client, built in admin_http_client with no proxy, no redirects, no transparent retries, HTTP/1.1, platform certificate and hostname verification plus optional --ca-file trust anchors, and bounded time and response size. It talks only to the operator-named admin API base, is not linked into the gateway, and scripts/check-egress-only.sh pins its builder. send, which exchange calls, sends one GET, POST or DELETE with an optional JSON body and the bearer token to a path below that base; redirects, 401 and 403 are refused, a body is read only when bounded and of the accepted media type, only visible-ASCII values of the headers a command names are returned, and only a GET whose connection was never established is sent again. #242 MCP client templates moved this body from exchange into send unchanged, so that get_json can add the mcp-config route's form-encoded query to the same path below the base: exchange and get_json both call it, and the version handshake and mcp-config read through get_json."
     },

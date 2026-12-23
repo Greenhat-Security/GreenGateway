@@ -26,7 +26,7 @@ use gateway_config::{
     ledger::{AuthMode, LedgerActor, LedgerError, Operation, PlanId, RevisionId},
     revisions::{
         bundle_semantic_digest,
-        report::{AppliedRecord, PlanRecord},
+        report::{AppliedRecord, PlanRecord, ServedBundleRecord},
         revision_etag, Applied, ApplyRequest, PlanSubject, RevisionError, ADMIN_CONFIG_WRITE,
     },
 };
@@ -137,7 +137,7 @@ impl DiagnosticRecord {
 struct ValidationResult {
     valid: bool,
     /// Present when valid.
-    bundle: Option<ServedBundle>,
+    bundle: Option<ServedBundleRecord>,
     diagnostics: Vec<DiagnosticRecord>,
 }
 
@@ -163,8 +163,8 @@ pub(super) async fn config_validate_endpoint(
 fn validate(files: BTreeMap<FileName, Vec<u8>>) -> ValidationResult {
     let report = read_bundle_files(files, ReadOptions { strict: true }, &ProductionValidators);
     let bundle = report.bundle.as_ref().and_then(|bundle| {
-        Some(ServedBundle {
-            api_version: bundle.api_version.as_str(),
+        Some(ServedBundleRecord {
+            api_version: bundle.api_version.as_str().to_owned(),
             source_digest: bundle.source_digest.clone(),
             semantic_digest: bundle_semantic_digest(bundle)?,
         })

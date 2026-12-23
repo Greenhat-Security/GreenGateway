@@ -189,6 +189,7 @@ pub(crate) fn lint(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
         let exchange = Exchange {
             method: Method::Post,
             path: VALIDATE_PATH,
+            request_headers: &[],
             body: Some(document),
             accept: JSON_MEDIA_TYPE,
             headers: &[],
@@ -518,6 +519,7 @@ pub(crate) fn test(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
         let exchange = Exchange {
             method: Method::Post,
             path: TEST_RUNS_PATH,
+            request_headers: &[],
             body: Some(body),
             accept: if junit {
                 XML_MEDIA_TYPE
@@ -727,6 +729,7 @@ pub(crate) fn explain(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
         let exchange = Exchange {
             method: Method::Post,
             path: SIMULATIONS_PATH,
+            request_headers: &[],
             body: Some(request),
             accept: JSON_MEDIA_TYPE,
             headers: &[],
@@ -1098,6 +1101,7 @@ async fn run_replay(
     let exchange = Exchange {
         method,
         path: &path,
+        request_headers: &[],
         body,
         accept: JSON_MEDIA_TYPE,
         headers: &[],

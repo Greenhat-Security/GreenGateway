@@ -16,7 +16,9 @@ use gateway_config::{
     capabilities::GatewayCapabilities,
     ledger::{RevisionId, MAX_REVISION_PAGE},
     revisions::{
-        report::{LedgerRecord, RevisionRecord},
+        report::{
+            LedgerRecord, RevisionPageRecord, RevisionRecord, ServedBundleRecord, StateRecord,
+        },
         revision_etag, RevisionError,
     },
     semantic_diff::SemanticDiff,
@@ -84,26 +86,6 @@ pub(super) fn source_mode(state: &StatusAdminState) -> SourceMode {
         .map_or(SourceMode::Environment, |bundle| bundle.source_mode())
 }
 
-/// `GET /config`.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ConfigState {
-    source_mode: &'static str,
-    /// The bundle this process compiled and serves; `null` when the process
-    /// environment is the configuration.
-    bundle: Option<ServedBundle>,
-    /// The ledger's pointer; `null` outside ledger mode.
-    ledger: Option<LedgerRecord>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ServedBundle {
-    pub(super) api_version: &'static str,
-    pub(super) source_digest: String,
-    pub(super) semantic_digest: String,
-}
-
 /// `GET /v1{ADMIN_PREFIX}/config`: `admin:config:read`. In ledger mode the
 /// `ETag` is the strong validator of the desired revision.
 pub(super) async fn config_endpoint(
@@ -121,13 +103,17 @@ pub(super) async fn config_endpoint(
     let etag = pointer
         .as_ref()
         .map(|pointer| HeaderValue::from_str(&revision_etag(&pointer.desired)));
-    let mut response = no_store(ConfigState {
-        source_mode: source_mode(&state).as_str(),
-        bundle: state.config.bundle.as_ref().map(|bundle| ServedBundle {
-            api_version: bundle.api_version(),
-            source_digest: bundle.source_digest().to_owned(),
-            semantic_digest: bundle.semantic_digest().to_owned(),
-        }),
+    let mut response = no_store(StateRecord {
+        source_mode: source_mode(&state).as_str().to_owned(),
+        bundle: state
+            .config
+            .bundle
+            .as_ref()
+            .map(|bundle| ServedBundleRecord {
+                api_version: bundle.api_version().to_owned(),
+                source_digest: bundle.source_digest().to_owned(),
+                semantic_digest: bundle.semantic_digest().to_owned(),
+            }),
         ledger: pointer.as_ref().map(LedgerRecord::of),
     });
     match etag {
@@ -146,15 +132,6 @@ pub(super) struct ConfigRevisionsParams {
     /// Only revisions with a smaller sequence.
     before: Option<u64>,
     limit: Option<usize>,
-}
-
-/// `GET /config/revisions`, newest first.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RevisionPage {
-    revisions: Vec<RevisionRecord>,
-    /// The `before` of the next page; `null` on the last one.
-    next_before: Option<u64>,
 }
 
 /// `GET /v1{ADMIN_PREFIX}/config/revisions`: `admin:config:read`.
@@ -188,7 +165,7 @@ pub(super) async fn config_revisions_endpoint(
         .last()
         .map(|oldest| oldest.sequence)
         .filter(|oldest| page.len() == limit && *oldest > 1);
-    no_store(RevisionPage {
+    no_store(RevisionPageRecord {
         revisions: page.iter().map(RevisionRecord::of).collect(),
         next_before,
     })

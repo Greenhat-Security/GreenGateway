@@ -8,7 +8,7 @@ The gateway never pulls from Git. It has no Git client, no repository polling an
 
 Git, review and delivery belong to your own tools: your repository host, your CI system and whatever delivers files to the host that runs the gateway. `ggctl` checks what they hold, offline, and reports through its exit code and a [JSON or SARIF report](ggctl.md#output-contract).
 
-Today a running gateway takes its configuration from the [environment](configuration.md). Native startup can check a bundle, but [bundle and ledger activation remain unavailable](configuration-bundles.md). Serving a bundle or a ledger, remote planning and applying against a running gateway, and rendering deployment files are later #242 slices, and nothing on this page depends on them.
+A gateway takes its configuration from the [environment](configuration.md), from a mounted [bundle](configuration-bundles.md), or, on a standalone host, from its own [ledger](configuration-ledger.md). The pipeline below works the same for all three; [the last step](#optional-apply-through-a-standalone-gateways-ledger) is only for a ledger. Rendering deployment files is a later #242 slice.
 
 The examples use one layout throughout. The bundle lives at `deploy/bundle` in the repository. CI checks the deployed revision out under `deployed/` and the proposed one under `candidate/`, so its paths are `deployed/deploy/bundle` and `candidate/deploy/bundle`.
 
@@ -100,21 +100,31 @@ Findings name a line and a setting, never a value. Commit no secret value: keep 
 ggctl doctor --env deploy/gateway.env
 ```
 
-## Optional: prepare a standalone host for ledger mode
+## Optional: apply through a standalone gateway's ledger
 
-Skip this section unless you are readying a standalone host for ledger mode, a later #242 slice. No gateway reads a ledger yet ([`ledger seed`](ggctl.md#ledger-seed)).
+A standalone gateway started with `GATEWAY_CONFIG_SOURCE=ledger` serves the desired revision of its own [configuration ledger](configuration-ledger.md), so a change is applied through its admin API instead of by replacing files on the host. Seed the ledger once, on the host, before the first start ([`ledger seed`](ggctl.md#ledger-seed)):
 
 ```sh
 ggctl ledger seed deploy/bundle --state-dir /var/lib/greengateway
 ```
 
-The seed records one commit, and it cannot be redone or replaced: a second run exits `5` with `ledger.exists`. No command today records a later commit, so after each later change to the bundle `ggctl doctor deploy/bundle --state-dir /var/lib/greengateway` warns `state_dir.ledger_drift` until online apply exists ([`doctor`](ggctl.md#doctor)). Stop the gateway before you run `doctor --state-dir`, because its lock does not show that the gateway is stopped.
+A pipeline then plans the reviewed bundle, and applies exactly that plan after its risk codes are approved ([`plan`, `apply` and `rollback`](ggctl.md#plan-apply-and-rollback)):
+
+```sh
+ggctl plan deploy/bundle --server https://gateway.example --token-stdin --format json < token > plan.json
+ggctl apply deploy/bundle --server https://gateway.example --token-stdin \
+  --plan PLAN_ID --if-match ETAG --acknowledge RISK_CODE < token
+```
+
+`PLAN_ID` and `ETAG` are `result.plan.id` and `result.plan.baseEtag` in `plan.json`. Name each risk code the reviewer accepted with its own `--acknowledge`, and never fill them in from the plan automatically: that would accept a risk nobody read. A plan expires after 15 minutes, so plan again when approval takes longer. The recorded revision is served after the gateway next restarts; `apply --wait` waits for that, and [`status`](ggctl.md#status-and-history) reports whether a restart is pending.
+
+The seed cannot be redone or replaced: a second run exits `5` with `ledger.exists`. After a change is merged and before it is applied, `ggctl doctor deploy/bundle --state-dir /var/lib/greengateway` warns `state_dir.ledger_drift` ([`doctor`](ggctl.md#doctor)). Stop the gateway before you run `doctor --state-dir`, because its lock does not show that the gateway is stopped.
 
 The state directory is host state, not part of the bundle: keep it out of the repository.
 
 ## Recovery
 
-To undo a change, revert its commit and deliver the result again ([ADR-0008, "Recovery and lockout"](adr/0008-setup-cli-and-configuration-bundles.md#bootstrap-model)). Once ledger mode exists (a later #242 slice), a host in ledger mode rolls back with [`ledger rollback`](ggctl.md#ledger-rollback) as documented there.
+To undo a change, revert its commit and deliver the result again ([ADR-0008, "Recovery and lockout"](adr/0008-setup-cli-and-configuration-bundles.md#bootstrap-model)). A gateway in ledger mode can also return to an earlier revision with `ggctl plan --rollback` and [`rollback`](ggctl.md#plan-apply-and-rollback), or offline, when nobody can sign in, with [`ledger rollback`](ggctl.md#ledger-rollback). Revert the commit too, or the next apply brings the change back.
 
 ## Exit codes at a glance
 
