@@ -8452,11 +8452,12 @@ class ReferenceWorkflowTests(unittest.TestCase):
         # The workflow and the kit accept the same refs: main, a release or a release candidate.
         shell = re.findall(r'"\$(?:SOURCE_REF|UPGRADE_FROM_REF)" =~ (\^\S+\$) \]\]', validate)
         self.assertEqual(len(shell), 2)
+        source_ref = importlib.import_module("qualification_reference").SOURCE_REF
         for ref, accepted in (("refs/heads/main", True), ("refs/tags/v2.0.0", True), ("refs/tags/v2.0.0-rc.1", True),
                               ("refs/tags/v2.0.0-rc.0", False), ("refs/tags/v2.0.0-rc1", False),
                               ("refs/tags/v2.0.0-beta.1", False), ("refs/heads/other", False)):
             with self.subTest(ref=ref):
-                self.assertEqual(bool(qualification_reference.SOURCE_REF.fullmatch(ref)), accepted)
+                self.assertEqual(bool(source_ref.fullmatch(ref)), accepted)
                 for pattern in shell:
                     self.assertEqual(bool(re.search(pattern, ref)), accepted)
         self.assertLess(names.index("Validate the inputs"), names.index("Find and download the release's image evidence"))
