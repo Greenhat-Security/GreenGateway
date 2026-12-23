@@ -2912,6 +2912,11 @@
         "responses": {
           "200": {
             "description": "The document could be published here by this caller now.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3019,6 +3024,11 @@
         "responses": {
           "200": {
             "description": "The converted document. It decides every request as the source does.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3185,6 +3195,9 @@
           "200": {
             "description": "The new policy, as committed. In cluster mode an exact retry under the same Idempotency-Key answers 200 with the first request's receipt (no ETag, `Cache-Control: no-store`) and changes nothing.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -3309,6 +3322,11 @@
         "responses": {
           "200": {
             "description": "One page of versions.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3406,6 +3424,9 @@
           "200": {
             "description": "The restored policy, as committed. In cluster mode an exact retry under the same Idempotency-Key answers 200 with the first request's receipt (no ETag, `Cache-Control: no-store`) and changes nothing.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -3543,6 +3564,9 @@
           "201": {
             "description": "The rule was added.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -3664,6 +3688,9 @@
           "200": {
             "description": "The changed rule. In cluster mode an exact retry under the same Idempotency-Key answers 200 with the first request's receipt (no ETag, `Cache-Control: no-store`) and changes nothing.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -3795,6 +3822,9 @@
           "200": {
             "description": "The rule was deleted. In cluster mode an exact retry under the same Idempotency-Key answers 200 with the first request's receipt (no ETag, `Cache-Control: no-store`) and changes nothing.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -3917,6 +3947,9 @@
           "200": {
             "description": "The new order. In cluster mode an exact retry under the same Idempotency-Key answers 200 with the first request's receipt (no ETag, `Cache-Control: no-store`) and changes nothing.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -4009,6 +4042,11 @@
         "responses": {
           "200": {
             "description": "One count per rule.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4076,6 +4114,11 @@
         "responses": {
           "200": {
             "description": "The counts and the newest matches.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4160,6 +4203,11 @@
         "responses": {
           "200": {
             "description": "Every enabled shadow rule with its evidence.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4569,7 +4617,12 @@
         ],
         "responses": {
           "204": {
-            "description": "The draft was deleted."
+            "description": "The draft was deleted.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
           },
           "400": {
             "description": "The If-Match header is not one strong entity tag (reason `policy_draft_etag_invalid`).",
@@ -4677,6 +4730,9 @@
           "200": {
             "description": "The published policy. In cluster mode an exact retry under the same Idempotency-Key answers 200 with the first request's receipt (no ETag, `Cache-Control: no-store`) and changes nothing.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -4863,6 +4919,11 @@
         "responses": {
           "200": {
             "description": "One page of suggestions.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4928,6 +4989,11 @@
         "responses": {
           "200": {
             "description": "What the run wrote and left out.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5022,6 +5088,11 @@
         "responses": {
           "200": {
             "description": "The dismissed suggestion.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5131,6 +5202,9 @@
           "201": {
             "description": "The rule was added.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -6907,7 +6981,12 @@
             }
           },
           "204": {
-            "description": "The finished job and its result were deleted."
+            "description": "The finished job and its result were deleted.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
