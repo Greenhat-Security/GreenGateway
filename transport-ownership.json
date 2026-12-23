@@ -7021,7 +7021,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::routing::add_admin_api_routes#1",
-      "sha256": "8e919b0fca9876b7939a2b7a9935c362309b11bfc911bc4c07bf0d1f44f208df",
+      "sha256": "1dc6b8171483f005f4fe76becd9bc76c032bc84ad741fd695c1d632c3c4a6ca1",
       "owner": "GreenGateway maintainers",
       "purpose": "Registers authenticated approval, keyed preparation and token revocation routes alongside the owner-scoped policy replay registry."
     },
@@ -7531,7 +7531,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::admin_policy_simulations::policy_simulations_endpoint#1",
-      "sha256": "7ba58531a47630e53592c12d9c74c29dcd574052c59a49fcf529e7069abaa60d",
+      "sha256": "4f064ea7d7d8e2b94f7335ef0f4f6fa1b0daedd9cea9dbecd28f32d6ec4f4f51",
       "owner": "GreenGateway maintainers",
       "purpose": "Record the authorized admin response count using a bounded status class and the duration in fixed buckets."
     },
@@ -7541,7 +7541,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::admin_policy_simulations::simulate_authorized#1",
-      "sha256": "f71c9c1ca6034204f469e1bf46f9bb1e0db95821197ae3ba0abcc43d078856f4",
+      "sha256": "531cbf4eaabaee16e6a0e82865ea7263f8d2075f4df93f8b1b53f87c4d628fe6",
       "owner": "GreenGateway maintainers",
       "purpose": "Enforce the advertised request size and count returned reports at the trace cap. The counter takes no labels."
     },

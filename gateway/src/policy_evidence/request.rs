@@ -43,7 +43,7 @@ use crate::{
         Projection, TraceLevel,
     },
     policy_testing::suite::{
-        bounded_string, check_members, object, parse_case_list, parse_suite, parse_synthetic_case,
+        bounded_string, check_members, object, parse_case_list, parse_portable_case, parse_suite,
         required, Diagnostics, Suite, SyntheticCase,
     },
 };
@@ -382,7 +382,7 @@ fn parse_simulation(value: &Value, diagnostics: &mut Diagnostics) -> Option<Simu
         "/simulation/cases",
         MAX_SIMULATION_CASES,
         ("empty_simulation", "a simulation needs at least one case"),
-        parse_synthetic_case,
+        parse_portable_case,
         |case| &case.id,
         diagnostics,
     );

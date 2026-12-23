@@ -122,6 +122,26 @@ describe('policy simulation client', () => {
     expect(projectSimulationResult(unmatched)!.cases[0].results[0].candidate.matched).toBeNull();
   });
 
+  it('reads the routing the gateway derived, and refuses one it cannot read', () => {
+    const body = simulationResult();
+    expect(projectSimulationResult(body)?.cases[0].routing).toBeNull();
+    const derived = (routing: unknown) => ({
+      ...body,
+      cases: [{ ...body.cases[0], routing }],
+    });
+    const routing = {
+      target: 'proxy_dispatch',
+      route_id: 'orders',
+      route_host: null,
+      route_path_prefix: '/orders',
+    };
+    expect(projectSimulationResult(derived(routing))?.cases[0].routing).toEqual({
+      ...routing,
+      canonical_path: null,
+    });
+    expect(projectSimulationResult(derived('orders'))).toBeNull();
+  });
+
   it('refuses a result whose decision is not one of the stated answers', () => {
     const broken = simulationResult();
     (broken.cases[0].results[0].candidate as Record<string, unknown>).effective_action = 'allow';
