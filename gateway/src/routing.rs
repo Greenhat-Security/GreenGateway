@@ -997,13 +997,15 @@ pub(super) fn apply_middleware(
             stack.observation_state.clone(),
             middleware::observation::observation_middleware,
         ))
-        .layer(axum::middleware::from_fn(
+        .layer(axum::middleware::from_fn_with_state(
+            middleware::headers::TransportSecurityPolicy::from_config(&stack.config),
             middleware::headers::header_hardening_middleware,
         ))
         .layer(cors_layer(&stack.config))
         .layer(PropagateRequestIdLayer::new(request_id_header.clone()))
         .layer(TraceLayer::new_for_http())
-        .layer(SetRequestIdLayer::new(request_id_header, MakeRequestUuid));
+        .layer(SetRequestIdLayer::new(request_id_header, MakeRequestUuid))
+        .layer(axum::middleware::from_fn(discard_unusable_request_id));
 
     #[cfg(test)]
     let router = router.layer(axum::middleware::from_fn(audit_extension_probe_middleware));
@@ -1011,23 +1013,60 @@ pub(super) fn apply_middleware(
     let router = router.layer(Extension(stack.audit_log.clone()));
     let admin_routes = AdminRoutes::from_prefix(&stack.config.admin_prefix);
     router.layer(axum::middleware::from_fn_with_state(
-        ManagedAdminCacheControlState {
-            connections_route: admin_routes.connections_route,
-            connection_secrets_route: admin_routes.connection_secrets_route,
-            tools_route: admin_routes.tools_route,
-        },
-        managed_admin_cache_control_middleware,
+        Arc::<str>::from(admin_routes.api_prefix),
+        admin_api_no_store_middleware,
     ))
 }
 
-pub(super) async fn managed_admin_cache_control_middleware(
-    State(state): State<ManagedAdminCacheControlState>,
+/// Drops a caller's `x-request-id` that the gateway will not record, so
+/// `SetRequestIdLayer` generates one instead. The value is copied into every
+/// audit record, log line and response of the request, so only one short
+/// identifier is taken: 1 to 128 letters, digits and `-_.:/+=`.
+pub(super) async fn discard_unusable_request_id(
+    mut request: AxumRequest,
+    next: axum::middleware::Next,
+) -> Response {
+    let mut values = request.headers().get_all(REQUEST_ID_HEADER).iter();
+    let usable = match (values.next(), values.next()) {
+        (None, _) => true,
+        (Some(value), None) => {
+            let value = value.as_bytes();
+            (1..=MAX_REQUEST_ID_BYTES).contains(&value.len())
+                && value
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:/+=".contains(byte))
+        }
+        (Some(_), Some(_)) => false,
+    };
+    if !usable {
+        request.headers_mut().remove(REQUEST_ID_HEADER);
+    }
+    next.run(request).await
+}
+
+/// Every answer under the admin API prefix is `Cache-Control: no-store`: it
+/// describes the deployment, its policy, its traffic or its people to one
+/// signed-in operator. A handler's own value stands when it says so already.
+pub(super) async fn admin_api_no_store_middleware(
+    State(api_prefix): State<Arc<str>>,
     request: AxumRequest,
     next: axum::middleware::Next,
 ) -> Response {
-    let no_store = is_managed_admin_path(request.uri().path(), &state);
+    let admin_api = is_admin_api_path(request.uri().path(), &api_prefix);
     let mut response = next.run(request).await;
-    if no_store {
+    if admin_api
+        && !response
+            .headers()
+            .get_all(header::CACHE_CONTROL)
+            .iter()
+            .any(|value| {
+                value.to_str().is_ok_and(|value| {
+                    value
+                        .split(',')
+                        .any(|directive| directive.trim().eq_ignore_ascii_case("no-store"))
+                })
+            })
+    {
         response
             .headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -1035,88 +1074,9 @@ pub(super) async fn managed_admin_cache_control_middleware(
     response
 }
 
-pub(super) fn is_managed_admin_path(path: &str, state: &ManagedAdminCacheControlState) -> bool {
-    is_managed_connection_path(path, &state.connections_route)
-        || is_connection_secret_path(path, &state.connection_secrets_route)
-        || is_managed_tools_path(path, &state.tools_route)
-}
-
-pub(super) fn is_managed_connection_path(path: &str, collection_route: &str) -> bool {
-    if path == collection_route {
-        return true;
-    }
-
-    let Some(remainder) = path
-        .strip_prefix(collection_route)
-        .and_then(|remainder| remainder.strip_prefix('/'))
-    else {
-        return false;
-    };
-    let mut segments = remainder.split('/');
-    match (
-        segments.next(),
-        segments.next(),
-        segments.next(),
-        segments.next(),
-    ) {
-        (Some(id), None, None, None) => !id.is_empty(),
-        (Some(id), Some("refresh" | "test"), None, None) => !id.is_empty(),
-        (Some(id), Some("openapi"), Some("preview" | "register"), None) => !id.is_empty(),
-        _ => false,
-    }
-}
-
-pub(super) fn is_connection_secret_path(path: &str, collection_route: &str) -> bool {
-    if path == collection_route {
-        return true;
-    }
-
-    let Some(remainder) = path
-        .strip_prefix(collection_route)
-        .and_then(|remainder| remainder.strip_prefix('/'))
-    else {
-        return false;
-    };
-    !remainder.is_empty() && !remainder.contains('/')
-}
-
-pub(super) fn is_managed_tools_path(path: &str, collection_route: &str) -> bool {
-    if is_capability_inventory_path(path, collection_route) {
-        return true;
-    }
-
-    let Some(remainder) = path
-        .strip_prefix(collection_route)
-        .and_then(|remainder| remainder.strip_prefix('/'))
-    else {
-        return false;
-    };
-    let mut segments = remainder.split('/');
-    matches!(
-        (segments.next(), segments.next(), segments.next()),
-        (Some("openapi"), Some("preview" | "register"), None)
-    )
-}
-
-pub(super) fn is_capability_inventory_path(path: &str, collection_route: &str) -> bool {
-    if path == collection_route {
-        return true;
-    }
-
-    let Some(remainder) = path
-        .strip_prefix(collection_route)
-        .and_then(|remainder| remainder.strip_prefix('/'))
-    else {
-        return false;
-    };
-    if !remainder.is_empty() && !remainder.contains('/') {
-        return true;
-    }
-    let mut segments = remainder.split('/');
-    matches!(
-        (segments.next(), segments.next(), segments.next()),
-        (Some(id), Some("execute"), None) if !id.is_empty()
-    )
+pub(super) fn is_admin_api_path(path: &str, api_prefix: &str) -> bool {
+    path.strip_prefix(api_prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 pub(super) async fn proxy_dispatch_context_middleware(

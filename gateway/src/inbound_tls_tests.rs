@@ -304,7 +304,7 @@ async fn tls_exchange(
 // client-certificate, session resumption, credential precedence, SNI and
 // reload tests share.
 
-use axum::{extract::Request, http::StatusCode, middleware::from_fn};
+use axum::{extract::Request, http::StatusCode, middleware::from_fn_with_state};
 use rcgen::{
     string::Ia5String, BasicConstraints, CertificateParams, CertificateRevocationListParams,
     DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyIdMethod, KeyPair,
@@ -323,7 +323,10 @@ use crate::{
     client_ip::ClientIpPolicy,
     config::AuthMode,
     inbound_tls::ClientCertRequirement,
-    middleware::{auth::AuthState, headers::header_hardening_middleware},
+    middleware::{
+        auth::AuthState,
+        headers::{header_hardening_middleware, TransportSecurityPolicy},
+    },
 };
 
 const CLIENT_SPIFFE_ID: &str = "spiffe://gateway.test/ns/payments/sa/api";
@@ -525,11 +528,14 @@ fn authenticating_router_over(validators: Vec<Arc<dyn SessionValidator>>) -> Rou
                 }
             }),
         )
-        .layer(axum::middleware::from_fn_with_state(
+        .layer(from_fn_with_state(
             state,
             crate::middleware::auth::auth_middleware,
         ))
-        .layer(from_fn(header_hardening_middleware))
+        .layer(from_fn_with_state(
+            TransportSecurityPolicy::default(),
+            header_hardening_middleware,
+        ))
 }
 
 async fn serve_authenticating(bindings: &InboundTlsBindings) -> RunningListener {
