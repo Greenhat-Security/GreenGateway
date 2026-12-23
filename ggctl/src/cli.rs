@@ -365,7 +365,7 @@ const PROFILE: OptionSpec = OptionSpec {
     name: "--profile",
     value: Some(("PROFILE", ValueKind::Choice(PROFILES))),
     repeatable: false,
-    help: "production, migration or development (required): the deployment profile the bundle declares",
+    help: "production, migration or development: the deployment profile the bundle declares (required without --web)",
 };
 const OUTPUT: OptionSpec = OptionSpec {
     name: "--output",
@@ -396,6 +396,18 @@ const ANSWERS: OptionSpec = OptionSpec {
     value: Some(("FILE", ValueKind::Path)),
     repeatable: false,
     help: "a GatewayInitAnswers document (YAML, or JSON when FILE ends in .json) to use instead of the defaults",
+};
+const WEB: OptionSpec = OptionSpec {
+    name: "--web",
+    value: None,
+    repeatable: false,
+    help: "answer in a browser on this machine instead of with --answers; --profile is then only what the form starts with",
+};
+const CODE_FILE: OptionSpec = OptionSpec {
+    name: "--code-file",
+    value: Some(("FILE", ValueKind::Path)),
+    repeatable: false,
+    help: "with --web, write the one-time setup code to this new owner-only file, not the terminal; it is removed when the wizard ends",
 };
 const TO: OptionSpec = OptionSpec {
     name: "--to",
@@ -742,9 +754,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
              starts nothing and makes no network request. Exits 0 when the bundle was written, \
              3 for invalid answers, 5 when --output is not empty, and 1 when it could not be \
              written.",
+            "With --web, the answers come from a form in a browser on this machine. ggctl listens \
+             on loopback only, on a port the system chooses, writes the address and a one-time \
+             setup code to standard error, and ends when the bundle is written, on cancel, or \
+             when it is left unused. From another machine, use an SSH tunnel to that port. Exits \
+             8 after five wrong codes, and 1 when it ended without a bundle.",
         ],
         arguments: &[],
-        options: &[PROFILE, OUTPUT, ANSWERS, FORMAT],
+        options: &[PROFILE, OUTPUT, ANSWERS, WEB, CODE_FILE, FORMAT],
         run: crate::init::run,
     },
     CommandSpec {

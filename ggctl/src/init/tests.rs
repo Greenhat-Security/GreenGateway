@@ -302,7 +302,7 @@ fn an_output_that_holds_anything_is_refused_with_exit_5_and_kept() {
 }
 
 #[test]
-fn init_needs_a_profile_and_an_output_and_has_no_web_wizard_yet() {
+fn init_needs_a_profile_and_an_output() {
     let (_parent, output) = parent();
     for words in [
         &["init", "--output", output.as_str()][..],
@@ -312,17 +312,7 @@ fn init_needs_a_profile_and_an_output_and_has_no_web_wizard_yet() {
         assert_eq!(exit, Exit::Usage, "{words:?}");
         assert!(captured.stderr().contains("usage.missing_argument"));
     }
-    for words in [
-        &["init", "--profile", "staging", "--output", output.as_str()][..],
-        &[
-            "init",
-            "--profile",
-            "production",
-            "--output",
-            output.as_str(),
-            "--web",
-        ],
-    ] {
+    for words in [&["init", "--profile", "staging", "--output", output.as_str()][..]] {
         let arguments: Vec<std::ffi::OsString> =
             words.iter().map(std::ffi::OsString::from).collect();
         assert!(crate::cli::parse(&arguments).is_err(), "{words:?}");

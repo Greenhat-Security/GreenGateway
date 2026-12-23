@@ -751,13 +751,14 @@
     "initResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["created", "profile"],
+      "required": ["created"],
       "properties": {
         "created": {
           "description": "The bundle is at the --output directory. It was read back with the bundle reader and the production policy and tools validators before it was moved there.",
           "type": "boolean"
         },
         "profile": {
+          "description": "Absent only when the --web wizard ended before a bundle was asked for.",
           "enum": ["production", "migration", "development"]
         },
         "topology": {

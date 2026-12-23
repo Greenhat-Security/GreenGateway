@@ -1285,6 +1285,10 @@
         "features": [],
         "dependencies": [
           "gateway-config@0.1.0|workspace",
+          "getrandom@0.4.3|registry+https://github.com/rust-lang/crates.io-index",
+          "http@1.6.0|registry+https://github.com/rust-lang/crates.io-index",
+          "hyper-util@0.1.22|registry+https://github.com/rust-lang/crates.io-index",
+          "hyper@1.13.0|registry+https://github.com/rust-lang/crates.io-index",
           "jsonschema@0.65.0|registry+https://github.com/rust-lang/crates.io-index",
           "libc@0.2.191|registry+https://github.com/rust-lang/crates.io-index",
           "rcgen@0.14.12|registry+https://github.com/rust-lang/crates.io-index",
@@ -6477,6 +6481,20 @@
             "source": "registry+https://github.com/rust-lang/crates.io-index"
           },
           {
+            "name": "hyper",
+            "rename": null,
+            "kind": null,
+            "target": null,
+            "req": "^1.10.1",
+            "optional": false,
+            "uses_default_features": false,
+            "features": [
+              "http1",
+              "server"
+            ],
+            "source": "registry+https://github.com/rust-lang/crates.io-index"
+          },
+          {
             "name": "tokio",
             "rename": null,
             "kind": null,
@@ -6525,6 +6543,19 @@
             "source": "registry+https://github.com/rust-lang/crates.io-index"
           },
           {
+            "name": "hyper-util",
+            "rename": null,
+            "kind": null,
+            "target": null,
+            "req": "^0.1.20",
+            "optional": false,
+            "uses_default_features": false,
+            "features": [
+              "tokio"
+            ],
+            "source": "registry+https://github.com/rust-lang/crates.io-index"
+          },
+          {
             "name": "rcgen",
             "rename": null,
             "kind": "dev",
@@ -6545,6 +6576,28 @@
             "uses_default_features": true,
             "features": [],
             "source": null
+          },
+          {
+            "name": "getrandom",
+            "rename": null,
+            "kind": null,
+            "target": null,
+            "req": "^0.4.3",
+            "optional": false,
+            "uses_default_features": true,
+            "features": [],
+            "source": "registry+https://github.com/rust-lang/crates.io-index"
+          },
+          {
+            "name": "http",
+            "rename": null,
+            "kind": null,
+            "target": null,
+            "req": "^1.4.2",
+            "optional": false,
+            "uses_default_features": true,
+            "features": [],
+            "source": "registry+https://github.com/rust-lang/crates.io-index"
           },
           {
             "name": "libc",
@@ -17308,7 +17361,7 @@
         "network-or-process-reference"
       ],
       "scope": "ggctl::main#1",
-      "sha256": "734eeba6449bfb1313d54c2d92461c135c56f69ade467d7d68284b3dfb867d85",
+      "sha256": "01d5522d8941c81e28c83f9e43e525923898eb803c0fa574502de599c90dc7b7",
       "owner": "GreenGateway maintainers: operator CLI (#242)",
       "purpose": "Reviewed for #242 PR 5: the ggctl entry point reads its arguments, locks the standard streams, detects a terminal on standard input and returns a std::process::ExitCode. It spawns no process and opens no connection itself."
     },
@@ -17431,6 +17484,166 @@
       "sha256": "ae6db2eb90a4daf2aea533b77a1b4679e616f8a55a6de96b23c20145d7f90905",
       "owner": "GreenGateway maintainers: operator CLI (#242)",
       "purpose": "Reviewed for #242 PR 16 (ggctl deploy render): the in-memory string formatting trait for the rendered manifests; no I/O, network or process capability."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "ggctl::init::web::Listeners#1",
+      "sha256": "4ff7a82a7ff731a4e24638600b6e675cbc890c986c8c461692d7d582de0862ef",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): holds the wizard's loopback listeners."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "ggctl::init::web::Page#1",
+      "sha256": "116b862857eacd05780b79af35e12cfb71fc53cd729901b1be8f1bd24841bacc",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): a response body held in memory, as hyper's body trait needs it. No I/O."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "ggctl::init::web::admitted#1",
+      "sha256": "293e0df8e53a6d0e41c83e19a74cb7ed8d4bad6f29a6c06a78c008bb104a46ae",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): names hyper's incoming body type to check a request's Host, Origin and Sec-Fetch-Site before anything else. No I/O."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "ggctl::init::web::answer#1",
+      "sha256": "eee33eabffabd865dbc091f3e70338ec35e3da07bdfdc6ff364b857d9a387edc",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): routes one admitted request to a page; names hyper's incoming body type. Makes no connection."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "ggctl::init::web::connection#1",
+      "sha256": "a20e66f681ea1ee8147f98c67da8c0b4526f03c1be6819f0fc512512e2b38562",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): serves one accepted loopback connection with hyper's HTTP/1.1 server: one request, bounded headers, one deadline. Server side only; it never connects out."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "ggctl::init::web::fields#1",
+      "sha256": "69db5d2c136890f7598751b94ec9d7fac85ecc3bfd0ec6bdca486978794d1a69",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): reads a form body of at most 64 KiB from the accepted connection."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "ggctl::init::web::impl  Listeners::accept#1",
+      "sha256": "2739d756360f3ceb6df81aebab4284ebdb88d2285132e379fe373c32ae84211f",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): accepts a connection on the loopback listeners."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "ggctl::init::web::impl  Listeners::bind#1",
+      "sha256": "d019112cd4337b117221026672039a732d5f2c5733c14433ed30b624edb02017",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): binds 127.0.0.1 and, where there is one, [::1], on a port the system chooses. The addresses are constants: no option or input can change them."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "ggctl::init::web::impl hyper :: body :: Body Page::Data#1",
+      "sha256": "88c100d0df06240c0599313e0feadb96e31bcd17c766bc883cf7707aaecbd810",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): the body of an in-memory response, as hyper's body trait asks for it. No I/O."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "ggctl::init::web::impl hyper :: body :: Body Page::Error#1",
+      "sha256": "603cc359f2e12f360a0fb29bcaaf9526d9e34a353b55fea5bbf8ac4824b5edbf",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): the body of an in-memory response, as hyper's body trait asks for it. No I/O."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "ggctl::init::web::impl hyper :: body :: Body Page::header#1",
+      "sha256": "878c9518c1f5fb32a02388faa5d421eb54e9e88c2ffff6bc1efd1ef6e88ec52f",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): the body of an in-memory response, as hyper's body trait asks for it. No I/O."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "ggctl::init::web::impl hyper :: body :: Body Page::poll_frame#1",
+      "sha256": "0c2c4f717bea2360000056f0141394c766c2c7476785c9608e7835a06ea7a5c9",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): the body of an in-memory response, as hyper's body trait asks for it. No I/O."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "ggctl::init::web::respond#1",
+      "sha256": "0705211d9f1a825856f545c51e0d9f4c5d5dfa5837e4d8853dc457fe50bb71e7",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): builds an in-memory response with the wizard's fixed security headers."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "capability-in-macro-input"
+      ],
+      "scope": "ggctl::init::web::serve#1",
+      "sha256": "54eeafa874b0819b424cf6d0026e21117d383211e83ab2dcefe8a390982f1c09",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): the accept loop: at most 32 connections, ended by completion, cancel, five wrong codes or a deadline. Loopback server only; no outbound connection, process or file capability."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "ggctl::init::web::use std :: { convert :: Infallible , future :: poll_fn , net :: { Ipv4Addr , Ipv6Addr , SocketAddr } , path :: Path , pin :: Pin , sync :: { Arc , Mutex , MutexGuard , PoisonError } , task :: { Context , Poll } , time :: Duration , }#1",
+      "sha256": "1da083f5837ae9d45b96b2fcb74699451f78d36b07cbb5a01c7699e1e907a022",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): imports the loopback address types beside standard synchronization types."
+    },
+    {
+      "file": "ggctl/src/init/web.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "ggctl::init::web::use tokio :: { net :: { TcpListener , TcpStream } , sync :: Notify , task :: JoinSet , time :: { sleep_until , timeout , Instant } , }#1",
+      "sha256": "8a4917b61914b103ec302deace6e4c0bde9e50ded1218f19a65a517d169c4834",
+      "owner": "GreenGateway maintainers: operator CLI (#242)",
+      "purpose": "Reviewed for #242 PR 7 (ggctl init --web): imports the loopback listener, the accepted stream and timers; TcpStream is only ever accepted, never connected."
     },
     {
       "file": "ggctl/src/output.rs",

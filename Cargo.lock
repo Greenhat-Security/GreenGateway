@@ -1073,6 +1073,10 @@ name = "ggctl"
 version = "0.1.0"
 dependencies = [
  "gateway-config",
+ "getrandom 0.4.3",
+ "http",
+ "hyper",
+ "hyper-util",
  "jsonschema",
  "libc",
  "rcgen",

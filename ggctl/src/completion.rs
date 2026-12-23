@@ -567,7 +567,7 @@ mod tests {
             powershell.matches(')').count()
         );
         assert!(powershell.contains(
-            "$previous -in @('--against', '--against-env', '--answers', '--attestation', '--ca-file', '--candidate', '--env', '--output', '--state-dir', '--token-file', '--trust')"
+            "$previous -in @('--against', '--against-env', '--answers', '--attestation', '--ca-file', '--candidate', '--code-file', '--env', '--output', '--state-dir', '--token-file', '--trust')"
         ));
         // A bundle directory completes directory names.
         assert!(bash

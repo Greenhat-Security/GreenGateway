@@ -3179,3 +3179,87 @@ fn deploy_render_writes_readable_files_and_echoes_no_path() {
     assert_eq!(output.status.code(), Some(5));
     assert!(text(&output.stderr).contains("output.destination_exists"));
 }
+
+/// The whole wizard against the built binary: the code file, the form and
+/// the bundle. `init/web/tests.rs` holds what it refuses.
+#[test]
+fn init_web_writes_the_bundle_the_browser_asked_for() {
+    use std::io::{BufRead, BufReader, Read};
+
+    let parent = Bundle::new("{\"schema_version\": \"0.1.0\"}\n");
+    let output_directory = parent.0.join("generated");
+    let code_file = parent.0.join("code");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ggctl"))
+        .args(["init", "--web", "--format", "json", "--output"])
+        .arg(&output_directory)
+        .arg("--code-file")
+        .arg(&code_file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("ggctl should start");
+    let mut stderr = BufReader::new(child.stderr.take().expect("stderr"));
+    let mut first = String::new();
+    stderr.read_line(&mut first).expect("the address");
+    let port: u16 = first
+        .split_once("http://127.0.0.1:")
+        .and_then(|(_, rest)| rest.split_once('/'))
+        .and_then(|(port, _)| port.parse().ok())
+        .expect("a port");
+    let mut line = String::new();
+    stderr.read_line(&mut line).expect("where the code is");
+    let code = std::fs::read_to_string(&code_file).expect("the code file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&code_file)
+            .expect("metadata")
+            .permissions();
+        assert_eq!(mode.mode() & 0o777, 0o600);
+    }
+
+    let exchange = |method: &str, path: &str, cookie: &str, body: &str| {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connects");
+        write!(
+            stream,
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nSec-Fetch-Site: same-origin\r\nCookie: {cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .expect("sends");
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).expect("an answer");
+        answer
+    };
+    let answer = exchange("POST", "/code", "", &format!("code={}", code.trim()));
+    let cookie = answer
+        .lines()
+        .find_map(|line| line.strip_prefix("set-cookie: "))
+        .and_then(|cookie| cookie.split(';').next())
+        .expect("a session")
+        .to_owned();
+    let page = exchange("GET", "/settings", &cookie, "");
+    let (_, rest) = page
+        .split_once("name=\"form_token\" value=\"")
+        .expect("a form token");
+    let token = &rest[..64];
+    exchange(
+        "POST",
+        "/settings",
+        &cookie,
+        &format!("form_token={token}&profile=migration&name=from-browser&topology=cluster&issuer="),
+    );
+    let done = exchange("POST", "/create", &cookie, &format!("form_token={token}"));
+    assert!(done.contains("The bundle was created"), "{done}");
+
+    let output = child.wait_with_output().expect("ggctl should finish");
+    assert_eq!(output.status.code(), Some(0));
+    let found = report(&output);
+    assert_eq!(found["result"]["created"], true);
+    assert_eq!(found["result"]["profile"], "migration");
+    assert_eq!(found["result"]["topology"], "cluster");
+    assert!(!code_file.exists(), "the code file is removed");
+    let generated = output_directory.to_str().expect("UTF-8");
+    let output = ggctl(&["validate", generated, "--strict"], None);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+}

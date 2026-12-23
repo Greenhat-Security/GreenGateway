@@ -144,6 +144,27 @@ pub(crate) fn write_new_bundle(
     Ok(read)
 }
 
+/// Whether a new directory could be written at `destination` now.
+pub(crate) fn check_destination(destination: &Path) -> Result<(), WriteError> {
+    destination_state(destination).map(|_| ())
+}
+
+/// Writes a new file only its owner may read or write (Unix), and removes it
+/// if that could not be done. An existing path is never opened.
+pub(crate) fn write_owner_only(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    owner_only(&mut options);
+    let mut file = options.open(path).map_err(|_| ())?;
+    let written = is_owner_only(path) && file.write_all(bytes).is_ok();
+    drop(file);
+    if !written {
+        let _ = fs::remove_file(path);
+        return Err(());
+    }
+    Ok(())
+}
+
 /// One file of a new directory, by its `/`-separated path beneath it.
 pub(crate) struct NewFile {
     pub(crate) path: String,

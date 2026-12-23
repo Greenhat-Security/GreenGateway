@@ -44,6 +44,8 @@ pub(crate) struct Io<'a> {
     pub(crate) stderr: &'a mut dyn Write,
     pub(crate) stdin: &'a mut dyn Read,
     pub(crate) stdin_is_terminal: bool,
+    /// Whether what is written to `stderr` is shown, not kept.
+    pub(crate) stderr_is_terminal: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -620,6 +622,7 @@ pub(crate) mod tests {
                 stderr: &mut self.stderr,
                 stdin: &mut stdin,
                 stdin_is_terminal,
+                stderr_is_terminal: false,
             };
             command(&mut io)
         }
@@ -749,6 +752,7 @@ pub(crate) mod tests {
             stderr: &mut stderr,
             stdin: &mut stdin,
             stdin_is_terminal: false,
+            stderr_is_terminal: false,
         };
         assert_eq!(artifact(&mut io, "text"), Exit::Failure);
         assert_eq!(
