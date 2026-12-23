@@ -5,15 +5,7 @@
   "description": "The one document ggctl writes to standard output with --format json, for every command that does not write an artifact. exitCode and outcome are the process exit status and its stable name. Diagnostics are value-free: a stable family.reason code, fixed message text, an optional fixed hint, a documentation anchor, and at most one location: the 1-based position of the command-line argument concerned, or a bundle-relative file name with a JSON Pointer built from member names the bundle reader defines and a 1-based line and column, or the position of the argument naming a document that is not a bundle file (the init answers) with a JSON Pointer and a line and column, or the position of the option naming an environment file (--env, --against-env) with a 1-based line, or the 1-based position of a backup archive's entry and of the earlier entry it clashes with; a diagnostic about an environment file also names the inventoried setting it concerns (field) and the configuration compiler rule that refused it (rule) where there are any; never an argument, token, URL, path, document value, server response, or library error. A published diagnostic code never changes meaning; renaming or removing one requires a new report version. An argument error found before a command runs writes no report (exit 2, standard error only).",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "apiVersion",
-    "kind",
-    "command",
-    "exitCode",
-    "outcome",
-    "diagnostics",
-    "result"
-  ],
+  "required": ["apiVersion", "kind", "command", "exitCode", "outcome", "diagnostics", "result"],
   "properties": {
     "apiVersion": {
       "description": "Exact document version. No other version, prefix, or spelling is accepted.",
@@ -23,34 +15,7 @@
       "const": "GgctlReport"
     },
     "command": {
-      "enum": [
-        "version",
-        "schema",
-        "init",
-        "validate",
-        "pin",
-        "convert",
-        "doctor",
-        "diff",
-        "plan",
-        "apply",
-        "status",
-        "history",
-        "export",
-        "rollback",
-        "ledger seed",
-        "ledger verify",
-        "ledger rollback",
-        "backup create",
-        "backup verify",
-        "backup restore",
-        "deploy render",
-        "policy lint",
-        "policy test",
-        "policy explain",
-        "policy replay",
-        "evidence verify"
-      ]
+      "enum": ["version", "schema", "init", "validate", "pin", "convert", "doctor", "diff", "plan", "apply", "status", "history", "export", "rollback", "ledger seed", "ledger verify", "ledger rollback", "backup create", "backup verify", "backup restore", "deploy render", "policy lint", "policy test", "policy explain", "policy replay", "evidence verify"]
     },
     "exitCode": {
       "type": "integer",
@@ -58,17 +23,7 @@
       "maximum": 8
     },
     "outcome": {
-      "enum": [
-        "success",
-        "failure",
-        "usage",
-        "invalid",
-        "drift",
-        "conflict",
-        "unavailable",
-        "integrity",
-        "denied"
-      ]
+      "enum": ["success", "failure", "usage", "invalid", "drift", "conflict", "unavailable", "integrity", "denied"]
     },
     "diagnostics": {
       "type": "array",
@@ -83,418 +38,210 @@
   "allOf": [
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "version"
-          }
-        }
+        "properties": {"command": {"const": "version"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/versionResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/versionResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "schema"
-          }
-        }
+        "properties": {"command": {"const": "schema"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/schemaResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/schemaResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "init"
-          }
-        }
+        "properties": {"command": {"const": "init"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/initResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/initResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "validate"
-          }
-        }
+        "properties": {"command": {"const": "validate"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/validateResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/validateResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "pin"
-          }
-        }
+        "properties": {"command": {"const": "pin"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/pinResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/pinResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "convert"
-          }
-        }
+        "properties": {"command": {"const": "convert"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/convertResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/convertResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "doctor"
-          }
-        }
+        "properties": {"command": {"const": "doctor"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/doctorResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/doctorResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "diff"
-          }
-        }
+        "properties": {"command": {"const": "diff"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/diffCommandResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/diffCommandResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "plan"
-          }
-        }
+        "properties": {"command": {"const": "plan"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/planResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/planResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "apply"
-          }
-        }
+        "properties": {"command": {"const": "apply"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/changeResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/changeResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "status"
-          }
-        }
+        "properties": {"command": {"const": "status"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/statusResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/statusResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "history"
-          }
-        }
+        "properties": {"command": {"const": "history"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/historyResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/historyResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "export"
-          }
-        }
+        "properties": {"command": {"const": "export"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/exportResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/exportResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "rollback"
-          }
-        }
+        "properties": {"command": {"const": "rollback"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/changeResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/changeResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "ledger seed"
-          }
-        }
+        "properties": {"command": {"const": "ledger seed"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/ledgerSeedResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/ledgerSeedResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "ledger verify"
-          }
-        }
+        "properties": {"command": {"const": "ledger verify"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/ledgerVerifyResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/ledgerVerifyResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "ledger rollback"
-          }
-        }
+        "properties": {"command": {"const": "ledger rollback"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/ledgerRollbackResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/ledgerRollbackResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "backup create"
-          }
-        }
+        "properties": {"command": {"const": "backup create"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/backupCreateResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/backupCreateResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "backup verify"
-          }
-        }
+        "properties": {"command": {"const": "backup verify"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/backupVerifyResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/backupVerifyResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "backup restore"
-          }
-        }
+        "properties": {"command": {"const": "backup restore"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/backupRestoreResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/backupRestoreResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "deploy render"
-          }
-        }
+        "properties": {"command": {"const": "deploy render"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/deployRenderResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/deployRenderResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "policy lint"
-          }
-        }
+        "properties": {"command": {"const": "policy lint"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/policyLintResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/policyLintResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "policy test"
-          }
-        }
+        "properties": {"command": {"const": "policy test"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/policyTestResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/policyTestResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "policy explain"
-          }
-        }
+        "properties": {"command": {"const": "policy explain"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/policyExplainResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/policyExplainResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "policy replay"
-          }
-        }
+        "properties": {"command": {"const": "policy replay"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/policyReplayResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/policyReplayResult"}}
       }
     },
     {
       "if": {
-        "properties": {
-          "command": {
-            "const": "evidence verify"
-          }
-        }
+        "properties": {"command": {"const": "evidence verify"}}
       },
       "then": {
-        "properties": {
-          "result": {
-            "$ref": "#/$defs/evidenceVerifyResult"
-          }
-        }
+        "properties": {"result": {"$ref": "#/$defs/evidenceVerifyResult"}}
       }
     }
   ],
@@ -502,12 +249,7 @@
     "diagnostic": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "code",
-        "severity",
-        "message",
-        "remediation"
-      ],
+      "required": ["code", "severity", "message", "remediation"],
       "properties": {
         "code": {
           "description": "The stable family.reason code. docs/ggctl.md lists every ggctl code by family, docs/configuration-bundles.md every bundle reader code, and docs/archive-admission.md every archive admission code.",
@@ -515,11 +257,7 @@
           "pattern": "^(usage|credential|trust|remote|input|change|render|policy|evidence|compat|schema|mcp|validate|doctor|diff|env|config|source|init|convert|pin|state_dir|ledger|backup|restore|output|internal|bundle|syntax|json|yaml|reference|secret|resource|profile|archive)\\.[a-z][a-z0-9_]*$"
         },
         "severity": {
-          "enum": [
-            "error",
-            "warning",
-            "info"
-          ]
+          "enum": ["error", "warning", "info"]
         },
         "message": {
           "description": "Fixed text chosen by the code.",
@@ -539,9 +277,7 @@
             {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "argument"
-              ],
+              "required": ["argument"],
               "properties": {
                 "argument": {
                   "description": "The 1-based position of the command-line argument after ggctl.",
@@ -553,18 +289,8 @@
             {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "file",
-                "pointer"
-              ],
-              "dependentRequired": {
-                "line": [
-                  "column"
-                ],
-                "column": [
-                  "line"
-                ]
-              },
+              "required": ["file", "pointer"],
+              "dependentRequired": {"line": ["column"], "column": ["line"]},
               "properties": {
                 "file": {
                   "description": "The bundle-relative name of the file concerned; it passed the portable file-name grammar.",
@@ -576,10 +302,7 @@
                   "type": "string",
                   "pattern": "^(/([^/~]|~[01])*)*$"
                 },
-                "line": {
-                  "type": "integer",
-                  "minimum": 1
-                },
+                "line": {"type": "integer", "minimum": 1},
                 "column": {
                   "description": "1-based, counted in Unicode scalar values.",
                   "type": "integer",
@@ -590,18 +313,8 @@
             {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "argument",
-                "pointer"
-              ],
-              "dependentRequired": {
-                "line": [
-                  "column"
-                ],
-                "column": [
-                  "line"
-                ]
-              },
+              "required": ["argument", "pointer"],
+              "dependentRequired": {"line": ["column"], "column": ["line"]},
               "properties": {
                 "argument": {
                   "description": "The 1-based position of the command-line argument naming the document, which is not a bundle file: the init answers. Its path is never echoed.",
@@ -613,10 +326,7 @@
                   "type": "string",
                   "pattern": "^(/([^/~]|~[01])*)*$"
                 },
-                "line": {
-                  "type": "integer",
-                  "minimum": 1
-                },
+                "line": {"type": "integer", "minimum": 1},
                 "column": {
                   "description": "1-based, counted in Unicode scalar values.",
                   "type": "integer",
@@ -627,10 +337,7 @@
             {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "argument",
-                "line"
-              ],
+              "required": ["argument", "line"],
               "properties": {
                 "argument": {
                   "description": "The 1-based position of the option naming the environment file. Its path is never echoed.",
@@ -647,9 +354,7 @@
             {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "entry"
-              ],
+              "required": ["entry"],
               "properties": {
                 "entry": {
                   "description": "The 1-based position of the backup archive entry the archive admission rules refused. Its name is never echoed.",
@@ -670,25 +375,19 @@
           "type": "string",
           "pattern": "^[A-Z][A-Z0-9_]*$"
         },
-        "rule": {
-          "$ref": "#/$defs/configRule"
-        }
+        "rule": {"$ref": "#/$defs/configRule"}
       }
     },
     "backupCreateResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "created"
-      ],
+      "required": ["created"],
       "properties": {
         "created": {
           "description": "The archive is at --output and passed every check of ggctl backup verify. Nothing is at --output otherwise.",
           "type": "boolean"
         },
-        "store": {
-          "$ref": "#/$defs/backupStoreId"
-        },
+        "store": {"$ref": "#/$defs/backupStoreId"},
         "backup": {
           "description": "The backup written, once it verified.",
           "$ref": "#/$defs/backup"
@@ -698,17 +397,13 @@
     "backupVerifyResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "verified"
-      ],
+      "required": ["verified"],
       "properties": {
         "verified": {
           "description": "Every check passed: the archive admission rules, the manifest, every entry's SHA-256, the archive's digest, SQLite's integrity check and description of each database, and the ledger's verification.",
           "type": "boolean"
         },
-        "store": {
-          "$ref": "#/$defs/backupStoreId"
-        },
+        "store": {"$ref": "#/$defs/backupStoreId"},
         "backup": {
           "description": "The backup, once it verified.",
           "$ref": "#/$defs/backup"
@@ -718,9 +413,7 @@
     "backupRestoreResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "restored"
-      ],
+      "required": ["restored"],
       "properties": {
         "restored": {
           "description": "The state directory holds the backup's stores and the restore marker the next gateway start records, after every check of ggctl backup verify and the restore's own passed in a staging directory and the staging directory was renamed into its place.",
@@ -730,9 +423,7 @@
           "description": "Present when nothing was restored: whether the state directory was left as it was, which it is unless restore.rollback_failed was reported.",
           "type": "boolean"
         },
-        "store": {
-          "$ref": "#/$defs/backupStoreId"
-        },
+        "store": {"$ref": "#/$defs/backupStoreId"},
         "restoreId": {
           "description": "The restore's opaque ID, which its marker and the config.restore_detected event carry.",
           "type": "string",
@@ -750,39 +441,16 @@
     },
     "backupStoreId": {
       "description": "The store a refusal concerns, when it concerns one.",
-      "enum": [
-        "audit",
-        "discovery",
-        "principals",
-        "connections",
-        "service_tokens",
-        "policy_history",
-        "config_ledger"
-      ]
+      "enum": ["audit", "discovery", "principals", "connections", "service_tokens", "policy_history", "config_ledger"]
     },
     "backup": {
       "description": "A backup as its GatewayBackup manifest describes it (gateway-backup.v1alpha1.schema.json): fixed names, versions, counts and opaque revision IDs, never a path or a store's content.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "apiVersion",
-        "archiveVersion",
-        "createdAtMs",
-        "createdBy",
-        "sqliteVersion",
-        "stores",
-        "entries",
-        "bytes",
-        "tables",
-        "rows"
-      ],
+      "required": ["apiVersion", "archiveVersion", "createdAtMs", "createdBy", "sqliteVersion", "stores", "entries", "bytes", "tables", "rows"],
       "properties": {
-        "apiVersion": {
-          "const": "greengateway.dev/v1alpha1"
-        },
-        "archiveVersion": {
-          "const": 1
-        },
+        "apiVersion": {"const": "greengateway.dev/v1alpha1"},
+        "archiveVersion": {"const": 1},
         "createdAtMs": {
           "description": "Milliseconds since the Unix epoch, as the writer stamped it.",
           "type": "integer",
@@ -791,25 +459,13 @@
         "createdBy": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "program",
-            "version"
-          ],
+          "required": ["program", "version"],
           "properties": {
-            "program": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9-]{0,31}$"
-            },
-            "version": {
-              "type": "string",
-              "maxLength": 64
-            }
+            "program": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"},
+            "version": {"type": "string", "maxLength": 64}
           }
         },
-        "sqliteVersion": {
-          "type": "string",
-          "maxLength": 32
-        },
+        "sqliteVersion": {"type": "string", "maxLength": 32},
         "stores": {
           "description": "Every store of the state-directory layout, in the layout's order.",
           "type": "array",
@@ -818,96 +474,36 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "store",
-              "included",
-              "tables",
-              "rows"
-            ],
+            "required": ["store", "included", "tables", "rows"],
             "properties": {
-              "store": {
-                "$ref": "#/$defs/backupStoreId"
-              },
-              "included": {
-                "type": "boolean"
-              },
+              "store": {"$ref": "#/$defs/backupStoreId"},
+              "included": {"type": "boolean"},
               "entry": {
                 "description": "The entry holding the store: its own file, or the file of an earlier store it was another name for.",
-                "enum": [
-                  "audit.sqlite3",
-                  "discovery.sqlite3",
-                  "principals.sqlite3",
-                  "connections.sqlite3",
-                  "service-tokens.sqlite3",
-                  "policy-history.sqlite3",
-                  "config-ledger.sqlite3"
-                ]
+                "enum": ["audit.sqlite3", "discovery.sqlite3", "principals.sqlite3", "connections.sqlite3", "service-tokens.sqlite3", "policy-history.sqlite3", "config-ledger.sqlite3"]
               },
-              "tables": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "rows": {
-                "type": "integer",
-                "minimum": 0
-              }
+              "tables": {"type": "integer", "minimum": 0},
+              "rows": {"type": "integer", "minimum": 0}
             }
           }
         },
-        "entries": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 7
-        },
-        "bytes": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "tables": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "rows": {
-          "type": "integer",
-          "minimum": 0
-        },
+        "entries": {"type": "integer", "minimum": 1, "maximum": 7},
+        "bytes": {"type": "integer", "minimum": 0},
+        "tables": {"type": "integer", "minimum": 0},
+        "rows": {"type": "integer", "minimum": 0},
         "ledger": {
           "description": "Present when the configuration revision ledger is included.",
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "revisions",
-            "desired",
-            "active",
-            "restartPending",
-            "bundleApiVersion"
-          ],
+          "required": ["revisions", "desired", "active", "restartPending", "bundleApiVersion"],
           "properties": {
-            "revisions": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "desired": {
-              "type": "string",
-              "pattern": "^rev-[0-9a-f]{32}$"
-            },
+            "revisions": {"type": "integer", "minimum": 1},
+            "desired": {"type": "string", "pattern": "^rev-[0-9a-f]{32}$"},
             "active": {
-              "oneOf": [
-                {
-                  "type": "string",
-                  "pattern": "^rev-[0-9a-f]{32}$"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "oneOf": [{"type": "string", "pattern": "^rev-[0-9a-f]{32}$"}, {"type": "null"}]
             },
-            "restartPending": {
-              "type": "boolean"
-            },
-            "bundleApiVersion": {
-              "const": "greengateway.dev/v1alpha1"
-            }
+            "restartPending": {"type": "boolean"},
+            "bundleApiVersion": {"const": "greengateway.dev/v1alpha1"}
           }
         }
       }
@@ -915,64 +511,39 @@
     "documentVersion": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "apiVersion",
-        "kind"
-      ],
+      "required": ["apiVersion", "kind"],
       "properties": {
-        "apiVersion": {
-          "type": "string"
-        },
-        "kind": {
-          "type": "string"
-        }
+        "apiVersion": {"type": "string"},
+        "kind": {"type": "string"}
       }
     },
     "versionResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "client",
-        "schemas"
-      ],
+      "required": ["client", "schemas"],
       "properties": {
         "client": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "name",
-            "version"
-          ],
+          "required": ["name", "version"],
           "properties": {
-            "name": {
-              "const": "ggctl"
-            },
-            "version": {
-              "type": "string"
-            }
+            "name": {"const": "ggctl"},
+            "version": {"type": "string"}
           }
         },
         "schemas": {
           "description": "The document versions this ggctl publishes schemas for.",
           "type": "array",
-          "items": {
-            "$ref": "#/$defs/documentVersion"
-          }
+          "items": {"$ref": "#/$defs/documentVersion"}
         },
         "server": {
           "description": "Present only with --server. compatible is true only when the server's capability document was read and is one this ggctl implements; gatewayVersion appears when the server stated a well-formed one, and capabilities only when compatible.",
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "compatible"
-          ],
+          "required": ["compatible"],
           "properties": {
-            "compatible": {
-              "type": "boolean"
-            },
-            "gatewayVersion": {
-              "type": "string"
-            },
+            "compatible": {"type": "boolean"},
+            "gatewayVersion": {"type": "string"},
             "capabilities": {
               "description": "The server's GatewayCapabilities document as ggctl read it; gateway-capabilities.v1alpha1.schema.json is its schema.",
               "type": "object"
@@ -984,49 +555,30 @@
     "validateResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "valid"
-      ],
+      "required": ["valid"],
       "properties": {
         "valid": {
           "description": "No stage of the bundle reader found an error, the production policy and tools validators included, or, for an environment file, the file was read, every line is blank, a comment or an assignment, no key is assigned twice under --strict, and the configuration compiler accepted it; a warning under --warnings-as-errors changes the exit code, not this.",
           "type": "boolean"
         },
-        "bundle": {
-          "$ref": "#/$defs/bundle"
-        },
-        "environment": {
-          "$ref": "#/$defs/environment"
-        }
+        "bundle": {"$ref": "#/$defs/bundle"},
+        "environment": {"$ref": "#/$defs/environment"}
       }
     },
     "environment": {
       "description": "What a report says about an environment file: the inventoried gateway settings it assigns and how many other keys it assigns, which are never named, and how many assignments repeat an earlier key. Never a value or the file's path.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "settings",
-        "otherVariables",
-        "duplicateKeys"
-      ],
+      "required": ["settings", "otherVariables", "duplicateKeys"],
       "properties": {
         "settings": {
           "description": "The inventoried settings the file assigns, in the order the configuration compiler reads them.",
           "type": "array",
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "pattern": "^[A-Z][A-Z0-9_]*$"
-          }
+          "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}
         },
-        "otherVariables": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "duplicateKeys": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "otherVariables": {"type": "integer", "minimum": 0},
+        "duplicateKeys": {"type": "integer", "minimum": 0}
       }
     },
     "configRule": {
@@ -1068,40 +620,19 @@
     "doctorResult": {
       "type": "object",
       "additionalProperties": false,
-      "anyOf": [
-        {
-          "required": [
-            "checks"
-          ]
-        },
-        {
-          "required": [
-            "networkChecks"
-          ]
-        }
-      ],
+      "anyOf": [{"required": ["checks"]}, {"required": ["networkChecks"]}],
       "properties": {
-        "bundle": {
-          "$ref": "#/$defs/bundle"
-        },
-        "environment": {
-          "$ref": "#/$defs/environment"
-        },
+        "bundle": {"$ref": "#/$defs/bundle"},
+        "environment": {"$ref": "#/$defs/environment"},
         "networkChecks": {
           "description": "With --server: what the gateway found, or empty when it did not run its checks.",
           "type": "array",
-          "items": {
-            "$ref": "#/$defs/networkCheck"
-          }
+          "items": {"$ref": "#/$defs/networkCheck"}
         },
-        "refusal": {
-          "$ref": "#/$defs/changeRefusal"
-        },
+        "refusal": {"$ref": "#/$defs/changeRefusal"},
         "checks": {
           "type": "array",
-          "items": {
-            "$ref": "#/$defs/check"
-          }
+          "items": {"$ref": "#/$defs/check"}
         }
       }
     },
@@ -1109,18 +640,10 @@
       "description": "What the bundle's manifest declares, present once the manifest was read. sourceDigest, the deployment's sha256 and profile, and each bundled resource's sha256 appear only when every stage passed. Names, versions, and digests only; never document content.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "apiVersion",
-        "name",
-        "deployment"
-      ],
+      "required": ["apiVersion", "name", "deployment"],
       "properties": {
-        "apiVersion": {
-          "const": "greengateway.dev/v1alpha1"
-        },
-        "name": {
-          "type": "string"
-        },
+        "apiVersion": {"const": "greengateway.dev/v1alpha1"},
+        "name": {"type": "string"},
         "sourceDigest": {
           "description": "An integrity value over the framed manifest bytes, not a signature.",
           "type": "string",
@@ -1129,70 +652,31 @@
         "deployment": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "file"
-          ],
+          "required": ["file"],
           "properties": {
-            "file": {
-              "type": "string"
-            },
-            "sha256": {
-              "$ref": "#/$defs/sha256"
-            },
-            "profile": {
-              "enum": [
-                "production",
-                "migration",
-                "development"
-              ]
-            },
-            "offlineCompiler": {
-              "enum": [
-                "compiled",
-                "not_checked"
-              ]
-            }
+            "file": {"type": "string"},
+            "sha256": {"$ref": "#/$defs/sha256"},
+            "profile": {"enum": ["production", "migration", "development"]},
+            "offlineCompiler": {"enum": ["compiled", "not_checked"]}
           }
         },
-        "policy": {
-          "$ref": "#/$defs/resource"
-        },
-        "tools": {
-          "$ref": "#/$defs/resource"
-        },
-        "connections": {
-          "const": "server"
-        }
+        "policy": {"$ref": "#/$defs/resource"},
+        "tools": {"$ref": "#/$defs/resource"},
+        "connections": {"const": "server"}
       }
     },
     "resource": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "source"
-      ],
+      "required": ["source"],
       "properties": {
-        "source": {
-          "enum": [
-            "bundle",
-            "server"
-          ]
-        },
-        "file": {
-          "type": "string"
-        },
-        "schemaVersion": {
-          "type": "string"
-        },
-        "sha256": {
-          "$ref": "#/$defs/sha256"
-        },
+        "source": {"enum": ["bundle", "server"]},
+        "file": {"type": "string"},
+        "schemaVersion": {"type": "string"},
+        "sha256": {"$ref": "#/$defs/sha256"},
         "productionValidator": {
           "description": "For a document the bundle supplies, once the bundle was read with no error: passed, the production validator the gateway's loader runs accepted it. not_run is deprecated: earlier releases, which could not run the production validators, reported it, and no release reports it now.",
-          "enum": [
-            "passed",
-            "not_run"
-          ]
+          "enum": ["passed", "not_run"]
         }
       }
     },
@@ -1204,55 +688,21 @@
       "description": "One check a gateway made of one configured target. skipped never counts as pass, and any fail fails the doctor. docs/ggctl.md lists the checks.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "target",
-        "status",
-        "reason",
-        "sendsRequest",
-        "durationMs"
-      ],
+      "required": ["id", "target", "status", "reason", "sendsRequest", "durationMs"],
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "target": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "status": {
-          "enum": [
-            "pass",
-            "fail",
-            "skipped"
-          ]
-        },
-        "reason": {
-          "type": "string"
-        },
-        "sendsRequest": {
-          "type": "boolean"
-        },
-        "durationMs": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "id": {"type": "string"},
+        "target": {"type": ["string", "null"]},
+        "status": {"enum": ["pass", "fail", "skipped"]},
+        "reason": {"type": "string"},
+        "sendsRequest": {"type": "boolean"},
+        "durationMs": {"type": "integer", "minimum": 0}
       }
     },
     "check": {
       "description": "One offline doctor check. severity is error for a required check, whose failure fails the doctor, and warning for advice; skipped never counts as pass. reason is a bundle reader code, an environment file or configuration compiler code, a state directory, backup or ledger code, or a doctor reason. docs/ggctl.md lists every check and reason.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "severity",
-        "status",
-        "reason",
-        "remediation",
-        "durationMs"
-      ],
+      "required": ["id", "severity", "status", "reason", "remediation", "durationMs"],
       "properties": {
         "id": {
           "enum": [
@@ -1290,20 +740,8 @@
             "state_dir.ledger_drift"
           ]
         },
-        "severity": {
-          "enum": [
-            "error",
-            "warning"
-          ]
-        },
-        "status": {
-          "enum": [
-            "pass",
-            "warning",
-            "fail",
-            "skipped"
-          ]
-        },
+        "severity": {"enum": ["error", "warning"]},
+        "status": {"enum": ["pass", "warning", "fail", "skipped"]},
         "reason": {
           "type": "string",
           "pattern": "^(doctor|bundle|syntax|json|yaml|compat|schema|reference|secret|resource|profile|env|config|source|state_dir|backup|ledger)\\.[a-z][a-z0-9_]*$"
@@ -1330,24 +768,18 @@
     "schemaResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "schemas"
-      ],
+      "required": ["schemas"],
       "properties": {
         "schemas": {
           "type": "array",
-          "items": {
-            "$ref": "#/$defs/documentVersion"
-          }
+          "items": {"$ref": "#/$defs/documentVersion"}
         }
       }
     },
     "initResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "created"
-      ],
+      "required": ["created"],
       "properties": {
         "created": {
           "description": "The bundle is at the --output directory. It was read back with the bundle reader and the production policy and tools validators before it was moved there.",
@@ -1355,18 +787,11 @@
         },
         "profile": {
           "description": "Absent only when the --web wizard ended before a bundle was asked for.",
-          "enum": [
-            "production",
-            "migration",
-            "development"
-          ]
+          "enum": ["production", "migration", "development"]
         },
         "topology": {
           "description": "Present once the answers were read. standalone: the bundle supplies its policy and tools; cluster: the server's control planes do.",
-          "enum": [
-            "standalone",
-            "cluster"
-          ]
+          "enum": ["standalone", "cluster"]
         },
         "operator": {
           "description": "Present once the answers were read: whether the policy holds the generated operator role.",
@@ -1381,11 +806,7 @@
     "convertResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "valid",
-        "changed",
-        "written"
-      ],
+      "required": ["valid", "changed", "written"],
       "properties": {
         "valid": {
           "description": "The bundle reader accepted BUNDLE, with the production policy and tools validators, or the gateway's compiler accepted the --env file, so it could be converted.",
@@ -1415,29 +836,16 @@
           "description": "The bundle written to --output as the reader read it back.",
           "$ref": "#/$defs/bundle"
         },
-        "environment": {
-          "$ref": "#/$defs/environment"
-        },
-        "unresolved": {
-          "$ref": "#/$defs/unresolvedValues"
-        },
-        "bootstrapInputs": {
-          "$ref": "#/$defs/settingNames"
-        },
-        "omittedSettings": {
-          "$ref": "#/$defs/settingNames"
-        }
+        "environment": {"$ref": "#/$defs/environment"},
+        "unresolved": {"$ref": "#/$defs/unresolvedValues"},
+        "bootstrapInputs": {"$ref": "#/$defs/settingNames"},
+        "omittedSettings": {"$ref": "#/$defs/settingNames"}
       }
     },
     "pinResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "valid",
-        "files",
-        "changed",
-        "written"
-      ],
+      "required": ["valid", "files", "changed", "written"],
       "properties": {
         "valid": {
           "description": "Every check of the bundle reader except the comparison of each referenced file with its pin passed, the production policy and tools validators included, so the bundle could be pinned.",
@@ -1450,9 +858,7 @@
         "files": {
           "description": "Each referenced file's pin, the deployment document's first, once the bundle could be pinned; empty otherwise.",
           "type": "array",
-          "items": {
-            "$ref": "#/$defs/filePin"
-          }
+          "items": {"$ref": "#/$defs/filePin"}
         },
         "changed": {
           "description": "A pin differed from its file's SHA-256, so bundle.yaml had to be rewritten.",
@@ -1471,21 +877,9 @@
     "filePin": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "role",
-        "file",
-        "previous",
-        "sha256",
-        "changed"
-      ],
+      "required": ["role", "file", "previous", "sha256", "changed"],
       "properties": {
-        "role": {
-          "enum": [
-            "deployment",
-            "policy",
-            "tools"
-          ]
-        },
+        "role": {"enum": ["deployment", "policy", "tools"]},
         "file": {
           "description": "The bundle-relative file name; it passed the portable file-name grammar.",
           "type": "string",
@@ -1499,17 +893,13 @@
           "description": "The SHA-256 of the file's exact bytes as read, which the new bundle.yaml pins.",
           "$ref": "#/$defs/sha256"
         },
-        "changed": {
-          "type": "boolean"
-        }
+        "changed": {"type": "boolean"}
       }
     },
     "diffCommandResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "valid"
-      ],
+      "required": ["valid"],
       "properties": {
         "valid": {
           "description": "Both sides were read with no error and could be compared, so they were: two bundles, read with the production policy and tools validators included and compared by the documents those validators built, or two environment files. An environment file and a bundle are never compared (diff.not_comparable).",
@@ -1539,37 +929,16 @@
           "description": "With --server, what the gateway is configured with, the base.",
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "sourceMode",
-            "apiVersion",
-            "sourceDigest",
-            "semanticDigest"
-          ],
+          "required": ["sourceMode", "apiVersion", "sourceDigest", "semanticDigest"],
           "properties": {
-            "sourceMode": {
-              "enum": [
-                "bundle",
-                "ledger"
-              ]
-            },
-            "revision": {
-              "description": "The configuration ledger revision compared with: the desired one.",
-              "$ref": "#/$defs/revisionId"
-            },
-            "apiVersion": {
-              "type": "string"
-            },
-            "sourceDigest": {
-              "$ref": "#/$defs/digest"
-            },
-            "semanticDigest": {
-              "$ref": "#/$defs/digest"
-            }
+            "sourceMode": {"enum": ["bundle", "ledger"]},
+            "revision": {"description": "The configuration ledger revision compared with: the desired one.", "$ref": "#/$defs/revisionId"},
+            "apiVersion": {"type": "string"},
+            "sourceDigest": {"$ref": "#/$defs/digest"},
+            "semanticDigest": {"$ref": "#/$defs/digest"}
           }
         },
-        "refusal": {
-          "$ref": "#/$defs/changeRefusal"
-        }
+        "refusal": {"$ref": "#/$defs/changeRefusal"}
       }
     },
     "planResult": {
@@ -1688,12 +1057,7 @@
             },
             "drift": {
               "description": "How the gateway's mounted bundle compares with the one it serves; null outside bundle mode, or when the gateway does not report it.",
-              "enum": [
-                "none",
-                "changed",
-                "unreadable",
-                null
-              ]
+              "enum": ["none", "changed", "unreadable", null]
             },
             "ledger": {
               "description": "The ledger's pointer; null outside ledger mode.",
@@ -1712,22 +1076,13 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": [
-                  "setting",
-                  "source"
-                ],
+                "required": ["setting", "source"],
                 "properties": {
                   "setting": {
                     "type": "string"
                   },
                   "source": {
-                    "enum": [
-                      "environment",
-                      "bundle",
-                      "ledger",
-                      "profile",
-                      "bootstrap"
-                    ]
+                    "enum": ["environment", "bundle", "ledger", "profile", "bootstrap"]
                   }
                 }
               }
@@ -1900,10 +1255,7 @@
     "ledgerSeedResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "valid",
-        "seeded"
-      ],
+      "required": ["valid", "seeded"],
       "properties": {
         "valid": {
           "description": "The bundle reader accepted BUNDLE strictly, the production policy and tools validators included: an entry the manifest does not reference is an error.",
@@ -1917,9 +1269,7 @@
           "description": "BUNDLE, once its manifest was read.",
           "$ref": "#/$defs/bundle"
         },
-        "corruption": {
-          "$ref": "#/$defs/ledgerCorruption"
-        },
+        "corruption": {"$ref": "#/$defs/ledgerCorruption"},
         "ledger": {
           "description": "The new ledger's pointer, once seeded.",
           "$ref": "#/$defs/ledgerPointer"
@@ -1929,17 +1279,13 @@
     "ledgerVerifyResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "verified"
-      ],
+      "required": ["verified"],
       "properties": {
         "verified": {
           "description": "Every check of the ledger passed, read-only: location and permissions, page structure, schema, every record and its hash, the chain, every document and the pointer.",
           "type": "boolean"
         },
-        "corruption": {
-          "$ref": "#/$defs/ledgerCorruption"
-        },
+        "corruption": {"$ref": "#/$defs/ledgerCorruption"},
         "ledger": {
           "description": "The ledger's pointer, when verified.",
           "$ref": "#/$defs/ledgerPointer"
@@ -1949,17 +1295,13 @@
     "ledgerRollbackResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "rolledBack"
-      ],
+      "required": ["rolledBack"],
       "properties": {
         "rolledBack": {
           "description": "A new forward revision restores the target's content, held to the production policy and tools validators when it was compiled again.",
           "type": "boolean"
         },
-        "corruption": {
-          "$ref": "#/$defs/ledgerCorruption"
-        },
+        "corruption": {"$ref": "#/$defs/ledgerCorruption"},
         "plan": {
           "description": "The rollback as the revision service planned it, once planned.",
           "$ref": "#/$defs/ledgerRollbackPlan"
@@ -1976,17 +1318,7 @@
     },
     "ledgerCorruption": {
       "description": "Present when the ledger failed verification: the class of what was found (docs/configuration-ledger.md#verification).",
-      "enum": [
-        "integrity",
-        "format",
-        "schema",
-        "record",
-        "record_hash",
-        "chain",
-        "document",
-        "pointer",
-        "request"
-      ]
+      "enum": ["integrity", "format", "schema", "record", "record_hash", "chain", "document", "pointer", "request"]
     },
     "revisionId": {
       "type": "string",
@@ -1995,12 +1327,7 @@
     "ledgerPointer": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "revisions",
-        "desired",
-        "active",
-        "restartPending"
-      ],
+      "required": ["revisions", "desired", "active", "restartPending"],
       "properties": {
         "revisions": {
           "description": "How many revisions the ledger holds.",
@@ -2013,14 +1340,7 @@
         },
         "active": {
           "description": "The revision a gateway last compiled and activated; null until one has.",
-          "oneOf": [
-            {
-              "$ref": "#/$defs/revisionId"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "oneOf": [{"$ref": "#/$defs/revisionId"}, {"type": "null"}]
         },
         "restartPending": {
           "description": "The desired revision is not the active one: a gateway starting from the ledger activates it.",
@@ -2032,55 +1352,23 @@
       "description": "One revision as the ledger records it, without its actor's identity or any document content.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "revision",
-        "sequence",
-        "recordHash",
-        "operation",
-        "actorKind",
-        "activation",
-        "recordedAtMs",
-        "appliedOnline",
-        "changedSections",
-        "riskCodes",
-        "bundle"
-      ],
+      "required": ["revision", "sequence", "recordHash", "operation", "actorKind", "activation", "recordedAtMs", "appliedOnline", "changedSections", "riskCodes", "bundle"],
       "properties": {
-        "revision": {
-          "$ref": "#/$defs/revisionId"
-        },
-        "sequence": {
-          "type": "integer",
-          "minimum": 1
-        },
+        "revision": {"$ref": "#/$defs/revisionId"},
+        "sequence": {"type": "integer", "minimum": 1},
         "recordHash": {
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
         },
-        "operation": {
-          "enum": [
-            "seed",
-            "apply",
-            "rollback"
-          ]
-        },
+        "operation": {"enum": ["seed", "apply", "rollback"]},
         "rollbackOf": {
           "description": "For a rollback, the revision whose content it restores.",
           "$ref": "#/$defs/revisionId"
         },
-        "actorKind": {
-          "enum": [
-            "principal",
-            "service_token",
-            "system"
-          ]
-        },
+        "actorKind": {"enum": ["principal", "service_token", "system"]},
         "activation": {
           "description": "When the revision takes effect. A seed and an offline rollback are restart: no gateway is running to activate them.",
-          "enum": [
-            "live",
-            "restart"
-          ]
+          "enum": ["live", "restart"]
         },
         "recordedAtMs": {
           "description": "Milliseconds since the Unix epoch, as the writer stamped it.",
@@ -2094,40 +1382,21 @@
         "changedSections": {
           "type": "array",
           "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/configSection"
-          }
+          "items": {"$ref": "#/$defs/configSection"}
         },
         "riskCodes": {
           "type": "array",
           "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/riskCode"
-          }
+          "items": {"$ref": "#/$defs/riskCode"}
         },
         "bundle": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "apiVersion",
-            "name",
-            "profile",
-            "sourceDigest"
-          ],
+          "required": ["apiVersion", "name", "profile", "sourceDigest"],
           "properties": {
-            "apiVersion": {
-              "const": "greengateway.dev/v1alpha1"
-            },
-            "name": {
-              "type": "string"
-            },
-            "profile": {
-              "enum": [
-                "production",
-                "migration",
-                "development"
-              ]
-            },
+            "apiVersion": {"const": "greengateway.dev/v1alpha1"},
+            "name": {"type": "string"},
+            "profile": {"enum": ["production", "migration", "development"]},
             "sourceDigest": {
               "type": "string",
               "pattern": "^sha256:[0-9a-f]{64}$"
@@ -2139,16 +1408,7 @@
     "ledgerRollbackPlan": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "base",
-        "target",
-        "riskCodes",
-        "unacknowledged",
-        "changedSections",
-        "requiredPermissions",
-        "activation",
-        "diff"
-      ],
+      "required": ["base", "target", "riskCodes", "unacknowledged", "changedSections", "requiredPermissions", "activation", "diff"],
       "properties": {
         "base": {
           "description": "The desired revision the rollback was planned against.",
@@ -2162,64 +1422,37 @@
           "description": "The change's risk codes, sorted: each must be named with --acknowledge. Every code is acknowledgeable offline, risk.admin_access_path_removed included.",
           "type": "array",
           "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/riskCode"
-          }
+          "items": {"$ref": "#/$defs/riskCode"}
         },
         "unacknowledged": {
           "description": "The risk codes --acknowledge did not name.",
           "type": "array",
           "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/riskCode"
-          }
+          "items": {"$ref": "#/$defs/riskCode"}
         },
         "changedSections": {
           "type": "array",
           "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/configSection"
-          }
+          "items": {"$ref": "#/$defs/configSection"}
         },
         "requiredPermissions": {
           "description": "The union of permissions the change would need online. An offline command checks none: filesystem access to the state directory is already full control of the deployment.",
           "type": "array",
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "pattern": "^admin:[a-z:]+$"
-          }
+          "items": {"type": "string", "pattern": "^admin:[a-z:]+$"}
         },
         "activation": {
           "description": "How the change would take effect online; null when it changes nothing. The revision an offline rollback appends is restart-class whatever this is.",
-          "oneOf": [
-            {
-              "enum": [
-                "live",
-                "restart"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "oneOf": [{"enum": ["live", "restart"]}, {"type": "null"}]
         },
-        "diff": {
-          "$ref": "#/$defs/diffResult"
-        }
+        "diff": {"$ref": "#/$defs/diffResult"}
       }
     },
     "diffResult": {
       "description": "A semantic diff between two compiled configurations, as gateway-config computes it (docs/semantic-diff.md); ggctl diff reports it for two bundles. Value-free by construction: only booleans, fixed words and numbers are ever shown; every other value is withheld, and a secret, secret reference or locator is reported only as a changed reference.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "changed",
-        "severity",
-        "riskCodes",
-        "sections",
-        "changes"
-      ],
+      "required": ["changed", "severity", "riskCodes", "sections", "changes"],
       "properties": {
         "changed": {
           "description": "true when any field differs.",
@@ -2233,34 +1466,23 @@
           "description": "Every change's risk codes, sorted and without duplicates.",
           "type": "array",
           "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/riskCode"
-          }
+          "items": {"$ref": "#/$defs/riskCode"}
         },
         "sections": {
           "description": "The sections with a change.",
           "type": "array",
           "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/configSection"
-          }
+          "items": {"$ref": "#/$defs/configSection"}
         },
         "changes": {
           "description": "One entry per field that differs, ordered by section and field.",
           "type": "array",
-          "items": {
-            "$ref": "#/$defs/configChange"
-          }
+          "items": {"$ref": "#/$defs/configChange"}
         }
       }
     },
     "riskSeverity": {
-      "enum": [
-        "none",
-        "low",
-        "medium",
-        "high"
-      ]
+      "enum": ["none", "low", "medium", "high"]
     },
     "riskCode": {
       "description": "A stable risk code. A published code never changes meaning; renaming or removing one requires a new report version.",
@@ -2320,98 +1542,49 @@
     "configChange": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "field",
-        "section",
-        "kind",
-        "class",
-        "effect",
-        "severity",
-        "riskCodes",
-        "value"
-      ],
+      "required": ["field", "section", "kind", "class", "effect", "severity", "riskCodes", "value"],
       "properties": {
         "field": {
           "description": "The stable field identifier: an environment setting name for a deployment setting, or a dotted document path for a bundle or resource member.",
           "type": "string",
           "pattern": "^(?:[A-Z][A-Z0-9_]*|[a-z][a-z0-9_]*(?:[.][a-z][a-z0-9_]*)+)$"
         },
-        "section": {
-          "$ref": "#/$defs/configSection"
-        },
+        "section": {"$ref": "#/$defs/configSection"},
         "kind": {
-          "enum": [
-            "added",
-            "removed",
-            "modified"
-          ]
+          "enum": ["added", "removed", "modified"]
         },
         "class": {
           "description": "How the change can take effect (ADR-0008, Change classes).",
-          "enum": [
-            "live",
-            "restart",
-            "coordinated_cutover",
-            "bootstrap",
-            "connection_or_secret",
-            "cluster_operation",
-            "unsupported"
-          ]
+          "enum": ["live", "restart", "coordinated_cutover", "bootstrap", "connection_or_secret", "cluster_operation", "unsupported"]
         },
         "effect": {
           "description": "loosened when any facet weakens a control, otherwise unknown when no detector can tell, otherwise tightened or neutral.",
-          "enum": [
-            "loosened",
-            "unknown",
-            "tightened",
-            "neutral"
-          ]
+          "enum": ["loosened", "unknown", "tightened", "neutral"]
         },
-        "severity": {
-          "$ref": "#/$defs/riskSeverity"
-        },
+        "severity": {"$ref": "#/$defs/riskSeverity"},
         "riskCodes": {
           "type": "array",
           "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/riskCode"
-          }
+          "items": {"$ref": "#/$defs/riskCode"}
         },
         "value": {
           "oneOf": [
             {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "display",
-                "before",
-                "after"
-              ],
+              "required": ["display", "before", "after"],
               "properties": {
-                "display": {
-                  "const": "shown"
-                },
-                "before": {
-                  "$ref": "#/$defs/shownValue"
-                },
-                "after": {
-                  "$ref": "#/$defs/shownValue"
-                }
+                "display": {"const": "shown"},
+                "before": {"$ref": "#/$defs/shownValue"},
+                "after": {"$ref": "#/$defs/shownValue"}
               }
             },
             {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "display"
-              ],
+              "required": ["display"],
               "properties": {
-                "display": {
-                  "enum": [
-                    "withheld",
-                    "reference"
-                  ]
-                }
+                "display": {"enum": ["withheld", "reference"]}
               }
             }
           ]
@@ -2420,69 +1593,33 @@
           "description": "For a collection: how many entries were added, removed and changed. Entry names are never reported.",
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "added",
-            "removed",
-            "changed"
-          ],
+          "required": ["added", "removed", "changed"],
           "properties": {
-            "added": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "removed": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "changed": {
-              "type": "integer",
-              "minimum": 0
-            }
+            "added": {"type": "integer", "minimum": 0},
+            "removed": {"type": "integer", "minimum": 0},
+            "changed": {"type": "integer", "minimum": 0}
           }
         }
       },
       "if": {
-        "properties": {
-          "effect": {
-            "enum": [
-              "tightened",
-              "neutral"
-            ]
-          }
-        }
+        "properties": {"effect": {"enum": ["tightened", "neutral"]}}
       },
       "then": {
         "properties": {
-          "riskCodes": {
-            "maxItems": 0
-          },
-          "severity": {
-            "const": "none"
-          }
+          "riskCodes": {"maxItems": 0},
+          "severity": {"const": "none"}
         }
       },
       "else": {
         "properties": {
-          "riskCodes": {
-            "minItems": 1
-          },
-          "severity": {
-            "enum": [
-              "low",
-              "medium",
-              "high"
-            ]
-          }
+          "riskCodes": {"minItems": 1},
+          "severity": {"enum": ["low", "medium", "high"]}
         }
       }
     },
     "shownValue": {
       "description": "A boolean, a fixed word, a number, or the word unbounded.",
-      "type": [
-        "boolean",
-        "string",
-        "number"
-      ]
+      "type": ["boolean", "string", "number"]
     },
     "digest": {
       "description": "An ADR-0004 digest: sha256: and 64 lowercase hexadecimal digits.",
@@ -2498,57 +1635,31 @@
       "description": "A request the gateway refused: its HTTP status, its stable reason and its structured request diagnostics (a stable code, a JSON Pointer into the request and the gateway's fixed message). The free-text error and errors members of the answer are never repeated.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "status"
-      ],
+      "required": ["status"],
       "properties": {
-        "status": {
-          "type": "integer",
-          "minimum": 100,
-          "maximum": 599
-        },
-        "reason": {
-          "$ref": "#/$defs/code"
-        },
+        "status": {"type": "integer", "minimum": 100, "maximum": 599},
+        "reason": {"$ref": "#/$defs/code"},
         "diagnostics": {
           "type": "array",
           "maxItems": 64,
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "code",
-              "pointer"
-            ],
+            "required": ["code", "pointer"],
             "properties": {
-              "code": {
-                "$ref": "#/$defs/code"
-              },
-              "pointer": {
-                "type": "string",
-                "pattern": "^(/([^/~]|~[01])*)*$"
-              },
-              "message": {
-                "type": "string"
-              }
+              "code": {"$ref": "#/$defs/code"},
+              "pointer": {"type": "string", "pattern": "^(/([^/~]|~[01])*)*$"},
+              "message": {"type": "string"}
             }
           }
         },
-        "diagnosticsTruncated": {
-          "const": true
-        }
+        "diagnosticsTruncated": {"const": true}
       }
     },
     "exportResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "written",
-        "valid",
-        "unresolved",
-        "bootstrapInputs",
-        "omittedSettings"
-      ],
+      "required": ["written", "valid", "unresolved", "bootstrapInputs", "omittedSettings"],
       "properties": {
         "written": {
           "description": "The exported bundle is at the --output directory.",
@@ -2558,13 +1669,7 @@
           "description": "The bundle reader accepts the exported bundle as it is.",
           "type": "boolean"
         },
-        "sourceMode": {
-          "enum": [
-            "environment",
-            "bundle",
-            "ledger"
-          ]
-        },
+        "sourceMode": {"enum": ["environment", "bundle", "ledger"]},
         "revision": {
           "description": "The configuration ledger revision exported: the desired one.",
           "$ref": "#/$defs/revisionId"
@@ -2573,18 +1678,10 @@
           "description": "The written bundle as the reader read it back.",
           "$ref": "#/$defs/bundle"
         },
-        "unresolved": {
-          "$ref": "#/$defs/unresolvedValues"
-        },
-        "bootstrapInputs": {
-          "$ref": "#/$defs/settingNames"
-        },
-        "omittedSettings": {
-          "$ref": "#/$defs/settingNames"
-        },
-        "refusal": {
-          "$ref": "#/$defs/changeRefusal"
-        }
+        "unresolved": {"$ref": "#/$defs/unresolvedValues"},
+        "bootstrapInputs": {"$ref": "#/$defs/settingNames"},
+        "omittedSettings": {"$ref": "#/$defs/settingNames"},
+        "refusal": {"$ref": "#/$defs/changeRefusal"}
       }
     },
     "unresolvedValues": {
@@ -2593,48 +1690,25 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "pointer",
-          "reason"
-        ],
+        "required": ["pointer", "reason"],
         "properties": {
-          "pointer": {
-            "type": "string",
-            "pattern": "^(/([^/~]|~[01])*)*$"
-          },
-          "reason": {
-            "enum": [
-              "legacy_inline_secret",
-              "template_value",
-              "not_representable"
-            ]
-          }
+          "pointer": {"type": "string", "pattern": "^(/([^/~]|~[01])*)*$"},
+          "reason": {"enum": ["legacy_inline_secret", "template_value", "not_representable"]}
         }
       }
     },
     "settingNames": {
       "description": "Gateway settings by name, never with a value: host inputs that stay beside a bundle, or settings no bundle holds.",
       "type": "array",
-      "items": {
-        "type": "string",
-        "pattern": "^[A-Z][A-Z0-9_]*$"
-      }
+      "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}
     },
     "deployRenderResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "target",
-        "written",
-        "files"
-      ],
+      "required": ["target", "written", "files"],
       "properties": {
         "target": {
-          "enum": [
-            "compose",
-            "kubernetes",
-            "cloudflare"
-          ]
+          "enum": ["compose", "kubernetes", "cloudflare"]
         },
         "written": {
           "description": "The files are at the --output directory.",
@@ -2672,75 +1746,32 @@
           "description": "Present once the gateway judged the document: the gateway's policy validator found no error, its cross-resource checks included.",
           "type": "boolean"
         },
-        "schemaVersion": {
-          "type": "string"
-        },
-        "sourceDigest": {
-          "$ref": "#/$defs/digest"
-        },
-        "semanticDigest": {
-          "$ref": "#/$defs/digest"
-        },
+        "schemaVersion": {"type": "string"},
+        "sourceDigest": {"$ref": "#/$defs/digest"},
+        "semanticDigest": {"$ref": "#/$defs/digest"},
         "diagnostics": {
           "description": "The validator's diagnostics, as POST /policy/validate reported them.",
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "code",
-              "severity",
-              "pointer",
-              "message",
-              "remediation",
-              "blocks"
-            ],
+            "required": ["code", "severity", "pointer", "message", "remediation", "blocks"],
             "properties": {
-              "code": {
-                "$ref": "#/$defs/code"
-              },
-              "severity": {
-                "enum": [
-                  "error",
-                  "warning",
-                  "risk"
-                ]
-              },
-              "pointer": {
-                "type": "string",
-                "pattern": "^(/([^/~]|~[01])*)*$"
-              },
-              "elementId": {
-                "type": "string"
-              },
-              "message": {
-                "type": "string"
-              },
-              "remediation": {
-                "type": "string"
-              },
+              "code": {"$ref": "#/$defs/code"},
+              "severity": {"enum": ["error", "warning", "risk"]},
+              "pointer": {"type": "string", "pattern": "^(/([^/~]|~[01])*)*$"},
+              "elementId": {"type": "string"},
+              "message": {"type": "string"},
+              "remediation": {"type": "string"},
               "blocks": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": [
-                  "simulation",
-                  "tests",
-                  "publication",
-                  "evidence"
-                ],
+                "required": ["simulation", "tests", "publication", "evidence"],
                 "properties": {
-                  "simulation": {
-                    "type": "boolean"
-                  },
-                  "tests": {
-                    "type": "boolean"
-                  },
-                  "publication": {
-                    "type": "boolean"
-                  },
-                  "evidence": {
-                    "type": "boolean"
-                  }
+                  "simulation": {"type": "boolean"},
+                  "tests": {"type": "boolean"},
+                  "publication": {"type": "boolean"},
+                  "evidence": {"type": "boolean"}
                 }
               }
             }
@@ -2750,27 +1781,14 @@
           "description": "The resources the cross-resource checks read.",
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "complete"
-          ],
+          "required": ["complete"],
           "properties": {
-            "digest": {
-              "$ref": "#/$defs/digest"
-            },
-            "complete": {
-              "type": "boolean"
-            },
-            "unavailable": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/code"
-              }
-            }
+            "digest": {"$ref": "#/$defs/digest"},
+            "complete": {"type": "boolean"},
+            "unavailable": {"type": "array", "items": {"$ref": "#/$defs/code"}}
           }
         },
-        "refusal": {
-          "$ref": "#/$defs/refusal"
-        }
+        "refusal": {"$ref": "#/$defs/refusal"}
       }
     },
     "policyTestResult": {
@@ -2779,29 +1797,17 @@
       "properties": {
         "status": {
           "description": "The run's status, once it completed. Only passed exits 0.",
-          "enum": [
-            "passed",
-            "failed",
-            "incomplete",
-            "error"
-          ]
+          "enum": ["passed", "failed", "incomplete", "error"]
         },
         "results": {
           "description": "The gateway's policy-test-results.v1 report, as it answered it (docs/policy-tests.md).",
           "type": "object",
-          "required": [
-            "schema_version",
-            "status"
-          ],
+          "required": ["schema_version", "status"],
           "properties": {
-            "schema_version": {
-              "const": "policy-test-results.v1"
-            }
+            "schema_version": {"const": "policy-test-results.v1"}
           }
         },
-        "refusal": {
-          "$ref": "#/$defs/refusal"
-        }
+        "refusal": {"$ref": "#/$defs/refusal"}
       }
     },
     "policyExplainResult": {
@@ -2811,98 +1817,49 @@
         "results": {
           "description": "The gateway's policy-simulation-results.v1 document, as it answered it (docs/policy-simulation.md).",
           "type": "object",
-          "required": [
-            "schema_version"
-          ],
+          "required": ["schema_version"],
           "properties": {
-            "schema_version": {
-              "const": "policy-simulation-results.v1"
-            }
+            "schema_version": {"const": "policy-simulation-results.v1"}
           }
         },
-        "refusal": {
-          "$ref": "#/$defs/refusal"
-        }
+        "refusal": {"$ref": "#/$defs/refusal"}
       }
     },
     "policyReplayResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "action"
-      ],
+      "required": ["action"],
       "properties": {
-        "action": {
-          "enum": [
-            "start",
-            "read",
-            "cancel"
-          ]
-        },
+        "action": {"enum": ["start", "read", "cancel"]},
         "job": {
           "description": "The gateway's policy-replay-job.v1 job, as it last answered it (docs/policy-replay.md).",
           "type": "object",
-          "required": [
-            "schema_version",
-            "job_id",
-            "state"
-          ],
+          "required": ["schema_version", "job_id", "state"],
           "properties": {
-            "schema_version": {
-              "const": "policy-replay-job.v1"
-            },
-            "job_id": {
-              "type": "string",
-              "pattern": "^rpl_[0-9a-f]{32}$"
-            },
-            "state": {
-              "enum": [
-                "queued",
-                "running",
-                "completed",
-                "completed_incomplete",
-                "failed",
-                "cancelled",
-                "expired"
-              ]
-            }
+            "schema_version": {"const": "policy-replay-job.v1"},
+            "job_id": {"type": "string", "pattern": "^rpl_[0-9a-f]{32}$"},
+            "state": {"enum": ["queued", "running", "completed", "completed_incomplete", "failed", "cancelled", "expired"]}
           }
         },
         "discarded": {
           "description": "For a cancellation: true when the job had finished and was discarded.",
           "type": "boolean"
         },
-        "refusal": {
-          "$ref": "#/$defs/refusal"
-        }
+        "refusal": {"$ref": "#/$defs/refusal"}
       }
     },
     "evidenceVerifyResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "verdict",
-        "signature",
-        "trusted"
-      ],
+      "required": ["verdict", "signature", "trusted"],
       "properties": {
         "verdict": {
           "description": "integrity_valid when the package is exactly its RFC 8785 bytes and every artifact its manifest names is present, of its defined media type and schema version, and of the stated size and ADR-0004 digest; not_verified for a version, artifact or signature claim this ggctl does not verify.",
-          "enum": [
-            "integrity_valid",
-            "integrity_invalid",
-            "not_verified"
-          ]
+          "enum": ["integrity_valid", "integrity_invalid", "not_verified"]
         },
         "signature": {
           "description": "unsigned without --attestation. With one: valid by a key the trust bundle trusts, over exactly this package; valid_untrusted by a key it does not hold, retired before the signing time or revokes, or when the attestation is too old; invalid; or not_verified, also when the package itself did not pass.",
-          "enum": [
-            "unsigned",
-            "valid",
-            "valid_untrusted",
-            "invalid",
-            "not_verified"
-          ]
+          "enum": ["unsigned", "valid", "valid_untrusted", "invalid", "not_verified"]
         },
         "trusted": {
           "description": "True only when the verdict is integrity_valid and the signature is valid. It does not show that the gateway's history or audit sources were complete or untampered.",
@@ -2912,42 +1869,24 @@
           "description": "Who signed the package and when, present only when trusted.",
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "keyId",
-            "signedAt"
-          ],
+          "required": ["keyId", "signedAt"],
           "properties": {
             "keyId": {
               "description": "The SHA-256 of the key's DER SubjectPublicKeyInfo.",
               "type": "string",
               "pattern": "^sha256:[0-9a-f]{64}$"
             },
-            "signedAt": {
-              "type": "string"
-            }
+            "signedAt": {"type": "string"}
           }
         },
         "package": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "schemaVersion",
-            "generatedAt",
-            "size",
-            "sourceDigest"
-          ],
+          "required": ["schemaVersion", "generatedAt", "size", "sourceDigest"],
           "properties": {
-            "schemaVersion": {
-              "const": "policy-evidence.v1"
-            },
-            "generatedAt": {
-              "type": "string"
-            },
-            "size": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 4194304
-            },
+            "schemaVersion": {"const": "policy-evidence.v1"},
+            "generatedAt": {"type": "string"},
+            "size": {"type": "integer", "minimum": 0, "maximum": 4194304},
             "sourceDigest": {
               "description": "The ADR-0004 source digest of the file's bytes (application/vnd.greengateway.policy-evidence+json, policy-evidence.v1).",
               "$ref": "#/$defs/digest"
@@ -2959,38 +1898,14 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "name",
-              "mediaType",
-              "schemaVersion",
-              "digest",
-              "size",
-              "verified"
-            ],
+            "required": ["name", "mediaType", "schemaVersion", "digest", "size", "verified"],
             "properties": {
-              "name": {
-                "enum": [
-                  "report",
-                  "analysis",
-                  "report_markdown"
-                ]
-              },
-              "mediaType": {
-                "type": "string"
-              },
-              "schemaVersion": {
-                "type": "string"
-              },
-              "digest": {
-                "$ref": "#/$defs/digest"
-              },
-              "size": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "verified": {
-                "type": "boolean"
-              }
+              "name": {"enum": ["report", "analysis", "report_markdown"]},
+              "mediaType": {"type": "string"},
+              "schemaVersion": {"type": "string"},
+              "digest": {"$ref": "#/$defs/digest"},
+              "size": {"type": "integer", "minimum": 0},
+              "verified": {"type": "boolean"}
             }
           }
         },
@@ -2998,23 +1913,10 @@
           "description": "The report's own completeness statement, for a package whose integrity verified.",
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "completeness",
-            "limitations"
-          ],
+          "required": ["completeness", "limitations"],
           "properties": {
-            "completeness": {
-              "enum": [
-                "complete",
-                "incomplete"
-              ]
-            },
-            "limitations": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/code"
-              }
-            }
+            "completeness": {"enum": ["complete", "incomplete"]},
+            "limitations": {"type": "array", "items": {"$ref": "#/$defs/code"}}
           }
         }
       }
