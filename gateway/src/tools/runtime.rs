@@ -2013,7 +2013,7 @@ fn principal_from_tool_context(context: &ToolInvocationContext) -> Option<Princi
 }
 
 /// The principal the tool lane judges for an invocation's `actor`: one of the
-/// three modes the runtime projects, or none, which the lane judges as
+/// four modes a principal authenticates by, or none, which the lane judges as
 /// anonymous. Policy replay (#243) projects a recorded tool invocation's actor
 /// through this same function, so a replayed tool decision cannot read the
 /// actor differently from the invocation it replays. It carries no
@@ -2041,6 +2041,7 @@ fn auth_method_from_audit_mode(auth_mode: &str) -> Option<AuthMethod> {
         crate::rbac::rule::AUTH_METHOD_BEARER_TOKEN => Some(AuthMethod::Bearer),
         crate::rbac::rule::AUTH_METHOD_SESSION_COOKIE => Some(AuthMethod::Cookie),
         crate::rbac::rule::AUTH_METHOD_SERVICE_TOKEN => Some(AuthMethod::ServiceToken),
+        crate::rbac::rule::AUTH_METHOD_CLIENT_CERTIFICATE => Some(AuthMethod::ClientCertificate),
         _ => None,
     }
 }

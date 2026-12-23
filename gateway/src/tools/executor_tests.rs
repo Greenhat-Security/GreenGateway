@@ -4564,6 +4564,56 @@ async fn single_dot_path_placeholder_arg_is_rejected_before_network() {
     .await;
 }
 
+fn joined_segment_tool(path_template: &str) -> Value {
+    let mut tool = tenant_config_tool();
+    tool["upstream"]["path_template"] = json!(path_template);
+    tool
+}
+
+/// Empty arguments beside literal dots spell a dot segment that no argument is
+/// by itself. Without the refusal, URL parsing would collapse it, dropping the
+/// segment before it, and send the call to another path.
+#[tokio::test]
+async fn arguments_that_leave_a_dot_segment_are_rejected_before_network() {
+    for (template, rejected) in [
+        ("/v1/files/{tenant_id}.{config_name}", "config_name"),
+        ("/v1/files/{tenant_id}.{config_name}.", "config_name"),
+        ("/v1/files/.{tenant_id}.{config_name}/raw", "config_name"),
+        (
+            "/v1/files/{tenant_id}%2e%2E{config_name}/raw",
+            "config_name",
+        ),
+    ] {
+        assert_dot_segment_rejected_before_network(
+            joined_segment_tool(template),
+            "get_tenant_config",
+            json!({ "tenant_id": "", "config_name": "" }),
+            rejected,
+        )
+        .await;
+    }
+}
+
+#[test]
+fn dots_beside_arguments_still_render() {
+    let definition = tool_definition(
+        joined_segment_tool("/v1/files/{tenant_id}.{config_name}"),
+        "get_tenant_config",
+    );
+    for (tenant_id, config_name, expected) in [
+        ("report", "json", "/v1/files/report.json"),
+        ("a..b", "", "/v1/files/a%2E%2Eb."),
+        ("", "env", "/v1/files/.env"),
+    ] {
+        let rendered = render_path_template(
+            &definition,
+            &json!({ "tenant_id": tenant_id, "config_name": config_name }),
+        )
+        .expect("the path renders");
+        assert_eq!(rendered, expected);
+    }
+}
+
 #[tokio::test]
 async fn a_rendered_path_tool_policy_would_refuse_is_refused_at_rendering_before_network() {
     // A rendered request never passes inbound request admission, so rendering
@@ -4645,6 +4695,7 @@ async fn non_dot_segment_path_placeholder_args_with_dots_are_accepted_and_encode
         ("v1.2.3", "/v1/widgets/v1%2E2%2E3?include_details=true"),
         ("file.txt", "/v1/widgets/file%2Etxt?include_details=true"),
         (".hidden", "/v1/widgets/%2Ehidden?include_details=true"),
+        ("..;", "/v1/widgets/%2E%2E%3B?include_details=true"),
     ] {
         let (addr, server) = one_request_server(StatusCode::OK, b"safe").await;
         let (executor, _capture) = executor_for_tools(

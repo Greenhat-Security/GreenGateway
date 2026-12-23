@@ -1401,8 +1401,8 @@ fn a_tool_invocation_replays_through_the_tool_lane_projection() {
     )
     .expect("evaluates");
     assert_eq!(bearer.effect(), PolicyEffect::Allow);
-    // The tool runtime does not project a client-certificate actor, so the
-    // tool lane judged that caller anonymous, and replay does too.
+    // The tool runtime projects a client-certificate actor like any other, and
+    // replay judges the caller through the same projection.
     let certificate = evaluate_tool(
         &policy,
         &facts(PrincipalRecord::Authenticated(recorded_principal(
@@ -1411,7 +1411,7 @@ fn a_tool_invocation_replays_through_the_tool_lane_projection() {
         ))),
     )
     .expect("evaluates");
-    assert_eq!(certificate.reason(), ToolReason::RoleNotAllowed);
+    assert_eq!(certificate.effect(), PolicyEffect::Allow);
     let unknown = evaluate_tool(&policy, &facts(PrincipalRecord::NotRecorded)).expect("evaluates");
     assert_eq!(unknown.logical(), LogicalDecision::Indeterminate);
 }

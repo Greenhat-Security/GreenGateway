@@ -1,6 +1,9 @@
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
     time::{Duration, Instant},
 };
 
@@ -110,6 +113,11 @@ impl SessionValidator for ServiceTokenValidator {
             return result.into_principal();
         }
 
+        // Read before the store: a revoke that commits after the store has
+        // answered invalidates first, and this result must not then be
+        // cached behind it.
+        let generation = self.cache.generation();
+
         // The store contract runs its blocking work off the request
         // executors; awaiting here keeps request handling responsive while
         // the verification stays authoritative.
@@ -129,8 +137,13 @@ impl SessionValidator for ServiceTokenValidator {
             TokenVerification::Invalid(_) => None,
         };
         let cached = CachedVerification::from_verification(verification);
-        self.cache
-            .insert(cache_key, cached.clone(), revision, lifetime_cap);
+        self.cache.insert(
+            cache_key,
+            cached.clone(),
+            revision,
+            generation,
+            lifetime_cap,
+        );
         cached.into_principal()
     }
 
@@ -166,6 +179,8 @@ impl SessionValidator for ServiceTokenValidator {
 
 struct ServiceTokenVerificationCache {
     ttl: Duration,
+    /// Advanced, under the `inner` lock, by every invalidation.
+    generation: AtomicU64,
     inner: Mutex<HashMap<String, CacheEntry<CachedVerification>>>,
 }
 
@@ -193,6 +208,7 @@ impl ServiceTokenVerificationCache {
     fn new(ttl: Duration) -> Self {
         Self {
             ttl,
+            generation: AtomicU64::new(0),
             inner: Mutex::new(HashMap::new()),
         }
     }
@@ -210,14 +226,25 @@ impl ServiceTokenVerificationCache {
 
     #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // Reached through `invalidate_all`.
     fn clear(&self) {
-        self.inner_guard().clear();
+        let mut inner = self.inner_guard();
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        inner.clear();
     }
 
+    /// What a verification reads before it asks the store, and hands back to
+    /// `insert`.
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    /// Drops the result instead when anything was invalidated since
+    /// `generation` was read: the store may have answered before that change.
     fn insert(
         &self,
         key: String,
         value: CachedVerification,
         revision: Option<i64>,
+        generation: u64,
         lifetime_cap: Option<Duration>,
     ) {
         let now = Instant::now();
@@ -226,6 +253,9 @@ impl ServiceTokenVerificationCache {
         // is not the authority's.
         let ttl = lifetime_cap.map_or(self.ttl, |cap| cap.min(self.ttl));
         let mut inner = self.inner_guard();
+        if self.generation() != generation {
+            return;
+        }
         inner.retain(|_, entry| entry.is_fresh(now));
         if inner.len() >= SERVICE_TOKEN_CACHE_MAX_ENTRIES {
             if let Some(oldest_key) = inner
@@ -241,6 +271,7 @@ impl ServiceTokenVerificationCache {
 
     fn invalidate_token_id(&self, token_id: &str) {
         let mut inner = self.inner_guard();
+        self.generation.fetch_add(1, Ordering::SeqCst);
         inner.retain(|_, entry| match &entry.value {
             CachedVerification::Valid(valid) => valid.id != token_id,
             CachedVerification::Invalid(_) => true,
@@ -1127,6 +1158,48 @@ mod tests {
             store.verify_calls.load(Ordering::SeqCst),
             2,
             "the round-trip's own duration was not credited to the token"
+        );
+    }
+
+    /// A revoke can commit while a verification that read the token as live
+    /// is still on its way back. Its invalidation finds nothing to remove
+    /// yet, so the late result must not be cached after it.
+    #[tokio::test]
+    async fn a_verification_that_an_invalidation_overtook_is_not_cached() {
+        let store = Arc::new(SlowExpiringStore::default());
+        let validator_store: Arc<dyn ServiceTokenStore> = store.clone();
+        let validator = Arc::new(ServiceTokenValidator::new(
+            validator_store,
+            Duration::from_secs(60),
+        ));
+        let token = "ggw_overtaken-token".to_owned();
+
+        let in_flight = {
+            let validator = Arc::clone(&validator);
+            let token = token.clone();
+            tokio::spawn(async move {
+                validator
+                    .validate_session(&SessionCredential::Bearer(token))
+                    .await
+            })
+        };
+        while store.verify_calls.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        validator.invalidate_token_id("tok-slow");
+        in_flight
+            .await
+            .expect("the request should not panic")
+            .expect("the request that overlapped the change is answered from the store");
+
+        validator
+            .validate_session(&SessionCredential::Bearer(token))
+            .await
+            .expect("the store still answers");
+        assert_eq!(
+            store.verify_calls.load(Ordering::SeqCst),
+            2,
+            "the next request asks the store again"
         );
     }
 

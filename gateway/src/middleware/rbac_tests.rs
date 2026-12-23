@@ -1660,7 +1660,14 @@ fn route_prefix_matches_only_at_segment_boundary() {
 
 #[tokio::test]
 async fn unsafe_paths_fail_closed_with_unsafe_path_reason() {
-    for path in ["/data/../admin", "/data/..\\admin", "/%61dmin", "/a/./b"] {
+    for path in [
+        "/data/../admin",
+        "/data/..\\admin",
+        "/%61dmin",
+        "/a/./b",
+        "/data/..;/admin",
+        "/admin;x/secrets",
+    ] {
         let (state, capture) = test_state(
             test_policy(
                 DefaultAction::Allow,

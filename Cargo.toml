@@ -43,7 +43,7 @@ http = "1.4.2"
 # enables hyper's HTTP/2 and NOT hyper-util's, which means `axum::serve` keeps
 # refusing an h2 preface on the data and admin listeners.
 # `scripts/check-egress-only.sh` asserts exactly that, by feature name.
-hyper = { version = "1.10.1", default-features = false, features = ["client", "server", "http2"] }
+hyper = { version = "1.10.1", default-features = false, features = ["client", "server", "http1", "http2"] }
 # Already in the graph transitively (axum and reqwest both build on it). Naming
 # it here adds a dependency edge, not a crate, and gives `TokioIo`,
 # `TokioExecutor`, and `TowerToHyperService` by name. `http2` is deliberately

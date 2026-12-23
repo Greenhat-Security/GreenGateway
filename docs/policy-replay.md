@@ -361,8 +361,9 @@ An operational probe whose observation was suppressed
 - **Egress.** Never recorded. No record names the destination a request
   connected to or what it resolved to.
 - **Tool callers.** A tool-rule decision record names the actor the tool
-  runtime projected, which for a client certificate is none: the record names
-  no actor, and replay judges that caller anonymous, as the lane did.
+  runtime projected. Up to 2.0.0-rc.1 that was none for a client certificate:
+  such a record names no actor, and replay judges that caller anonymous, as
+  the lane did then.
 
 ## Replaying a context
 
@@ -422,9 +423,10 @@ reconstructed.
 
 **Tool lane.** A tool invocation's principal is projected the way the live
 tool runtime projects an invocation's actor, through the runtime's own
-function: `bearer_token`, `session_cookie` and `service_token` callers carry
-their identity, and a `client_certificate` caller is judged anonymous there,
-so it is here.
+function: `bearer_token`, `session_cookie`, `service_token` and
+`client_certificate` callers carry their identity. Releases up to 2.0.0-rc.1
+judged a `client_certificate` caller anonymous, so an invocation one of them
+recorded can replay differently now.
 
 **Egress.** A recorded destination is decided with no resolution facts. A
 destination the static checks refuse is refused; one they admit is

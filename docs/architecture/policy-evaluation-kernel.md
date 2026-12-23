@@ -109,10 +109,11 @@ slice does not claim its path/method bounds are already enforced there. Before
 #422 can switch these callers, it must reconcile all such rejection boundaries.
 
 Adapters must capture the consumer's actual identity projection. Runtime
-currently reconstructs a principal from `Actor` only for bearer, cookie and
-service-token modes; a client-certificate actor becomes anonymous there.
-Inventory uses its full authenticated principal. Differential tests pin this
-existing difference; this extraction does not repair or expand it.
+reconstructs a principal from `Actor` for every authentication method: bearer,
+cookie, service token and client certificate. Releases up to 2.0.0-rc.1 left
+the client certificate out, so a caller using one was anonymous to tool rules.
+Inventory uses its full authenticated principal. Tests pin that both see the
+same certificate caller.
 
 Traces bind operation, tool name, projected identity, rendered method/path,
 policy digest, authority, context and semantics versions. They contain none of
@@ -471,7 +472,7 @@ not state the routing classification, is evaluated under both `Contextless`
 and `McpAlias` and is decided only when the two agree; otherwise it is
 `indeterminate` with `missing_mcp_identity`. A tool invocation's principal is projected through the
 tool runtime's own `principal_from_tool_actor`, the function the live lane
-projects an actor with, so a client-certificate caller is anonymous in both.
+projects an actor with, so a client-certificate caller has its identity in both.
 Egress destinations are evaluated with `ResolutionFact::Missing`, because no
 record carries resolution evidence.
 

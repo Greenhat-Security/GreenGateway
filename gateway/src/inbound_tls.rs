@@ -1,9 +1,9 @@
 //! Inbound TLS termination for the gateway's own listeners.
 //!
-//! `axum::serve` is generic over [`axum::serve::Listener`], so terminating TLS
-//! is a listener concern rather than a serving concern. Wrapping the listener
-//! leaves the router, `.with_graceful_shutdown(..)`, and
-//! `into_make_service_with_connect_info::<SocketAddr>()` exactly as they are on
+//! The serve loop in [`crate::lifecycle`] is generic over
+//! [`axum::serve::Listener`], so terminating TLS is a listener concern rather
+//! than a serving concern. Wrapping the listener leaves the router, graceful
+//! shutdown, the connection timeout and the connect info exactly as they are on
 //! the plaintext path -- which matters, because `ConnectInfo` is how
 //! [`crate::client_ip`] learns the peer address and graceful shutdown is what
 //! the WebSocket transport's drain behaviour depends on.
@@ -54,7 +54,6 @@ use std::{
 };
 
 use arc_swap::ArcSwap;
-use axum::{extract::connect_info::Connected, serve::IncomingStream};
 use cap_std::{ambient_authority, fs::Dir};
 use notify::{RecursiveMode, Watcher};
 use serde_json::json;
@@ -498,7 +497,7 @@ impl InboundTlsBindings {
 
 /// A bound listener, before or after TLS wrapping.
 ///
-/// Both variants are handed to the same `axum::serve` call in
+/// Both variants are handed to the same serve loop in
 /// [`crate::lifecycle::serve_router_with_shutdown`]; only the `Listener`
 /// implementation differs. Keeping the two arms one call apart is what makes
 /// "TLS is off by default and the plaintext path is unchanged" checkable rather
@@ -1562,7 +1561,7 @@ fn spawn_sighup_reload_task(
 /// An `axum::serve::Listener` that yields connections whose TLS handshake has
 /// already completed.
 ///
-/// Construct with [`TlsListener::wrap`]. Dropping it -- which `axum::serve`
+/// Construct with [`TlsListener::wrap`]. Dropping it -- which the serve loop
 /// does once graceful shutdown finishes -- stops accepting and abandons every
 /// handshake still in progress. Established connections are unaffected; they
 /// belong to the serve loop by then and drain on the usual path.
@@ -1623,7 +1622,7 @@ impl axum::serve::Listener for TlsListener {
                 // dropped, so an open listener whose channel closed means the
                 // task stopped unexpectedly. `Listener::accept` has no way to
                 // report that, and inventing a connection would be far worse
-                // than serving none, so park: `axum::serve` still selects on
+                // than serving none, so park: the serve loop still selects on
                 // graceful shutdown, and the process stays killable.
                 tracing::error!(
                     listen_addr = %self.local_addr,
@@ -1751,7 +1750,7 @@ async fn accept_loop(
 
 /// A TLS connection, plus whatever identity its client certificate carried.
 ///
-/// The identity has to ride on something that reaches `axum::serve`, and the
+/// The identity has to ride on something that reaches the serve loop, and the
 /// only two things that do are the listener's `Io` and its `Addr`. It rides on
 /// the `Io`, so that `Addr` stays `SocketAddr` and every existing
 /// `ConnectInfo<SocketAddr>` consumer -- `crate::client_ip` above all -- keeps
@@ -1821,8 +1820,7 @@ impl AsyncWrite for InboundTlsStream {
 
 /// What every listener, TLS or not, tells the router about a connection.
 ///
-/// `axum::serve` allows exactly one connect-info type, and
-/// `ConnectInfo<SocketAddr>` was already spoken for. So this carries both, and
+/// `ConnectInfo<SocketAddr>` was already spoken for, so this carries both, and
 /// `crate::lifecycle::spread_inbound_connect_info` splits it back into the
 /// `ConnectInfo<SocketAddr>` the rest of the gateway reads plus a separate
 /// identity extension. The alternative -- changing every
@@ -1835,26 +1833,34 @@ pub(crate) struct InboundConnectInfo {
     pub(crate) client_identity: Option<VerifiedClientIdentity>,
 }
 
-impl Connected<IncomingStream<'_, TcpListener>> for InboundConnectInfo {
-    fn connect_info(stream: IncomingStream<'_, TcpListener>) -> Self {
+/// A connection that can say what the router should know about it.
+///
+/// Asked once per connection, by the serve loop in `crate::lifecycle`, before
+/// the first request is read.
+pub(crate) trait InboundIo: AsyncRead + AsyncWrite + Unpin + Send + 'static {
+    fn connect_info(&self, peer_addr: SocketAddr) -> InboundConnectInfo;
+}
+
+impl InboundIo for TcpStream {
+    fn connect_info(&self, peer_addr: SocketAddr) -> InboundConnectInfo {
         // Streaming bodies produce small frames across separate polls. Do not
         // hold a frame behind Nagle while the peer delays its acknowledgement.
-        let _ = stream.io().set_nodelay(true);
+        let _ = self.set_nodelay(true);
         // A plaintext listener never requested a certificate and can never have
         // verified one, so there is nothing here to make conditional.
-        Self {
-            peer_addr: *stream.remote_addr(),
+        InboundConnectInfo {
+            peer_addr,
             client_identity: None,
         }
     }
 }
 
-impl Connected<IncomingStream<'_, TlsListener>> for InboundConnectInfo {
-    fn connect_info(stream: IncomingStream<'_, TlsListener>) -> Self {
-        let _ = stream.io().inner.get_ref().0.set_nodelay(true);
-        Self {
-            peer_addr: *stream.remote_addr(),
-            client_identity: stream.io().client_identity.clone(),
+impl InboundIo for InboundTlsStream {
+    fn connect_info(&self, peer_addr: SocketAddr) -> InboundConnectInfo {
+        let _ = self.inner.get_ref().0.set_nodelay(true);
+        InboundConnectInfo {
+            peer_addr,
+            client_identity: self.client_identity.clone(),
         }
     }
 }

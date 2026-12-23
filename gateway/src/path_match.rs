@@ -84,6 +84,18 @@ mod tests {
     }
 
     #[test]
+    fn path_parameters_are_unsafe() {
+        // The bypass shape: neither matches the protected prefix here, while
+        // an upstream that removes path parameters serves it.
+        for path in ["/public/..;/admin/secrets", "/admin;x/secrets"] {
+            assert!(!path_prefix_matches(path, "/admin"), "{path}");
+            assert!(is_unsafe_request_path(path), "{path}");
+        }
+        assert!(is_unsafe_request_path("/admin/secrets;x=1"));
+        assert!(is_unsafe_request_path("/;/admin"));
+    }
+
+    #[test]
     fn unsafe_paths_include_encoding_dot_segments_and_backslashes() {
         for path in [
             "/%61dmin",

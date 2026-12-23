@@ -34,12 +34,18 @@
       "function": "path_match::is_unsafe_request_path",
       "start_marker": "pub fn is_unsafe_request_path(",
       "end_marker": "\n}\n",
-      "source_sha256": "f7040db0b73e9add28ac4c58d91f58124f762ed6b2627289dc8eea7b1683c602",
+      "source_sha256": "5c057dc3e84b016966d39faba385175d4ca8812e70bed0e87cc690c887d9f7f2",
       "tests": [
         "path_match::tests::empty_interior_segments_are_unsafe_but_ordinary_paths_are_not",
+        "path_match::tests::path_parameters_are_unsafe",
         "path_match::tests::unsafe_paths_include_encoding_dot_segments_and_backslashes"
       ],
       "mutations": [
+        {
+          "id": "allow-path-parameter",
+          "old": "|| path.contains(';')",
+          "new": "|| false"
+        },
         {
           "id": "allow-backslash",
           "old": "|| path.contains('\\\\')",

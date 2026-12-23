@@ -10,10 +10,16 @@ use std::{
 };
 
 use axum::{
+    body::Body,
     extract::{ConnectInfo, Request},
     middleware::Next,
     response::Response,
     Extension, Router,
+};
+use hyper::body::Incoming;
+use hyper_util::{
+    rt::{TokioIo, TokioTimer},
+    service::TowerToHyperService,
 };
 use serde_json::json;
 use time::OffsetDateTime;
@@ -21,6 +27,7 @@ use tokio_util::{
     sync::CancellationToken,
     task::{task_tracker::TaskTrackerToken, TaskTracker},
 };
+use tower::ServiceExt as _;
 
 #[cfg(test)]
 use crate::inbound_tls::ConnectionScheme;
@@ -28,12 +35,27 @@ use crate::{
     audit,
     auth::VerifiedClientIdentity,
     config,
-    inbound_tls::{BoundListener, InboundConnectInfo, InboundTlsBindings},
+    inbound_tls::{BoundListener, InboundConnectInfo, InboundIo, InboundTlsBindings},
 };
 
 const STARTING: u8 = 0;
 const READY: u8 = 1;
 const DRAINING: u8 = 2;
+
+/// Longest a data or admin connection may take to deliver a complete request
+/// head.
+///
+/// hyper starts this clock when it begins waiting for a request, so it bounds
+/// three things: a new connection that never speaks, a head sent a byte at a
+/// time, and a keep-alive connection sitting idle between requests. It does not
+/// run while a request is being handled, while a response is streaming, or on a
+/// connection that became a WebSocket.
+///
+/// The idle case sets the value. A load balancer that reuses connections must
+/// give up on an idle one before the gateway does, or it can send a request into
+/// a connection that is closing. Common balancers keep idle connections for 60
+/// seconds, so this is longer than that.
+const REQUEST_HEAD_TIMEOUT: Duration = Duration::from_secs(75);
 
 pub(crate) type BackgroundShutdown = Pin<Box<dyn Future<Output = ()> + Send>>;
 
@@ -879,10 +901,11 @@ fn gateway_event(event_type: &'static str, payload: serde_json::Value) -> audit:
 
 /// Serves `app` on `listener` until `shutdown` is cancelled.
 ///
-/// The two arms are deliberately the same `axum::serve` call: the router, the
-/// `ConnectInfo<SocketAddr>` extractor `crate::client_ip` depends on, and
-/// graceful shutdown are identical whether or not the listener terminates TLS.
-/// TLS is a `Listener` implementation here, not a second serving path.
+/// The two arms are deliberately the same serve loop: the router, the
+/// `ConnectInfo<SocketAddr>` extractor `crate::client_ip` depends on, the
+/// connection timeout and graceful shutdown are identical whether or not the
+/// listener terminates TLS. TLS is a `Listener` implementation here, not a
+/// second serving path.
 ///
 /// Both arms also go through [`spread_inbound_connect_info`], which is what
 /// keeps `ConnectInfo<SocketAddr>` meaning what it has always meant while a
@@ -896,18 +919,84 @@ pub(crate) async fn serve_router_with_shutdown(
     shutdown: CancellationToken,
 ) -> std::io::Result<()> {
     let app = app.layer(axum::middleware::from_fn(spread_inbound_connect_info));
-    let service = app.into_make_service_with_connect_info::<InboundConnectInfo>();
     match listener {
         BoundListener::Plain(listener) => {
-            axum::serve(listener, service)
-                .with_graceful_shutdown(shutdown.cancelled_owned())
-                .await
+            serve_connections(listener, app, shutdown, REQUEST_HEAD_TIMEOUT).await;
         }
         BoundListener::Tls(listener) => {
-            axum::serve(listener, service)
-                .with_graceful_shutdown(shutdown.cancelled_owned())
-                .await
+            serve_connections(listener, app, shutdown, REQUEST_HEAD_TIMEOUT).await;
         }
+    }
+    Ok(())
+}
+
+/// Accepts connections and serves HTTP/1.1 on each until `shutdown` is
+/// cancelled, then waits for the connections still open to finish.
+///
+/// This does what `axum::serve(..).with_graceful_shutdown(..)` does, with one
+/// addition. `axum::serve` gives hyper no timer, which silently turns off
+/// hyper's own request-head timeout, and offers no way to supply one. A caller
+/// nobody has authenticated could then hold a socket for ever by sending half a
+/// request head, or nothing.
+async fn serve_connections<L>(
+    mut listener: L,
+    app: Router,
+    shutdown: CancellationToken,
+    request_head_timeout: Duration,
+) where
+    L: axum::serve::Listener<Addr = SocketAddr>,
+    L::Io: InboundIo,
+{
+    let connections = TaskTracker::new();
+    loop {
+        let (io, peer_addr) = tokio::select! {
+            accepted = listener.accept() => accepted,
+            () = shutdown.cancelled() => break,
+        };
+        connections.spawn(serve_connection(
+            io,
+            peer_addr,
+            app.clone(),
+            shutdown.clone(),
+            request_head_timeout,
+        ));
+    }
+
+    drop(listener);
+    connections.close();
+    connections.wait().await;
+}
+
+async fn serve_connection<Io: InboundIo>(
+    io: Io,
+    peer_addr: SocketAddr,
+    app: Router,
+    shutdown: CancellationToken,
+    request_head_timeout: Duration,
+) {
+    let info = io.connect_info(peer_addr);
+    let service = TowerToHyperService::new(app.map_request(
+        move |mut request: axum::http::Request<Incoming>| {
+            request.extensions_mut().insert(ConnectInfo(info.clone()));
+            request.map(Body::new)
+        },
+    ));
+    let connection = hyper::server::conn::http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(request_head_timeout)
+        .serve_connection(TokioIo::new(io), service)
+        .with_upgrades();
+    tokio::pin!(connection);
+
+    let result = tokio::select! {
+        result = connection.as_mut() => result,
+        () = shutdown.cancelled() => {
+            connection.as_mut().graceful_shutdown();
+            connection.await
+        }
+    };
+    if let Err(error) = result {
+        tracing::trace!(%error, "connection ended with an error");
     }
 }
 
@@ -1010,6 +1099,87 @@ mod tests {
         );
         assert_eq!(phases.1, (Some(1.0), Some(0.0)), "ready");
         assert_eq!(phases.2, (Some(0.0), Some(1.0)), "draining");
+    }
+
+    /// Starts the real serve loop with a short request-head timeout.
+    async fn serve_with_head_timeout(app: Router, timeout: Duration) -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("test listener should bind");
+        let address = listener.local_addr().expect("address should be available");
+        tokio::spawn(serve_connections(
+            listener,
+            app,
+            CancellationToken::new(),
+            timeout,
+        ));
+        address
+    }
+
+    async fn read_to_close(stream: &mut tokio::net::TcpStream) -> String {
+        let mut received = Vec::new();
+        tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut received))
+            .await
+            .expect("the gateway should close the connection")
+            .expect("the close should be clean");
+        String::from_utf8(received).expect("the response should be text")
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_never_finishes_a_request_head_is_closed() {
+        let app = Router::new().route("/", get(|| async { "ok" }));
+        let address = serve_with_head_timeout(app, Duration::from_millis(200)).await;
+
+        for sent in ["", "GET / HTTP/1.1\r\nHost: gateway\r\nX-Slow: "] {
+            let mut stream = tokio::net::TcpStream::connect(address)
+                .await
+                .expect("client should connect");
+            stream
+                .write_all(sent.as_bytes())
+                .await
+                .expect("the partial head should be sent");
+            let received = read_to_close(&mut stream).await;
+            assert!(!received.contains("200 OK"), "{sent:?} got {received:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_idle_keep_alive_connection_is_closed_after_its_response() {
+        let app = Router::new().route("/", get(|| async { "ok" }));
+        let address = serve_with_head_timeout(app, Duration::from_millis(200)).await;
+        let mut stream = tokio::net::TcpStream::connect(address)
+            .await
+            .expect("client should connect");
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: gateway\r\n\r\n")
+            .await
+            .expect("the request should be sent");
+
+        let received = read_to_close(&mut stream).await;
+        assert!(received.starts_with("HTTP/1.1 200 OK"), "{received:?}");
+    }
+
+    /// The timeout covers the wait for a request, never the work on one.
+    #[tokio::test]
+    async fn a_slow_handler_outlives_the_request_head_timeout() {
+        let app = Router::new().route(
+            "/",
+            get(|| async {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                "finished"
+            }),
+        );
+        let address = serve_with_head_timeout(app, Duration::from_millis(200)).await;
+        let mut stream = tokio::net::TcpStream::connect(address)
+            .await
+            .expect("client should connect");
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: gateway\r\n\r\n")
+            .await
+            .expect("the request should be sent");
+
+        let received = read_to_close(&mut stream).await;
+        assert!(received.ends_with("finished"), "{received:?}");
     }
 
     #[tokio::test]
