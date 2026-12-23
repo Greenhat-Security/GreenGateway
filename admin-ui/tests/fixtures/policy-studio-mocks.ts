@@ -50,7 +50,7 @@ export async function routeWorkbench(page: Page, replay: ReplayFixture = 'observ
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      headers: { ETag: WORKBENCH_LIVE_ETAG },
+      headers: { ETag: WORKBENCH_LIVE_ETAG, 'X-GreenGateway-Policy-Write': 'true' },
       body: JSON.stringify(workbenchPolicy),
     });
   });

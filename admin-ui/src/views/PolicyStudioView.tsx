@@ -139,6 +139,8 @@ export const POLICY_VALIDATE_DEBOUNCE_MS = 400;
 
 const POLICY_READ_PERMISSION = 'admin:policy:read';
 const POLICY_WRITE_PERMISSION = 'admin:policy:write';
+const POLICY_MANAGED_MESSAGE =
+  "This gateway takes its policy from the deployment's configuration, such as a configuration bundle, so it cannot be changed here. Change it there and restart the gateway.";
 const LEAVE_WARNING =
   'This draft has unsaved edits. Leave the Policy Studio and discard them?';
 const CASES_LEAVE_WARNING =
@@ -159,7 +161,10 @@ const STUDIO_VIEWS: ReadonlyArray<{ id: StudioView; label: string }> = [
   { id: 'evidence', label: 'Evidence' },
 ];
 
-type LivePolicy = { policy: PolicyDocument; etag: string };
+// `canWrite` is the gateway's own answer: false for a caller who may not write,
+// and for every caller while the deployment's configuration source, such as a
+// bundle, is the policy's only writer.
+type LivePolicy = { policy: PolicyDocument; etag: string; canWrite: boolean };
 
 // A refusal the operator has to resolve, with the ways out it offers. The
 // local candidate is kept in every one of them.
@@ -217,8 +222,13 @@ export function PolicyStudioView() {
   const capabilities = useAdminCapabilities();
   const [writeRejected, setWriteRejected] = useState(false);
   const canRead = hasAdminPermission(capabilities, POLICY_READ_PERMISSION);
-  const canWrite =
+  const [live, setLive] = useState<LivePolicy | null>(null);
+  const holdsWrite =
     !writeRejected && hasAdminPermission(capabilities, POLICY_WRITE_PERMISSION);
+  // The caller may write policy, yet this deployment takes none through the
+  // admin API. The stored suite and suppressions stay writable.
+  const policyManagedElsewhere = holdsWrite && live !== null && !live.canWrite;
+  const canWrite = holdsWrite && !policyManagedElsewhere;
   const canSimulate =
     canRead && hasAdminPermission(capabilities, POLICY_SIMULATE_PERMISSION);
   const canReplay = canSimulate && hasAdminPermission(capabilities, AUDIT_READ_PERMISSION);
@@ -238,7 +248,6 @@ export function PolicyStudioView() {
     if (canRead) setReadRequested(true);
   }, [canRead]);
 
-  const [live, setLive] = useState<LivePolicy | null>(null);
   const [liveAlert, setLiveAlert] = useState<StudioAlert | null>(null);
   const [draftList, setDraftList] = useState<PolicyDraftList | null>(null);
   const [draftListAlert, setDraftListAlert] = useState<StudioAlert | null>(null);
@@ -331,6 +340,7 @@ export function PolicyStudioView() {
     live !== null && parsed.ok && egressChanged(live.policy, parsed.document);
   const publishBlockers = publicationBlockers({
     canWrite,
+    policyManagedElsewhere,
     isPublished,
     dirty,
     live,
@@ -430,7 +440,9 @@ export function PolicyStudioView() {
   if (!canReadSuggestions) {
     suggestionReviewBlockers.push('Review in draft needs admin:suggestions:read.');
   }
-  if (!canWrite) {
+  if (policyManagedElsewhere) {
+    suggestionReviewBlockers.push(POLICY_MANAGED_MESSAGE);
+  } else if (!canWrite) {
     suggestionReviewBlockers.push('Review in draft needs admin:policy:write, as every draft write does.');
   }
   if (live === null) {
@@ -545,7 +557,7 @@ export function PolicyStudioView() {
         });
         return null;
       }
-      const next = { policy: result.policy, etag: result.etag };
+      const next = { policy: result.policy, etag: result.etag, canWrite: result.canWrite };
       setLive(next);
       setLiveAlert(null);
       return next;
@@ -589,6 +601,20 @@ export function PolicyStudioView() {
       isCurrent = false;
     };
   }, [readRequested, loadLive, loadDraftList]);
+
+  // The live policy may have been read before this caller was granted write.
+  // Ask once more before saying that the deployment owns the policy.
+  const writeRechecked = useRef(false);
+  const lacksWrite =
+    capabilities.status === 'ready' && !hasAdminPermission(capabilities, POLICY_WRITE_PERMISSION);
+  useEffect(() => {
+    if (lacksWrite) {
+      writeRechecked.current = false;
+    } else if (policyManagedElsewhere && !writeRechecked.current) {
+      writeRechecked.current = true;
+      void loadLive();
+    }
+  }, [lacksWrite, policyManagedElsewhere, loadLive]);
 
   // Edits held when the last session ended come back only once the gateway
   // answers their draft to this session. Drafts are owner-scoped and
@@ -1932,7 +1958,9 @@ export function PolicyStudioView() {
     (ownerLimit !== null && ownedDrafts >= ownerLimit);
   // The same conditions in words, for starting a draft from an analyzer's
   // advisory patch.
-  const startDraftBlocker = !canWrite
+  const startDraftBlocker = policyManagedElsewhere
+    ? POLICY_MANAGED_MESSAGE
+      : !canWrite
     ? 'Starting a draft needs admin:policy:write.'
     : live === null
       ? 'The live policy has not been read, so no draft can be pinned to it.'
@@ -1980,7 +2008,16 @@ export function PolicyStudioView() {
             }}
           />
         ) : null}
-        {capabilities.status === 'ready' && canRead && !canWrite ? (
+        {capabilities.status === 'ready' && canRead && policyManagedElsewhere ? (
+          <StudioAlertPanel
+            alert={{
+              title: 'Policy managed outside the admin UI',
+              message: `${POLICY_MANAGED_MESSAGE} You can still validate, simulate, test, replay and analyze it here.`,
+              tone: 'info',
+            }}
+          />
+        ) : null}
+        {capabilities.status === 'ready' && canRead && !holdsWrite ? (
           <StudioAlertPanel
             alert={{
               title: 'Read-only',
@@ -2461,7 +2498,7 @@ export function PolicyStudioView() {
                 candidate={workbenchCandidate}
                 candidateProblem={candidateProblem}
                 canSimulate={canSimulate}
-                canWritePolicy={canWrite}
+                canWritePolicy={holdsWrite}
                 validationBlocker={runBlocker(workbenchCandidate, currentInspection, 'tests')}
                 suiteSource={suiteSource}
                 onSuiteChange={setSuiteSource}
@@ -2506,7 +2543,7 @@ export function PolicyStudioView() {
                   canEditDraft={editable}
                   canAnalyze={canAnalyze}
                   canReplay={canReplay}
-                  canWritePolicy={canWrite}
+                  canWritePolicy={holdsWrite}
                   onShowInEditor={showDiagnostic}
                   startDraftBlocker={startDraftBlocker}
                   onApplyPatch={(document) => {
@@ -3435,6 +3472,7 @@ function CandidatePicker({
 
 function publicationBlockers({
   canWrite,
+  policyManagedElsewhere,
   isPublished,
   dirty,
   live,
@@ -3443,6 +3481,7 @@ function publicationBlockers({
   changesEgress,
 }: {
   canWrite: boolean;
+  policyManagedElsewhere: boolean;
   isPublished: boolean;
   dirty: boolean;
   live: LivePolicy | null;
@@ -3451,7 +3490,8 @@ function publicationBlockers({
   changesEgress: boolean;
 }): string[] {
   const blockers: string[] = [];
-  if (!canWrite) blockers.push('Publishing requires admin:policy:write.');
+  if (policyManagedElsewhere) blockers.push(POLICY_MANAGED_MESSAGE);
+  else if (!canWrite) blockers.push('Publishing requires admin:policy:write.');
   if (isPublished) {
     blockers.push('This draft was already published.');
     return blockers;
