@@ -3,21 +3,6 @@
 //! and the gateway process's implementation of those stages.
 use super::*;
 
-/// Why serving startup stopped.
-#[derive(Debug)]
-pub(crate) enum StartupFailure {
-    /// The configuration compiler refused the environment. No stage ran.
-    Configuration(config::ConfigError),
-    /// `AUTHORITY_EVIDENCE_DURABILITY=required` with nothing to record the
-    /// configuration's activation (issue #425). No stage ran.
-    AuthorityEvidence(crate::authority_events::required::StartupEvidenceRefusal),
-    /// The pinned bundle failed the same reader as the offline tools.
-    Bundle(Vec<gateway_config::bundle::BundleDiagnostic>),
-    StateDirectory(gateway_config::state_dir::StateDirError),
-    /// Preflight, activation or serving failed.
-    Stage(Box<dyn std::error::Error>),
-}
-
 /// The stages of serving startup that do I/O (issue #433, PR 3), run in
 /// order by [`start_serving`] once the configuration compiler has accepted
 /// the environment. Each receives the compiled configuration; none reads
@@ -101,44 +86,6 @@ impl ServingFailure {
     }
 }
 
-/// Reads the secrets a bundle's deployment references, from the operator
-/// aliases its plan declares, with the resolver Connections use.
-///
-/// Every reference is an OAuth client secret or an upstream URL. Both are
-/// opaque text here under the client secret's bound (8 KiB, not empty, no
-/// NUL); the compiler then holds a URL to its own rules.
-fn resolve_references(
-    plan: &config::ConfigPlan,
-    aliases: &[&str],
-) -> Result<
-    Vec<Result<String, gateway_config::bundle::SecretRefusal>>,
-    crate::connections::secret::SecretProviderConfigError,
-> {
-    use crate::connections::secret::{
-        OperatorAliasResolver, SecretPurpose, SecretResolveErrorKind,
-    };
-    use gateway_config::bundle::SecretRefusal;
-
-    let resolver = OperatorAliasResolver::from_config(
-        &plan.connections.connection_secret_aliases,
-        plan.connections.connection_secrets_root.as_ref(),
-    )?;
-    Ok(aliases
-        .iter()
-        .map(|alias| {
-            let secret = resolver
-                .resolve_blocking(alias, SecretPurpose::OAuthClientSecret)
-                .map_err(|error| match error.kind() {
-                    SecretResolveErrorKind::InvalidMaterial => SecretRefusal::InvalidMaterial,
-                    _ => SecretRefusal::Unavailable,
-                })?;
-            std::str::from_utf8(secret.expose())
-                .map(str::to_owned)
-                .map_err(|_| SecretRefusal::InvalidMaterial)
-        })
-        .collect())
-}
-
 /// Serving startup: the configuration compiler, then the stages.
 ///
 /// Source selection checks for competing environment settings before any I/O.
@@ -159,67 +106,9 @@ fn resolve_references(
 /// says it might.
 pub(crate) async fn start_serving<S: StartupStages>(
     stages: &mut S,
-    mut get_var: impl FnMut(&str) -> Result<String, std::env::VarError>,
+    get_var: impl FnMut(&str) -> Result<String, std::env::VarError>,
 ) -> Result<(), StartupFailure> {
-    let selected = config::source::select(&mut get_var).map_err(StartupFailure::Configuration)?;
-    let config = match selected {
-        config::source::SelectedSource::Environment => {
-            config::into_config(config::compile(get_var).map_err(StartupFailure::Configuration)?)
-        }
-        config::source::SelectedSource::Bundle(mount) => {
-            use gateway_config::bundle::{
-                read_bundle, BindRefusal, ProductionValidators, ReadOptions,
-            };
-            let report = read_bundle(
-                &mount.directory,
-                ReadOptions::default(),
-                &ProductionValidators,
-            );
-            let Some(bundle) = report.bundle else {
-                return Err(StartupFailure::Bundle(report.diagnostics));
-            };
-            for warning in report.diagnostics {
-                tracing::warn!(code = warning.code.as_str(), "configuration bundle warning");
-            }
-            let state_path = mount
-                .state_directory(!bundle.deployment.standalone_stores.is_empty())
-                .map_err(StartupFailure::Configuration)?;
-            let directory = state_path
-                .map(|path| {
-                    gateway_config::state_dir::StateDirectory::acquire_for_bundle(
-                        path,
-                        &mount.directory,
-                    )
-                })
-                .transpose()
-                .map_err(StartupFailure::StateDirectory)?;
-            // A deployment whose plan needs what this build does not bind yet,
-            // PostgreSQL, is refused, never served without it.
-            let unavailable = || StartupFailure::Configuration(config::source::mode_unavailable());
-            let mut provider = None;
-            let bound = bundle.bind_mounted(directory, get_var, &mut |plan, aliases| {
-                resolve_references(plan, aliases).unwrap_or_else(|error| {
-                    provider = Some(error);
-                    Vec::new()
-                })
-            });
-            if let Some(error) = provider {
-                return Err(StartupFailure::Stage(Box::new(error)));
-            }
-            let (plan, directory) = bound
-                .map_err(|refusal| match refusal {
-                    BindRefusal::Bundle(diagnostics) => StartupFailure::Bundle(diagnostics),
-                    BindRefusal::Bootstrap(error) => StartupFailure::Configuration(error),
-                })?
-                .ok_or_else(unavailable)?
-                .into_parts();
-            let mut config = config::into_config(plan);
-            config.bundle = Some(
-                config::bundle::BundleAuthority::new(bundle, directory).ok_or_else(unavailable)?,
-            );
-            config
-        }
-    };
+    let config = compile_source(get_var, SecretReferences::Read)?;
     // Held until serving has ended, and with it the lock on the state
     // directory every standalone store of a bundle lives in.
     let _bundle = config.bundle.clone();

@@ -13,6 +13,8 @@ use super::*;
 mod commands;
 pub(super) use commands::*;
 mod secret_files;
+mod source;
+pub(super) use source::*;
 mod stages;
 pub(super) use stages::*;
 #[cfg(feature = "postgres")]
@@ -49,17 +51,8 @@ pub(super) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut stages = ProcessStartup { process_started_at };
     match start_serving(&mut stages, config::process_environment).await {
         Ok(()) => return Ok(()),
-        Err(StartupFailure::Configuration(err)) => {
-            eprintln!("{err}");
-        }
-        Err(StartupFailure::AuthorityEvidence(refusal)) => eprintln!("{refusal}"),
-        Err(StartupFailure::Bundle(diagnostics)) => {
-            for diagnostic in diagnostics {
-                eprintln!("{diagnostic}");
-            }
-        }
-        Err(StartupFailure::StateDirectory(error)) => eprintln!("{}: {error}", error.code()),
         Err(StartupFailure::Stage(error)) => return Err(error),
+        Err(refusal) => eprintln!("{refusal}"),
     }
     std::process::exit(1);
 }

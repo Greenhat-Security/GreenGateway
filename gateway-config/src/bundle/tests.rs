@@ -1604,34 +1604,38 @@ fn an_accepted_bundle_keeps_its_exact_files_in_order() {
         format!("{DEPLOYMENT_YAML}  state:\n    backend: postgres\n").as_bytes(),
     );
     let manifest = server.manifest();
-    let start = manifest
-        .find(
-            "    tools:
-",
-        )
-        .expect("tools declaration");
-    let end = manifest
-        .find(
-            "    connections:
-",
-        )
+    let (head, resources) = manifest
+        .split_once("    policy:\n")
+        .expect("policy declaration");
+    let (_, connections) = resources
+        .split_once("    connections:\n")
         .expect("connections declaration");
     let manifest = format!(
-        "{}    tools:
-      source: server
-{}",
-        &manifest[..start],
-        &manifest[end..]
+        "{head}    policy:\n      source: server\n    tools:\n      source: server\n    connections:\n{connections}"
     );
     server.write("bundle.yaml", manifest.as_bytes());
+    fs::remove_file(server.root.join("policy.json")).expect("policy file should remove");
     fs::remove_file(server.root.join("tools.json")).expect("tools file should remove");
     let read = server.read().bundle.expect("bundle should be read");
     let roles: Vec<_> = read.source_files().iter().map(|file| file.role).collect();
-    assert_eq!(
-        roles,
-        [FileRole::Manifest, FileRole::Deployment, FileRole::Policy]
-    );
+    assert_eq!(roles, [FileRole::Manifest, FileRole::Deployment]);
+    assert!(matches!(read.policy, Some(BundledResource::Server)));
     assert!(matches!(read.tools, Some(BundledResource::Server)));
+
+    // A cluster's PostgreSQL control planes write both, so a bundle that
+    // brings either document would be a second writer.
+    let second = TempBundle::complete("source-files-second-writer");
+    second.write(
+        "deployment.yaml",
+        format!("{DEPLOYMENT_YAML}  state:\n    backend: postgres\n").as_bytes(),
+    );
+    second.write("bundle.yaml", second.manifest().as_bytes());
+    let report = second.read();
+    assert!(report.bundle.is_none());
+    assert_eq!(
+        only_codes(&report),
+        [Code::SourceUnsupported, Code::SourceUnsupported]
+    );
 }
 
 #[test]

@@ -689,7 +689,7 @@ fn load_server_config(
 fn load_certified_chains(
     material: &TlsMaterialSettings,
 ) -> Result<Vec<ServerCertChain>, InboundTlsError> {
-    // The two lists arrive equal in length -- `Config::from_env` rejects a
+    // The two lists arrive equal in length -- `Config::from_env_vars` rejects a
     // count mismatch as a configuration problem, and the reload re-reads the
     // same lists startup validated -- so the zip below yields exactly one key
     // per certificate chain, in the order the operator wrote them. The assert

@@ -21,6 +21,68 @@ use gateway_config::{
 
 const DEADLINE: Duration = Duration::from_secs(20);
 
+/// The administrative locator of the test server, the contract every
+/// PostgreSQL-backed suite here skips on.
+#[cfg(feature = "postgres")]
+fn postgres_locator() -> Option<String> {
+    let file = std::env::var("GATEWAY_TEST_POSTGRES_URL_FILE").ok()?;
+    let contents = fs::read_to_string(file.trim()).ok()?;
+    let locator = contents.trim();
+    (!locator.is_empty()).then(|| locator.to_owned())
+}
+
+/// Runs one administrative statement on the test server.
+#[cfg(feature = "postgres")]
+fn administer(locator: &str, statement: &str) {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+        .block_on(async {
+            let (client, connection) = tokio_postgres::connect(locator, tokio_postgres::NoTls)
+                .await
+                .expect("the test server should accept a connection");
+            let connection = tokio::spawn(connection);
+            client
+                .batch_execute(statement)
+                .await
+                .expect("the statement should run");
+            drop(client);
+            let _ = connection.await;
+        });
+}
+
+/// A database of this test's own, dropped with it.
+#[cfg(feature = "postgres")]
+struct Database {
+    locator: String,
+    name: String,
+}
+
+#[cfg(feature = "postgres")]
+impl Database {
+    fn create(locator: String) -> Self {
+        let name = format!("ggw_bundle_{}", uuid::Uuid::new_v4().simple());
+        administer(&locator, &format!("CREATE DATABASE {name}"));
+        Self { locator, name }
+    }
+
+    fn url(&self) -> String {
+        let (server, _) = self.locator.rsplit_once('/').expect("a database name");
+        format!("{server}/{}", self.name)
+    }
+}
+
+#[cfg(feature = "postgres")]
+impl Drop for Database {
+    fn drop(&mut self) {
+        administer(
+            &self.locator,
+            &format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name),
+        );
+    }
+}
+
 /// Kills a gateway a failed assertion left running.
 struct Gateway(Child);
 
@@ -62,7 +124,11 @@ impl Fixture {
     /// The development scaffold, listening on `address`, with `extra` at the
     /// end of its deployment's `spec`.
     fn write_bundle(&self, address: &str, extra: &str) {
-        let files = init::scaffold(Profile::Development, &init::Answers::default());
+        self.write_scaffold(&init::Answers::default(), address, extra);
+    }
+
+    fn write_scaffold(&self, answers: &init::Answers, address: &str, extra: &str) {
+        let files = init::scaffold(Profile::Development, answers);
         let written = &files
             .iter()
             .find(|file| file.role == FileRole::Deployment)
@@ -85,14 +151,28 @@ impl Fixture {
         }
     }
 
+    /// The gateway with the bundle selected and nothing else in its
+    /// environment.
+    fn command(&self, host_inputs: &[(&str, &str)]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gateway"));
+        command
+            .env_clear()
+            .env("GATEWAY_CONFIG_SOURCE", "bundle")
+            .env("GATEWAY_CONFIG_BUNDLE", self.bundle())
+            .envs(host_inputs.iter().copied());
+        command
+    }
+
     fn start(&self, host_inputs: &[(&str, &str)]) -> Gateway {
+        self.spawn(
+            self.command(host_inputs)
+                .env("GATEWAY_STATE_DIR", self.state()),
+        )
+    }
+
+    fn spawn(&self, command: &mut Command) -> Gateway {
         Gateway(
-            Command::new(env!("CARGO_BIN_EXE_gateway"))
-                .env_clear()
-                .env("GATEWAY_CONFIG_SOURCE", "bundle")
-                .env("GATEWAY_CONFIG_BUNDLE", self.bundle())
-                .env("GATEWAY_STATE_DIR", self.state())
-                .envs(host_inputs.iter().copied())
+            command
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
@@ -259,4 +339,100 @@ fn the_binary_serves_a_scaffolded_bundle_and_records_what_it_activated() {
     let text = stderr(&mut gateway);
     assert!(text.contains("bundle.digest_mismatch"), "{text}");
     assert!(!text.contains("tamper-canary"), "{text}");
+}
+
+/// A cluster bundle on a real database: the migration command runs with none
+/// of the deployment's secrets, and the gateway and the other one-shot
+/// commands refuse to run without them.
+#[cfg(feature = "postgres")]
+#[test]
+fn the_binary_migrates_and_serves_a_cluster_bundle() {
+    let Some(locator) = postgres_locator() else {
+        eprintln!("skipping: GATEWAY_TEST_POSTGRES_URL_FILE names no test database");
+        return;
+    };
+    let answers = init::read_answers(
+        b"apiVersion: greengateway.dev/v1alpha1\nkind: GatewayInitAnswers\nspec:\n  topology: cluster\n",
+        init::AnswersSyntax::Yaml,
+    )
+    .expect("the answers are valid");
+    let database = Database::create(locator);
+    let fixture = Fixture::new();
+    let address = free_address();
+    // `state` is the scaffold's last section.
+    fixture.write_scaffold(
+        &answers,
+        &address,
+        "    postgres:\n      tls_mode: loopback-dev\n  cluster:\n    deployment_id: bundle-test\n  upstream:\n    url: { secret: alias-canary }\n",
+    );
+    let secrets = fixture.0.join("secrets");
+    fs::create_dir(&secrets).expect("the secrets root should be created");
+    fs::set_permissions(&secrets, fs::Permissions::from_mode(0o700))
+        .expect("the secrets root should be private");
+    for (name, material) in [
+        ("database-url", database.url()),
+        // A key file holds exactly 32 bytes.
+        ("rate-limit-key", uuid::Uuid::new_v4().simple().to_string()),
+        ("upstream", "https://upstream.example.test".to_owned()),
+    ] {
+        let file = secrets.join(name);
+        fs::write(&file, material).expect("the secret should be written");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600))
+            .expect("the secret should be private");
+    }
+    let database_url = secrets.join("database-url");
+    let bootstrap = [
+        ("DATABASE_URL_FILE", database_url.to_str().expect("UTF-8")),
+        (
+            "RATE_LIMIT_KEYRING",
+            r#"[{"id":"bundle-test","file":"rate-limit-key","role":"primary"}]"#,
+        ),
+        ("CONNECTION_SECRETS_ROOT", secrets.to_str().expect("UTF-8")),
+    ];
+    let run = |host_inputs: &[(&str, &str)], arguments: &[&str]| {
+        let output = fixture
+            .command(host_inputs)
+            .args(arguments)
+            .output()
+            .expect("the command should run");
+        let text = [output.stdout, output.stderr].concat();
+        let text = String::from_utf8_lossy(&text).into_owned();
+        assert!(!text.contains("canary"), "{text}");
+        (output.status.success(), text)
+    };
+
+    let (ok, text) = run(&[], &["migrate", "check"]);
+    assert!(!ok && text.contains("DATABASE_URL_FILE"), "{text}");
+    let (ok, text) = run(&bootstrap, &["migrate", "check"]);
+    assert!(!ok, "an empty database is not current: {text}");
+    let (ok, text) = run(&bootstrap, &["migrate", "up"]);
+    assert!(ok, "{text}");
+    let (ok, text) = run(&bootstrap, &["migrate", "check"]);
+    assert!(ok, "{text}");
+    for command in [&[][..], &["cluster-members"]] {
+        let (ok, text) = run(&bootstrap, command);
+        assert!(!ok && text.contains("secret.alias_unknown"), "{text}");
+    }
+
+    let aliases =
+        r#"[{"id":"alias-canary","label":"Upstream","source":{"type":"file","key":"upstream"}}]"#;
+    let mut inputs = bootstrap.to_vec();
+    inputs.push(("CONNECTION_SECRET_ALIASES", aliases));
+    // The first policy of a cluster comes from a standalone deployment.
+    let policy = fixture.0.join("policy.json");
+    fs::write(
+        &policy,
+        r#"{"schema_version": "0.1.0", "id": "imported", "default_action": "deny"}"#,
+    )
+    .expect("the policy should be written");
+    let source = fixture.0.join("standalone.env");
+    fs::write(&source, format!("POLICY_FILE={}\n", policy.display()))
+        .expect("the source environment should be written");
+    let from = source.to_str().expect("UTF-8");
+    let (ok, text) = run(&inputs, &["import-standalone", "--from", from, "--apply"]);
+    assert!(ok, "{text}");
+    let mut gateway = fixture.spawn(&mut fixture.command(&inputs));
+    wait_until_live(&mut gateway, &address);
+    let (ok, text) = run(&inputs, &["cluster-members"]);
+    assert!(ok && text.contains("members=1 live=1"), "{text}");
 }

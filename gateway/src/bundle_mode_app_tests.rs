@@ -59,17 +59,43 @@ fn authority() -> Arc<config::bundle::BundleAuthority> {
         sha256_pin(policy.as_bytes()),
         sha256_pin(TOOLS.as_bytes()),
     );
-    let file = |name| FileName::parse(name).expect("a valid name");
-    let report = read_bundle_files(
-        BTreeMap::from([
-            (file("bundle.yaml"), manifest.into_bytes()),
-            (file("deployment.yaml"), DEPLOYMENT.into()),
-            (file("policy.json"), policy.into_bytes()),
-            (file("tools.json"), TOOLS.into()),
-        ]),
-        ReadOptions::default(),
-        &ProductionValidators,
+    read(&[
+        ("bundle.yaml", &manifest),
+        ("deployment.yaml", DEPLOYMENT),
+        ("policy.json", &policy),
+        ("tools.json", TOOLS),
+    ])
+}
+
+/// A cluster's: PostgreSQL writes the policy and tools.
+#[cfg(feature = "postgres")]
+pub(super) fn cluster_authority() -> Arc<config::bundle::BundleAuthority> {
+    let deployment = format!("{DEPLOYMENT}  state:\n    backend: postgres\n");
+    let manifest = format!(
+        concat!(
+            "apiVersion: greengateway.dev/v1alpha1\n",
+            "kind: GatewayBundle\n",
+            "metadata:\n  name: bundle-mode\n",
+            "spec:\n",
+            "  deployment:\n    path: deployment.yaml\n    sha256: \"{}\"\n",
+            "  resources:\n",
+            "    policy:\n      source: server\n",
+            "    tools:\n      source: server\n",
+        ),
+        sha256_pin(deployment.as_bytes()),
     );
+    read(&[("bundle.yaml", &manifest), ("deployment.yaml", &deployment)])
+}
+
+fn read(files: &[(&str, &str)]) -> Arc<config::bundle::BundleAuthority> {
+    let files: BTreeMap<_, _> = files
+        .iter()
+        .map(|(name, text)| {
+            let name = FileName::parse(name).expect("a valid name");
+            (name, text.as_bytes().to_vec())
+        })
+        .collect();
+    let report = read_bundle_files(files, ReadOptions::default(), &ProductionValidators);
     let bundle = report
         .bundle
         .unwrap_or_else(|| panic!("the bundle should read: {:?}", report.diagnostics));

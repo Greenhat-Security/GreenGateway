@@ -43,7 +43,7 @@ pub(crate) async fn run_one_shot_command() -> Result<bool, Box<dyn std::error::E
             initialize_tracing_for_one_shot_commands();
             match storage::migrations::run_if_requested(
                 std::env::args_os().skip(1),
-                config::Config::from_env,
+                migration_config,
             )
             .await?
             {
@@ -90,7 +90,7 @@ pub(crate) async fn run_one_shot_command() -> Result<bool, Box<dyn std::error::E
                 );
             }
         };
-        let config = config::Config::from_env()
+        let config = command_config()
             .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
         let Some(foundation) =
             storage::postgres::PostgresFoundation::start_if_selected(&config).await?
@@ -157,7 +157,7 @@ pub(crate) async fn run_one_shot_command() -> Result<bool, Box<dyn std::error::E
                 .filter(|limit| (1..=100_000).contains(limit))
                 .ok_or("usage: gateway jwt-revocations-cleanup [limit 1-100000]")?,
         };
-        let config = config::Config::from_env()
+        let config = command_config()
             .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
         let Some(foundation) =
             storage::postgres::PostgresFoundation::start_if_selected(&config).await?
@@ -202,7 +202,7 @@ pub(crate) async fn run_one_shot_command() -> Result<bool, Box<dyn std::error::E
                 .filter(|limit| (1..=100_000).contains(limit))
                 .ok_or("usage: gateway rate-limit-buckets-cleanup [limit 1-100000]")?,
         };
-        let config = config::Config::from_env()
+        let config = command_config()
             .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
         let Some(foundation) =
             storage::postgres::PostgresFoundation::start_if_selected(&config).await?
@@ -261,7 +261,7 @@ pub(crate) async fn run_one_shot_command() -> Result<bool, Box<dyn std::error::E
         if std::env::args_os().nth(2).is_some() {
             return Err("usage: gateway cluster-members".into());
         }
-        let config = config::Config::from_env()
+        let config = command_config()
             .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
         let Some(foundation) =
             storage::postgres::PostgresFoundation::start_if_selected(&config).await?
@@ -363,7 +363,7 @@ pub(crate) async fn run_one_shot_command() -> Result<bool, Box<dyn std::error::E
         if std::env::args_os().nth(2).is_some() {
             return Err("usage: gateway maintenance-run".into());
         }
-        let config = config::Config::from_env()
+        let config = command_config()
             .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
         let Some(foundation) =
             storage::postgres::PostgresFoundation::start_if_selected(&config).await?
@@ -523,7 +523,7 @@ pub(crate) async fn run_one_shot_command() -> Result<bool, Box<dyn std::error::E
         initialize_tracing_for_one_shot_commands();
         let request = import::ImportRequest::parse(std::env::args_os().skip(2))
             .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
-        let config = config::Config::from_env()
+        let config = command_config()
             .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
         let report = import::run(&request, &config)
             .await
@@ -572,10 +572,7 @@ pub(crate) async fn run_one_shot_command() -> Result<bool, Box<dyn std::error::E
     // same shape the admin handlers already use for the same manager.
     let maintenance_arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     let maintenance = tokio::task::spawn_blocking(move || {
-        connection_secret_maintenance::run_if_requested(
-            maintenance_arguments,
-            config::Config::from_env,
-        )
+        connection_secret_maintenance::run_if_requested(maintenance_arguments, command_config)
     })
     .await
     .map_err(|error| -> Box<dyn std::error::Error> {

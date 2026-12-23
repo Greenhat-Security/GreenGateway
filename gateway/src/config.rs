@@ -51,13 +51,12 @@ mod revisions;
 
 /// The configuration compiler, its settings, defaults and bounds, and the
 /// setting types it parses, at the paths the gateway names them by. Serving
-/// startup calls `compile` directly and builds from the plan it returns
-/// (`bootstrap::start_serving`); the one-shot commands reach it through
-/// [`Config::from_env`].
+/// startup and the one-shot commands reach it through
+/// `bootstrap::compile_source`, which picks the environment or a bundle.
 pub use gateway_config::compiler::*;
 
 /// The process environment as the configuration compiler reads it. Serving
-/// startup and [`Config::from_env`] both read their configuration inputs
+/// startup and the one-shot commands both read their configuration inputs
 /// through this one reader.
 pub(crate) fn process_environment(name: &str) -> Result<String, VarError> {
     env::var(name)
@@ -82,7 +81,7 @@ pub struct Config {
     ///
     /// Each entry is one mounted certificate file; more than one turns on SNI
     /// selection, with the first entry the default for a client that names no
-    /// recognisable server. Splitting happens in `Config::from_env`, so the
+    /// recognisable server. Splitting happens in `Config::from_env_vars`, so the
     /// count here always equals `tls_key_files`'s count.
     pub tls_cert_files: Option<Vec<String>>,
     /// Private keys for the data listener, positionally paired with
@@ -292,10 +291,6 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_env_vars(process_environment)
-    }
-
     #[cfg(test)]
     pub(crate) fn test_defaults() -> Self {
         Self::from_env_vars(|_| Err(VarError::NotPresent))
@@ -311,6 +306,7 @@ impl Config {
     // the legacy parser read it, parses and validates each block from those
     // values alone, and reports every problem in the order the legacy parser
     // reported them. A `Config` is built only from a plan no stage refused.
+    #[cfg(any(test, feature = "postgres"))]
     pub(crate) fn from_env_vars(
         get_var: impl FnMut(&str) -> Result<String, VarError>,
     ) -> Result<Self, ConfigError> {
@@ -451,7 +447,7 @@ impl Config {
 /// The names travel with the values so a load failure can tell an operator
 /// which variable to fix without the loader having to know whether it is
 /// serving the data or the admin listener. The two lists are positionally
-/// paired and equal in length -- an invariant `Config::from_env` enforces
+/// paired and equal in length -- an invariant `Config::from_env_vars` enforces
 /// before this type is ever built, which is why the loader may zip them
 /// without a runtime count check.
 #[derive(Clone, Copy, Debug)]

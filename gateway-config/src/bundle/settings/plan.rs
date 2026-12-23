@@ -41,6 +41,8 @@ pub(in crate::bundle) struct CompilerInputs {
     pub(in crate::bundle) slots: SecretSlots,
     pub(in crate::bundle) references: Vec<(&'static str, SecretSlot)>,
     bootstrap: BTreeSet<&'static str>,
+    /// Whether the host's bootstrap inputs were read beside the document.
+    host_bound: bool,
     development_listen_default: bool,
     /// False when `spec.admin_login` sets a client member but no
     /// `AUTH_PROVIDERS` entry has the login's provider name.
@@ -82,7 +84,8 @@ pub type ResolveSecrets<'r> =
 /// What serving supplies beside the bundle.
 pub(in crate::bundle) struct HostInputs<'r, 's> {
     pub(in crate::bundle) bootstrap: BTreeMap<&'static str, String>,
-    pub(in crate::bundle) resolve: &'s mut ResolveSecrets<'r>,
+    /// `None` leaves every reference unread, for a caller that serves nothing.
+    pub(in crate::bundle) resolve: Option<&'s mut ResolveSecrets<'r>>,
 }
 
 /// Whether `name` is a bootstrap input no deployment setting asks for: every
@@ -132,7 +135,7 @@ impl Settings {
         host: Option<HostInputs<'_, '_>>,
     ) -> Result<Option<Compiled>, BindRefusal> {
         let (host_bootstrap, resolve) = match host {
-            Some(host) => (Some(host.bootstrap), Some(host.resolve)),
+            Some(host) => (Some(host.bootstrap), host.resolve),
             None => (None, None),
         };
         let Some(mut inputs) =
@@ -237,7 +240,11 @@ impl Settings {
         for setting in &self.values {
             let name = setting.field.environment;
             let value = match (&setting.value, setting.field.sensitivity) {
-                (SettingValue::Word("postgres"), _) if name == compiler::STATE_BACKEND => {
+                // The database's locator is a bootstrap input, which offline
+                // reading does not have.
+                (SettingValue::Word("postgres"), _)
+                    if name == compiler::STATE_BACKEND && !host_bound =>
+                {
                     return Ok(None);
                 }
                 // Each secret member is an empty string in the environment
@@ -306,6 +313,7 @@ impl Settings {
             slots,
             references,
             bootstrap,
+            host_bound,
             development_listen_default,
             login_placed,
         }))
@@ -334,6 +342,7 @@ fn compile_inputs(
     let CompilerInputs {
         slots,
         bootstrap,
+        host_bound,
         development_listen_default,
         login_placed,
         ..
@@ -377,13 +386,12 @@ fn compile_inputs(
                 refuse(None);
             }
             // A host input with no document setting of its own is reported
-            // by its variable: no place in the bundle is at fault.
-            let (host, document): (Vec<_>, Vec<_>) =
-                error.diagnostics().iter().partition(|issue| {
-                    issue
-                        .variable
-                        .is_some_and(|name| bootstrap.contains(name) && is_host_input(name))
-                });
+            // by its variable, set or missing: no place in the bundle is at
+            // fault.
+            let (host, document): (Vec<_>, Vec<_>) = error
+                .diagnostics()
+                .iter()
+                .partition(|issue| *host_bound && issue.variable.is_some_and(is_host_input));
             for issue in document {
                 refuse(issue.variable.and_then(catalog::field));
             }

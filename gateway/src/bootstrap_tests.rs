@@ -218,7 +218,7 @@ fn the_compiler_runs_first_and_alone_and_every_stage_gets_its_one_result() {
     );
 
     // Preflight and activation are given the one compiled result, which
-    // is the configuration `Config::from_env` builds.
+    // is the configuration `Config::from_env_vars` builds.
     let expected = config::Config::from_env_vars(|name| fixture_value(STANDALONE, name))
         .expect("the fixture is valid");
     assert_eq!(stages.preflighted.as_ref(), Some(&expected));
@@ -237,7 +237,7 @@ fn a_refused_configuration_stops_startup_before_any_stage() {
     let Err(StartupFailure::Configuration(error)) = result else {
         panic!("expected the compiler to refuse the configuration, got {result:?}");
     };
-    // The refusal is the one `Config::from_env` reports, problem for
+    // The refusal is the one `Config::from_env_vars` reports, problem for
     // problem and diagnostic for diagnostic ...
     let legacy = config::Config::from_env_vars(|name| fixture_value(&refused, name))
         .expect_err("the fixture is refused");
@@ -406,8 +406,15 @@ fn mounted_bundles_are_checked_before_any_startup_stage() {
     assert_eq!(std::fs::read_dir(&unused_state).unwrap().count(), 1);
 
     write("  state:\n    backend: postgres\n", true);
-    source_reason(true, "GATEWAY_STATE_DIR: source.selector_without_mode");
-    source_reason(false, "source.mode_unavailable");
+    // PostgreSQL is the only writer of a cluster's policy and tools, so the
+    // pinned documents of a standalone bundle cannot come with it.
+    let StartupFailure::Bundle(issues) = boot(false) else {
+        panic!("a cluster bundle that brings its own policy must be refused");
+    };
+    assert!(issues
+        .iter()
+        .all(|issue| issue.code.as_str() == "reference.source_unsupported"));
+    assert_eq!(issues.len(), 2);
     write(
         "  state:\n    backend: postgres\n    stores: [\"audit\"]\n",
         true,

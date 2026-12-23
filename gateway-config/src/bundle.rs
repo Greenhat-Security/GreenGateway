@@ -286,11 +286,24 @@ impl ProductionBundle {
         get_var: impl FnMut(&str) -> Result<String, std::env::VarError>,
         resolve: &mut ResolveSecrets<'_>,
     ) -> Result<Option<MountedPlan>, BindRefusal> {
-        let plan = self.compile_bound(directory.as_ref(), Some((get_var, resolve)))?;
+        let plan = self.compile_bound(directory.as_ref(), Some((get_var, Some(resolve))))?;
         Ok(plan.map(|plan| match directory {
             Some(directory) => MountedPlan::WithStores(StandalonePlan { plan, directory }),
             None => MountedPlan::WithoutStores(plan),
         }))
+    }
+
+    /// Compile like [`Self::bind_mounted`] for a caller that serves nothing
+    /// and needs no secret: every secret reference is checked for form and
+    /// left as an empty value. The plan is never one to serve.
+    pub fn bind_without_secrets(
+        &self,
+        directory: Option<&crate::state_dir::StateDirectory>,
+        get_var: impl FnMut(&str) -> Result<String, std::env::VarError>,
+    ) -> Result<Option<crate::compiler::ConfigPlan>, BindRefusal> {
+        Ok(self
+            .compile_settings(directory, Some((get_var, None)))?
+            .map(|compiled| *compiled.plan))
     }
 
     fn compile_bound(
@@ -298,9 +311,23 @@ impl ProductionBundle {
         directory: Option<&crate::state_dir::StateDirectory>,
         host: Option<(
             impl FnMut(&str) -> Result<String, std::env::VarError>,
-            &mut ResolveSecrets<'_>,
+            Option<&mut ResolveSecrets<'_>>,
         )>,
     ) -> Result<Option<Box<crate::compiler::ConfigPlan>>, BindRefusal> {
+        // A plan that still holds a secret reference is never bound.
+        Ok(self
+            .compile_settings(directory, host)?
+            .and_then(|compiled| compiled.into_retained()))
+    }
+
+    fn compile_settings(
+        &self,
+        directory: Option<&crate::state_dir::StateDirectory>,
+        host: Option<(
+            impl FnMut(&str) -> Result<String, std::env::VarError>,
+            Option<&mut ResolveSecrets<'_>>,
+        )>,
+    ) -> Result<Option<settings::Compiled>, BindRefusal> {
         let Some(source) = self
             .files
             .iter()
@@ -343,16 +370,14 @@ impl ProductionBundle {
                 })
             })
             .transpose()?;
-        let compiled = settings.compile_plan(
+        settings.compile_plan(
             profile,
             pinned_policy,
             &node,
             &source.name,
             directory.map(|dir| (dir, stores.as_slice())),
             host,
-        )?;
-        // A plan that still holds a secret reference is never bound.
-        Ok(compiled.and_then(|compiled| compiled.into_retained()))
+        )
     }
 }
 

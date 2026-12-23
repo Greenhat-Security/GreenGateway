@@ -48,10 +48,38 @@ takes effect at the next start. Startup:
 A refusal names a file, a location and a stable code, never a value, and opens
 no database or listener.
 
-**This build does not start every valid bundle.** One whose deployment selects
-PostgreSQL (`spec.state.backend: postgres`) is refused with
-`source.mode_unavailable`, as is ledger mode. Those are later #242 slices.
-`ggctl` still checks such a bundle offline.
+Ledger mode is a later #242 slice, and is refused with
+`source.mode_unavailable`.
+
+### Cluster bundles
+
+A deployment that selects PostgreSQL (`spec.state.backend: postgres`) needs
+`spec.cluster.deployment_id`, and these host inputs beside the bundle:
+
+- `DATABASE_URL_FILE`, and `DATABASE_TLS_CA_FILE` for a private CA;
+- `RATE_LIMIT_KEYRING` and `CONNECTION_SECRETS_ROOT`, and `ADMIN_LOGIN_KEYRING`
+  when the deployment configures an admin login.
+
+One that is missing is refused by its variable's name.
+
+PostgreSQL is the only writer of a cluster's policy, tools and Connections, so
+the manifest gives each `source: server`. One with `source: bundle` is refused
+(`reference.source_unsupported`), and the admin API can change all three. A
+new cluster has no policy, and the gateway does not serve without one: load the
+first with [`gateway import-standalone`](deployment/cutover.md).
+
+### One-shot commands
+
+`gateway migrate`, `import-standalone`, `connection-secrets`, `revoke-jwt`,
+`jwt-revocations-cleanup`, `rate-limit-buckets-cleanup`, `cluster-members` and
+`maintenance-run` read the bundle under the same rules as serving. For a
+deployment with standalone stores they need the state directory's lock, so they
+run only while the gateway is stopped. `gateway healthcheck` reads no
+configuration.
+
+`gateway migrate` alone reads none of the secrets the deployment references, so
+a migration job needs the database locator of the schema owner and no
+application secret. It still checks the keyring settings, but opens no key.
 
 ### Secret references at startup
 
