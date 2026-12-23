@@ -99,6 +99,27 @@ async fn strips_spoofed_headers_before_handler() {
 /// the reader they are aimed at. Each is asserted individually so that
 /// dropping one from the list fails here rather than being masked by the
 /// others.
+#[test]
+fn strips_identity_and_override_headers_spelled_with_underscores() {
+    let mut headers = HeaderMap::new();
+    for name in [
+        "x_user_id",
+        "x_remote-user",
+        "x_forwarded_client_cert",
+        "ssl_client_verify",
+        "x_http_method_override",
+        "x-method-override",
+        "x_application",
+    ] {
+        headers.insert(name, "caller".parse().expect("header value"));
+    }
+    strip_spoofable_headers(&mut headers);
+    assert_eq!(
+        headers.keys().map(|name| name.as_str()).collect::<Vec<_>>(),
+        ["x_application"]
+    );
+}
+
 #[tokio::test]
 async fn strips_every_client_certificate_assertion_header() {
     const ASSERTION_HEADERS: &[&str] = &[

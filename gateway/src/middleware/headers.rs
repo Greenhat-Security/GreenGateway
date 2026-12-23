@@ -153,12 +153,34 @@ const SPOOFABLE_REQUEST_HEADERS: &[&str] = &[
     "x-scopes",
     "x-tenant-id",
     // Method and URL overrides that can bypass scoped authorization.
+    "x-http-method",
     "x-http-method-override",
+    "x-method-override",
     "x-original-url",
     "x-rewrite-url",
     // Upstream proxy credentials.
     "proxy-authorization",
 ];
+
+/// Removes every [`SPOOFABLE_REQUEST_HEADERS`] entry, in whatever mix of `-` and
+/// `_` it is spelled: CGI, WSGI and similar upstreams read `X_User_Id` and
+/// `X-User-Id` as the same variable.
+fn strip_spoofable_headers(headers: &mut HeaderMap) {
+    for &header in SPOOFABLE_REQUEST_HEADERS {
+        headers.remove(header);
+    }
+    let respelled = headers
+        .keys()
+        .filter(|name| {
+            name.as_str().contains('_')
+                && SPOOFABLE_REQUEST_HEADERS.contains(&name.as_str().replace('_', "-").as_str())
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    for name in respelled {
+        headers.remove(name);
+    }
+}
 
 pub async fn header_hardening_middleware(
     State(transport_security): State<TransportSecurityPolicy>,
@@ -166,9 +188,7 @@ pub async fn header_hardening_middleware(
     next: Next,
 ) -> Response {
     let require_https = transport_security.applies_to(&req);
-    for &header in SPOOFABLE_REQUEST_HEADERS {
-        req.headers_mut().remove(header);
-    }
+    strip_spoofable_headers(req.headers_mut());
 
     let mut res = next.run(req).await;
     let headers = res.headers_mut();

@@ -16670,6 +16670,16 @@
       "purpose": "Sync the configured local event file directories on Unix and check the opened file identity before acknowledging an opted-in batch."
     },
     {
+      "file": "gateway/src/owner_only.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::owner_only::options#1",
+      "sha256": "c06ecadbb833db7347943ae73a370e9de80a847c708b53052b36dcbda84fe791",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Imports the Unix open-mode trait to create record files 0600; opens files only, no network or process."
+    },
+    {
       "file": "gateway/src/authority_events/standalone.rs",
       "reasons": [
         "unexpanded-attribute"

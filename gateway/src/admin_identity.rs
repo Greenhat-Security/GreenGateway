@@ -68,7 +68,11 @@ pub(super) async fn admin_auth_login_endpoint(
     let source_ip =
         client_ip::canonical_client_ip(&parts.headers, &parts.extensions, &state.client_ip_policy);
 
-    match state.login.begin_login(&source_ip).await {
+    match state
+        .login
+        .begin_login(&client_ip::client_limit_key(&source_ip))
+        .await
+    {
         Ok(start) => {
             if let Some(sessions) = &state.sessions {
                 if sessions

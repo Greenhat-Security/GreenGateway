@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     audit::AuditLog,
     auth,
-    client_ip::{canonical_client_ip, ClientIpPolicy},
+    client_ip::{canonical_client_ip, client_limit_key, ClientIpPolicy},
     config::Config,
     metrics::{
         LOCK_POISON_RECOVERIES_TOTAL, RATE_LIMIT_BUCKETS, RATE_LIMIT_BUCKET_EVICTIONS_TOTAL,
@@ -841,7 +841,7 @@ pub async fn rate_limit_request(
     let lane = lane_for(req.method());
     let path = req.uri().path().to_owned();
     let client_ip = canonical_client_ip(req.headers(), req.extensions(), &state.client_ip_policy);
-    let key = format!("ip:{client_ip}");
+    let key = format!("ip:{}", client_limit_key(&client_ip));
     let limiter = state.global_limiter(lane);
     let shared = if AUTHORITY_INDEPENDENT_PATHS.contains(&path.as_str()) {
         SharedGate::None

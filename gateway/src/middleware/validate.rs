@@ -115,6 +115,13 @@ pub async fn validate_request(State(config): State<Config>, req: Request, next: 
         return method_not_supported(req.method());
     }
 
+    // TRACE asks a server to repeat the request it received. Forwarded, it
+    // would show the caller what the gateway adds on the way: route headers
+    // and the addresses of the network behind it.
+    if req.method() == Method::TRACE {
+        return method_not_supported(req.method());
+    }
+
     // The policy kernel evaluates under fixed bounds on the method, path and
     // host (`request_bounds`) and answers an input over them with an internal
     // error. Admission states each limit here, with its own status, so a
@@ -254,9 +261,9 @@ fn media_type(value: &str) -> &str {
 
 /// 501 rather than 405: 405 is for a method the server implements but the
 /// target resource does not allow, and it obliges us to send an `Allow` header
-/// enumerating what is permitted. The gateway supports CONNECT on no resource
-/// at all, and the fallback accepts every other method, so there is no honest
-/// `Allow` list to send.
+/// enumerating what is permitted. The gateway supports CONNECT and TRACE on no
+/// resource at all, and the fallback accepts every other method, so there is no
+/// honest `Allow` list to send.
 fn method_not_supported(method: &Method) -> Response {
     (
         StatusCode::NOT_IMPLEMENTED,

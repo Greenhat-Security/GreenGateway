@@ -261,30 +261,32 @@ fn test_router_with_any_fallback(config: Config) -> Router {
 }
 
 #[tokio::test]
-async fn rejects_connect_even_where_the_fallback_would_accept_every_method() {
-    let response = test_router_with_any_fallback(test_config(1024, vec!["application/json"]))
-        .oneshot(
-            Request::builder()
-                .method(Method::CONNECT)
-                .uri("/anything")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should complete");
+async fn rejects_connect_and_trace_even_where_the_fallback_would_accept_every_method() {
+    for method in [Method::CONNECT, Method::TRACE] {
+        let response = test_router_with_any_fallback(test_config(1024, vec!["application/json"]))
+            .oneshot(
+                Request::builder()
+                    .method(method.clone())
+                    .uri("/anything")
+                    .body(Body::empty())
+                    .expect("request should build"),
+            )
+            .await
+            .expect("request should complete");
 
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{method}");
+    }
 }
 
 #[tokio::test]
 async fn the_any_fallback_really_does_accept_other_methods() {
-    // Without this, the CONNECT test above would still pass if the fallback
+    // Without this, the test above would still pass if the fallback
     // silently stopped matching arbitrary methods, and the guard it is
     // meant to pin would go untested.
     let response = test_router_with_any_fallback(test_config(1024, vec!["application/json"]))
         .oneshot(
             Request::builder()
-                .method(Method::TRACE)
+                .method(Method::OPTIONS)
                 .uri("/anything")
                 .body(Body::empty())
                 .expect("request should build"),
