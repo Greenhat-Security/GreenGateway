@@ -120,7 +120,6 @@ export function McpClientsView() {
       <section className="panel logs-panel mcp-clients-panel" aria-labelledby="mcp-clients-heading">
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">MCP</p>
             <h2 id="mcp-clients-heading">MCP client configuration</h2>
           </div>
         </div>

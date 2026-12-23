@@ -16,6 +16,7 @@ import {
   simulationCases,
   type SuiteParse,
 } from './suite';
+import { EventTime } from '../../EventTime';
 
 type EvidenceRejection = 'list' | 'fetch' | 'sign' | null;
 
@@ -314,8 +315,8 @@ function StoredEvidenceRuns({
                 <span className="rule-hint">{includedSections(run.sections)}</span>
                 <span className="rule-hint">
                   {run.package_bytes} bytes, created{' '}
-                  <time dateTime={run.created_at}>{run.created_at}</time>, expires{' '}
-                  <time dateTime={run.expires_at}>{run.expires_at}</time>
+                  <EventTime value={run.created_at} />, expires{' '}
+                  <EventTime value={run.expires_at} />
                 </span>
                 <span className="rule-hint">
                   Report digest <code>{run.report_digest}</code>, policy ETag <code>{run.policy_etag}</code>
@@ -376,7 +377,7 @@ function EvidenceResult({ result, canSign, onRefused }: {
       {result.run ? (
         <p>
           Stored on the gateway as <code>{result.run.id}</code> until{' '}
-          <time dateTime={result.run.expiresAt}>{result.run.expiresAt}</time>.
+          <EventTime value={result.run.expiresAt} />.
         </p>
       ) : <p>This package was not reported as stored.</p>}
       <p>{result.trustStatement}</p>
@@ -461,7 +462,7 @@ function EvidenceSignature({ evidence, canSign, onRefused }: {
       {attestation && (
         <div role="group" aria-label="Package signature">
           <p role="status">
-            Signed at <time dateTime={attestation.signedAt}>{attestation.signedAt}</time> with key{' '}
+            Signed at <EventTime value={attestation.signedAt} /> with key{' '}
             <code>{attestation.keyId}</code>. This page does not check the signature.
           </p>
           <p>{SIGNATURE_LIMITATION}</p>

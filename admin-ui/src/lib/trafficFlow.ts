@@ -44,7 +44,10 @@ export function summarizeDestinations(flows: Flow[]) {
   return [...groups.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
 }
 
-export function flowDiagram(flows: Flow[]) {
+/** Where the ribbons start and end, across a chart as wide as its labels need. */
+export type FlowSpan = { from: number; to: number };
+
+export function flowDiagram(flows: Flow[], { from, to }: FlowSpan = { from: 152, to: 688 }) {
   const destinations = summarizeDestinations(flows);
   const top = new Set(destinations.slice(0, 6).map(d => d.name));
   const sourceTotals = new Map<string, number>();
@@ -69,12 +72,13 @@ export function flowDiagram(flows: Flow[]) {
     });
   }
   const sources = layout(sourceTotals), targets = layout(targetTotals);
+  const bend = (to - from) * 0.4, out = from + bend, back = to - bend;
   const sy = new Map(sources.map(n => [n.name, n.y])), ty = new Map(targets.map(n => [n.name, n.y]));
   const ribbons = [...links.values()].sort((a, b) => sources.findIndex(n => n.name === a.source) - sources.findIndex(n => n.name === b.source)
     || targets.findIndex(n => n.name === a.target) - targets.findIndex(n => n.name === b.target)).map(link => {
     const y1 = sy.get(link.source)!, y2 = ty.get(link.target)!, thickness = link.count * scale;
     sy.set(link.source, y1 + thickness); ty.set(link.target, y2 + thickness);
-    return { ...link, path: `M 152 ${y1} C 370 ${y1} 490 ${y2} 688 ${y2} L 688 ${y2 + thickness} C 490 ${y2 + thickness} 370 ${y1 + thickness} 152 ${y1 + thickness} Z` };
+    return { ...link, path: `M ${from} ${y1} C ${out} ${y1} ${back} ${y2} ${to} ${y2} L ${to} ${y2 + thickness} C ${back} ${y2 + thickness} ${out} ${y1 + thickness} ${from} ${y1 + thickness} Z` };
   });
   return { sources, targets, ribbons, height, total };
 }

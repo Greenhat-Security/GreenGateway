@@ -124,7 +124,6 @@ export function OptimizePanel({
     <section className="workbench-panel" aria-labelledby={headingId}>
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Findings to review</p>
           <h3 id={headingId}>Optimize</h3>
         </div>
         {!checking && inspection !== null ? (

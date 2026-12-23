@@ -58,7 +58,6 @@ export function StatusPage() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Gateway</p>
             <h2 id="status-heading">Status</h2>
           </div>
           {status ? (

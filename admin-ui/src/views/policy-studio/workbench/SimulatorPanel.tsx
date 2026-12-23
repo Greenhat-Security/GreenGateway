@@ -184,7 +184,6 @@ export function SimulatorPanel({
     <section className="workbench-panel" aria-labelledby={headingId}>
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Synthetic simulation</p>
           <h3 id={headingId}>Simulator</h3>
         </div>
       </div>
@@ -304,7 +303,6 @@ function SimulationResultView({
     <section className="workbench-results" aria-labelledby={headingId}>
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Result</p>
           <h3 id={headingId}>Simulation result</h3>
         </div>
         <span className="result-count">{plural(result.summary.cases, 'case')}</span>
@@ -340,7 +338,7 @@ function SimulationResultView({
       ) : null}
 
       <div className="table-scroll">
-        <table className="logs-table workbench-table">
+        <table className="logs-table workbench-table stack-table">
           <caption className="sr-only">Candidate answers by projection</caption>
           <thead>
             <tr>
@@ -360,15 +358,15 @@ function SimulationResultView({
               const counts: SimulationCounts | undefined = result.summary.projections[projection];
               return counts ? (
                 <tr key={projection}>
-                  <th scope="row">{projectionLabel(projection)}</th>
-                  <td>{counts.would_forward}</td>
-                  <td>{counts.would_block}</td>
-                  <td>{counts.unknown}</td>
-                  <td>{counts.shadowed}</td>
-                  <td>{counts.changed_from_base ?? 'Not compared'}</td>
-                  <td>{counts.rate_override}</td>
-                  <td>{counts.no_rate_override}</td>
-                  <td>{counts.rate_unknown}</td>
+                  <th data-label="Projection" scope="row">{projectionLabel(projection)}</th>
+                  <td data-label="Would forward">{counts.would_forward}</td>
+                  <td data-label="Would block">{counts.would_block}</td>
+                  <td data-label="Unknown">{counts.unknown}</td>
+                  <td data-label="Shadowed denials">{counts.shadowed}</td>
+                  <td data-label="Changed from live">{counts.changed_from_base ?? 'Not compared'}</td>
+                  <td data-label="Rate override">{counts.rate_override}</td>
+                  <td data-label="No rate override">{counts.no_rate_override}</td>
+                  <td data-label="Rate undecided">{counts.rate_unknown}</td>
                 </tr>
               ) : null;
             })}

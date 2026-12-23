@@ -20,6 +20,7 @@ import {
   MethodBadge,
   ReviewBadge,
 } from './trafficBadges';
+import { FilterBar } from './FilterBar';
 
 type TrafficLoadError = {
   kind:
@@ -220,14 +221,13 @@ export function TrafficInventory() {
       <section className="panel logs-panel traffic-panel" aria-labelledby="traffic-heading">
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Discovery</p>
             <h2 id="traffic-heading">Traffic inventory</h2>
           </div>
           <span className="result-count">{endpoints.length} endpoints</span>
         </div>
 
-        <form className="filter-form traffic-filter-form" onSubmit={applyFilters}>
-          <div className="filter-grid traffic-filter-grid">
+        <FilterBar applied={appliedFilters} onSubmit={applyFilters}>
+          <div className="filter-grid">
             <label>
               Endpoint search
               <input
@@ -303,7 +303,7 @@ export function TrafficInventory() {
               Clear
             </button>
           </div>
-        </form>
+        </FilterBar>
 
         {loadError ? <TrafficErrorMessage error={loadError} /> : null}
         {reviewError ? <ReviewErrorMessage error={reviewError} /> : null}
@@ -323,7 +323,7 @@ export function TrafficInventory() {
         {endpoints.length > 0 ? (
           <>
             <div className="table-scroll">
-              <table className="logs-table traffic-table">
+              <table className="logs-table traffic-table stack-table">
                 <thead>
                   <tr>
                     <th>Endpoint</th>
@@ -475,8 +475,10 @@ function EndpointCell({ endpoint }: { endpoint: TrafficEndpoint }) {
             {toolName}
           </Link>
         </div>
-        <EndpointLifecycleBadges endpoint={endpoint} />
-        <EndpointSignalBadge endpoint={endpoint} />
+        <div className="endpoint-badges">
+          <EndpointLifecycleBadges endpoint={endpoint} />
+          <EndpointSignalBadge endpoint={endpoint} />
+        </div>
         <RoutingContextSummary endpoint={endpoint} />
       </div>
     );
@@ -494,8 +496,10 @@ function EndpointCell({ endpoint }: { endpoint: TrafficEndpoint }) {
           {endpoint.endpoint_template}
         </Link>
       </div>
-      <EndpointLifecycleBadges endpoint={endpoint} />
-      <EndpointSignalBadge endpoint={endpoint} />
+      <div className="endpoint-badges">
+        <EndpointLifecycleBadges endpoint={endpoint} />
+        <EndpointSignalBadge endpoint={endpoint} />
+      </div>
       <RoutingContextSummary endpoint={endpoint} />
     </div>
   );

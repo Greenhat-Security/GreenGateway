@@ -1,6 +1,5 @@
 - main:
   - region "Policy Studio":
-    - paragraph: Policy
     - heading "Policy Studio" [level=2]
     - text: Draft saved
     - navigation "Rules workspace":
@@ -16,7 +15,6 @@
         - /url: /admin/policy/history
     - status
     - region "Your drafts":
-      - paragraph: Workspace
       - heading "Your drafts" [level=3]
       - text: 1 of 8
       - paragraph: Drafts are kept on the gateway, visible only to you, and expire 24 hours after their last save. Editing one changes nothing live; only publishing does.
@@ -24,9 +22,9 @@
         - listitem:
           - code: pd_dddddddddddddddddddddddddddddddd
           - text: Open Revision 2, saved
-          - time: 2026-10-28T09:30:00Z
+          - time: 2026-10-28 09:30:00 UTC
           - text: ", expires"
-          - time: 2026-10-29T09:30:00Z
+          - time: 2026-10-29 09:30:00 UTC
           - button "Open draft pd_dddddddddddddddddddddddddddddddd" [disabled]: Open now
       - button "New draft from live policy"
       - paragraph: Copies the live policy into a new draft pinned to its current revision.
@@ -47,11 +45,9 @@
       - paragraph: Runs are pinned to live revision "sha256:workbench-live"; a candidate is sent as written and never stored.
     - tabpanel "Simulate":
       - region "Simulator":
-        - paragraph: Synthetic simulation
         - heading "Simulator" [level=3]
         - paragraph: Asks the gateway’s own evaluator what the live policy and the candidate decide for each case. Nothing is written, activated or stored, no rate bucket is charged and no upstream is contacted.
         - region "Cases":
-          - paragraph: Synthetic cases
           - heading "Cases" [level=3]
           - text: 1 case
           - paragraph: "Each case states a hypothetical request or tool question and the identity facts of a hypothetical caller, never a token, cookie, header or other credential. The Simulator and the Test view share these cases, and they are kept in this page only: copy the suite source to keep it."
@@ -136,7 +132,6 @@
         - button "Run simulation"
         - status
         - region "Simulation result":
-          - paragraph: Result
           - heading "Simulation result" [level=3]
           - text: 1 case
           - paragraph:

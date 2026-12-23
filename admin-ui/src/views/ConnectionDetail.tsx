@@ -286,7 +286,6 @@ export function ConnectionDetail() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Connection</p>
             <h2 id="connection-detail-heading">{heading}</h2>
           </div>
           <Link className="secondary-button" to="/connections">
@@ -406,7 +405,6 @@ function ConnectionSummary({ detail }: { detail: ConnectionDetailData }) {
     >
       <div className="section-heading logs-heading">
         <div>
-          <p className="eyebrow">Runtime</p>
           <h3 id="connection-summary-heading">Summary</h3>
         </div>
         <ConnectionStateBadge detail={detail} />
@@ -479,7 +477,6 @@ function ConnectionConfiguration({
     >
       <div className="section-heading logs-heading">
         <div>
-          <p className="eyebrow">Saved settings</p>
           <h3 id="connection-configuration-heading">Configuration</h3>
         </div>
       </div>
@@ -626,7 +623,6 @@ function ConnectionDependencies({
     >
       <div className="section-heading logs-heading">
         <div>
-          <p className="eyebrow">References</p>
           <h3 id="connection-dependencies-heading">Dependencies</h3>
         </div>
         <span className="result-count">
@@ -639,7 +635,7 @@ function ConnectionDependencies({
         <div className="empty-state">No active dependencies.</div>
       ) : (
         <div className="table-scroll">
-          <table className="logs-table connections-table">
+          <table className="logs-table connections-table stack-table">
             <thead>
               <tr>
                 <th>Kind</th>
@@ -737,7 +733,6 @@ function ConnectionActionsPanel({
     >
       <div className="section-heading logs-heading">
         <div>
-          <p className="eyebrow">Operations</p>
           <h3 id="connection-actions-heading">Actions</h3>
         </div>
       </div>
@@ -943,7 +938,6 @@ function ConnectionTestPanel({
     >
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Connection test</p>
           <h3 id="connection-test-result-heading">
             {result.ok ? 'Connection test passed' : 'Connection test failed'}
           </h3>
@@ -957,7 +951,7 @@ function ConnectionTestPanel({
         <strong>{humanize(result.state)}</strong>.
       </p>
       <div className="table-scroll">
-        <table className="logs-table connection-test-stages">
+        <table className="logs-table connection-test-stages stack-table">
           <thead>
             <tr>
               <th>Stage</th>
@@ -1046,7 +1040,6 @@ function ConnectionRefreshPanel({
     >
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Inventory refresh</p>
           <h3 id="connection-refresh-result-heading">
             Capability inventory refreshed
           </h3>

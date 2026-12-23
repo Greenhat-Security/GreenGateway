@@ -11,6 +11,7 @@ import {
   fetchPrincipals,
   principalDetailPath,
 } from '../lib/principals';
+import { FilterBar } from './FilterBar';
 
 type PrincipalLoadError = {
   kind:
@@ -156,14 +157,13 @@ export function IdentitiesView() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <p className="eyebrow">Authentication</p>
             <h2 id="identities-heading">Identity directory</h2>
           </div>
           <span className="result-count">{resultCount}</span>
         </div>
 
-        <form className="filter-form" onSubmit={applyFilters}>
-          <div className="filter-grid signal-filter-grid">
+        <FilterBar applied={appliedFilters} onSubmit={applyFilters}>
+          <div className="filter-grid">
             <label>
               Issuer search
               <input
@@ -201,7 +201,7 @@ export function IdentitiesView() {
               Clear
             </button>
           </div>
-        </form>
+        </FilterBar>
 
         <AdminCapabilitiesNotice state={capabilities} />
         {loadError ? <PrincipalLoadErrorMessage error={loadError} /> : null}
@@ -222,7 +222,7 @@ export function IdentitiesView() {
         {canReadPrincipals && principals.length > 0 ? (
           <>
             <div className="table-scroll">
-              <table className="logs-table rule-table">
+              <table className="logs-table stack-table">
                 <thead>
                   <tr>
                     <th>Identity</th>
@@ -240,7 +240,7 @@ export function IdentitiesView() {
                       className={`event-row ${index % 2 === 1 ? 'is-even' : ''}`}
                       key={principalKey(principal)}
                     >
-                      <td>
+                      <td data-label="Identity">
                         <div className="traffic-endpoint-cell">
                           <Link
                             className="endpoint-template endpoint-detail-link"
@@ -258,19 +258,19 @@ export function IdentitiesView() {
                           </time>
                         </div>
                       </td>
-                      <td>
+                      <td data-label="IdP">
                         <span className="badge neutral">
                           {principal.issuer || 'Unknown issuer'}
                         </span>
                       </td>
-                      <td>
+                      <td data-label="Auth Method">
                         <PrincipalAuthMethodBadge
                           authMethod={principal.auth_method}
                         />
                       </td>
-                      <td>{principal.email || 'Not set'}</td>
-                      <td>{principal.org_id || 'Not set'}</td>
-                      <td>
+                      <td data-label="Email">{principal.email || 'Not set'}</td>
+                      <td data-label="Org ID">{principal.org_id || 'Not set'}</td>
+                      <td data-label="Activity">
                         <div className="rule-method-list">
                           <time
                             className="timestamp-cell"
@@ -285,7 +285,7 @@ export function IdentitiesView() {
                           </span>
                         </div>
                       </td>
-                      <td>
+                      <td data-label="Anomalies">
                         <span
                           className="badge neutral"
                           title="Per-principal anomaly counts require a list-response summary."

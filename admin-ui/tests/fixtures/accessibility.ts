@@ -76,14 +76,6 @@ export type StudioAccessibilityAllowlistEntry = {
 // `#<n> `, so renumbering or reordering unrelated UI leaves the entries valid.
 
 // Reasons shared by the entries below.
-const R_PRIMARY_LIGHT =
-  'White on --gh-ref-green-600 (#0f8a3d) is 4.44:1, just under 4.5:1, and fixing it changes a design token every page uses.';
-const R_PRIMARY_DARK =
-  "White on the dark theme's primary --gh-ref-green-500 (#2e9a4e) is 3.59:1, and fixing it changes a design token every page uses.";
-const R_GREEN_TEXT_DARK =
-  'Dark-theme green text --gh-ref-green-400 (#62ac4a) on its tinted success background is 4.16-4.44:1 at 12px, and fixing it changes a design token every page uses.';
-const R_DANGER_DARK =
-  'Dark-theme danger text --gh-ref-red-600 (#dc2626) on --gh-ref-neutral-900 is 3.48:1 at 12px, and fixing it changes a design token every page uses.';
 const R_OPEN_DRAFT_NAME =
   'The disabled "Open now" button is named "Open draft <id>", and fixing it changes an accessible name the Studio tests rely on.';
 const R_SECTION_TAB_NAME =
@@ -92,126 +84,82 @@ const R_CASE_BUTTON_NAME =
   'The case button is named "Edit case <name>" while it also shows its request kind, and fixing it changes an accessible name the Studio tests rely on.';
 const R_EXPECT_NAME =
   'The "Expect this answer in tests" button is named "Expect the answer for case <name> in tests", and fixing it changes an accessible name the Studio tests rely on.';
-const R_TABLE_SCROLL =
-  'At 640 px the results table scrolls inside its .table-scroll wrapper, which is not focusable, and making the shared wrapper a focusable named region changes the tab order and adds an accessible name.';
-const R_INCOMPLETE_SHORT =
-  "Undecided because the token's remove button shows a user only a one-character label, and axe does not decide contrast for one-character text (shortTextContent); axe reads 4.44:1 for it, the same dark-theme --gh-ref-green-400 pair as the green text entries.";
 
 export const STUDIO_ACCESSIBILITY_ALLOWLIST: ReadonlyArray<StudioAccessibilityAllowlistEntry> = [
   // Live gateway: Test view after a refused stale save (first seen in CI run
   // 47075478291, re-keyed by element).
-  { scan: 'live-test-view', check: 'axe', rule: 'color-contrast', element: 'section "Test" > button.primary-button "Run tests"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'live-test-view', check: 'axe', rule: 'label-content-name-mismatch', element: 'ol "Cases" > button.workbench-case-button "Edit case watched-observed"', count: 1, reason: R_CASE_BUTTON_NAME },
   { scan: 'live-test-view', check: 'axe', rule: 'label-content-name-mismatch', element: 'ol "Cases" > button.workbench-case-button "Edit case case-2"', count: 1, reason: R_CASE_BUTTON_NAME },
   // Live gateway: Evidence view after a package was generated (first seen in
   // CI run 47078278828, re-keyed by element). The draft id the gateway
   // generates is `<id>` in the key.
-  { scan: 'live-evidence-package', check: 'axe', rule: 'color-contrast', element: 'div "Evidence" > button.primary-button "Generate evidence package"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'live-evidence-package', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   // Mocked Policy Studio suite: the findings of Linux CI run 47081376249, one
   // entry per element, re-keyed by element and counted. No entry exists for a
   // scanning artefact: the scan neutralises sticky positioning (see
   // runStudioAxe) and runs only after the state it names, so every entry is a
-  // property of the product. The one undecided result (dark-edit-rules) is a
-  // one-character label axe cannot judge (shortTextContent).
+  // property of the product.
   // edit-overview
-  { scan: 'edit-overview', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Publish draft"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'edit-overview', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'edit-overview', check: 'axe', rule: 'label-content-name-mismatch', element: 'div "Policy sections" > button#policy-studio-tab-overview[role="tab"].rule-workspace-tab "Overview, 1 problem"', count: 1, reason: R_SECTION_TAB_NAME },
   // edit-roles
-  { scan: 'edit-roles', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Publish draft"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'edit-roles', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'edit-roles', check: 'axe', rule: 'label-content-name-mismatch', element: 'div "Policy sections" > button#policy-studio-tab-overview[role="tab"].rule-workspace-tab "Overview, 1 problem"', count: 1, reason: R_SECTION_TAB_NAME },
   // edit-identity_mappings
-  { scan: 'edit-identity_mappings', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Publish draft"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'edit-identity_mappings', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'edit-identity_mappings', check: 'axe', rule: 'label-content-name-mismatch', element: 'div "Policy sections" > button#policy-studio-tab-overview[role="tab"].rule-workspace-tab "Overview, 1 problem"', count: 1, reason: R_SECTION_TAB_NAME },
   // edit-routes
-  { scan: 'edit-routes', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Publish draft"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'edit-routes', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'edit-routes', check: 'axe', rule: 'label-content-name-mismatch', element: 'div "Policy sections" > button#policy-studio-tab-overview[role="tab"].rule-workspace-tab "Overview, 1 problem"', count: 1, reason: R_SECTION_TAB_NAME },
   // edit-rules
-  { scan: 'edit-rules', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Publish draft"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'edit-rules', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'edit-rules', check: 'axe', rule: 'label-content-name-mismatch', element: 'div "Policy sections" > button#policy-studio-tab-overview[role="tab"].rule-workspace-tab "Overview, 1 problem"', count: 1, reason: R_SECTION_TAB_NAME },
   // edit-tools
-  { scan: 'edit-tools', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Publish draft"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'edit-tools', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'edit-tools', check: 'axe', rule: 'label-content-name-mismatch', element: 'div "Policy sections" > button#policy-studio-tab-overview[role="tab"].rule-workspace-tab "Overview, 1 problem"', count: 1, reason: R_SECTION_TAB_NAME },
   // edit-rate_limits
-  { scan: 'edit-rate_limits', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Publish draft"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'edit-rate_limits', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'edit-rate_limits', check: 'axe', rule: 'label-content-name-mismatch', element: 'div "Policy sections" > button#policy-studio-tab-overview[role="tab"].rule-workspace-tab "Overview, 1 problem"', count: 1, reason: R_SECTION_TAB_NAME },
   // edit-egress
-  { scan: 'edit-egress', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Publish draft"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'edit-egress', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'edit-egress', check: 'axe', rule: 'label-content-name-mismatch', element: 'div "Policy sections" > button#policy-studio-tab-overview[role="tab"].rule-workspace-tab "Overview, 1 problem"', count: 1, reason: R_SECTION_TAB_NAME },
   // edit-source
-  { scan: 'edit-source', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Publish draft"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'edit-source', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'edit-source', check: 'axe', rule: 'label-content-name-mismatch', element: 'div "Policy sections" > button#policy-studio-tab-overview[role="tab"].rule-workspace-tab "Overview, 1 problem"', count: 1, reason: R_SECTION_TAB_NAME },
   // simulate-result
-  { scan: 'simulate-result', check: 'axe', rule: 'color-contrast', element: 'section "Simulator" > button.primary-button "Run simulation"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'simulate-result', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'simulate-result', check: 'axe', rule: 'label-content-name-mismatch', element: 'ol "Cases" > button.workbench-case-button "Edit case case-1"', count: 1, reason: R_CASE_BUTTON_NAME },
   { scan: 'simulate-result', check: 'axe', rule: 'label-content-name-mismatch', element: 'article "Case case-1" > button.secondary-button "Expect the answer for case case-1 in tests"', count: 1, reason: R_EXPECT_NAME },
   // impact-replay
-  { scan: 'impact-replay', check: 'axe', rule: 'color-contrast', element: 'section "Impact" > button.primary-button "Start replay"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'impact-replay', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   // optimize
   { scan: 'optimize', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   // dark-edit-rules
-  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'ul "Your policy drafts" > span.badge.success "Open"', count: 1, reason: R_GREEN_TEXT_DARK },
-  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'dl "Draft revisions" > span.badge.success "Open"', count: 1, reason: R_GREEN_TEXT_DARK },
-  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'dl "Draft revisions" > span.badge.success "Current"', count: 1, reason: R_GREEN_TEXT_DARK },
-  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Publish draft"', count: 1, reason: R_PRIMARY_DARK },
-  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.rule-danger-button "Delete draft"', count: 1, reason: R_DANGER_DARK },
-  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'article "#<n> watch-billing-exports" > span.badge.success "Enabled"', count: 1, reason: R_GREEN_TEXT_DARK },
-  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'article "#<n> watch-billing-exports" > button.rule-danger-button "Remove rule watch-billing-exports"', count: 1, reason: R_DANGER_DARK },
-  { scan: 'dark-edit-rules', check: 'axe', rule: 'color-contrast', element: 'div "Methods values" > span.rule-chip', count: 1, reason: R_GREEN_TEXT_DARK },
   { scan: 'dark-edit-rules', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'dark-edit-rules', check: 'axe', rule: 'label-content-name-mismatch', element: 'div "Policy sections" > button#policy-studio-tab-overview[role="tab"].rule-workspace-tab "Overview, 1 problem"', count: 1, reason: R_SECTION_TAB_NAME },
-  { scan: 'dark-edit-rules', check: 'axe-incomplete', rule: 'color-contrast', element: 'div "Methods values" > button "Remove GET from Methods" (shortTextContent)', count: 1, reason: R_INCOMPLETE_SHORT },
   // dark-simulate-result
-  { scan: 'dark-simulate-result', check: 'axe', rule: 'color-contrast', element: 'ul "Your policy drafts" > span.badge.success "Open"', count: 1, reason: R_GREEN_TEXT_DARK },
-  { scan: 'dark-simulate-result', check: 'axe', rule: 'color-contrast', element: 'article "Case case-1" > button.rule-danger-button "Remove case"', count: 1, reason: R_DANGER_DARK },
-  { scan: 'dark-simulate-result', check: 'axe', rule: 'color-contrast', element: 'section "Simulator" > button.primary-button "Run simulation"', count: 1, reason: R_PRIMARY_DARK },
   { scan: 'dark-simulate-result', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'dark-simulate-result', check: 'axe', rule: 'label-content-name-mismatch', element: 'ol "Cases" > button.workbench-case-button "Edit case case-1"', count: 1, reason: R_CASE_BUTTON_NAME },
   { scan: 'dark-simulate-result', check: 'axe', rule: 'label-content-name-mismatch', element: 'article "Case case-1" > button.secondary-button "Expect the answer for case case-1 in tests"', count: 1, reason: R_EXPECT_NAME },
   // dark-optimize
-  { scan: 'dark-optimize', check: 'axe', rule: 'color-contrast', element: 'ul "Your policy drafts" > span.badge.success "Open"', count: 1, reason: R_GREEN_TEXT_DARK },
   { scan: 'dark-optimize', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   // zoom-edit-rules
-  { scan: 'zoom-edit-rules', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Publish draft"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'zoom-edit-rules', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'zoom-edit-rules', check: 'axe', rule: 'label-content-name-mismatch', element: 'div "Policy sections" > button#policy-studio-tab-overview[role="tab"].rule-workspace-tab "Overview, 1 problem"', count: 1, reason: R_SECTION_TAB_NAME },
   // zoom-simulate-result
-  { scan: 'zoom-simulate-result', check: 'axe', rule: 'color-contrast', element: 'section "Simulator" > button.primary-button "Run simulation"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'zoom-simulate-result', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'zoom-simulate-result', check: 'axe', rule: 'label-content-name-mismatch', element: 'ol "Cases" > button.workbench-case-button "Edit case case-1"', count: 1, reason: R_CASE_BUTTON_NAME },
   { scan: 'zoom-simulate-result', check: 'axe', rule: 'label-content-name-mismatch', element: 'article "Case case-1" > button.secondary-button "Expect the answer for case case-1 in tests"', count: 1, reason: R_EXPECT_NAME },
-  { scan: 'zoom-simulate-result', check: 'axe', rule: 'scrollable-region-focusable', element: 'section "Simulation result" > div.table-scroll', count: 1, reason: R_TABLE_SCROLL },
   // zoom-impact-replay
-  { scan: 'zoom-impact-replay', check: 'axe', rule: 'color-contrast', element: 'section "Impact" > button.primary-button "Start replay"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'zoom-impact-replay', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
-  { scan: 'zoom-impact-replay', check: 'axe', rule: 'scrollable-region-focusable', element: 'section "Pinned policy comparison" > div.table-scroll', count: 1, reason: R_TABLE_SCROLL },
-  { scan: 'zoom-impact-replay', check: 'axe', rule: 'scrollable-region-focusable', element: 'section "HTTP decisions" > div.table-scroll', count: 1, reason: R_TABLE_SCROLL },
-  { scan: 'zoom-impact-replay', check: 'axe', rule: 'scrollable-region-focusable', element: 'section "Tool decisions" > div.table-scroll', count: 1, reason: R_TABLE_SCROLL },
   // zoom-optimize
   { scan: 'zoom-optimize', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   // edit-invalid-diagnostics
-  { scan: 'edit-invalid-diagnostics', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Save draft"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'edit-invalid-diagnostics', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
   { scan: 'edit-invalid-diagnostics', check: 'axe', rule: 'label-content-name-mismatch', element: 'div "Policy sections" > button#policy-studio-tab-rules[role="tab"].rule-workspace-tab "HTTP and MCP rules, 1 problem"', count: 1, reason: R_SECTION_TAB_NAME },
   // identity-mappings-narrow
-  { scan: 'identity-mappings-narrow', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Save draft"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'identity-mappings-narrow', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
-  // suggestions-list
-  { scan: 'suggestions-list', check: 'axe', rule: 'color-contrast', element: 'li "GET /billing/{id}" > button.primary-button "Review in draft"', count: 1, reason: R_PRIMARY_LIGHT },
-  { scan: 'suggestions-list', check: 'axe', rule: 'color-contrast', element: 'li "GET /exports/{id}" > button.primary-button "Review in draft"', count: 1, reason: R_PRIMARY_LIGHT },
   // suggestions-review
-  { scan: 'suggestions-review', check: 'axe', rule: 'color-contrast', element: 'div "Edit" > button.primary-button "Publish draft"', count: 1, reason: R_PRIMARY_LIGHT },
   { scan: 'suggestions-review', check: 'axe', rule: 'label-content-name-mismatch', element: 'ul "Your policy drafts" > button.secondary-button "Open draft pd_<id>"', count: 1, reason: R_OPEN_DRAFT_NAME },
 ];
 
