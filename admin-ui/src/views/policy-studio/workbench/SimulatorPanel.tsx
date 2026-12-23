@@ -8,6 +8,7 @@ import {
   type SimulationCounts,
   type SimulationProjection,
   type SimulationResult,
+  type SimulationRouting,
   type SimulationTraceLevel,
 } from '../../../lib/policySimulations';
 import { replaceAt, shortEtag, type JsonObject } from '../model';
@@ -443,6 +444,9 @@ function SimulatedCaseView({
           </span>
         ) : null}
       </div>
+      {entry.routing !== null ? (
+        <p className="rule-hint">Routing on this gateway: {routingText(entry.routing)}.</p>
+      ) : null}
       {entry.results.map((item) => (
         <section
           key={item.projection}
@@ -477,4 +481,23 @@ function SimulatedCaseView({
       ) : null}
     </article>
   );
+}
+
+function routingText(routing: SimulationRouting): string {
+  switch (routing.target) {
+    case 'contextless':
+      return 'served by the gateway itself, not proxied';
+    case 'mcp_alias':
+      return `an MCP endpoint alias of ${routing.canonical_path ?? 'the MCP endpoint'}`;
+    case 'proxy_dispatch': {
+      const match = [
+        routing.route_host === null ? null : `host ${routing.route_host}`,
+        routing.route_path_prefix === null ? null : `path prefix ${routing.route_path_prefix}`,
+      ].filter((part) => part !== null);
+      const route = routing.route_id === null ? 'an upstream route' : `route ${routing.route_id}`;
+      return `proxied by ${route}${match.length > 0 ? ` (${match.join(', ')})` : ''}`;
+    }
+    default:
+      return 'unknown';
+  }
 }

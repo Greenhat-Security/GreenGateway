@@ -77,6 +77,16 @@ impl ProxyClassifier {
         uri: &Uri,
         headers: &HeaderMap,
     ) -> Option<upstream_route::ProxyRouteObservationContext> {
+        let request_host = upstream_route::request_host_without_port(uri, headers);
+        self.observation_context_for(uri.path(), request_host.as_deref())
+    }
+
+    /// The route a request with this path and bare host is proxied to.
+    pub(crate) fn observation_context_for(
+        &self,
+        path: &str,
+        request_host: Option<&str>,
+    ) -> Option<upstream_route::ProxyRouteObservationContext> {
         match &self.routes {
             ClassifierRoutes::Legacy {
                 route_id,
@@ -90,7 +100,7 @@ impl ProxyClassifier {
                 ),
             ),
             ClassifierRoutes::RoutingTable { routes } => {
-                let route = classifier_route_for_request(routes, uri, headers)?;
+                let route = upstream_route::matching_route(routes, path, request_host)?;
                 Some(
                     upstream_route::ProxyRouteObservationContext::new_with_route_id(
                         route.route_id.clone(),
@@ -120,6 +130,7 @@ impl ProxyClassifier {
 /// The host is read from the `Host` field or the target's authority, the same
 /// derivation admission validates, so a request classified here is classified
 /// under the host it will be authorized under.
+#[cfg(test)]
 fn classifier_route_for_request<'a>(
     routes: &'a [ClassifierRoute],
     uri: &Uri,

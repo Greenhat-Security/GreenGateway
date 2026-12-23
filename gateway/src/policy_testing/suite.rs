@@ -336,8 +336,14 @@ pub(crate) struct HttpRequest {
 
 pub(crate) enum SyntheticTarget {
     Contextless,
-    McpAlias { canonical_path: String },
+    McpAlias {
+        canonical_path: String,
+    },
     ProxyDispatch(DispatchFacts),
+    /// The target this gateway's own configuration gives the request's path
+    /// and host. A simulation fills it in before it evaluates anything; one
+    /// still empty is evaluated as an unknown target, never as contextless.
+    GatewayRouting(Option<Box<SyntheticTarget>>),
 }
 
 pub(crate) enum SyntheticPrincipal {
@@ -585,10 +591,45 @@ pub(crate) fn parse_synthetic_case(
     })
 }
 
+/// [`parse_synthetic_case`] for a document whose answers must not depend on
+/// the gateway that runs it: `gateway_routing` is refused.
+pub(crate) fn parse_portable_case(
+    value: &Value,
+    pointer: &str,
+    diagnostics: &mut Diagnostics,
+) -> Option<SyntheticCase> {
+    let case = parse_synthetic_case(value, pointer, diagnostics)?;
+    refuse_gateway_routing(&case.context, pointer, diagnostics).then_some(case)
+}
+
+/// Refuses a target that reads this gateway's configuration; `false` when it
+/// did.
+fn refuse_gateway_routing(
+    context: &CaseContext,
+    pointer: &str,
+    diagnostics: &mut Diagnostics,
+) -> bool {
+    let CaseContext::Http { request, .. } = context else {
+        return true;
+    };
+    if !matches!(request.target, SyntheticTarget::GatewayRouting(_)) {
+        return true;
+    }
+    diagnostics.push(
+        "invalid_value",
+        &format!("{pointer}/request/target/kind"),
+        "\"gateway_routing\" is accepted by a policy simulation only; state the routing facts",
+    );
+    false
+}
+
 fn parse_case(value: &Value, pointer: &str, diagnostics: &mut Diagnostics) -> Option<Case> {
     let before = diagnostics.diagnostics.len();
     let (map, id, kind) = parse_case_header(value, pointer, true, diagnostics)?;
     let context = parse_case_context(map, pointer, kind, diagnostics);
+    if let Some(context) = &context {
+        refuse_gateway_routing(context, pointer, diagnostics);
+    }
     let facts = parse_case_facts(map, pointer, kind, diagnostics);
     check_arguments_apply(context.as_ref(), facts.as_ref(), pointer, diagnostics);
     let expect_pointer = format!("{pointer}/expect");
@@ -1800,12 +1841,12 @@ fn parse_target(
     let map = object(value, pointer, diagnostics)?;
     let kind_pointer = format!("{pointer}/kind");
     let kind = match required(map, "kind", pointer, diagnostics)?.as_str() {
-        Some(kind @ ("contextless" | "mcp_alias" | "proxy_dispatch")) => kind,
+        Some(kind @ ("contextless" | "mcp_alias" | "proxy_dispatch" | "gateway_routing")) => kind,
         _ => {
             diagnostics.push(
                 "invalid_value",
                 &kind_pointer,
-                "target kind must be one of \"contextless\", \"mcp_alias\" or \"proxy_dispatch\"",
+                "target kind must be one of \"contextless\", \"mcp_alias\", \"proxy_dispatch\" or, in a simulation, \"gateway_routing\"",
             );
             return None;
         }
@@ -1814,6 +1855,10 @@ fn parse_target(
         "contextless" => {
             check_members(map, pointer, &["kind"], diagnostics);
             Some(SyntheticTarget::Contextless)
+        }
+        "gateway_routing" => {
+            check_members(map, pointer, &["kind"], diagnostics);
+            Some(SyntheticTarget::GatewayRouting(None))
         }
         "mcp_alias" => {
             check_members(map, pointer, &["kind", "canonical_path"], diagnostics);
