@@ -1,6 +1,19 @@
 use super::*;
 use serde_json::json;
 
+/// A rule on its own, asked through the matcher that serves requests.
+trait RuleMatch {
+    fn matches(&self, method: &str, path: &str, principal: Option<&Principal>) -> bool;
+}
+
+impl RuleMatch for Rule {
+    fn matches(&self, method: &str, path: &str, principal: Option<&Principal>) -> bool {
+        crate::rbac::RuleMatcher::new(std::slice::from_ref(self))
+            .evaluate(method, path, principal)
+            .is_some()
+    }
+}
+
 #[test]
 fn rule_deserialization_defaults_enabled_to_true() {
     let rule: Rule = serde_json::from_value(json!({

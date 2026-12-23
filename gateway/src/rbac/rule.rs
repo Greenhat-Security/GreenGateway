@@ -3,8 +3,8 @@
 //! The rule model and the authentication method names a policy may use are
 //! `gateway_config::rbac::rule` (issue #242), re-exported here so call sites
 //! keep their paths. Matching reads an authenticated [`Principal`], which is
-//! the gateway's, so it stays here: the inherent `matches` methods the model
-//! had are now [`PrincipalMatch`] and [`RuleMatch`], with the same names.
+//! the gateway's, so it stays here: the inherent `matches` method the model's
+//! principal constraint had is now [`PrincipalMatch`], with the same name.
 
 pub use gateway_config::rbac::rule::*;
 
@@ -37,23 +37,6 @@ impl PrincipalMatch for PrincipalMatcher {
             && constraint_matches(&self.principal_ids, |principal_id| {
                 principal.user_id == principal_id
             })
-    }
-}
-
-/// Whether a direct [`Rule`] matches a request.
-#[cfg(test)]
-pub trait RuleMatch {
-    /// Returns true when this rule matches the request tuple.
-    ///
-    /// Policy-level evaluation should use `RuleMatcher` so path patterns are
-    /// parsed once per loaded policy instead of once per request.
-    fn matches(&self, method: &str, path: &str, principal: Option<&Principal>) -> bool;
-}
-
-#[cfg(test)]
-impl RuleMatch for Rule {
-    fn matches(&self, method: &str, path: &str, principal: Option<&Principal>) -> bool {
-        super::matcher::rule_matches(self, method, path, principal)
     }
 }
 
