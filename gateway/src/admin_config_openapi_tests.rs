@@ -15,7 +15,7 @@ use gateway_config::{
 use std::{collections::BTreeSet, time::SystemTime};
 
 /// Every component schema this family adds.
-pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 34] = [
+pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 37] = [
     "ConfigState",
     "ConfigServedBundle",
     "ConfigLedger",
@@ -50,6 +50,9 @@ pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 34] = [
     "SetupStatus",
     "SetupCheck",
     "SetupActions",
+    "DiagnosticsRequest",
+    "Diagnostics",
+    "Diagnostic",
 ];
 
 const READER: &str = "owner";
@@ -370,6 +373,7 @@ fn the_config_schemas_type_their_numbers() {
         "ConfigRevisionPage.nextBefore",
         "ConfigRevisionRecord.recordedAtMs",
         "ConfigRevisionRecord.sequence",
+        "Diagnostic.durationMs",
     ];
     assert_eq!(numeric, expected.map(str::to_owned).into());
 }

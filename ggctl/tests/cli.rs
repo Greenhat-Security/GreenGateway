@@ -3007,6 +3007,50 @@ fn a_rollback_names_its_revision_and_is_recorded_under_its_plan() {
 }
 
 #[test]
+fn doctor_network_reports_what_the_gateway_found_and_needs_both_options() {
+    let found = |status: &str, reason: &str| {
+        json_response(
+            "200 OK",
+            "",
+            &json!({"checks": [
+                {"id": "identity.key_set", "target": "corporate", "status": status,
+                 "reason": reason, "sendsRequest": true, "durationMs": 4},
+                {"id": "mcp_server.session", "target": null, "status": "skipped",
+                 "reason": "not_configured", "sendsRequest": true, "durationMs": 0},
+            ]}),
+        )
+    };
+    for (status, reason, exit) in [("pass", "passed", 0), ("fail", "http_connect", 3)] {
+        let gateway = ScriptedGateway::start(vec![
+            serving(gateway_config::capabilities::SourceMode::Environment),
+            found(status, reason),
+        ]);
+        let (code, reported) = remote_report(&gateway, &["doctor", "--network"]);
+        assert_eq!(code, exit, "{reported:#}");
+        assert_eq!(reported["result"]["networkChecks"][0]["reason"], reason);
+        assert_eq!(request_lines(&gateway)[1], "POST /v1/admin/diagnostics");
+    }
+
+    let gateway = ScriptedGateway::start(vec![
+        serving(gateway_config::capabilities::SourceMode::Environment),
+        refused("429 Too Many Requests", "diagnostics_busy"),
+    ]);
+    let (code, reported) = remote_report(&gateway, &["doctor", "--network"]);
+    assert_eq!(code, 6, "{reported:#}");
+    assert_eq!(reported["result"]["refusal"]["reason"], "diagnostics_busy");
+
+    let bundle = Bundle::new("{\"schema_version\": \"0.1.0\", \"default_action\": \"deny\"}\n");
+    let server = "http://127.0.0.1:9/v1/admin";
+    for words in [
+        &["doctor", "--network"][..],
+        &["doctor", "--server", server],
+        &["doctor", bundle.path(), "--server", server, "--network"],
+    ] {
+        assert_eq!(ggctl(words, None).status.code(), Some(2), "{words:?}");
+    }
+}
+
+#[test]
 fn status_and_history_only_read() {
     let digest = digest_of('a');
     let gateway = ScriptedGateway::start(vec![state(BASE_REVISION, &digest)]);

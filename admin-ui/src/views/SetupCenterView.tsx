@@ -231,6 +231,10 @@ export function SetupCenterView() {
         setPlan(null);
         setAccepted([]);
         setGeneration((value) => value + 1);
+      } else if (error instanceof AdminApiError && error.code === 'apply.acknowledgement_required') {
+        // An acceptance ends before its plan does: ask for it again.
+        setPlan((current) => current && { ...current, acknowledgement: null });
+        setAccepted([]);
       }
     } finally {
       setBusy(null);

@@ -29,6 +29,7 @@ mod completion;
 mod convert;
 mod credential;
 mod deploy;
+mod diagnose;
 mod diagnostic;
 mod diff;
 mod doctor;
@@ -253,7 +254,6 @@ mod tests {
         "validate",
         "pin",
         "convert",
-        "doctor",
         "ledger seed",
         "ledger verify",
         "ledger rollback",

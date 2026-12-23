@@ -808,6 +808,34 @@ impl RouteEgressClientKey {
     }
 }
 
+impl ProxyState {
+    /// Every endpoint of every configured upstream: its pool's and its own
+    /// name, the client it is reached through and its origin. A managed
+    /// connection's route is not one: connections have their own test.
+    pub(crate) fn configured_endpoints(&self) -> Vec<(String, Arc<egress::EgressClient>, String)> {
+        let pools: Vec<_> = match &self.routes {
+            ProxyRoutes::Legacy { pool } => vec![pool],
+            ProxyRoutes::RoutingTable { routes } => routes
+                .iter()
+                .filter(|route| route.connection_id.is_none())
+                .map(|route| &route.pool)
+                .collect(),
+        };
+        pools
+            .into_iter()
+            .flat_map(|pool| {
+                pool.endpoints.iter().map(|endpoint| {
+                    (
+                        format!("{}/{}", pool.id, endpoint.id),
+                        Arc::clone(&endpoint.egress_client),
+                        endpoint.upstream_origin.clone(),
+                    )
+                })
+            })
+            .collect()
+    }
+}
+
 fn routing_table_health_targets(routes: &[ProxyRoute]) -> Vec<health::UpstreamHealthTarget> {
     health::upstream_health_targets(routes.iter().flat_map(|route| {
         route.pool.endpoints.iter().map(|endpoint| {

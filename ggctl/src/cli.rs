@@ -292,6 +292,12 @@ const AGAINST_ENV: OptionSpec = OptionSpec {
     repeatable: false,
     help: "the environment file to compare with instead of --against: the change is from it",
 };
+const NETWORK: OptionSpec = OptionSpec {
+    name: "--network",
+    value: None,
+    repeatable: false,
+    help: "let the gateway --server names send its network checks (required with --server)",
+};
 const CHECK: OptionSpec = OptionSpec {
     name: "--check",
     value: None,
@@ -871,13 +877,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "doctor",
-        summary: "Diagnose a configuration bundle, an environment file or a state directory offline",
+        summary: "Diagnose a bundle, an environment file, a state directory or a running gateway",
         description: &[
             "Runs the offline checks on the bundle in the directory BUNDLE: each stage of the \
              gateway's bundle reader as its own check, the deployment profile, and the checks \
              ggctl cannot run here. Every check has a stable ID, a severity, a status (pass, \
              warning, fail or skipped), a reason code and a duration; skipped never counts as \
-             pass. It makes no network request, reads no environment variable and writes nothing.",
+             pass. Without --server it makes no network request; it reads no environment variable \
+             and writes nothing.",
             "With --env FILE instead, checks the environment file and runs the gateway's \
              configuration compiler over it as required checks, then evaluates what it \
              configures against the production profile as advice, which warns and never fails.",
@@ -892,12 +899,26 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
              BUNDLE given beside --state-dir is checked first and compared with the ledger's \
              desired revision: a difference is a warning, ledger drift. Nothing in a store is \
              written.",
+            "With --server URL --network instead, the running gateway checks that it can reach its \
+             own configured targets, under its own egress policy: each identity provider's keys, \
+             each upstream's address and each MCP server. No target can be named. Needs \
+             admin:diagnostics:run; the gateway records the run and allows one every ten seconds.",
             "Exits 0 when no required check failed, 3 when one did, 5 when the state directory \
              is locked, and 1 when the bundle, the file or a store could not be read.",
         ],
         arguments: &[DOCTOR_SOURCE],
-        options: &[ENV, DOCTOR_STATE_DIR, FORMAT],
-        run: crate::doctor::run,
+        options: &[
+            ENV,
+            DOCTOR_STATE_DIR,
+            SERVER,
+            NETWORK,
+            CA_FILE,
+            TOKEN_STDIN,
+            TOKEN_FILE,
+            TIMEOUT,
+            FORMAT,
+        ],
+        run: crate::diagnose::run,
     },
     CommandSpec {
         name: "diff",

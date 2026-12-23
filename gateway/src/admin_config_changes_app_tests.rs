@@ -12,8 +12,9 @@ const OWNER: &str = "owner";
 /// sections' own.
 const STAGER: &str = "stager";
 
-const ROUTES: [(&str, &str); 9] = [
+const ROUTES: [(&str, &str); 10] = [
     ("post", CONFIG_EXPORTS_ADMIN_ROUTE),
+    ("post", DIAGNOSTICS_ADMIN_ROUTE),
     ("post", CONFIG_VALIDATE_ADMIN_ROUTE),
     ("post", CONFIG_COMPARISONS_ADMIN_ROUTE),
     ("post", CONFIG_PLANS_ADMIN_ROUTE),
@@ -624,7 +625,9 @@ async fn the_change_routes_need_their_permission() {
     let file = TempPolicyFile::new(&policy());
     config.policy_file = Some(file.path.to_string_lossy().into_owned());
     // The handler's own check decides, not the route rule before it.
-    config.rbac_exempt_paths.push("/v1/admin/config".to_owned());
+    for path in ["/v1/admin/config", DIAGNOSTICS_ADMIN_ROUTE] {
+        config.rbac_exempt_paths.push(path.to_owned());
+    }
     let router = status_router(config, Instant::now());
     for (method, route) in ROUTES {
         let permission = match route {
@@ -633,6 +636,7 @@ async fn the_change_routes_need_their_permission() {
             | CONFIG_PLANS_ADMIN_ROUTE => ADMIN_CONFIG_VALIDATE_PERMISSION,
             CONFIG_PLAN_ADMIN_ROUTE | CONFIG_OPERATION_ADMIN_ROUTE => ADMIN_CONFIG_READ_PERMISSION,
             CONFIG_EXPORTS_ADMIN_ROUTE => ADMIN_CONFIG_EXPORT_PERMISSION,
+            DIAGNOSTICS_ADMIN_ROUTE => ADMIN_DIAGNOSTICS_RUN_PERMISSION,
             _ => ADMIN_CONFIG_WRITE,
         };
         assert_eq!(
@@ -1060,4 +1064,150 @@ async fn an_export_needs_the_permissions_that_read_its_documents() {
         .send(&router)
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// A gateway that reaches a signing key server and an MCP server, and cannot
+/// reach the rest of what it is configured with.
+async fn diagnosed_config(policy: &TempPolicyFile, mcp: &str) -> config::Config {
+    let jwks = spawn_test_jwks_server().await;
+    let settings = [
+        ("POLICY_FILE", policy.path.to_string_lossy().into_owned()),
+        (
+            "AUTH_PROVIDERS",
+            json!([
+                {"name": "keys", "type": "jwt", "issuer": "https://idp.example.test",
+                 "jwks_url": format!("http://{jwks}/jwks.json")},
+                {"name": "missing", "type": "jwt", "issuer": "https://other-idp.example.test",
+                 "jwks_url": format!("http://{jwks}/zqcanary")},
+                {"name": "cookies", "type": "cookie_session", "user_id_claim": "sub",
+                 "introspection_url": "http://127.0.0.1:9/zqcanary"},
+            ])
+            .to_string(),
+        ),
+        (
+            "UPSTREAM_ROUTES",
+            json!([{"id": "orders", "path_prefix": "/orders",
+                    "upstream_url": "http://127.0.0.1:9"}])
+            .to_string(),
+        ),
+        (
+            "MCP_UPSTREAM_SERVERS",
+            json!([{"name": "tools", "url": mcp}]).to_string(),
+        ),
+    ];
+    let mut config = config::Config::from_env_vars(|name| {
+        settings
+            .iter()
+            .find(|(set, _)| *set == name)
+            .map(|(_, value)| value.clone())
+            .ok_or(std::env::VarError::NotPresent)
+    })
+    .expect("the environment compiles");
+    config.auth_enabled = false;
+    config.egress_deny_private_ips = false;
+    config
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn diagnostics_check_the_configured_targets_and_name_no_address() {
+    let mcp = spawn_test_mcp_upstream("remote_echo").await;
+    let file = TempPolicyFile::new(&policy());
+    let config = diagnosed_config(&file, &mcp.url).await;
+    let (sender, mut events) = tokio::sync::broadcast::channel(1024);
+    let audit_log = audit::AuditLog::new(
+        Arc::new(audit::sink::BroadcastSink::new(sender.clone())) as Arc<dyn audit::AuditSink>
+    );
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let router =
+        app_with_process_started_at(config, recorder.handle(), audit_log, sender, Instant::now())
+            .expect("app should build");
+
+    // A caller names checks, never a target, and a refused body runs nothing.
+    for body in [
+        json!({"checks": ["https://attacker.example.test"]}),
+        json!({"url": "https://attacker.example.test"}),
+    ] {
+        let (status, _, _) = Call::post(DIAGNOSTICS_ADMIN_ROUTE, body)
+            .send(&router)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    let (status, _, body) = Call::post(DIAGNOSTICS_ADMIN_ROUTE, json!({}))
+        .send(&router)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let found: Vec<_> = body["checks"]
+        .as_array()
+        .expect("checks")
+        .iter()
+        .map(|check| {
+            ["id", "target", "status", "reason"]
+                .map(|member| check[member].as_str().unwrap_or_default().to_owned())
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ["identity.key_set", "keys", "pass", "passed"],
+            ["identity.key_set", "missing", "fail", "unexpected_status"],
+            ["identity.introspection", "cookies", "pass", "passed"],
+            ["upstream.destination", "orders/primary", "pass", "passed"],
+            ["mcp_server.session", "tools", "pass", "passed"],
+        ]
+    );
+    let text = body.to_string();
+    assert!(!text.contains("127.0.0.1") && !text.contains("zqcanary"));
+    let recorded = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let event = events.recv().await.expect("an event");
+            if event.event_type == "diagnostic.run" {
+                return event;
+            }
+        }
+    })
+    .await
+    .expect("the run is recorded");
+    assert_eq!(
+        serde_json::to_value(&recorded.payload).expect("JSON"),
+        json!({"targets": 5})
+    );
+    assert!(mcp.calls.lock().expect("calls").is_empty());
+
+    // The next run has to wait.
+    let (status, _, body) = Call::post(DIAGNOSTICS_ADMIN_ROUTE, json!({}))
+        .send(&router)
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["reason"], "diagnostics_busy");
+}
+
+/// The checks are held to the egress policy the gateway's traffic is.
+#[tokio::test(flavor = "multi_thread")]
+async fn diagnostics_do_not_get_past_the_egress_policy() {
+    let file = TempPolicyFile::new(&policy());
+    let mut config = diagnosed_config(&file, "http://127.0.0.1:9/mcp").await;
+    config.mcp_upstream_servers.clear();
+    config.egress_deny_private_ips = true;
+    let router = status_router(config, Instant::now());
+    let checks = json!({"checks": ["identity.key_set", "upstream.destination"]});
+    let (status, _, body) = Call::post(DIAGNOSTICS_ADMIN_ROUTE, checks)
+        .send(&router)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (index, (id, status, reason)) in [
+        ("identity.key_set", "fail", "non_global_ip_blocked"),
+        ("identity.key_set", "fail", "non_global_ip_blocked"),
+        ("upstream.destination", "fail", "non_global_ip_blocked"),
+        ("identity.introspection", "skipped", "not_requested"),
+        ("mcp_server.session", "skipped", "not_requested"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let check = &body["checks"][index];
+        assert_eq!(check["id"], id, "{body}");
+        assert_eq!(check["status"], status, "{body}");
+        assert_eq!(check["reason"], reason, "{body}");
+    }
 }

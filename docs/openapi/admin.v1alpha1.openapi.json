@@ -891,6 +891,98 @@
         }
       }
     },
+    "/v1/admin/diagnostics": {
+      "post": {
+        "operationId": "runDiagnostics",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Check that this gateway can reach its configured targets",
+        "description": "Requires admin:diagnostics:run. Runs fixed checks of what this gateway is configured with, each through the egress client its traffic uses, so under the same destination policy, DNS pinning, TLS trust and timeouts. `identity.key_set` fetches a JWT provider's signing keys, `identity.introspection` and `upstream.destination` resolve the destination and apply the egress policy without connecting, and `mcp_server.session` opens an MCP session and reads one page of what the server lists. A caller chooses among the checks and can name no target. Managed connections are not checked: they have their own test. Nothing this gateway serves changes. One run at a time and one every ten seconds; a run takes at most 20 seconds and reaches at most 64 targets. The audit event diagnostic.run is accepted before anything is sent. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
+        "x-greengateway-permission": "admin:diagnostics:run",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiagnosticsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What was found.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Diagnostics"
+                },
+                "example": {
+                  "checks": [
+                    {
+                      "id": "identity.key_set",
+                      "target": "corporate",
+                      "status": "pass",
+                      "reason": "passed",
+                      "sendsRequest": true,
+                      "durationMs": 41
+                    },
+                    {
+                      "id": "mcp_server.session",
+                      "target": null,
+                      "status": "skipped",
+                      "reason": "not_configured",
+                      "sendsRequest": true,
+                      "durationMs": 0
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ConfigBodyBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ConfigForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "413": {
+            "$ref": "#/components/responses/ConfigPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ConfigUnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/DiagnosticsBusy"
+          },
+          "503": {
+            "$ref": "#/components/responses/DiagnosticsUnavailable"
+          }
+        }
+      }
+    },
     "/v1/admin/setup/status": {
       "get": {
         "operationId": "getSetupStatus",
@@ -10522,6 +10614,34 @@
           }
         }
       },
+      "DiagnosticsBusy": {
+        "description": "Another run is in progress or started less than ten seconds ago (`diagnostics_busy`); Retry-After says how many seconds to wait. The request pipeline also answers 429 to a rate-limited caller.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "diagnostics run one at a time, at most once every ten seconds",
+              "reason": "diagnostics_busy"
+            }
+          }
+        }
+      },
+      "DiagnosticsUnavailable": {
+        "description": "The run's audit event was not accepted, so nothing was checked (`diagnostics_audit_unavailable`); the admin API could not prove a current policy revision (cluster mode, `policy state unavailable`); or the request pipeline could not verify the credential or reach its rate limiter.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "the run could not be recorded; nothing was checked",
+              "reason": "diagnostics_audit_unavailable"
+            }
+          }
+        }
+      },
       "PolicyNotConfigured": {
         "description": "The policy API is not configured: no POLICY_FILE is set.",
         "content": {
@@ -11867,7 +11987,7 @@
         ],
         "properties": {
           "permissions": {
-            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:validate, admin:config:export, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
+            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:validate, admin:config:export, admin:diagnostics:run, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
             "type": "array",
             "uniqueItems": true,
             "items": {
@@ -11918,7 +12038,7 @@
         ],
         "properties": {
           "permissions": {
-            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:validate, admin:config:export, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
+            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:validate, admin:config:export, admin:diagnostics:run, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
             "type": "array",
             "uniqueItems": true,
             "items": {
@@ -18033,6 +18153,98 @@
           },
           "actions": {
             "$ref": "#/components/schemas/SetupActions"
+          }
+        }
+      },
+      "DiagnosticsRequest": {
+        "description": "Which checks to run.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "checks": {
+            "description": "The checks to run; every check when absent.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "identity.key_set",
+                "identity.introspection",
+                "upstream.destination",
+                "mcp_server.session"
+              ]
+            }
+          }
+        }
+      },
+      "Diagnostics": {
+        "description": "What a gateway found when it reached for its configured targets.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "checks"
+        ],
+        "properties": {
+          "checks": {
+            "description": "One entry for each check of each target, then one for each check that was not requested or has no target.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Diagnostic"
+            }
+          }
+        }
+      },
+      "Diagnostic": {
+        "description": "One check of one target.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "target",
+          "status",
+          "reason",
+          "sendsRequest",
+          "durationMs"
+        ],
+        "properties": {
+          "id": {
+            "description": "The check's stable identifier.",
+            "type": "string",
+            "enum": [
+              "identity.key_set",
+              "identity.introspection",
+              "upstream.destination",
+              "mcp_server.session"
+            ]
+          },
+          "target": {
+            "description": "The configured name of what was checked, never its address: an identity provider, an upstream's route and endpoint, or an MCP server. null when nothing was checked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "skipped is a check that was not made; it never counts as pass.",
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "skipped"
+            ]
+          },
+          "reason": {
+            "description": "passed, or a stable code for why the check did not pass.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "sendsRequest": {
+            "description": "Whether the target itself sees a request.",
+            "type": "boolean"
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },

@@ -421,44 +421,21 @@ impl JwtValidator {
     }
 
     async fn fetch_jwks(&self) -> Result<(), AuthError> {
-        let response = timeout(
+        let refreshed = fetch_key_set(
+            &self.egress_client,
+            &self.cfg.jwks_url,
             self.cfg.http_timeout,
-            self.egress_client.request(Method::GET, &self.cfg.jwks_url),
         )
         .await
-        .map_err(|_| AuthError::Upstream("JWKS fetch failed".to_owned()))?
-        .map_err(|err| {
-            tracing::warn!(
-                error_category = err.safe_category(),
-                "JWKS fetch through egress failed"
-            );
-            AuthError::Upstream("JWKS fetch failed".to_owned())
-        })?;
-
-        if !response.status.is_success() {
-            return Err(AuthError::Upstream("JWKS fetch failed".to_owned()));
-        }
-
-        let jwks = serde_json::from_slice::<JwksResponse>(&response.body)
-            .map_err(|_| AuthError::Upstream("invalid JWKS response".to_owned()))?;
-        let mut refreshed = HashMap::new();
-
-        for key in jwks.keys {
-            if let Some(cached_key) = cached_decoding_key(key) {
-                refreshed.insert(cached_key.kid.clone(), cached_key);
+        .map_err(|failure| {
+            if let KeySetFailure::Egress(category) = failure {
+                tracing::warn!(
+                    error_category = category,
+                    "JWKS fetch through egress failed"
+                );
             }
-        }
-
-        // A document that parses but yields no usable key is an IdP fault, not a
-        // successful fetch: committing it would replace a working key set with an
-        // empty one and stamp it fresh, so every token would then be rejected as
-        // an unknown kid — an outage reported as bad credentials. Refusing to
-        // commit keeps the previous keys inside their remaining trust window and
-        // leaves the set stale, so the next request retries rather than settling
-        // into the failure. Classified like an unparseable body.
-        if refreshed.is_empty() {
-            return Err(AuthError::Upstream("invalid JWKS response".to_owned()));
-        }
+            AuthError::Upstream(failure.message().to_owned())
+        })?;
 
         *self.keys.write().await = refreshed;
         *self.keys_fetched_at.write().await = Some(Instant::now());
@@ -723,6 +700,84 @@ fn is_accepted_token_type(typ: Option<&str>) -> bool {
         typ.strip_prefix("application/").unwrap_or(&typ),
         "jwt" | "at+jwt"
     )
+}
+
+/// Why a key set could not be read.
+enum KeySetFailure {
+    Timeout,
+    /// The egress client's safe category.
+    Egress(&'static str),
+    Status,
+    Invalid,
+}
+
+impl KeySetFailure {
+    fn message(&self) -> &'static str {
+        match self {
+            Self::Timeout | Self::Egress(_) | Self::Status => "JWKS fetch failed",
+            Self::Invalid => "invalid JWKS response",
+        }
+    }
+}
+
+async fn fetch_key_set(
+    egress_client: &EgressClient,
+    jwks_url: &str,
+    http_timeout: Duration,
+) -> Result<HashMap<String, CachedDecodingKey>, KeySetFailure> {
+    let response = timeout(http_timeout, egress_client.request(Method::GET, jwks_url))
+        .await
+        .map_err(|_| KeySetFailure::Timeout)?
+        .map_err(|error| KeySetFailure::Egress(error.safe_category()))?;
+    if !response.status.is_success() {
+        return Err(KeySetFailure::Status);
+    }
+    let jwks = serde_json::from_slice::<JwksResponse>(&response.body)
+        .map_err(|_| KeySetFailure::Invalid)?;
+    let keys: HashMap<_, _> = jwks
+        .keys
+        .into_iter()
+        .filter_map(cached_decoding_key)
+        .map(|key| (key.kid.clone(), key))
+        .collect();
+
+    // A document that parses but yields no usable key is an IdP fault, not a
+    // successful fetch: committing it would replace a working key set with an
+    // empty one and stamp it fresh, so every token would then be rejected as
+    // an unknown kid — an outage reported as bad credentials. Refusing to
+    // commit keeps the previous keys inside their remaining trust window and
+    // leaves the set stale, so the next request retries rather than settling
+    // into the failure. Classified like an unparseable body.
+    if keys.is_empty() {
+        return Err(KeySetFailure::Invalid);
+    }
+    Ok(keys)
+}
+
+/// Fetches `provider`'s key set as its validator does, discovering where it is
+/// first when the provider names only its issuer, and drops it: no validator's
+/// keys change. `Err` holds a safe reason.
+pub(crate) async fn check_key_set(
+    provider: &AuthProviderConfig,
+    egress_client: &EgressClient,
+) -> Result<(), &'static str> {
+    let http_timeout = Duration::from_millis(provider.jwks_timeout_ms);
+    let jwks_url = match (&provider.jwks_url, &provider.issuer) {
+        (Some(jwks_url), _) => jwks_url.clone(),
+        (None, Some(issuer)) => super::oidc::discover_jwks_uri(issuer, http_timeout, egress_client)
+            .await
+            .map_err(|_| "discovery_failed")?,
+        (None, None) => return Err("discovery_failed"),
+    };
+    fetch_key_set(egress_client, &jwks_url, http_timeout)
+        .await
+        .map(drop)
+        .map_err(|failure| match failure {
+            KeySetFailure::Timeout => "http_timeout",
+            KeySetFailure::Egress(category) => category,
+            KeySetFailure::Status => "unexpected_status",
+            KeySetFailure::Invalid => "invalid_key_set",
+        })
 }
 
 #[derive(Deserialize)]

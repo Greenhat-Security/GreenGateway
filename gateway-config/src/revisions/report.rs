@@ -149,6 +149,31 @@ pub struct ComparisonRecord {
     pub diff: serde_json::Value,
 }
 
+/// `POST /diagnostics`: what a gateway found when it reached for its configured
+/// targets.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiagnosticsRecord {
+    pub checks: Vec<DiagnosticRecord>,
+}
+
+/// One check of one target.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiagnosticRecord {
+    pub id: String,
+    /// The configured name of what was checked, never an address; `null` for a
+    /// check with nothing to check.
+    pub target: Option<String>,
+    /// `pass`, `fail` or `skipped`, which never counts as `pass`.
+    pub status: String,
+    /// Why it did not pass; `passed` when it did.
+    pub reason: String,
+    /// Whether the target itself sees a request.
+    pub sends_request: bool,
+    pub duration_ms: u64,
+}
+
 /// `POST /config/exports`: the desired configuration as a new bundle of
 /// references, and what it leaves out.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

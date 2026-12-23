@@ -7074,7 +7074,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::routing::add_admin_api_routes#1",
-      "sha256": "462c15d6ab22ee787052555a48766eae4ceeda7801ed6a134938d6feac28bbea",
+      "sha256": "5b6c067bded74673cb04ca488f4277ae0562ee475ce34210a55e438941c5b945",
       "owner": "GreenGateway maintainers",
       "purpose": "Registers authenticated approval, keyed preparation and token revocation routes alongside the owner-scoped policy replay registry."
     },
@@ -7084,7 +7084,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::routing::register_metrics#1",
-      "sha256": "dddf232e0233cdc1838442b006ae7b4c921da6cb57aead70aaf0f4e058566fc2",
+      "sha256": "d73534aade4e11a95408adf974a49ea16c9810bcdfba29981b43b21837f4fe80",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
@@ -7147,6 +7147,16 @@
       "sha256": "f5e1b96100b0da901d0e55af9909cb31b67e91003c1301d99e41b0dc0647db2b",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
+    },
+    {
+      "file": "gateway/src/probes.rs",
+      "reasons": [
+        "unexpanded-macro"
+      ],
+      "scope": "gateway::probes::publish_bundle_drift#1",
+      "sha256": "fb9c0fa03e896b64b3729e60baeb7087f4e387160a4c58abf0140d05d76644fc",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Metrics gauge macro for the mounted-bundle drift reason; opens no transport."
     },
     {
       "file": "gateway/src/main.rs",
@@ -17676,6 +17686,16 @@
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     },
     {
+      "file": "gateway/src/admin_diagnostics.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::admin_diagnostics::use super :: *#1",
+      "sha256": "5d9f812e6d6973f484fcf6f9205e773ecbb4503112229f85e702d7904367395b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
       "file": "gateway/src/admin_setup.rs",
       "reasons": [
         "capability-import-or-glob"
@@ -17692,6 +17712,16 @@
       ],
       "scope": "gateway::use admin_config_exports :: *#1",
       "sha256": "12c9ff802e211f2115d45f4891ae036ce5b53f7292eedd89a75d5601ad739bde",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/main.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::use admin_diagnostics :: *#1",
+      "sha256": "e6902a7df9e5f095950323a28f2fc117f360a974a40f730fde05b38fa6879e6b",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     },

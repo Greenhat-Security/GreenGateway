@@ -321,6 +321,10 @@ pub(super) fn add_admin_api_routes(
                     post(config_comparisons_endpoint),
                 )
                 .route(
+                    routes.admin.diagnostics_route.as_str(),
+                    post(diagnostics_endpoint),
+                )
+                .route(
                     routes.admin.config_plans_route.as_str(),
                     post(config_plans_endpoint),
                 )

@@ -30,6 +30,7 @@ pub(super) fn policy() -> String {
                 ADMIN_CONFIG_READ_PERMISSION,
                 ADMIN_CONFIG_VALIDATE_PERMISSION,
                 ADMIN_CONFIG_EXPORT_PERMISSION,
+                ADMIN_DIAGNOSTICS_RUN_PERMISSION,
                 ADMIN_CONFIG_WRITE,
                 ADMIN_STATUS_READ_PERMISSION,
                 ADMIN_POLICY_READ_PERMISSION,

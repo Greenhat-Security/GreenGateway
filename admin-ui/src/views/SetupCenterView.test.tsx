@@ -128,6 +128,26 @@ describe('SetupCenterView', () => {
     expect(gateway.sent('/config/plans/plan-1/acknowledgements')).toHaveLength(0);
   });
 
+  it('asks again for an acceptance that ended before the revision was recorded', async () => {
+    const gateway = fakeGateway({ recordAnswers: [503, 409] });
+    renderView(gateway);
+    await chooseBundle();
+    fireEvent.click(screen.getByRole('button', { name: 'Check and compare' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: RISK }));
+    const record = () => screen.getByRole('button', { name: 'Record revision' }) as HTMLButtonElement;
+    fireEvent.click(record());
+    await screen.findByText(/ledger\.unavailable/);
+    fireEvent.click(record());
+    await screen.findByText(/apply\.acknowledgement_required/);
+    await waitFor(() => expect(record().disabled).toBe(true));
+    expect(gateway.sent('/config/plans/plan-1/acknowledgements')).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('checkbox', { name: RISK }));
+    fireEvent.click(record());
+    await screen.findByRole('heading', { name: 'Revision 3 is recorded' });
+    expect(gateway.sent('/config/plans/plan-1/acknowledgements')).toHaveLength(2);
+  });
+
   it('drops a plan whose base has moved', async () => {
     const gateway = fakeGateway({ plan: plan({ riskCodes: [] }), recordAnswers: [412] });
     renderView(gateway);
@@ -357,7 +377,7 @@ function fakeGateway({
     const recorded = () => {
       const refused = refusals.shift();
       if (refused !== undefined) {
-        return json(refused, { error: 'refused', reason: refused === 503 ? 'ledger.unavailable' : 'ledger.stale' });
+        return json(refused, { error: 'refused', reason: REFUSALS[refused] });
       }
       return json(201, { revision: revision(3), replayed: false, desired: true, active: false, restartPending: true });
     };
@@ -401,6 +421,13 @@ function fakeGateway({
     sent: (route: string) => calls.filter(({ path, method }) => method === 'POST' && path === `/v1/admin${route}`),
   };
 }
+
+// What the gateway names when it answers a record with each status.
+const REFUSALS: Record<number, string> = {
+  409: 'apply.acknowledgement_required',
+  412: 'ledger.stale',
+  503: 'ledger.unavailable',
+};
 
 function json(status: number, body: unknown): Promise<Response> {
   return Promise.resolve(
