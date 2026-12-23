@@ -1276,9 +1276,9 @@ async fn diagnosed_config(policy: &TempPolicyFile, mcp: &str) -> config::Config 
         (
             "AUTH_PROVIDERS",
             json!([
-                {"name": "keys", "type": "jwt", "issuer": "https://idp.example.test",
+                {"name": "keys", "type": "jwt", "audience": "greengateway", "issuer": "https://idp.example.test",
                  "jwks_url": format!("http://{jwks}/jwks.json")},
-                {"name": "missing", "type": "jwt", "issuer": "https://other-idp.example.test",
+                {"name": "missing", "type": "jwt", "audience": "greengateway", "issuer": "https://other-idp.example.test",
                  "jwks_url": format!("http://{jwks}/zqcanary")},
                 {"name": "cookies", "type": "cookie_session", "user_id_claim": "sub",
                  "introspection_url": "http://127.0.0.1:9/zqcanary"},

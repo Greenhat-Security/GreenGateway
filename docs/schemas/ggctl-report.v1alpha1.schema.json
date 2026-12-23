@@ -593,6 +593,7 @@
         "client_cert_identity_source_unused",
         "admin_session_settings_without_mode",
         "admin_session_idle_timeout_bounds",
+        "jwt_audience_required",
         "admin_login_provider_unusable",
         "admin_session_requirements",
         "admin_session_csrf_exemption",

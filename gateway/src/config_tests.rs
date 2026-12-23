@@ -1112,6 +1112,7 @@ fn explicit_exempt_paths_keep_the_admin_login_pair_while_admin_login_is_enabled(
                     {
                         "name": "primary",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "issuer": "https://issuer.example.test",
                         "jwks_url": "https://issuer.example.test/.well-known/jwks.json",
                         "client_id": "admin-ui",
@@ -1238,7 +1239,7 @@ fn jwks_max_key_age_is_bounded_and_defaults_to_five_minutes() {
     }
 
     let providers = Config::from_env_vars(|name| match name {
-            "AUTH_PROVIDERS" => Ok(r#"[{"name":"idp","type":"jwt","jwks_url":"https://idp.example/jwks","jwks_max_key_age_secs":42}]"#.to_owned()),
+            "AUTH_PROVIDERS" => Ok(r#"[{"name":"idp","type":"jwt","audience":"greengateway","jwks_url":"https://idp.example/jwks","jwks_max_key_age_secs":42}]"#.to_owned()),
             _ => Err(VarError::NotPresent),
         })
         .expect("provider config should parse");
@@ -2041,7 +2042,7 @@ fn dispatch_facts_and_issuers_are_bounded_at_startup() {
     );
     let error = Config::from_env_vars(|name| match name {
         "AUTH_PROVIDERS" => Ok(format!(
-            r#"[{{"name":"idp","type":"jwt","jwks_url":"https://idp.example/jwks","issuer":"{long_issuer}"}}]"#
+            r#"[{{"name":"idp","type":"jwt","audience":"greengateway","jwks_url":"https://idp.example/jwks","issuer":"{long_issuer}"}}]"#
         )),
         _ => Err(VarError::NotPresent),
     })
@@ -2378,6 +2379,7 @@ fn auth_providers_parse_ordered_jwt_list() {
                     {
                         "name": "secondary",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "jwks_url": "https://secondary.example.test/.well-known/jwks.json",
                         "issuer": "https://secondary.example.test/"
                     }
@@ -2418,7 +2420,7 @@ fn auth_providers_parse_ordered_jwt_list() {
                 provider_type: AuthProviderType::Jwt,
                 jwks_url: Some("https://secondary.example.test/.well-known/jwks.json".to_owned(),),
                 issuer: Some("https://secondary.example.test".to_owned()),
-                audience: None,
+                audience: Some("greengateway".to_owned()),
                 resource: None,
                 jwks_timeout_ms: DEFAULT_JWT_JWKS_TIMEOUT_MS,
                 jwks_max_key_age_secs: 300,
@@ -2448,12 +2450,14 @@ fn auth_providers_reject_multiple_jwt_providers_with_missing_issuers() {
                     {
                         "name": "primary",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "jwks_url": "https://shared.example.test/jwks.json",
                         "issuer": "https://primary.example.test/"
                     },
                     {
                         "name": "secondary",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "jwks_url": "https://shared.example.test/jwks.json"
                     }
                 ]"#,
@@ -2464,11 +2468,13 @@ fn auth_providers_reject_multiple_jwt_providers_with_missing_issuers() {
                     {
                         "name": "primary",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "jwks_url": "https://shared.example.test/jwks.json"
                     },
                     {
                         "name": "secondary",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "jwks_url": "https://shared.example.test/jwks.json"
                     }
                 ]"#,
@@ -2497,6 +2503,7 @@ fn auth_providers_accept_single_issuerless_jwt_provider() {
         AUTH_PROVIDERS => Ok(r#"[{
                     "name": "legacy",
                     "type": "jwt",
+                    "audience": "greengateway",
                     "jwks_url": "https://legacy.example.test/jwks.json"
                 }]"#
         .to_owned()),
@@ -2519,6 +2526,7 @@ fn auth_providers_accept_issuerless_jwt_with_cookie_session_provider() {
                     {
                         "name": "legacy",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "jwks_url": "https://legacy.example.test/jwks.json"
                     },
                     {
@@ -2553,6 +2561,7 @@ fn admin_login_provider_parses_oidc_client_settings() {
                     {
                         "name": "primary",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "issuer": " https://issuer.example.test/ ",
                         "jwks_url": "https://issuer.example.test/.well-known/jwks.json",
                         "client_id": " admin-ui ",
@@ -2582,7 +2591,7 @@ fn admin_login_provider_parses_oidc_client_settings() {
 
 #[test]
 fn admin_session_config_is_explicit_bounded_and_standalone_only() {
-    let provider = r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#;
+    let provider = r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#;
     let parse = |extra: Option<(&str, &str)>| {
         Config::from_env_vars(|name| {
             if let Some((key, value)) = extra {
@@ -2662,7 +2671,7 @@ fn admin_session_config_is_explicit_bounded_and_standalone_only() {
 
 #[test]
 fn admin_session_cluster_store_is_postgres_only_and_carries_its_limits() {
-    let provider = r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#;
+    let provider = r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#;
     let keyring = r#"[{"id":"login-primary","file":"admin-login-key","role":"primary"}]"#;
     let session = [
         ("ADMIN_LOGIN_PROVIDER", "primary"),
@@ -2804,6 +2813,7 @@ fn auth_provider_config_debug_redacts_client_secret() {
                     {{
                         "name": "primary",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "issuer": "https://issuer.example.test/",
                         "jwks_url": "https://issuer.example.test/.well-known/jwks.json",
                         "client_id": "admin-ui",
@@ -2865,6 +2875,7 @@ fn admin_login_provider_must_reference_existing_provider() {
                     {
                         "name": "primary",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "issuer": "https://issuer.example.test/",
                         "client_id": "admin-ui",
                         "client_secret": "secret-value",
@@ -2887,6 +2898,7 @@ fn auth_providers_treat_empty_optional_claim_mapping_fields_as_unset() {
         "AUTH_PROVIDERS" => Ok(r#"[{
                     "name": "primary",
                     "type": "jwt",
+                    "audience": "greengateway",
                     "jwks_url": "https://primary.example.test/.well-known/jwks.json",
                     "roles_claim_delimiter": "",
                     "org_claim": "   "
@@ -2903,7 +2915,7 @@ fn auth_providers_treat_empty_optional_claim_mapping_fields_as_unset() {
             provider_type: AuthProviderType::Jwt,
             jwks_url: Some("https://primary.example.test/.well-known/jwks.json".to_owned()),
             issuer: None,
-            audience: None,
+            audience: Some("greengateway".to_owned()),
             resource: None,
             jwks_timeout_ms: DEFAULT_JWT_JWKS_TIMEOUT_MS,
             jwks_max_key_age_secs: 300,
@@ -2999,6 +3011,7 @@ fn auth_providers_parse_a_resource_indicator_and_refuse_a_malformed_one() {
         let providers = serde_json::json!([{
             "name": "corp",
             "type": "jwt",
+            "audience": "greengateway",
             "issuer": "https://idp.example.test",
             "resource": resource
         }])
@@ -3038,6 +3051,7 @@ fn auth_providers_parse_a_trimmed_sorted_verified_claims_allowlist() {
         "AUTH_PROVIDERS" => Ok(r#"[{
                     "name": "corp",
                     "type": "jwt",
+                    "audience": "greengateway",
                     "issuer": "https://idp.example.test",
                     "verified_claims": [" department ", "amr", "realm_access.roles"]
                 }]"#
@@ -3059,23 +3073,23 @@ fn auth_providers_parse_a_trimmed_sorted_verified_claims_allowlist() {
 fn auth_providers_reject_an_allowlist_no_claim_condition_could_read() {
     for (provider, expected) in [
         (
-            r#"{"name":"corp","type":"jwt","issuer":"https://idp.example.test","verified_claims":["sub"]}"#,
+            r#"{"name":"corp","type":"jwt","audience":"greengateway","issuer":"https://idp.example.test","verified_claims":["sub"]}"#,
             "AUTH_PROVIDERS[0].verified_claims[0] names a claim",
         ),
         (
-            r#"{"name":"corp","type":"jwt","issuer":"https://idp.example.test","verified_claims":["refresh_token"]}"#,
+            r#"{"name":"corp","type":"jwt","audience":"greengateway","issuer":"https://idp.example.test","verified_claims":["refresh_token"]}"#,
             "AUTH_PROVIDERS[0].verified_claims[0] names a claim",
         ),
         (
-            r#"{"name":"corp","type":"jwt","issuer":"https://idp.example.test","verified_claims":["amr","  "]}"#,
+            r#"{"name":"corp","type":"jwt","audience":"greengateway","issuer":"https://idp.example.test","verified_claims":["amr","  "]}"#,
             "AUTH_PROVIDERS[0].verified_claims[1] must be 1 to 256 bytes",
         ),
         (
-            r#"{"name":"corp","type":"jwt","issuer":"https://idp.example.test","verified_claims":["amr"," amr"]}"#,
+            r#"{"name":"corp","type":"jwt","audience":"greengateway","issuer":"https://idp.example.test","verified_claims":["amr"," amr"]}"#,
             "AUTH_PROVIDERS[0].verified_claims[1] duplicates an earlier entry",
         ),
         (
-            r#"{"name":"corp","type":"jwt","issuer":"https://idp.example.test","verified_claims":["c0","c1","c2","c3","c4","c5","c6","c7","c8","c9","c10","c11","c12","c13","c14","c15","c16"]}"#,
+            r#"{"name":"corp","type":"jwt","audience":"greengateway","issuer":"https://idp.example.test","verified_claims":["c0","c1","c2","c3","c4","c5","c6","c7","c8","c9","c10","c11","c12","c13","c14","c15","c16"]}"#,
             "AUTH_PROVIDERS[0].verified_claims must list at most 16 claims",
         ),
         (
@@ -3347,6 +3361,7 @@ fn auth_providers_reject_explicit_issuer_that_canonicalizes_to_empty() {
         "AUTH_PROVIDERS" => Ok(r#"[{
                     "name": "invalid-issuer",
                     "type": "jwt",
+                    "audience": "greengateway",
                     "jwks_url": "https://issuer.example.test/.well-known/jwks.json",
                     "issuer": " / "
                 }]"#
@@ -3366,7 +3381,8 @@ fn auth_providers_reject_jwt_provider_without_jwks_url_or_issuer() {
     let error = Config::from_env_vars(|name| match name {
         "AUTH_PROVIDERS" => Ok(r#"[{
                     "name": "missing-keys",
-                    "type": "jwt"
+                    "type": "jwt",
+                    "audience": "greengateway"
                 }]"#
         .to_owned()),
         _ => Err(VarError::NotPresent),
@@ -3391,16 +3407,19 @@ fn auth_providers_reject_reserved_and_duplicate_effective_issuers() {
                     {
                         "name": "reserved",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "issuer": "provider:fallback"
                     },
                     {
                         "name": "issuer-a",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "issuer": "https://issuer.example.test/"
                     },
                     {
                         "name": "issuer-b",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "issuer": "https://issuer.example.test"
                     }
                 ]"#
@@ -3440,12 +3459,14 @@ fn duplicate_auth_provider_names_are_rejected() {
                     {
                         "name": "primary",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "jwks_url": "https://primary.example.test/.well-known/jwks.json",
                         "issuer": "https://primary.example.test/"
                     },
                     {
                         "name": " primary ",
                         "type": "jwt",
+                        "audience": "greengateway",
                         "jwks_url": "https://secondary.example.test/.well-known/jwks.json",
                         "issuer": "https://secondary.example.test/"
                     }
@@ -6547,7 +6568,7 @@ fn delivery_material_without_a_sink_is_refused_rather_than_ignored() {
 
 // --- required authority evidence (issue #425, PR 4) ----------------------
 
-const ADMIN_SESSION_PROVIDER: &str = r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#;
+const ADMIN_SESSION_PROVIDER: &str = r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#;
 
 fn standalone_vars<'a>(
     extra: &'a [(&'a str, &'a str)],

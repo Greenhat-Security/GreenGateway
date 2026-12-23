@@ -219,7 +219,7 @@ fn blocks() -> Vec<(Domain, Vec<String>)> {
 
 /// An identity provider the admin login accepts, under the `/operations`
 /// admin prefix.
-const ADMIN_LOGIN_PROVIDER_DOCUMENT: &str = r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#;
+const ADMIN_LOGIN_PROVIDER_DOCUMENT: &str = r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#;
 
 /// A route that delegates the gateway's cookie session upstream.
 const COOKIE_SESSION_ROUTE: &str = r#"[{"id":"pm-session","path_prefix":"/api/exponential","upstream_url":"https://pm-backend.example.test","forward_cookie_session":true}]"#;
@@ -621,7 +621,7 @@ const CANARY_STANDALONE: &[(&str, &str)] = &[
     ("ADMIN_TLS_KEY_FILE", "/run/secrets/zqcanary-admin.key"),
     (
         "AUTH_PROVIDERS",
-        r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"zqcanary","redirect_uri":"https://management.example.test/v1/admin/auth/callback"}]"#,
+        r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"zqcanary","redirect_uri":"https://management.example.test/v1/admin/auth/callback"}]"#,
     ),
     (
         "UPSTREAM_ROUTES",
@@ -785,7 +785,7 @@ fn a_refusal_reports_no_secret_or_locator() {
         // A provider with a client secret and no issuer to discover.
         &[(
             "AUTH_PROVIDERS",
-            r#"[{"name":"primary","type":"jwt","client_secret":"zqcanary"}]"#,
+            r#"[{"name":"primary","type":"jwt","audience":"greengateway","client_secret":"zqcanary"}]"#,
         )][..],
         // A file alias with no secrets root to read it beneath.
         &[
@@ -839,7 +839,7 @@ fn the_stages_carry_locators_and_destinations_without_touching_them() {
         // `.invalid` never resolves (RFC 6761).
         (
             "AUTH_PROVIDERS",
-            r#"[{"name":"corp","type":"jwt","issuer":"https://issuer.invalid","jwks_url":"https://issuer.invalid/jwks.json"}]"#,
+            r#"[{"name":"corp","type":"jwt","audience":"greengateway","issuer":"https://issuer.invalid","jwks_url":"https://issuer.invalid/jwks.json"}]"#,
         ),
         ("UPSTREAM_URL", "https://upstream.invalid"),
         ("POLICY_FILE", &policy),
@@ -1125,6 +1125,10 @@ fn rule_fixture(rule: ConfigRule) -> (&'static [(&'static str, &'static str)], &
             ],
             "ADMIN_SESSION_IDLE_TIMEOUT_SECS",
         ),
+        ConfigRule::JwtAudienceRequired => (
+            &[("JWT_JWKS_URL", "https://idp.example.test/jwks.json")],
+            "JWT_AUDIENCE",
+        ),
         ConfigRule::AdminLoginProviderUnusable => (
             &[("ADMIN_LOGIN_PROVIDER", "missing")],
             "ADMIN_LOGIN_PROVIDER",
@@ -1303,7 +1307,7 @@ fn rule_fixture(rule: ConfigRule) -> (&'static [(&'static str, &'static str)], &
 }
 
 /// Every rule, in declaration order.
-const EVERY_RULE: [ConfigRule; 31] = ConfigRule::ALL;
+const EVERY_RULE: [ConfigRule; 32] = ConfigRule::ALL;
 
 /// Every rule is reachable, and a refusal under it is reported as a
 /// diagnostic naming the rule, the variable its problem begins with and how

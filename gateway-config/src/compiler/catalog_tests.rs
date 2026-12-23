@@ -73,7 +73,7 @@ const CLUSTER: &[(&str, &str)] = &[
 const ADMIN_SESSIONS: &[(&str, &str)] = &[
     (
         "AUTH_PROVIDERS",
-        r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#,
+        r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#,
     ),
     ("ADMIN_LOGIN_PROVIDER", "primary"),
     ("ADMIN_PREFIX", "/operations"),

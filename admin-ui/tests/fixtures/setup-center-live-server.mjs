@@ -110,6 +110,7 @@ spec:
     providers:
       - name: setup-center-jwt
         type: jwt
+        audience: greengateway
         jwks_url: http://${HOST}:${FIXTURE_PORT}/jwks.json
         roles_claim: roles
         require_jti: false
@@ -222,6 +223,7 @@ function signedToken(subject, roles) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
   const signed = `${encode({ alg: 'RS256', kid: KEY_ID, typ: 'JWT' })}.${encode({
     sub: subject,
+    aud: 'greengateway',
     email: `${subject}@example.test`,
     roles,
     iat: now,
