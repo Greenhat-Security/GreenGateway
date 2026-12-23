@@ -1496,6 +1496,7 @@ pub mod tests {
         .build()
         .expect("an unconnected pool should build");
         let durable = DurableSinkConfig {
+            outage: None,
             store: Arc::new(PostgresAuditEventStore::new(
                 pool,
                 Some(IngestIdentity {

@@ -2132,6 +2132,24 @@ pub const FIELDS: &[Field] = &[
         cloudflare: Cloudflare::Forwarded,
     },
     Field {
+        id: "database_outage_wait_ms",
+        environment: "DATABASE_OUTAGE_WAIT_MS",
+        domain: Domain::Storage,
+        field_type: FieldType::Integer(IntegerRange {
+            minimum: 0,
+            maximum: 60_000,
+            unit: Unit::Milliseconds,
+        }),
+        default: DefaultValue::Literal("10000"),
+        blank: Blank::Refused,
+        sensitivity: Sensitivity::Public,
+        state_backends: StateBackends::Cluster,
+        bundle: BundleMapping::Deployment {
+            path: Some("/spec/state/postgres/outage_wait_ms"),
+        },
+        cloudflare: Cloudflare::Forwarded,
+    },
+    Field {
         id: "database_startup_retry_limit",
         environment: "DATABASE_STARTUP_RETRY_LIMIT",
         domain: Domain::Storage,

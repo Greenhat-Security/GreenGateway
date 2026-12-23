@@ -243,6 +243,7 @@ fn an_empty_environment_parses_to_the_legacy_defaults() {
             statement_timeout_ms: 15_000,
             idle_in_transaction_timeout_ms: 30_000,
             lock_timeout_ms: 5_000,
+            outage_wait_ms: 10_000,
             startup_retry_limit: 5,
             auto_migrate: false,
             migration_statement_timeout_ms: 60_000,

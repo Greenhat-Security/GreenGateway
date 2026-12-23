@@ -82,6 +82,8 @@ pub mod postgres_jwt_revocations;
 #[cfg(feature = "postgres")]
 pub mod postgres_membership;
 #[cfg(feature = "postgres")]
+pub(crate) mod postgres_outage;
+#[cfg(feature = "postgres")]
 pub mod postgres_pending_logins;
 #[cfg(feature = "postgres")]
 pub mod postgres_policy;

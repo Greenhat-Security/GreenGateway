@@ -266,6 +266,7 @@ impl std::error::Error for PostgresFoundationError {}
 /// not take ownership of anything that can be rendered.
 pub(crate) struct PostgresFoundation {
     pool: Pool,
+    outage: Arc<super::postgres_outage::DatabaseOutage>,
     pool_max: usize,
     tls_mode: DatabaseTlsMode,
 }
@@ -409,6 +410,12 @@ impl PostgresFoundation {
     #[allow(dead_code)]
     pub(crate) fn pool(&self) -> &Pool {
         &self.pool
+    }
+
+    /// What the stores a request is decided by share, to wait out a short
+    /// outage of this pool's database.
+    pub(crate) fn outage(&self) -> Arc<super::postgres_outage::DatabaseOutage> {
+        Arc::clone(&self.outage)
     }
 }
 
@@ -833,8 +840,13 @@ where
         .runtime(Runtime::Tokio1)
         .build()
         .map_err(|_| PostgresFoundationError::PoolUnbuildable)?;
+    let outage = super::postgres_outage::DatabaseOutage::new(
+        pool.clone(),
+        Duration::from_millis(settings.outage_wait_ms),
+    );
     Ok(PostgresFoundation {
         pool,
+        outage,
         pool_max: settings.pool_max,
         tls_mode: settings.tls_mode,
     })

@@ -46,7 +46,10 @@
 //! Redaction follows the foundation's rules: no SQL text, no query values,
 //! and no DSN-derived material cross the error boundary.
 
-use std::{collections::BTreeSet, sync::LazyLock};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, LazyLock},
+};
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -68,6 +71,7 @@ use super::{
     },
     postgres::{checkout, timed_operation, CheckoutClass},
     postgres_documents::{self, DocumentResource},
+    postgres_outage::{DatabaseOutage, OutageRetry},
     RepositoryError, RepositoryErrorKind,
 };
 
@@ -150,14 +154,31 @@ pub struct SecurityOutboxEntry {
 /// current?".
 pub struct SecurityRevisionSource {
     pool: deadpool_postgres::Pool,
+    outage: Option<Arc<DatabaseOutage>>,
 }
 
 impl SecurityRevisionSource {
     pub fn new(pool: deadpool_postgres::Pool) -> Self {
-        Self { pool }
+        Self { pool, outage: None }
+    }
+
+    /// Wait out a short outage of the database instead of failing at once.
+    pub(crate) fn with_outage(mut self, outage: Arc<DatabaseOutage>) -> Self {
+        self.outage = Some(outage);
+        self
     }
 
     pub async fn current(&self) -> Result<i64, RepositoryError> {
+        let mut retry = OutageRetry::new(self.outage.as_ref());
+        loop {
+            let revision = self.read().await;
+            if !retry.again(&revision).await {
+                return revision;
+            }
+        }
+    }
+
+    async fn read(&self) -> Result<i64, RepositoryError> {
         let client = checkout(&self.pool, CheckoutClass::RevisionCheck).await?;
         timed_operation(OPERATION_REVISION, async {
             let read = client

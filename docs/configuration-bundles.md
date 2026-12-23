@@ -743,6 +743,7 @@ The state backend and, in standalone mode, the stores kept beneath the state dir
 | `state.postgres.statement_timeout_ms` | integer milliseconds, at least 1 | `15000` | [`DATABASE_STATEMENT_TIMEOUT_MS`](configuration.md#database_statement_timeout_ms) |
 | `state.postgres.idle_in_transaction_timeout_ms` | integer milliseconds, at least 1 | `30000` | [`DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS`](configuration.md#database_idle_in_transaction_timeout_ms) |
 | `state.postgres.lock_timeout_ms` | integer milliseconds, at least 1 | `5000` | [`DATABASE_LOCK_TIMEOUT_MS`](configuration.md#database_lock_timeout_ms) |
+| `state.postgres.outage_wait_ms` | integer milliseconds, 0 to 60000 | `10000` | [`DATABASE_OUTAGE_WAIT_MS`](configuration.md#database_outage_wait_ms) |
 | `state.postgres.startup_retry_limit` | integer, 0 to 300 | `5` | [`DATABASE_STARTUP_RETRY_LIMIT`](configuration.md#database_startup_retry_limit) |
 | `state.postgres.auto_migrate` | `true` or `false` | `false` | [`DATABASE_AUTO_MIGRATE`](configuration.md#database_auto_migrate) |
 | `state.postgres.migration_statement_timeout_ms` | integer milliseconds, 1 to 600000 | `60000` | [`DATABASE_MIGRATION_STATEMENT_TIMEOUT_MS`](configuration.md#database_migration_statement_timeout_ms) |

@@ -496,6 +496,10 @@ fn build_activated_gateway(
             .as_ref()
             .map(|store| audit::postgres_sink::PostgresSinkConfig {
                 store: Arc::clone(store),
+                outage: overrides
+                    .pg_limits
+                    .as_ref()
+                    .map(|limits| Arc::clone(&limits.outage)),
                 flush_deadline: Duration::from_millis(config.audit_drain_timeout_ms),
             }),
     )?;

@@ -5464,6 +5464,10 @@ fn a_valid_postgres_mode_configuration_parses() {
         DEFAULT_DATABASE_LOCK_TIMEOUT_MS
     );
     assert_eq!(
+        config.database.outage_wait_ms,
+        DEFAULT_DATABASE_OUTAGE_WAIT_MS
+    );
+    assert_eq!(
         config.database.startup_retry_limit,
         DEFAULT_DATABASE_STARTUP_RETRY_LIMIT
     );
@@ -6218,6 +6222,7 @@ fn database_bounds_are_enforced() {
             "must be greater than 0",
         ),
         ("DATABASE_LOCK_TIMEOUT_MS", "0", "must be greater than 0"),
+        ("DATABASE_OUTAGE_WAIT_MS", "60001", "must be at most 60000"),
         (
             "DATABASE_STARTUP_RETRY_LIMIT",
             &(MAX_DATABASE_STARTUP_RETRY_LIMIT + 1).to_string(),

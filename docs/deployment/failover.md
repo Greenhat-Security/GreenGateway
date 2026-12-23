@@ -80,7 +80,7 @@ To decide which, compare fingerprints: `gateway cluster-members` prints each mem
 
 ## Database primary failure
 
-**Expected behaviour while the primary is unavailable: every replica answers `503` on protected traffic, and `/readyz` reflects it.** This is correct. A replica that cannot prove it is acting on current authoritative security state stops being ready and rejects protected traffic. `503` means "cannot check", never "checked and denied" — you should see no increase in `401`/`403` during a database incident, and if you do, investigate that separately.
+**Expected behaviour while the primary is unavailable: every replica holds protected requests for the first `DATABASE_OUTAGE_WAIT_MS` (10 seconds by default) of the outage, then answers `503`, and `/readyz` reflects it from the start.** A restart that finishes inside that time costs callers latency, not errors. This is correct. A replica that cannot prove it is acting on current authoritative security state stops being ready and rejects protected traffic. `503` means "cannot check", never "checked and denied" — you should see no increase in `401`/`403` during a database incident, and if you do, investigate that separately.
 
 **Your job is to restore exactly one writable primary.** Not to fail the gateway over to something else; there is nothing else.
 

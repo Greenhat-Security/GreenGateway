@@ -2638,6 +2638,18 @@ Default: `5000`
 
 Format and validation: an integer greater than 0.
 
+### DATABASE_OUTAGE_WAIT_MS
+
+How long after the database stops answering a request may wait for it to come back, in milliseconds. A restart of the database takes a few seconds; without a wait, every request in those seconds is refused with `503`. With it, requests are held and decided once the database answers, so a short restart costs callers latency instead of errors.
+
+The time counts from the start of the outage, not from each request. An outage that outlasts it is refused at once, with `503`, until the database is back. Nothing is decided without the database: a request that waited is then rate limited, authenticated and authorized against it as usual, and no request reaches an upstream before that. At most 2,048 requests wait on one replica; any more are refused at once. Audit records waiting to be stored are kept for the same time. A request already waiting for its own decision record is still bounded by `AUDIT_DURABILITY_TIMEOUT_MS`.
+
+Only a database that refuses or drops connections counts as an outage. A full pool, a slow statement and a network that swallows packets keep their own timeouts. `/readyz` answers `storage_unavailable` during an outage whatever this is set to. Keep the value below the timeout of the load balancer and the clients in front of the gateway.
+
+Default: `10000`
+
+Format and validation: an integer between 0 and 60000; `0` refuses requests as soon as the database stops answering.
+
 ### DATABASE_STARTUP_RETRY_LIMIT
 
 Bounded startup policy for a selected PostgreSQL backend: how many times to retry the connectivity check after the first failed attempt before startup fails. The wait between attempts starts at 250 ms and doubles up to an 8-second ceiling. A database that stays unreachable is a startup failure, never a silent fallback to local state.

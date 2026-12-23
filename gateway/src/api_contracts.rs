@@ -1407,6 +1407,7 @@ pub(super) struct ClusterServiceTokenSeed {
     /// For the per-provider JWT revocation stores, which are built inside
     /// the validator chain where only the seed reaches.
     pub(super) pool: deadpool_postgres::Pool,
+    pub(super) outage: Arc<storage::postgres_outage::DatabaseOutage>,
     pub(super) deployment_id: String,
 }
 
@@ -1456,6 +1457,9 @@ pub(super) struct ClusterPendingLoginSeed {
 #[cfg(feature = "postgres")]
 pub(super) struct ClusterLimitsSeed {
     pub(super) pool: deadpool_postgres::Pool,
+    /// What the limiter, the security gate and the audit sink wait on when
+    /// the database is briefly gone.
+    pub(super) outage: Arc<storage::postgres_outage::DatabaseOutage>,
     pub(super) deployment_id: String,
     pub(super) keyring: connections::local_secret::LocalSecretKeyring,
     pub(super) instance_id: uuid::Uuid,

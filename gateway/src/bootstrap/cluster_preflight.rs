@@ -193,9 +193,10 @@ pub(super) async fn preflight_cluster_authority(
     // boot watermark for the resource.
     let service_tokens = match database_foundation {
         Some(foundation) => {
-            let store = Arc::new(storage::PostgresServiceTokenStore::new(
-                foundation.pool().clone(),
-            ));
+            let store = Arc::new(
+                storage::PostgresServiceTokenStore::new(foundation.pool().clone())
+                    .with_outage(foundation.outage()),
+            );
             let revision = store.state_revision().await.map_err(|error| {
                 Box::new(ClusterServiceTokenStartupError(error)) as Box<dyn std::error::Error>
             })?;
@@ -210,6 +211,7 @@ pub(super) async fn preflight_cluster_authority(
                 store,
                 revision,
                 pool: foundation.pool().clone(),
+                outage: foundation.outage(),
                 deployment_id,
             })
         }
@@ -304,6 +306,7 @@ pub(super) async fn preflight_cluster_authority(
             })?;
             Some(ClusterLimitsSeed {
                 pool: foundation.pool().clone(),
+                outage: foundation.outage(),
                 deployment_id,
                 keyring,
                 instance_id: ha_foundation.identity().instance_id(),
