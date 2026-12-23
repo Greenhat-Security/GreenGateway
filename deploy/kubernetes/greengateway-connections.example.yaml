@@ -71,6 +71,8 @@ spec:
               test "$(wc -c < /protected/local-secret-primary.key)" -eq 32
           securityContext:
             allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
             capabilities:
               drop: ["ALL"]
               add: ["CHOWN", "DAC_OVERRIDE"]
@@ -125,6 +127,8 @@ spec:
             failureThreshold: 2
           securityContext:
             allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
             capabilities:
               drop: ["ALL"]
             readOnlyRootFilesystem: true
