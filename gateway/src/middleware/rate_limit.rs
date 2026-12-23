@@ -994,8 +994,14 @@ async fn check_rate_limit(
 
 /// The shared store's key for a policy rule: SHA-256 of its canonical
 /// JSON, so any edit -- matcher, rate, or burst -- retires its buckets.
+/// `metadata` is left out: it is never evaluated, so editing it must not
+/// hand every throttled caller a fresh burst.
 fn rule_fingerprint(rule: &RateLimitRule) -> String {
-    let canonical = serde_json::to_vec(rule).unwrap_or_default();
+    let evaluated = RateLimitRule {
+        metadata: None,
+        ..rule.clone()
+    };
+    let canonical = serde_json::to_vec(&evaluated).unwrap_or_default();
     hex::encode(Sha256::digest(canonical))
 }
 
@@ -2074,6 +2080,36 @@ mod tests {
             request_status(&router, Method::GET, "/reload", Some("user-a"), None).await,
             StatusCode::TOO_MANY_REQUESTS
         );
+    }
+
+    #[test]
+    fn editing_only_metadata_keeps_the_shared_bucket_key() {
+        let rule: RateLimitRule = serde_json::from_value(serde_json::json!({
+            "id": "limit-reports",
+            "path": "/reports/**",
+            "requests_per_second": 1.0,
+            "burst": 2
+        }))
+        .expect("rule should parse");
+        let annotated = RateLimitRule {
+            metadata: Some(
+                serde_json::from_value(serde_json::json!({
+                    "name": "Reports",
+                    "owner": "platform",
+                    "status": "active",
+                    "tags": ["soc2:cc6.1"]
+                }))
+                .expect("metadata should parse"),
+            ),
+            ..rule.clone()
+        };
+        let faster = RateLimitRule {
+            burst: 3,
+            ..annotated.clone()
+        };
+
+        assert_eq!(rule_fingerprint(&rule), rule_fingerprint(&annotated));
+        assert_ne!(rule_fingerprint(&annotated), rule_fingerprint(&faster));
     }
 
     #[tokio::test]
