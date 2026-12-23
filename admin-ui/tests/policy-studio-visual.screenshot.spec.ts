@@ -64,7 +64,15 @@ async function expectLooksLikeBaseline(page: Page, name: string) {
     (document.activeElement as HTMLElement | null)?.blur();
     window.scrollTo(0, 0);
   });
-  await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: true, stylePath, maxDiffPixels: 200 });
+  await page.addStyleTag({ path: stylePath });
+  // A page that ends part way through a pixel leaves the last row of the
+  // image to chance, so end it on a whole one.
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    root.style.height = '';
+    root.style.height = `${Math.ceil(root.getBoundingClientRect().height)}px`;
+  });
+  await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: true, maxDiffPixels: 200 });
 }
 
 async function expectReadsLikeBaseline(page: Page, name: string) {
