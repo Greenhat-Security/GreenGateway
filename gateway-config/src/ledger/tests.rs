@@ -668,6 +668,89 @@ fn revisions_chain_to_their_parents_and_a_stale_head_writes_nothing() {
     assert_eq!(documents, 6);
 }
 
+/// What a crash can leave of a ledger's write-ahead log is some prefix of it,
+/// its last write perhaps torn. Cut at every frame, inside every frame, and
+/// with every frame damaged, the ledger opens at a state one whole change
+/// left it in, never between two, and takes the next change.
+#[test]
+fn a_crash_at_any_write_leaves_a_whole_change_or_none() {
+    const LOG_HEADER: usize = 32;
+    const FRAME_HEADER: usize = 24;
+    let pointer = |state: LedgerState| (state.revisions, state.desired.revision, state.active);
+
+    let (state, mut ledger, seed) = seeded("crash", "first");
+    let mut whole = vec![pointer(ledger.state().expect("state"))];
+    let mut change = |ledger: &mut RevisionLedger, revision: &RevisionId| {
+        whole.push(pointer(ledger.state().expect("state")));
+        revision.clone()
+    };
+    ledger.activate(&seed.revision).expect("activate");
+    change(&mut ledger, &seed.revision);
+    let live = ledger
+        .append(
+            &seed.revision,
+            proposal(&bundle("second"), ActivationClass::Live),
+        )
+        .expect("a live append")
+        .revision;
+    let live = change(&mut ledger, &live);
+    let staged = ledger
+        .append(&live, proposal(&bundle("third"), ActivationClass::Restart))
+        .expect("a staged append")
+        .revision;
+    let staged = change(&mut ledger, &staged);
+    let back = ledger
+        .append(&staged, rollback_proposal(&seed.revision, &bundle("first")))
+        .expect("a rollback")
+        .revision;
+    change(&mut ledger, &back);
+
+    // Copied while the ledger is open, so nothing has been checkpointed.
+    let database = fs::read(state.ledger()).expect("the database should read");
+    let log = fs::read(format!("{}-wal", state.ledger().display())).expect("the log should read");
+    let page = u32::from_be_bytes(log[8..12].try_into().expect("four bytes")) as usize;
+    let frame = FRAME_HEADER + page;
+    let frames = (log.len() - LOG_HEADER) / frame;
+    assert!(frames >= whole.len() - 1, "every change wrote a frame");
+
+    let after_crash = |log: &[u8]| {
+        let crashed = State::new("crashed");
+        fs::write(crashed.ledger(), &database).expect("the database should write");
+        fs::write(format!("{}-wal", crashed.ledger().display()), log).expect("the log writes");
+        #[cfg(unix)]
+        set_mode(&crashed.ledger(), 0o600);
+        let mut ledger = RevisionLedger::open(crashed.held()).expect("a sound ledger");
+        let found = ledger.state().expect("state");
+        ledger
+            .append(
+                &found.desired.revision,
+                proposal(&bundle("next"), ActivationClass::Restart),
+            )
+            .expect("the next change is taken");
+        ledger.verify().expect("the ledger still verifies");
+        let found = pointer(found);
+        whole
+            .iter()
+            .position(|state| *state == found)
+            .expect("a state a whole change left")
+    };
+
+    let mut reached = vec![after_crash(&[]), after_crash(&log[..LOG_HEADER / 2])];
+    for index in 0..frames {
+        let start = LOG_HEADER + index * frame;
+        let kept = after_crash(&log[..start]);
+        assert_eq!(after_crash(&log[..start + FRAME_HEADER + page / 2]), kept);
+        let mut damaged = log.clone();
+        damaged[start + FRAME_HEADER + page / 2] ^= 0xff;
+        assert_eq!(after_crash(&damaged), kept);
+        reached.push(kept);
+    }
+    reached.push(after_crash(&log));
+    assert!(reached.is_sorted(), "{reached:?}");
+    reached.dedup();
+    assert_eq!(reached, (0..whole.len()).collect::<Vec<_>>());
+}
+
 #[test]
 fn two_handles_appending_on_one_head_have_exactly_one_winner() {
     let (state, mut first, seed) = seeded("two-handles", "first");
