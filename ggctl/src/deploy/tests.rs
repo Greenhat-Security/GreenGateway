@@ -307,6 +307,11 @@ fn the_containers_are_locked_down_and_name_what_they_run() {
         assert!(deployment.contains(expected), "{expected}");
     }
     assert!(kubernetes["configmap.yaml"].contains("immutable: true"));
+    // The gateway refuses a plain ConfigMap volume: its root is world-writable
+    // and not sticky.
+    assert!(deployment.contains(
+        "        - name: bundle\n          projected:\n            sources:\n              - configMap:\n"
+    ));
 }
 
 #[test]

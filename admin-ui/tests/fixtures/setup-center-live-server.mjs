@@ -47,7 +47,7 @@ const server = createServer(async (request, response) => {
   try {
     if (route === 'GET /jwks.json') return json(response, 200, jwks);
     if (route === 'GET /__fixture/ready') return json(response, ready ? 200 : 503, { ready });
-    if (route === 'GET /__fixture/run') return json(response, 200, { bundles, tokens });
+    if (route === 'GET /__fixture/run') return json(response, 200, { bundles, tokens, ggctl: binary('ggctl'), scratch: runtimeRoot });
     if (route === 'POST /__fixture/restart') {
       await stopGateway();
       await startGateway();

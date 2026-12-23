@@ -1481,3 +1481,56 @@ async fn a_dropped_gateway_closes_its_ledger() {
     assert_eq!(ledger.strong_count(), 0, "the ledger is still held");
     std::fs::remove_dir_all(root).expect("the directory should be removed");
 }
+
+/// A browser sends its session cookie with any request another site makes it
+/// send, so every configuration `POST` made with one needs the CSRF pair too.
+#[tokio::test]
+async fn a_cookie_session_needs_the_csrf_pair_on_every_post() {
+    const REFUSAL: &str = "csrf token missing or invalid";
+    // More writes than one client may make at once.
+    let (router, _events, root, _) = ledger_router_with(|config| {
+        config.rate_limit_write_burst = 1000;
+        config.rate_limit_write_rps = 1000.0;
+    });
+    let post = |route: &'static str, headers: &'static [(&str, &str)]| {
+        let mut request = Request::builder()
+            .method(Method::POST)
+            .uri(route.replace("{id}", "rev-00000000000000000000000000000000"))
+            .header(header::CONTENT_TYPE, "application/json");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let mut request = request.body(Body::from("{}")).expect("a request");
+        request.extensions_mut().insert(someone("user-1", OWNER));
+        let answer = router.clone().oneshot(request);
+        async move {
+            let response = answer.await.expect("an answer");
+            (response.status(), json_body(response).await)
+        }
+    };
+    for (_, route) in ROUTES.iter().filter(|(method, _)| *method == "post") {
+        for headers in [
+            &[("cookie", "session=browser")][..],
+            &[("cookie", "session=browser; csrf_token=pair")],
+            &[
+                ("cookie", "session=browser; csrf_token=pair"),
+                ("x-csrf-token", "other"),
+            ],
+        ] {
+            let (status, body) = post(route, headers).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{route}: {body}");
+            assert_eq!(body["error"], REFUSAL, "{route}");
+        }
+        let (_, body) = post(
+            route,
+            &[
+                ("cookie", "session=browser; csrf_token=pair"),
+                ("x-csrf-token", "pair"),
+            ],
+        )
+        .await;
+        assert_ne!(body["error"], REFUSAL, "{route}");
+    }
+    drop(router);
+    std::fs::remove_dir_all(root).expect("the directory should be removed");
+}

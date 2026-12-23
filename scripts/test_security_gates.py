@@ -882,7 +882,8 @@ class DependentRequiredJobGate(unittest.TestCase):
         exempt = {'promote-image', 'image-scan', 'image-verification', 'image-preview'}
         dependents = {name for name, job in self.jobs.items() if 'needs' in job} - exempt
         self.assertEqual(dependents, {'connections-acceptance', 'postgres-foundation',
-                                      'ha-compose-example', 'dev-traffic-smoke',
+                                      'ha-compose-example', 'rendered-kubernetes',
+                                      'dev-traffic-smoke',
                                       'ha-release-gate'})
         for name in dependents:
             with self.subTest(job=name):

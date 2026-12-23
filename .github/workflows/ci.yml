@@ -907,6 +907,11 @@ jobs:
         working-directory: admin-ui
         run: npx --no-install playwright install --with-deps chromium
 
+      # The live fixtures listen on fixed ports inside the range Linux takes
+      # outgoing connections' ports from, so a connection could hold one first.
+      - name: Keep outgoing connections off the live fixtures' ports
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=43201-43299
+
       - name: Test live Connection admin UI
         id: live-ui
         working-directory: admin-ui
@@ -1136,6 +1141,64 @@ jobs:
 
       - name: Rehearse clean bootstrap and restore
         run: sudo python3 scripts/check-ha-bootstrap.py --image greengateway:bootstrap
+
+  # The files `ggctl deploy render --target kubernetes` writes, in a real
+  # throwaway cluster (issue #242): deploy, change, a refused bundle, roll back
+  # and stop. kind, kubectl and the node image are pinned to the versions the
+  # production qualification uses.
+  rendered-kubernetes:
+    name: rendered-kubernetes
+    needs: gateway-image
+    # As for ha-compose-example: run, and fail, unless the image was built.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CLUSTER: gg-rendered
+      KIND_VERSION: v0.33.0
+      KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+      KUBECTL_VERSION: v1.37.0
+      KUBECTL_SHA256: 6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f
+      KIND_NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pinned build tools
+        uses: ./.github/actions/build-tools
+        with:
+          rust: ci
+          node: 'true'
+      - name: Load the production image
+        uses: ./.github/actions/gateway-image
+        with:
+          producer-result: ${{ needs.gateway-image.result }}
+          image-id: ${{ needs.gateway-image.outputs.image-id }}
+          tag: greengateway:candidate
+
+      - name: Build ggctl
+        run: cargo build --locked -p ggctl
+
+      - name: Install the pinned kind and kubectl
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/kind-bin"
+          mkdir -p "$bin"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --output "$bin/kind" \
+            "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  $bin/kind" | sha256sum --check --strict
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --output "$bin/kubectl" \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          echo "${KUBECTL_SHA256}  $bin/kubectl" | sha256sum --check --strict
+          chmod 0755 "$bin/kind" "$bin/kubectl"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Create the throwaway cluster
+        run: kind create cluster --name "$CLUSTER" --image "$KIND_NODE_IMAGE" --wait 120s
+
+      - name: Deploy, change and roll back the rendered files
+        run: scripts/check-rendered-kubernetes.sh target/debug/ggctl greengateway:candidate "$CLUSTER"
 
   dev-traffic-smoke:
     name: dev-traffic-smoke
@@ -1990,6 +2053,7 @@ jobs:
       - audit
       - gateway-image
       - ha-compose-example
+      - rendered-kubernetes
       - ha-release-gate-build
       - ha-upgrade-pair
       - ha-release-gate

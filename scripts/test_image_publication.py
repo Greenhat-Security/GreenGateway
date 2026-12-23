@@ -158,7 +158,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn("docker/login-action", step.get("uses", ""))
             self.assertNotIn("docker push", step.get("run", ""))
         self.assertEqual(preview["needs"], "gateway-image")
-        for job in ("image-preview", "ha-compose-example", "dev-traffic-smoke"):
+        for job in ("image-preview", "ha-compose-example", "rendered-kubernetes", "dev-traffic-smoke"):
             with self.subTest(job=job):
                 steps = self.ci["jobs"][job]["steps"]
                 self.assertFalse(any(step.get("uses", "").startswith("docker/build-push-action@") for step in steps))
