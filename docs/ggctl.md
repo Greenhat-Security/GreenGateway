@@ -85,7 +85,7 @@ Then extract the archive and put `ggctl` on your `PATH`. The man pages go in a `
 
 ### Going back to an earlier ggctl
 
-No `ggctl` release has been tagged yet. Once there is one, going back means downloading and verifying the earlier release as above and putting it on your `PATH` in place of the newer one; `ggctl` has no self-updater and no command that downgrades itself.
+[`ggctl` 0.1.0](https://github.com/Greenhat-Security/GreenGateway/releases/tag/ggctl-v0.1.0) is the first release, so there is no earlier one to go back to. After a later release, going back means downloading and verifying the earlier one as above and putting it on your `PATH` in place of the newer one; `ggctl` has no self-updater and no command that downgrades itself.
 
 This build reads only the document versions it implements. A bundle whose `apiVersion` it does not implement is refused with `compat.unsupported_api_version` before any other member is read; a policy or tools resource whose `schema_version` it does not implement with `resource.unsupported_schema_version`; a member of the manifest or the deployment document that it does not define with `schema.unknown_member`; and a top-level member of a policy resource that it does not define with `resource.unknown_member`. Each is exit `3`, and `convert` then writes nothing. `ggctl schema --api-version` exits `3` with `schema.unsupported_api_version` for a version it does not publish.
 
