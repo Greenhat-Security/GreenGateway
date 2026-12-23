@@ -36,14 +36,15 @@ pub(crate) fn create_missing_stores(config: &Config) {
         &config.audit_sqlite_path,
         &config.connections_sqlite_path,
         &config.discovery_sqlite_path,
-        &config.policy_history_sqlite_path,
         &config.principal_sqlite_path,
         &config.service_token_sqlite_path,
     ]
     .into_iter()
     .flatten()
-    .filter(|path| names_a_file(path))
     .map(PathBuf::from)
+    // Beside the policy file when it is not named.
+    .chain(crate::policy_history_sqlite_path(config))
+    .filter(|path| names_a_file(path))
     {
         if let Err(error) = create_missing(&path) {
             tracing::debug!(error = %error, "a SQLite store could not be created ahead of its open");
@@ -53,8 +54,9 @@ pub(crate) fn create_missing_stores(config: &Config) {
 
 /// SQLite also takes `:memory:`, an empty name and `file:` URIs, none of which
 /// is a path to create.
-fn names_a_file(path: &str) -> bool {
-    !path.is_empty() && !path.starts_with(':') && !path.starts_with("file:")
+fn names_a_file(path: &Path) -> bool {
+    let path = path.as_os_str().as_encoded_bytes();
+    !path.is_empty() && !path.starts_with(b":") && !path.starts_with(b"file:")
 }
 
 fn create_missing(path: &Path) -> io::Result<()> {
@@ -94,10 +96,12 @@ mod tests {
         config.audit_sqlite_path = Some(missing.display().to_string());
         config.discovery_sqlite_path = Some(existing.display().to_string());
         config.principal_sqlite_path = Some(":memory:".to_owned());
+        config.policy_file = Some(directory.join("policy.json").display().to_string());
         create_missing_stores(&config);
 
         assert_eq!(mode(&missing), 0o600);
         assert_eq!(mode(&existing), 0o640);
+        assert_eq!(mode(&directory.join("policy.json.history.sqlite")), 0o600);
         assert!(!Path::new(":memory:").exists());
 
         let connection = rusqlite::Connection::open(&missing).expect("store should open");

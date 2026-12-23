@@ -19,7 +19,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use http::{header, HeaderMap, HeaderValue, Uri};
+use http::{header, HeaderMap, HeaderName, HeaderValue, Uri};
 
 use crate::{config::Config, inbound_tls::ConnectionScheme, upstream_route};
 
@@ -279,7 +279,12 @@ fn restricts_framing(headers: &HeaderMap) -> bool {
 }
 
 /// Whether the response already carries one `strict-transport-security` value
-/// that lasts at least as long as the gateway's own.
+/// that a browser will act on and that lasts at least as long as the gateway's
+/// own.
+///
+/// A browser may ignore the whole header when any part of it breaks the
+/// grammar of RFC 6797 section 6.1, such as a directive that repeats, so a
+/// value counts only when all of it is well formed.
 fn keeps_https_long_enough(headers: &HeaderMap) -> bool {
     let mut values = headers.get_all(header::STRICT_TRANSPORT_SECURITY).iter();
     let (Some(value), None) = (values.next(), values.next()) else {
@@ -288,16 +293,48 @@ fn keeps_https_long_enough(headers: &HeaderMap) -> bool {
     let Ok(value) = value.to_str() else {
         return false;
     };
-    let mut max_ages = value.split(';').filter_map(|directive| {
-        let (name, seconds) = directive.split_once('=')?;
-        name.trim()
-            .eq_ignore_ascii_case("max-age")
-            .then(|| seconds.trim().trim_matches('"').parse::<u64>().ok())
-    });
-    matches!(
-        (max_ages.next(), max_ages.next()),
-        (Some(Some(seconds)), None) if seconds >= HSTS_MAX_AGE_SECS
-    )
+    let mut seen = Vec::new();
+    let mut lasts = false;
+    for directive in value.split(';').map(str::trim) {
+        if directive.is_empty() {
+            continue;
+        }
+        let (name, argument) = match directive.split_once('=') {
+            Some((name, argument)) => (name.trim_end(), Some(argument.trim_start())),
+            None => (directive, None),
+        };
+        // A directive's name is a token, compared without case, as a header's
+        // name is.
+        let Ok(name) = HeaderName::from_bytes(name.as_bytes()) else {
+            return false;
+        };
+        let well_formed = match (name.as_str(), argument) {
+            ("max-age", Some(argument)) => {
+                let seconds = unquoted(argument);
+                lasts = seconds
+                    .parse::<u64>()
+                    .is_ok_and(|seconds| seconds >= HSTS_MAX_AGE_SECS);
+                seconds.bytes().all(|byte| byte.is_ascii_digit())
+            }
+            ("max-age", None) | ("includesubdomains", Some(_)) => false,
+            (_, Some(argument)) => HeaderName::from_bytes(unquoted(argument).as_bytes()).is_ok(),
+            (_, None) => true,
+        };
+        if !well_formed || seen.contains(&name) {
+            return false;
+        }
+        seen.push(name);
+    }
+    lasts
+}
+
+/// The content of a quoted string, or the argument itself when it has no
+/// quotes. An unpaired quote stays, and is then no digit and no token.
+fn unquoted(argument: &str) -> &str {
+    argument
+        .strip_prefix('"')
+        .and_then(|argument| argument.strip_suffix('"'))
+        .unwrap_or(argument)
 }
 
 #[cfg(test)]
