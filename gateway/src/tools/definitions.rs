@@ -4150,6 +4150,7 @@ mod tests {
             policy_file: None,
             tools_file,
             bundle: None,
+            host_inputs: Default::default(),
             policy_history_sqlite_path: None,
             policy_tests_required: false,
             policy_evidence_signing_key_alias: None,

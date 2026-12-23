@@ -45,7 +45,7 @@ const HINT_DUPLICATE: &str = "keep one assignment of each key";
 const HINT_ONE_SOURCE: &str = "give a bundle directory or an environment file, not both";
 const HINT_SOURCE: &str = "give a bundle directory, or an environment file with --env";
 const HINT_BASE: &str =
-    "name the bundle directory to compare with in --against, or an environment file in --against-env";
+    "name the bundle directory to compare with in --against, an environment file in --against-env, or a gateway in --server";
 
 /// What a command reads: a bundle directory, or an environment file named
 /// by an option at a position.

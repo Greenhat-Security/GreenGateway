@@ -22,6 +22,9 @@
 //!   field as a logical location, so CI can annotate a review. A change that
 //!   carries no risk code is not a finding and is not a result.
 //!
+//! `ggctl diff BUNDLE --server URL` is another module's: this one makes no
+//! network request.
+//!
 //! `--check` adds `diff.drift_found` (exit `4`) when anything differs. An
 //! input that is invalid is not compared: the command reports its
 //! diagnostics and exits as `ggctl validate` would.

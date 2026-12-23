@@ -15,7 +15,7 @@
       "const": "GgctlReport"
     },
     "command": {
-      "enum": ["version", "schema", "init", "validate", "pin", "convert", "doctor", "diff", "plan", "apply", "status", "history", "rollback", "ledger seed", "ledger verify", "ledger rollback", "backup create", "backup verify", "backup restore", "deploy render", "policy lint", "policy test", "policy explain", "policy replay", "evidence verify"]
+      "enum": ["version", "schema", "init", "validate", "pin", "convert", "doctor", "diff", "plan", "apply", "status", "history", "export", "rollback", "ledger seed", "ledger verify", "ledger rollback", "backup create", "backup verify", "backup restore", "deploy render", "policy lint", "policy test", "policy explain", "policy replay", "evidence verify"]
     },
     "exitCode": {
       "type": "integer",
@@ -130,6 +130,14 @@
       },
       "then": {
         "properties": {"result": {"$ref": "#/$defs/historyResult"}}
+      }
+    },
+    {
+      "if": {
+        "properties": {"command": {"const": "export"}}
+      },
+      "then": {
+        "properties": {"result": {"$ref": "#/$defs/exportResult"}}
       }
     },
     {
@@ -781,7 +789,7 @@
       "required": ["valid", "changed", "written"],
       "properties": {
         "valid": {
-          "description": "The bundle reader accepted BUNDLE, with the production policy and tools validators, so it could be converted.",
+          "description": "The bundle reader accepted BUNDLE, with the production policy and tools validators, or the gateway's compiler accepted the --env file, so it could be converted.",
           "type": "boolean"
         },
         "bundle": {
@@ -807,7 +815,11 @@
         "converted": {
           "description": "The bundle written to --output as the reader read it back.",
           "$ref": "#/$defs/bundle"
-        }
+        },
+        "environment": {"$ref": "#/$defs/environment"},
+        "unresolved": {"$ref": "#/$defs/unresolvedValues"},
+        "bootstrapInputs": {"$ref": "#/$defs/settingNames"},
+        "omittedSettings": {"$ref": "#/$defs/settingNames"}
       }
     },
     "pinResult": {
@@ -892,7 +904,21 @@
         "diff": {
           "description": "The changes from the base to the candidate, present when valid.",
           "$ref": "#/$defs/diffResult"
-        }
+        },
+        "server": {
+          "description": "With --server, what the gateway is configured with, the base.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sourceMode", "apiVersion", "sourceDigest", "semanticDigest"],
+          "properties": {
+            "sourceMode": {"enum": ["bundle", "ledger"]},
+            "revision": {"description": "The configuration ledger revision compared with: the desired one.", "$ref": "#/$defs/revisionId"},
+            "apiVersion": {"type": "string"},
+            "sourceDigest": {"$ref": "#/$defs/digest"},
+            "semanticDigest": {"$ref": "#/$defs/digest"}
+          }
+        },
+        "refusal": {"$ref": "#/$defs/changeRefusal"}
       }
     },
     "planResult": {
@@ -1586,6 +1612,52 @@
         },
         "diagnosticsTruncated": {"const": true}
       }
+    },
+    "exportResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["written", "valid", "unresolved", "bootstrapInputs", "omittedSettings"],
+      "properties": {
+        "written": {
+          "description": "The exported bundle is at the --output directory.",
+          "type": "boolean"
+        },
+        "valid": {
+          "description": "The bundle reader accepts the exported bundle as it is.",
+          "type": "boolean"
+        },
+        "sourceMode": {"enum": ["environment", "bundle", "ledger"]},
+        "revision": {
+          "description": "The configuration ledger revision exported: the desired one.",
+          "$ref": "#/$defs/revisionId"
+        },
+        "bundle": {
+          "description": "The written bundle as the reader read it back.",
+          "$ref": "#/$defs/bundle"
+        },
+        "unresolved": {"$ref": "#/$defs/unresolvedValues"},
+        "bootstrapInputs": {"$ref": "#/$defs/settingNames"},
+        "omittedSettings": {"$ref": "#/$defs/settingNames"},
+        "refusal": {"$ref": "#/$defs/changeRefusal"}
+      }
+    },
+    "unresolvedValues": {
+      "description": "Every placeholder in the written deployment document. The bundle reader refuses the bundle until each is replaced.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pointer", "reason"],
+        "properties": {
+          "pointer": {"type": "string", "pattern": "^(/([^/~]|~[01])*)*$"},
+          "reason": {"enum": ["legacy_inline_secret", "template_value", "not_representable"]}
+        }
+      }
+    },
+    "settingNames": {
+      "description": "Gateway settings by name, never with a value: host inputs that stay beside a bundle, or settings no bundle holds.",
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}
     },
     "deployRenderResult": {
       "type": "object",

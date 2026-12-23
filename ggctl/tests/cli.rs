@@ -43,12 +43,11 @@ fn ggctl(arguments: &[&str], stdin: Option<&[u8]>) -> Output {
         });
     let mut child = command.spawn().expect("ggctl should start");
     if let Some(input) = stdin {
-        child
-            .stdin
-            .take()
-            .expect("stdin")
-            .write_all(input)
-            .expect("stdin accepts the token");
+        let written = child.stdin.take().expect("stdin").write_all(input);
+        // ggctl can refuse and exit before it reads the token.
+        if let Err(error) = written {
+            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+        }
     }
     child.wait_with_output().expect("ggctl should finish")
 }
@@ -3059,6 +3058,182 @@ fn status_and_history_only_read() {
         "change.response_invalid"
     );
     assert_eq!(gateway.requests().len(), 2);
+}
+
+/// The answer of a gateway that exports `deployment` and a manifest for it.
+fn exported(deployment: &str, unresolved: Value) -> Vec<u8> {
+    let digest = gateway_config::bundle::sha256_pin(deployment.as_bytes());
+    let manifest = format!(
+        "apiVersion: greengateway.dev/v1alpha1\nkind: GatewayBundle\nmetadata:\n  name: exported\nspec:\n  deployment:\n    path: deployment.yaml\n    sha256: \"{digest}\"\n"
+    );
+    json_response(
+        "200 OK",
+        "",
+        &json!({
+            "sourceMode": "ledger", "revision": NEW_REVISION,
+            "files": {"bundle.yaml": manifest, "deployment.yaml": deployment},
+            "unresolved": unresolved, "bootstrapInputs": ["LISTEN_ADDR"], "omittedSettings": []
+        }),
+    )
+}
+
+#[test]
+fn export_writes_the_gateways_bundle_and_reports_what_is_left_to_fill_in() {
+    let deployment = |value: &str| {
+        format!("apiVersion: greengateway.dev/v1alpha1\nkind: GatewayDeployment\nspec:\n  profile: development\n  limits:\n    max_body_bytes: {value}\n")
+    };
+    let pointer = "/spec/limits/max_body_bytes";
+    let placeholder = |reason: &str| {
+        (
+            deployment(&format!("{{unresolved: {reason}}}")),
+            json!([{"pointer": pointer, "reason": reason}]),
+        )
+    };
+    let whole = (deployment("4096"), json!([]));
+    for (answer, code, valid) in [
+        (whole, 0, true),
+        (placeholder("template_value"), 0, false),
+        (placeholder("legacy_inline_secret"), 3, false),
+    ] {
+        let parent = StateDir::new();
+        let output = parent.0.join("exported");
+        let gateway = ScriptedGateway::start(vec![
+            serving(gateway_config::capabilities::SourceMode::Ledger),
+            exported(&answer.0, answer.1.clone()),
+        ]);
+        let words = ["export", "--output", output.to_str().expect("UTF-8")];
+        let (exit, reported) = remote_report(&gateway, &words);
+        assert_eq!(exit, code, "{reported:#}");
+        assert_eq!(reported["result"]["written"], true);
+        assert_eq!(reported["result"]["valid"], valid);
+        assert_eq!(reported["result"]["unresolved"], answer.1);
+        assert_eq!(request_lines(&gateway)[1..], ["POST /exports"]);
+        assert_eq!(
+            std::fs::read_to_string(output.join("deployment.yaml")).expect("the document"),
+            answer.0
+        );
+        // The same directory again: refused before anything is asked.
+        let base = gateway.base();
+        let again = ggctl(
+            &[&words[..], &["--server", &base, "--token-stdin"]].concat(),
+            Some(CANARY.as_bytes()),
+        );
+        assert_no_canary(&again);
+        assert_eq!(again.status.code(), Some(5));
+        assert_eq!(request_lines(&gateway).len(), 2);
+    }
+}
+
+/// `diff --server` sends the bundle once and repeats the gateway's diff.
+#[test]
+fn diff_compares_a_bundle_with_what_a_gateway_is_configured_with() {
+    use gateway_config::capabilities::SourceMode;
+    let bundle = Bundle::new(&roles_policy(&["owner"]));
+    let path = bundle.path();
+    let answer = |changed: bool| {
+        let risks: &[&str] = if changed {
+            &["risk.policy_broadened"]
+        } else {
+            &[]
+        };
+        let plan = plan_answer("201 Created", risks, true);
+        let text = String::from_utf8(plan).expect("UTF-8");
+        let plan: Value =
+            serde_json::from_str(text.split_once("\r\n\r\n").expect("a body").1).expect("JSON");
+        let mut diff = plan["diff"].clone();
+        diff["changed"] = json!(changed);
+        let digests = json!({
+            "apiVersion": "greengateway.dev/v1alpha1",
+            "sourceDigest": digest_of('a'), "semanticDigest": digest_of('b')
+        });
+        json_response(
+            "200 OK",
+            "",
+            &json!({
+                "sourceMode": "ledger", "revision": NEW_REVISION,
+                "base": digests, "candidate": digests, "diff": diff
+            }),
+        )
+    };
+    for (changed, check, code) in [(false, true, 0), (true, false, 0), (true, true, 4)] {
+        let gateway = ScriptedGateway::start(vec![serving(SourceMode::Ledger), answer(changed)]);
+        let mut words = vec!["diff", path];
+        words.extend(check.then_some("--check"));
+        let (exit, reported) = remote_report(&gateway, &words);
+        assert_eq!(exit, code, "{reported:#}");
+        let result = &reported["result"];
+        assert_eq!(result["valid"], true);
+        assert_eq!(result["diff"]["changed"], changed);
+        assert_eq!(result["server"]["revision"], NEW_REVISION);
+        assert_eq!(request_lines(&gateway)[1..], ["POST /comparisons"]);
+    }
+
+    // No request beyond the handshake when the gateway has no bundle.
+    let gateway = ScriptedGateway::start(vec![serving(SourceMode::Environment)]);
+    let (exit, reported) = remote_report(&gateway, &["diff", path]);
+    assert_eq!(exit, 3, "{reported:#}");
+    assert_eq!(reported["result"]["valid"], false);
+    assert_eq!(request_lines(&gateway).len(), 1);
+
+    let gateway = ScriptedGateway::start(vec![
+        serving(SourceMode::Bundle),
+        refused("422 Unprocessable Entity", "plan.candidate_invalid"),
+    ]);
+    let (exit, reported) = remote_report(&gateway, &["diff", path]);
+    assert_eq!(exit, 3, "{reported:#}");
+    assert_eq!(
+        reported["result"]["refusal"]["reason"],
+        "plan.candidate_invalid"
+    );
+
+    for extra in [
+        ["--against", &path],
+        ["--env", &path],
+        ["--format", "sarif"],
+    ] {
+        let mut words = vec!["diff", "--server", "https://gateway.example.test/v1/admin"];
+        if extra[0] != "--env" {
+            words.push(path);
+        }
+        words.extend(extra);
+        assert_eq!(ggctl(&words, None).status.code(), Some(2), "{extra:?}");
+    }
+}
+
+#[test]
+fn export_writes_nothing_an_answer_should_not_name() {
+    let answer = |files: Value| {
+        json_response(
+            "200 OK",
+            "",
+            &json!({
+                "sourceMode": "environment", "revision": null, "files": files,
+                "unresolved": [], "bootstrapInputs": [], "omittedSettings": []
+            }),
+        )
+    };
+    for (scripted, code) in [
+        (answer(json!({"bundle.yaml": "", "../outside.yaml": ""})), 3),
+        (answer(json!({"deployment.yaml": ""})), 3),
+        (refused("403 Forbidden", "forbidden"), 8),
+        (
+            refused("503 Service Unavailable", "config_export_audit_unavailable"),
+            6,
+        ),
+    ] {
+        let parent = StateDir::new();
+        let output = parent.0.join("exported");
+        let gateway = ScriptedGateway::start(vec![
+            serving(gateway_config::capabilities::SourceMode::Ledger),
+            scripted,
+        ]);
+        let words = ["export", "--output", output.to_str().expect("UTF-8")];
+        let (exit, reported) = remote_report(&gateway, &words);
+        assert_eq!(exit, code, "{reported:#}");
+        assert_eq!(gateway.requests().len(), 2);
+        assert_eq!(reported["result"]["written"], false);
+        assert_eq!(std::fs::read_dir(&parent.0).expect("the parent").count(), 0);
+    }
 }
 
 #[test]

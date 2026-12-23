@@ -72,7 +72,7 @@ A separate job, run on a schedule or after each delivery, compares what is deplo
   run: ggctl diff candidate/deploy/bundle --against deployed/deploy/bundle --strict --check
 ```
 
-Exit `4` with `diff.drift_found` means the two differ ([`diff`](ggctl.md#diff)). Both sides are Git revisions, so this does not inspect the files on the host. To check a host, run the same `diff --check` against the directory that was delivered there. Do not put `--check` on a pull request that is meant to change the bundle: it exits `4` on every intended change.
+Exit `4` with `diff.drift_found` means the two differ ([`diff`](ggctl.md#diff)). Both sides are Git revisions, so this does not inspect the files on the host. To check a running gateway in bundle or ledger mode, compare the bundle with it instead: `ggctl diff deploy/bundle --server URL --token-file FILE --check` ([`diff --server`](ggctl.md#diff-server)). Do not put `--check` on a pull request that is meant to change the bundle: it exits `4` on every intended change.
 
 ### Reports
 

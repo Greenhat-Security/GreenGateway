@@ -296,7 +296,7 @@
           "Status"
         ],
         "summary": "Get the gateway's configuration capabilities",
-        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. It lists what this gateway's source mode allows: validate always, and plan, stage and rollback in ledger mode. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. It lists what this gateway's source mode allows: validate and export always, compare in bundle and ledger mode, and plan, stage and rollback in ledger mode. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
         "x-greengateway-permission": "admin:config:read",
         "responses": {
           "200": {
@@ -792,6 +792,233 @@
           },
           "415": {
             "$ref": "#/components/responses/ConfigUnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config/exports": {
+      "post": {
+        "operationId": "exportConfig",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Export the configuration as a bundle",
+        "description": "Requires admin:config:export. Also requires admin:policy:read and admin:tools:read, because an export holds both documents. In any source mode, returns this gateway's configuration as the files of a new bundle: a ledger's desired revision, a mounted bundle, or the documents the process environment amounts to. It holds references and never a secret value, a key, a host path or a provider locator: a value a bundle accepts only as a secret reference, and one it cannot hold, is a placeholder listed in `unresolved`, and the bundle is refused until each is replaced. The audit event config.exported is accepted before anything is released. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
+        "x-greengateway-permission": "admin:config:export",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigExportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The bundle.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigExport"
+                },
+                "example": {
+                  "sourceMode": "environment",
+                  "revision": null,
+                  "files": {
+                    "bundle.yaml": "apiVersion: \"greengateway.dev/v1alpha1\"\n",
+                    "deployment.yaml": "apiVersion: \"greengateway.dev/v1alpha1\"\n"
+                  },
+                  "unresolved": [
+                    {
+                      "pointer": "/spec/upstream/url",
+                      "reason": "legacy_inline_secret"
+                    }
+                  ],
+                  "bootstrapInputs": [
+                    "TLS_CERT_FILE",
+                    "TLS_KEY_FILE"
+                  ],
+                  "omittedSettings": []
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ConfigBodyBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ConfigForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConfigNotExportable"
+          },
+          "413": {
+            "$ref": "#/components/responses/ConfigPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ConfigUnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigExportUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/setup/status": {
+      "get": {
+        "operationId": "getSetupStatus",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Get the setup checklist",
+        "description": "Requires admin:config:read. Checks the configuration this gateway serves, its policy and its ledger against what a production deployment needs, and says which configuration actions this caller can take in this source mode. The checks are advice. The answer holds fixed identifiers only, never a setting's value, a name or a path. Read-only and not cacheable. Without a configured policy it answers 404.",
+        "x-greengateway-permission": "admin:config:read",
+        "responses": {
+          "200": {
+            "description": "The readiness checklist and the caller's configuration actions.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config/comparisons": {
+      "post": {
+        "operationId": "compareConfig",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Compare a bundle with the configuration",
+        "description": "Requires admin:config:validate. Also requires admin:config:read. Compares a submitted bundle with the ledger's desired revision or the mounted bundle, as the change from what is configured to what is submitted, and keeps nothing. A gateway configured by its environment has no bundle to compare with and answers 409 `config_source_not_comparable`. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
+        "x-greengateway-permission": "admin:config:validate",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigValidateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The comparison.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigComparison"
+                },
+                "example": {
+                  "sourceMode": "bundle",
+                  "revision": null,
+                  "base": {
+                    "apiVersion": "greengateway.dev/v1alpha1",
+                    "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "semanticDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "candidate": {
+                    "apiVersion": "greengateway.dev/v1alpha1",
+                    "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "semanticDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "diff": {
+                    "changed": false,
+                    "severity": "none",
+                    "riskCodes": [],
+                    "sections": [],
+                    "changes": []
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ConfigBodyBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ConfigForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConfigConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/ConfigPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ConfigUnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ConfigUnprocessable"
           },
           "503": {
             "$ref": "#/components/responses/ConfigLedgerUnavailable"
@@ -10069,6 +10296,34 @@
           }
         }
       },
+      "ConfigNotExportable": {
+        "description": "The configuration has no form this version can export (`config_not_exportable`): for example the desired revision no longer passes this gateway's validators.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "this gateway's configuration has no form this version can export",
+              "reason": "config_not_exportable"
+            }
+          }
+        }
+      },
+      "ConfigExportUnavailable": {
+        "description": "The export's audit event was not accepted, so nothing was released (`config_export_audit_unavailable`); the configuration ledger could not be read (`reason` is its ledger.* code); the admin API could not prove a current policy revision (cluster mode, `policy state unavailable`); or the request pipeline could not verify the credential or reach its rate limiter.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "the export could not be recorded; nothing was released",
+              "reason": "config_export_audit_unavailable"
+            }
+          }
+        }
+      },
       "ConfigQueryBadRequest": {
         "description": "The query has an unknown or repeated parameter, or a value out of range. Nothing of it is echoed.",
         "content": {
@@ -11611,7 +11866,7 @@
         ],
         "properties": {
           "permissions": {
-            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:validate, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
+            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:validate, admin:config:export, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
             "type": "array",
             "uniqueItems": true,
             "items": {
@@ -11662,7 +11917,7 @@
         ],
         "properties": {
           "permissions": {
-            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:validate, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
+            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:validate, admin:config:export, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
             "type": "array",
             "uniqueItems": true,
             "items": {
@@ -14795,6 +15050,99 @@
           }
         }
       },
+      "ConfigExportRequest": {
+        "description": "What to export.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "template": {
+            "description": "Also leave every value that names one environment, such as an address, an origin or an issuer, as a placeholder. Default false.",
+            "type": "boolean"
+          }
+        }
+      },
+      "ConfigExport": {
+        "description": "The configuration as a new bundle, and what it leaves out.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceMode",
+          "revision",
+          "files",
+          "unresolved",
+          "bootstrapInputs",
+          "omittedSettings"
+        ],
+        "properties": {
+          "sourceMode": {
+            "description": "Where the configuration comes from.",
+            "type": "string",
+            "enum": [
+              "environment",
+              "bundle",
+              "ledger"
+            ]
+          },
+          "revision": {
+            "description": "The exported ledger revision, the desired one; null outside ledger mode.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {
+            "$ref": "#/components/schemas/ConfigBundleFiles"
+          },
+          "unresolved": {
+            "description": "Every placeholder in the deployment document.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigUnresolvedValue"
+            }
+          },
+          "bootstrapInputs": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "The variables of the host inputs that are set. They stay with the host, and their values are never shown."
+          },
+          "omittedSettings": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "The variables of the settings that are set and have no place in a bundle."
+          }
+        }
+      },
+      "ConfigUnresolvedValue": {
+        "description": "A value the export could not supply.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pointer",
+          "reason"
+        ],
+        "properties": {
+          "pointer": {
+            "description": "Where it is in the deployment document, as a JSON Pointer.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "`legacy_inline_secret`: the value may carry a secret, which a bundle holds only as a reference. `template_value`: left for each environment, as asked. `not_representable`: a bundle cannot hold it.",
+            "type": "string",
+            "enum": [
+              "legacy_inline_secret",
+              "template_value",
+              "not_representable"
+            ]
+          }
+        }
+      },
       "ConfigBundleFiles": {
         "description": "The bundle's files: each file's text by its name in the flat bundle directory. Every file must be one the manifest references, and no name may repeat.",
         "type": "object",
@@ -17643,6 +17991,154 @@
               "junit"
             ],
             "default": "json"
+          }
+        }
+      },
+      "SetupStatus": {
+        "description": "What is left to do before a gateway is ready for production, and what this caller can do about its configuration.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceMode",
+          "checks",
+          "actions"
+        ],
+        "properties": {
+          "sourceMode": {
+            "description": "Where the served configuration came from.",
+            "type": "string",
+            "enum": [
+              "environment",
+              "bundle",
+              "ledger"
+            ]
+          },
+          "checks": {
+            "description": "Every check, in a fixed order.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SetupCheck"
+            }
+          },
+          "actions": {
+            "$ref": "#/components/schemas/SetupActions"
+          }
+        }
+      },
+      "SetupCheck": {
+        "description": "One check of the served configuration.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "description": "The check's stable identifier.",
+            "type": "string",
+            "enum": [
+              "authentication",
+              "identity_provider",
+              "admin_login",
+              "public_url",
+              "policy_default_deny",
+              "policy_enforced",
+              "policy_roles",
+              "csrf",
+              "private_egress",
+              "audit_durability",
+              "audit_storage",
+              "upstream",
+              "configuration_active"
+            ]
+          },
+          "status": {
+            "description": "skipped is a check that does not apply or was not made; it never counts as pass.",
+            "type": "string",
+            "enum": [
+              "pass",
+              "warning",
+              "skipped"
+            ]
+          },
+          "reason": {
+            "description": "passed, or a stable code for why the check did not pass.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        }
+      },
+      "SetupActions": {
+        "description": "Whether the source mode offers each action and the caller holds the permission it always needs.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "validate",
+          "export",
+          "plan",
+          "stage",
+          "rollback"
+        ],
+        "properties": {
+          "validate": {
+            "description": "Check a bundle.",
+            "type": "boolean"
+          },
+          "export": {
+            "description": "Export this gateway's configuration.",
+            "type": "boolean"
+          },
+          "plan": {
+            "description": "Plan a change.",
+            "type": "boolean"
+          },
+          "stage": {
+            "description": "Record a planned bundle. The plan names any further permission the change needs.",
+            "type": "boolean"
+          },
+          "rollback": {
+            "description": "Record an earlier revision's content again. The plan names any further permission the change needs.",
+            "type": "boolean"
+          }
+        }
+      },
+      "ConfigComparison": {
+        "description": "How a submitted bundle differs from the configured one.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceMode",
+          "revision",
+          "base",
+          "candidate",
+          "diff"
+        ],
+        "properties": {
+          "sourceMode": {
+            "description": "Where the configured bundle comes from.",
+            "type": "string",
+            "enum": [
+              "bundle",
+              "ledger"
+            ]
+          },
+          "revision": {
+            "description": "The ledger revision compared with, the desired one; null for a mounted bundle.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base": {
+            "$ref": "#/components/schemas/ConfigServedBundle"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/ConfigServedBundle"
+          },
+          "diff": {
+            "$ref": "#/components/schemas/ConfigDiff"
           }
         }
       }

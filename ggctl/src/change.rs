@@ -72,7 +72,7 @@ const HINT_DEPLOYMENT: &str =
 
 /// A refused request: its status, and its stable reason when it had one.
 #[derive(Debug, Eq, PartialEq, Serialize)]
-struct Refusal {
+pub(crate) struct Refusal {
     status: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
@@ -124,9 +124,9 @@ struct HistoryResult {
 }
 
 /// A request that did not end in its command's result.
-struct Refused {
-    diagnostic: Diagnostic,
-    refusal: Option<Refusal>,
+pub(crate) struct Refused {
+    pub(crate) diagnostic: Diagnostic,
+    pub(crate) refusal: Option<Refusal>,
 }
 
 impl From<Diagnostic> for Refused {
@@ -146,7 +146,7 @@ impl From<Code> for Refused {
 
 impl Refused {
     /// An answer that is not the request's result.
-    fn of(reply: &Reply) -> Self {
+    pub(crate) fn of(reply: &Reply) -> Self {
         let code = match reply.status {
             400 | 404 | 413 | 415 | 422 => Code::ChangeRefused,
             409 | 410 | 412 | 428 => Code::ChangeConflict,
@@ -190,11 +190,11 @@ fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Code> {
         .ok_or(Code::ChangeResponseInvalid)
 }
 
-fn answer<T: DeserializeOwned>(reply: &Reply) -> Result<T, Refused> {
+pub(crate) fn answer<T: DeserializeOwned>(reply: &Reply) -> Result<T, Refused> {
     Ok(read(reply.body.as_deref().unwrap_or_default())?)
 }
 
-async fn post(
+pub(crate) async fn post(
     client: &AdminClient,
     path: &str,
     request_headers: &[(&'static str, &str)],
@@ -214,7 +214,10 @@ async fn post(
 }
 
 /// The handshake before anything is planned or changed.
-async fn require_operation(client: &AdminClient, operation: &str) -> Result<(), Refused> {
+pub(crate) async fn require_operation(
+    client: &AdminClient,
+    operation: &str,
+) -> Result<(), Refused> {
     match remote::handshake(client).await? {
         Handshake::Compatible(capabilities) if capabilities.supports_operation(operation) => Ok(()),
         Handshake::Compatible(_) => Err(Code::OperationUnavailable.into()),
@@ -222,7 +225,7 @@ async fn require_operation(client: &AdminClient, operation: &str) -> Result<(), 
     }
 }
 
-fn connect(remote: RemoteArguments, io: &mut Io<'_>) -> Result<AdminClient, Refused> {
+pub(crate) fn connect(remote: RemoteArguments, io: &mut Io<'_>) -> Result<AdminClient, Refused> {
     Ok(remote
         .load(io.stdin_is_terminal, io.stdin)
         .and_then(AdminClient::new)?)
@@ -230,7 +233,7 @@ fn connect(remote: RemoteArguments, io: &mut Io<'_>) -> Result<AdminClient, Refu
 
 /// The bundle's files as a request carries them: exactly the bytes read. The
 /// reader accepted them, so each is UTF-8.
-fn files(bundle: &ProductionBundle) -> Option<Value> {
+pub(crate) fn files(bundle: &ProductionBundle) -> Option<Value> {
     bundle
         .source_files()
         .iter()
@@ -779,7 +782,7 @@ fn write_plan(plan: &PlanRecord, out: &mut dyn Write) -> io::Result<()> {
 }
 
 /// One line per change of a served diff, in `ggctl diff`'s form.
-fn write_diff(diff: &Value, out: &mut dyn Write) -> io::Result<()> {
+pub(crate) fn write_diff(diff: &Value, out: &mut dyn Write) -> io::Result<()> {
     let text = |value: &Value| value.as_str().unwrap_or("?").to_owned();
     let changes = diff["changes"].as_array().map_or(&[][..], Vec::as_slice);
     if changes.is_empty() {
@@ -815,7 +818,7 @@ fn write_diff(diff: &Value, out: &mut dyn Write) -> io::Result<()> {
     Ok(())
 }
 
-fn write_refusal(refusal: Option<&Refusal>, out: &mut dyn Write) -> io::Result<()> {
+pub(crate) fn write_refusal(refusal: Option<&Refusal>, out: &mut dyn Write) -> io::Result<()> {
     match refusal {
         Some(Refusal {
             status,

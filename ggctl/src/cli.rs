@@ -179,6 +179,7 @@ const COMMAND_NAMES: &[&str] = &[
     "apply",
     "status",
     "history",
+    "export",
     "rollback",
     "ledger seed",
     "ledger verify",
@@ -211,6 +212,7 @@ pub(crate) const HELP_TOPICS: &[&str] = &[
     "apply",
     "status",
     "history",
+    "export",
     "rollback",
     "ledger",
     "backup",
@@ -373,6 +375,12 @@ const OUTPUT: OptionSpec = OptionSpec {
     repeatable: false,
     help: "the bundle directory to create: it must not exist, or must be an empty directory",
 };
+const REQUIRED_OUTPUT: OptionSpec = OptionSpec {
+    name: "--output",
+    value: Some(("DIR", ValueKind::Path)),
+    repeatable: false,
+    help: "the bundle directory to create (required): it must not exist, or must be an empty directory",
+};
 const TARGET: OptionSpec = OptionSpec {
     name: "--target",
     value: Some(("TARGET", ValueKind::Choice(crate::deploy::TARGETS))),
@@ -414,6 +422,24 @@ const TO: OptionSpec = OptionSpec {
     value: Some(("VERSION", ValueKind::Text)),
     repeatable: false,
     help: "the document version to convert to (required), such as greengateway.dev/v1alpha1",
+};
+const CONVERT_POLICY: OptionSpec = OptionSpec {
+    name: "--policy",
+    value: Some(("FILE", ValueKind::Path)),
+    repeatable: false,
+    help: "with --env, the policy document to bundle; required when the environment file sets POLICY_FILE",
+};
+const CONVERT_TOOLS: OptionSpec = OptionSpec {
+    name: "--tools",
+    value: Some(("FILE", ValueKind::Path)),
+    repeatable: false,
+    help: "with --env, the tools document to bundle; required when the environment file sets TOOLS_FILE",
+};
+const TEMPLATE: OptionSpec = OptionSpec {
+    name: "--template",
+    value: None,
+    repeatable: false,
+    help: "also leave every value that names one environment, such as an address or an issuer, to fill in",
 };
 const IN_PLACE: OptionSpec = OptionSpec {
     name: "--in-place",
@@ -811,21 +837,36 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "convert",
-        summary: "Convert a configuration bundle to another document version",
+        summary: "Convert a bundle to another document version, or an environment file to a bundle",
         description: &[
             "Reads the bundle in the directory BUNDLE as validate does and converts it to the \
              document version --to names exactly: step by step from its own version, never \
              down, so converting the result again changes nothing. --output writes the \
              converted bundle as a new directory, the way init writes one; --in-place leaves \
              BUNDLE where it is.",
+            "With --env FILE instead, writes the bundle an environment file amounts to, once the \
+             gateway's own compiler accepts the file. --policy and --tools name the documents to \
+             bundle where the file sets POLICY_FILE or TOOLS_FILE; the paths in the file are \
+             never opened. A secret, or any other value a bundle cannot hold, is left as a \
+             placeholder and named in the report: the bundle is written, and ggctl exits 3 until \
+             each one is filled in.",
             "greengateway.dev/v1alpha1 is the only document version, so a bundle is already at \
              every version ggctl can convert to: --output copies its files unchanged and \
              --in-place changes nothing. Exits 0 when converted, 3 for an invalid bundle, an \
              unknown --to or a downgrade, 5 when --output is not empty, and 1 when the bundle \
              could not be read or written.",
         ],
-        arguments: &[BUNDLE],
-        options: &[TO, OUTPUT, IN_PLACE, STRICT, FORMAT],
+        arguments: &[BUNDLE_OR_ENV],
+        options: &[
+            ENV,
+            CONVERT_POLICY,
+            CONVERT_TOOLS,
+            TO,
+            OUTPUT,
+            IN_PLACE,
+            STRICT_OR_ENV,
+            FORMAT,
+        ],
         run: crate::convert::run,
     },
     CommandSpec {
@@ -867,12 +908,16 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
              manifest, the deployment document and the policy and tools documents, member by \
              member. Each change is reported with its change class, whether it loosens or \
              tightens a control, and stable risk codes (docs/semantic-diff.md); no value is \
-             ever shown, and a secret only as a changed reference. It makes no network request, \
-             reads no environment variable and writes nothing.",
+             ever shown, and a secret only as a changed reference. Without --server it makes no \
+             network request; it reads no environment variable and writes nothing.",
             "With --env FILE and --against-env FILE instead, compiles both environment files with \
              the gateway's own configuration compiler and compares the two plans setting by \
              setting. An environment file and a bundle configure different things and are not \
              compared (diff.not_comparable).",
+            "With --server URL instead, a running gateway compares BUNDLE with the bundle it is \
+             configured with: its ledger's desired revision, or its mounted bundle. Needs \
+             admin:config:validate and admin:config:read. A gateway configured by its environment \
+             has no bundle to compare with, and --format sarif is not offered.",
             "Exits 0 when both were compared, 4 with --check when they differ, 3 when either is \
              invalid or they cannot be compared (they are then not compared), and 1 when one \
              could not be read. --format sarif reports each risk code of each change as a result.",
@@ -882,11 +927,16 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
             ENV,
             AGAINST,
             AGAINST_ENV,
+            SERVER,
             CHECK,
             STRICT_OR_ENV,
+            CA_FILE,
+            TOKEN_STDIN,
+            TOKEN_FILE,
+            TIMEOUT,
             VALIDATE_FORMAT,
         ],
-        run: crate::diff::run,
+        run: crate::compare::run,
     },
     CommandSpec {
         name: "plan",
@@ -985,6 +1035,35 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
             FORMAT,
         ],
         run: crate::change::history,
+    },
+    CommandSpec {
+        name: "export",
+        summary: "Write a running gateway's configuration as a new bundle",
+        description: &[
+            "Asks the gateway --server names for its configuration as a bundle and writes it to \
+             --output, as init writes one: its ledger's desired revision, the bundle it was \
+             started from, or the documents its environment amounts to. The export holds \
+             references only. A secret, a host path or any other value a bundle cannot hold is \
+             left as a placeholder, and host inputs are named and never shown. With --template, \
+             every value that names one environment is left to fill in too.",
+            "The gateway records each export in its audit log before it answers. Needs \
+             admin:config:export, admin:policy:read and admin:tools:read. Exits 0 when the \
+             bundle is written and only --template left anything to fill in, 3 when it is \
+             written and something else is, 5 when --output is not empty, and 8 when a \
+             permission is missing.",
+        ],
+        arguments: &[],
+        options: &[
+            REQUIRED_SERVER,
+            REQUIRED_OUTPUT,
+            TEMPLATE,
+            CA_FILE,
+            TOKEN_STDIN,
+            TOKEN_FILE,
+            TIMEOUT,
+            FORMAT,
+        ],
+        run: crate::export::run,
     },
     CommandSpec {
         name: "rollback",

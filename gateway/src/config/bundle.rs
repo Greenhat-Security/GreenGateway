@@ -29,7 +29,10 @@ use std::{
 
 use arc_swap::ArcSwap;
 use gateway_config::{
-    bundle::{BundledResource, FileRole, ProductionBundle},
+    bundle::{
+        read_bundle_files, BundledResource, FileRole, ProductionBundle, ProductionValidators,
+        ReadOptions, SourceFile,
+    },
     capabilities::SourceMode,
     ledger::{LedgerActor, RevisionId, RevisionLedger, RevisionSummary},
     revisions::{
@@ -60,6 +63,8 @@ pub(crate) struct ServedBundle {
     pub(crate) tools: Option<BundledTools>,
     /// The ledger revision it is; `None` for a mounted bundle.
     pub(crate) revision: Option<RevisionId>,
+    /// Its files, exactly as read.
+    files: Vec<SourceFile>,
 }
 
 /// The plans and revisions of the ledger a gateway serves from.
@@ -186,6 +191,32 @@ impl BundleAuthority {
         Ok(Some(RecordedEdit { served, revision }))
     }
 
+    /// The configured bundle: the desired revision of a ledger, with its ID,
+    /// or the mounted bundle as it was read at the start. `Ok(None)` when its content no longer passes
+    /// this build's validators.
+    ///
+    /// Blocking: it reads SQLite and compiles a bundle.
+    pub(crate) fn configured(
+        &self,
+    ) -> Result<Option<(ProductionBundle, Option<RevisionId>)>, RevisionError> {
+        let (files, revision) = match self.revisions() {
+            Some(mut ledger) => {
+                let desired = ledger.state()?.desired.revision;
+                match ledger.content(&desired)? {
+                    Some(files) => (files, Some(desired)),
+                    None => return Ok(None),
+                }
+            }
+            None => (self.served().files.clone(), None),
+        };
+        let files = files
+            .into_iter()
+            .map(|file| (file.name, file.bytes))
+            .collect();
+        let read = read_bundle_files(files, ReadOptions::default(), &ProductionValidators);
+        Ok(read.bundle.map(|bundle| (bundle, revision)))
+    }
+
     /// The ledger, held for as long as the guard lives; `None` for a mounted
     /// bundle. It reads SQLite and compiles bundles: take it off the async
     /// workers.
@@ -238,6 +269,7 @@ impl ServedBundle {
             policy,
             tools,
             revision,
+            files: bundle.source_files().to_vec(),
         })
     }
 

@@ -3907,9 +3907,105 @@ textarea:focus-visible {
 }
 
 @media (max-width: 760px) {
+  .setup-center-page .rule-check-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .mcp-clients-page .rule-check-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* The Setup Center (issue #242). */
+.setup-center-panel,
+.setup-plan,
+.setup-choose {
+  display: grid;
+  gap: var(--gh-ref-space-3);
+  min-width: 0;
+}
+
+.setup-center-panel p,
+.setup-center-panel ul,
+.setup-center-panel .endpoint-template {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.setup-center-panel .token-row {
+  grid-template-columns: auto;
+  justify-content: start;
+}
+
+.setup-center-panel .mcp-clients-facts dt {
+  color: var(--gh-sys-fg-muted);
+}
+
+/* The shared primary and success colours miss 4.5:1 for text this size. */
+.setup-center-page .primary-button {
+  border-color: var(--gh-ref-green-700);
+  background: var(--gh-ref-green-700);
+}
+
+.setup-center-page .primary-button:hover:not(:disabled) {
+  background: var(--gh-ref-green-800);
+}
+
+[data-theme="dark"] .setup-center-page .badge.success {
+  color: var(--gh-sys-fg);
+}
+
+.setup-checks {
+  display: grid;
+  gap: var(--gh-ref-space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.setup-checks li {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--gh-ref-space-3);
+  align-items: start;
+}
+
+.setup-checks .badge {
+  justify-self: start;
+}
+
+.setup-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gh-ref-space-2) var(--gh-ref-space-6);
+  margin: 0;
+  padding-left: 20px;
+  color: var(--gh-sys-fg-muted);
+}
+
+.setup-steps li {
+  margin-right: var(--gh-ref-space-3);
+}
+
+.setup-steps [aria-current='step'] {
+  color: var(--gh-sys-fg);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.setup-center-page .logs-table tbody th {
+  color: var(--gh-sys-fg);
+  background: transparent;
+  text-transform: none;
+}
+
+.setup-progress:empty {
+  display: none;
+}
+
+.setup-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gh-ref-space-2);
 }
 
 .studio-metadata {

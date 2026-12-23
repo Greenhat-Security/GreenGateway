@@ -284,6 +284,7 @@ pub(crate) enum Code {
     UnsupportedTargetVersion,
     DowngradeRefused,
     InPlaceUnavailable,
+    NotConvertible,
     // Pinning.
     ManifestLink,
     ManifestChanged,
@@ -564,6 +565,7 @@ impl Code {
         Self::UnsupportedTargetVersion,
         Self::DowngradeRefused,
         Self::InPlaceUnavailable,
+        Self::NotConvertible,
         Self::ManifestLink,
         Self::ManifestChanged,
         Self::PinWriteFailed,
@@ -1274,6 +1276,11 @@ impl Code {
             Self::InPlaceUnavailable => (
                 "convert.in_place_unavailable",
                 "this ggctl cannot replace a bundle in place with a conversion that changes it; write it with --output",
+                Invalid,
+            ),
+            Self::NotConvertible => (
+                "convert.not_convertible",
+                "a policy or tools document is not JSON with a schema version a bundle holds; nothing was written",
                 Invalid,
             ),
             Self::ManifestLink => (

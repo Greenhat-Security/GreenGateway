@@ -17,7 +17,8 @@ conditional plan, apply, history and rollback service over it
 history](configuration.md#configuration-state) and [plans, stages and rolls back
 revisions](configuration.md#configuration-changes), which the next start
 activates, and [`ggctl plan`, `apply`, `rollback`](ggctl.md#plan-apply-and-rollback), [`status` and
-`history`](ggctl.md#status-and-history) use those routes. Environment and bundle modes read no ledger.
+`history`](ggctl.md#status-and-history) use those routes. [`ggctl export`](ggctl.md#export)
+writes the desired revision as a bundle. Environment and bundle modes read no ledger.
 
 ## Starting from the ledger
 

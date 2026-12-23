@@ -9,8 +9,14 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Applied, Plan};
-use crate::ledger::{ActorKind, LedgerState, Operation, RevisionSummary};
-use std::time::{SystemTime, UNIX_EPOCH};
+use crate::{
+    bundle::export::{Export, UnresolvedValue},
+    ledger::{ActorKind, LedgerState, Operation, RevisionId, RevisionSummary},
+};
+use std::{
+    collections::BTreeMap,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 /// One revision.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -118,6 +124,87 @@ pub struct ServedBundleRecord {
     pub api_version: String,
     pub source_digest: String,
     pub semantic_digest: String,
+}
+
+/// `POST /config/comparisons`: how a submitted bundle differs from the one a
+/// gateway is configured with. Nothing is kept.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ComparisonRecord {
+    /// `bundle` or `ledger`.
+    pub source_mode: String,
+    /// The ledger revision compared with, the desired one; `null` for a
+    /// mounted bundle.
+    pub revision: Option<String>,
+    /// The configured bundle, which the change is from.
+    pub base: ServedBundleRecord,
+    /// The submitted bundle.
+    pub candidate: ServedBundleRecord,
+    /// The redacted semantic diff, in the form `ggctl diff` reports.
+    pub diff: serde_json::Value,
+}
+
+/// `POST /config/exports`: the desired configuration as a new bundle of
+/// references, and what it leaves out.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportRecord {
+    /// `environment`, `bundle` or `ledger`.
+    pub source_mode: String,
+    /// The exported ledger revision, the desired one; `null` outside ledger
+    /// mode.
+    pub revision: Option<String>,
+    /// Each file's text by its name in the flat bundle directory.
+    pub files: BTreeMap<String, String>,
+    /// Every placeholder in the deployment document. The bundle is refused
+    /// until each is replaced.
+    pub unresolved: Vec<UnresolvedRecord>,
+    /// The host inputs that are set, which stay with the host.
+    pub bootstrap_inputs: Vec<String>,
+    /// The settings that are set and have no place in a bundle.
+    pub omitted_settings: Vec<String>,
+}
+
+/// One placeholder: a pointer of schema member names and array indices.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UnresolvedRecord {
+    pub pointer: String,
+    /// `legacy_inline_secret`, `template_value` or `not_representable`.
+    pub reason: String,
+}
+
+impl ExportRecord {
+    /// `None` when a file is not text, which no bundle file is.
+    pub fn of(source_mode: &str, revision: Option<&RevisionId>, export: Export) -> Option<Self> {
+        let names = |names: Vec<&str>| names.into_iter().map(str::to_owned).collect();
+        Some(Self {
+            source_mode: source_mode.to_owned(),
+            revision: revision.map(|revision| revision.as_str().to_owned()),
+            files: export
+                .files
+                .into_iter()
+                .map(|file| {
+                    let text = String::from_utf8(file.bytes).ok()?;
+                    Some((file.name.as_str().to_owned(), text))
+                })
+                .collect::<Option<_>>()?,
+            unresolved: Self::unresolved(&export.unresolved),
+            bootstrap_inputs: names(export.bootstrap),
+            omitted_settings: names(export.omitted),
+        })
+    }
+
+    /// Every placeholder of an export, as a report names it.
+    pub fn unresolved(values: &[UnresolvedValue]) -> Vec<UnresolvedRecord> {
+        values
+            .iter()
+            .map(|value| UnresolvedRecord {
+                pointer: value.pointer.clone(),
+                reason: value.reason.as_str().to_owned(),
+            })
+            .collect()
+    }
 }
 
 /// `GET /config/revisions`, newest first.

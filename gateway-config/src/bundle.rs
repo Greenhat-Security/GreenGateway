@@ -61,6 +61,7 @@ pub mod convert;
 mod deploy;
 mod diagnostic;
 mod document;
+pub mod export;
 pub mod init;
 mod json;
 pub mod pin;
@@ -99,6 +100,7 @@ pub use settings::{
     StandaloneStore, DEPLOYMENT_SCHEMA_DOCUMENT, SECTIONS, STANDALONE_STORES, STORES_PATH,
 };
 pub use source::{FileName, MANIFEST_FILE_NAME, MAX_BUNDLE_BYTES, MAX_DIRECTORY_ENTRIES};
+pub use value::UnresolvedReason;
 
 pub(crate) use document::is_dns_label;
 use document::{Deployment, FileReference, Manifest, ResourceSource};

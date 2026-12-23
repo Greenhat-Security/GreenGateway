@@ -19,7 +19,8 @@
 //!   the one operation and document version it is about to use are listed.
 //!   Anything not listed is refused.
 //!
-//! Every gateway accepts a bundle to validate. Only one serving from a ledger
+//! Every gateway accepts a bundle to validate, and one that serves a bundle
+//! compares another with it. Only one serving from a ledger
 //! can plan a change against what it has and record it.
 
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,12 @@ use crate::documents::{API_VERSION_V1ALPHA1, BUNDLE_KIND, CAPABILITIES_KIND, DEP
 
 /// Validate a submitted bundle (`POST /config/validate`).
 pub const OPERATION_VALIDATE: &str = "validate";
+/// Release the configuration as a bundle of references (`POST
+/// /config/exports`).
+pub const OPERATION_EXPORT: &str = "export";
+/// Compare a submitted bundle with the configured one (`POST
+/// /config/comparisons`).
+pub const OPERATION_COMPARE: &str = "compare";
 /// Plan a change and acknowledge its risks (`POST /config/plans`).
 pub const OPERATION_PLAN: &str = "plan";
 /// Record a planned bundle as the desired revision (`POST
@@ -110,9 +117,12 @@ impl GatewayCapabilities {
     /// What this build's gateway enables over the admin API in `source_mode`.
     pub fn serving(gateway_version: &str, source_mode: SourceMode) -> Self {
         let operations: &[&str] = match source_mode {
-            SourceMode::Environment | SourceMode::Bundle => &[OPERATION_VALIDATE],
+            SourceMode::Environment => &[OPERATION_VALIDATE, OPERATION_EXPORT],
+            SourceMode::Bundle => &[OPERATION_VALIDATE, OPERATION_EXPORT, OPERATION_COMPARE],
             SourceMode::Ledger => &[
                 OPERATION_VALIDATE,
+                OPERATION_EXPORT,
+                OPERATION_COMPARE,
                 OPERATION_PLAN,
                 OPERATION_STAGE,
                 OPERATION_ROLLBACK,
@@ -339,7 +349,7 @@ mod tests {
                     {"apiVersion": "greengateway.dev/v1alpha1", "kind": "GatewayBundle"},
                     {"apiVersion": "greengateway.dev/v1alpha1", "kind": "GatewayDeployment"}
                 ],
-                "operations": ["validate"]
+                "operations": ["validate", "export"]
             })
         );
         assert!(schema_validator().is_valid(&serialized));

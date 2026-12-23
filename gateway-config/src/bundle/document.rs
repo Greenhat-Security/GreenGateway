@@ -30,7 +30,7 @@ impl ApiVersion {
         }
     }
 
-    pub(crate) fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         Self::ALL
             .iter()
             .copied()

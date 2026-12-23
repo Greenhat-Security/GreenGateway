@@ -6,7 +6,9 @@ versioned configuration bundle format and the reader that validates it (issue
 [`ggctl validate` and `ggctl doctor`](ggctl.md#validate) run the same code, and
 `ggctl` checks a bundle offline today. [`ggctl init`](ggctl.md#init) creates a
 new bundle for a deployment profile ([generated bundles](#generated-bundles)) and
-[`ggctl convert`](ggctl.md#convert) converts one between document versions.
+[`ggctl convert`](ggctl.md#convert) converts one between document versions, or
+creates one from an environment file. [`ggctl export`](ggctl.md#export) writes a
+running gateway's configuration as one.
 A gateway uses [environment configuration](configuration.md) unless
 `GATEWAY_CONFIG_SOURCE=bundle` selects a mounted bundle; see [starting from a
 bundle](#starting-from-a-bundle). [Keeping a configuration bundle in Git](gitops.md)
@@ -477,7 +479,9 @@ convert each environment fixture this way and prove that the document,
 resolved back, compiles to exactly the configuration the fixture does. A secret
 converts to a reference to an alias its value must then be stored under, and a
 value a document cannot hold to `{ unresolved: not_representable }`, so a
-converted document that lost something never validates. Defaults, each member's own grammar and bounds, and
+converted document that lost something never validates. [`ggctl export`](ggctl.md#export)
+and `ggctl convert --env` leave a secret as `{ unresolved: legacy_inline_secret }`
+instead, because only you know the alias it will be stored under. Defaults, each member's own grammar and bounds, and
 every rule relating members stay the compiler's, as for the environment form.
 
 ### Settings

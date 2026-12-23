@@ -117,20 +117,27 @@ impl SecretReference {
 /// Why an export, conversion or template could not or would not supply a
 /// value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum UnresolvedReason {
+pub enum UnresolvedReason {
     LegacyInlineSecret,
     TemplateValue,
     NotRepresentable,
 }
 
 impl UnresolvedReason {
-    pub(crate) const ALL: &'static [Self] = &[
+    pub const ALL: &'static [Self] = &[
         Self::LegacyInlineSecret,
         Self::TemplateValue,
         Self::NotRepresentable,
     ];
 
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|reason| reason.as_str() == text)
+    }
+
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::LegacyInlineSecret => "legacy_inline_secret",
             Self::TemplateValue => "template_value",
@@ -158,12 +165,7 @@ impl Unresolved {
         if member.key != UNRESOLVED_MEMBER {
             return None;
         }
-        let reason = member.value.as_str().and_then(|reason| {
-            UnresolvedReason::ALL
-                .iter()
-                .copied()
-                .find(|known| known.as_str() == reason)
-        });
+        let reason = member.value.as_str().and_then(UnresolvedReason::parse);
         Some(reason.ok_or(Code::Unresolved))
     }
 }

@@ -12,8 +12,10 @@ const OWNER: &str = "owner";
 /// sections' own.
 const STAGER: &str = "stager";
 
-const ROUTES: [(&str, &str); 7] = [
+const ROUTES: [(&str, &str); 9] = [
+    ("post", CONFIG_EXPORTS_ADMIN_ROUTE),
     ("post", CONFIG_VALIDATE_ADMIN_ROUTE),
+    ("post", CONFIG_COMPARISONS_ADMIN_ROUTE),
     ("post", CONFIG_PLANS_ADMIN_ROUTE),
     ("get", CONFIG_PLAN_ADMIN_ROUTE),
     ("post", CONFIG_ACKNOWLEDGEMENTS_ADMIN_ROUTE),
@@ -521,6 +523,58 @@ async fn an_invalid_bundle_or_body_is_refused_without_an_echo() {
     std::fs::remove_dir_all(root).expect("the directory should be removed");
 }
 
+/// A bundle is compared with the one a gateway is configured with, in the
+/// change's own direction, and nothing is kept.
+#[tokio::test]
+async fn a_bundle_is_compared_with_the_configured_one() {
+    let (ledger, _events, root) = ledger_router();
+    let mut mounted = test_config(Vec::new());
+    mounted.auth_enabled = false;
+    mounted.bundle = config::bundle::BundleAuthority::new(standalone(), None);
+    let mounted = status_router(mounted, Instant::now());
+    let mut opened: Value = serde_json::from_str(&policy()).expect("JSON");
+    opened["roles"]["viewer"]["permissions"] =
+        json!([ADMIN_STATUS_READ_PERMISSION, ADMIN_POLICY_WRITE_PERMISSION]);
+    for (router, mode) in [(&ledger, "ledger"), (&mounted, "bundle")] {
+        let (_, _, state) = Call::get(CONFIG_ADMIN_ROUTE, "").send(router).await;
+        let compare = |policy: String| {
+            Call::post(
+                CONFIG_COMPARISONS_ADMIN_ROUTE,
+                json!({"files": files(&policy)}),
+            )
+        };
+        let (status, _, same) = compare(policy()).send(router).await;
+        assert_eq!(status, StatusCode::OK, "{same}");
+        assert_eq!(same["sourceMode"], mode);
+        assert_eq!(same["base"], state["bundle"]);
+        assert_eq!(same["candidate"], state["bundle"]);
+        assert_eq!(same["diff"]["changed"], false);
+        assert_eq!(
+            same["revision"], state["ledger"]["desired"]["revision"],
+            "null outside ledger mode"
+        );
+
+        let (status, _, body) = compare(opened.to_string()).send(router).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["base"], state["bundle"]);
+        assert_ne!(body["candidate"], state["bundle"]);
+        assert_eq!(body["diff"]["changed"], true);
+        assert_ne!(body["diff"]["riskCodes"], json!([]), "{body}");
+
+        let mut broken = files(&policy());
+        broken["policy.json"] = json!("{\"private-marker\": 1}");
+        let (status, _, body) =
+            Call::post(CONFIG_COMPARISONS_ADMIN_ROUTE, json!({"files": broken}))
+                .send(router)
+                .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["reason"], "plan.candidate_invalid");
+        assert!(!body.to_string().contains("private-marker"));
+    }
+    drop((ledger, mounted));
+    std::fs::remove_dir_all(root).expect("the directory should be removed");
+}
+
 /// Outside ledger mode a bundle can still be validated, and nothing can be
 /// planned or changed.
 #[tokio::test]
@@ -574,10 +628,11 @@ async fn the_change_routes_need_their_permission() {
     let router = status_router(config, Instant::now());
     for (method, route) in ROUTES {
         let permission = match route {
-            CONFIG_VALIDATE_ADMIN_ROUTE | CONFIG_PLANS_ADMIN_ROUTE => {
-                ADMIN_CONFIG_VALIDATE_PERMISSION
-            }
+            CONFIG_VALIDATE_ADMIN_ROUTE
+            | CONFIG_COMPARISONS_ADMIN_ROUTE
+            | CONFIG_PLANS_ADMIN_ROUTE => ADMIN_CONFIG_VALIDATE_PERMISSION,
             CONFIG_PLAN_ADMIN_ROUTE | CONFIG_OPERATION_ADMIN_ROUTE => ADMIN_CONFIG_READ_PERMISSION,
+            CONFIG_EXPORTS_ADMIN_ROUTE => ADMIN_CONFIG_EXPORT_PERMISSION,
             _ => ADMIN_CONFIG_WRITE,
         };
         assert_eq!(
@@ -858,4 +913,151 @@ async fn an_edit_the_ledger_cannot_activate_is_refused() {
     // Windows removes no directory with an open file, and both hold the ledger.
     drop((router, authority));
     std::fs::remove_dir_all(root).expect("the directory should be removed");
+}
+
+/// The files of an export, read as `ggctl` and a gateway read a bundle.
+fn read_export(
+    body: &Value,
+) -> gateway_config::bundle::BundleReport<rbac::Policy, Vec<tools::definitions::ToolDefinition>> {
+    let files = body["files"]
+        .as_object()
+        .expect("files")
+        .iter()
+        .map(|(name, text)| {
+            let name = gateway_config::bundle::FileName::parse(name).expect("a file name");
+            (name, text.as_str().expect("text").as_bytes().to_vec())
+        })
+        .collect();
+    gateway_config::bundle::read_bundle_files(
+        files,
+        gateway_config::bundle::ReadOptions { strict: true },
+        &gateway_config::bundle::ProductionValidators,
+    )
+}
+
+/// A ledger exports its desired revision, which imports back as no change,
+/// and says so in the audit log.
+#[tokio::test]
+async fn a_ledger_exports_its_desired_revision() {
+    let (router, mut events, root) = ledger_router();
+    let (_, _, state) = Call::get(CONFIG_ADMIN_ROUTE, "").send(&router).await;
+    let (status, _, body) = Call::post(CONFIG_EXPORTS_ADMIN_ROUTE, json!({}))
+        .send(&router)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["sourceMode"], "ledger");
+    assert_eq!(body["revision"], state["ledger"]["desired"]["revision"]);
+    assert_eq!(body["unresolved"], json!([]));
+    let exported = read_export(&body);
+    assert!(exported.bundle.is_some(), "{:?}", exported.diagnostics);
+
+    let recorded = next_config_event(&mut events).await;
+    assert_eq!(recorded.event_type, "config.exported");
+    let payload = serde_json::to_value(&recorded.payload).expect("JSON");
+    assert_eq!(payload["revision"], body["revision"]);
+    assert_eq!(payload["files"], 4);
+    assert_eq!(payload["template"], false);
+    assert!(!payload.to_string().contains("bundled-policy"), "{payload}");
+
+    // The manifest is written out again, so only its own digest differs.
+    let (status, _, plan) = Call::post(CONFIG_PLANS_ADMIN_ROUTE, json!({"files": body["files"]}))
+        .send(&router)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{plan}");
+    let changed: Vec<_> = plan["diff"]["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .map(|change| change["field"].clone())
+        .collect();
+    assert_eq!(changed, [json!("deployment.sha256")]);
+    assert_eq!(plan["riskCodes"], json!([]));
+    let (status, _, _) = Call::post(CONFIG_EXPORTS_ADMIN_ROUTE, json!({"path": "/tmp"}))
+        .send(&router)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    drop(router);
+    std::fs::remove_dir_all(root).expect("the directory should be removed");
+}
+
+/// An environment exports the documents it amounts to, with every value a
+/// bundle must not hold left out by name.
+#[tokio::test]
+async fn an_environment_exports_what_it_amounts_to() {
+    const CANARY: &str = "zqcanary";
+    let file = TempPolicyFile::new(&policy());
+    let settings = [
+        ("AUTH_ENABLED", "false".to_owned()),
+        ("POLICY_FILE", file.path.to_string_lossy().into_owned()),
+        ("MAX_BODY_SIZE", "4096".to_owned()),
+        (
+            "UPSTREAM_ROUTES",
+            json!([{
+                "id": "a",
+                "path_prefix": "/a",
+                "upstream_url": "https://a.example.test",
+                "add_request_headers": {"x-key": CANARY},
+            }])
+            .to_string(),
+        ),
+    ];
+    let config = config::Config::from_env_vars(|name| {
+        settings
+            .iter()
+            .find(|(set, _)| *set == name)
+            .map(|(_, value)| value.clone())
+            .ok_or(std::env::VarError::NotPresent)
+    })
+    .expect("the environment compiles");
+    let router = status_router(config, Instant::now());
+    let (status, _, body) = Call::post(CONFIG_EXPORTS_ADMIN_ROUTE, json!({"template": false}))
+        .send(&router)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["sourceMode"], "environment");
+    assert_eq!(body["revision"], Value::Null);
+    assert_eq!(
+        body["unresolved"],
+        json!([
+            {
+                "pointer": "/spec/upstream/routes/0/add_request_headers",
+                "reason": "legacy_inline_secret",
+            },
+            {
+                "pointer": "/spec/upstream/routes/0/upstream_url",
+                "reason": "legacy_inline_secret",
+            },
+        ])
+    );
+    let all = body.to_string();
+    assert!(!all.contains(CANARY) && !all.contains(file.path.to_str().expect("a path")));
+    assert!(body["files"]["deployment.yaml"]
+        .as_str()
+        .is_some_and(|text| text.contains("max_body_bytes: 4096")));
+    assert!(body["files"]["policy.json"]
+        .as_str()
+        .is_some_and(|text| text.contains("bundled-policy")));
+    let report = read_export(&body);
+    assert!(report.bundle.is_none());
+    assert!(report
+        .diagnostics
+        .iter()
+        .any(|issue| issue.code.as_str() == "reference.unresolved"));
+}
+
+/// The documents an export holds need their own read permissions too.
+#[tokio::test]
+async fn an_export_needs_the_permissions_that_read_its_documents() {
+    let mut document: Value = serde_json::from_str(&policy()).expect("JSON");
+    document["roles"]["exporter"] = json!({"permissions": [ADMIN_CONFIG_EXPORT_PERMISSION, ADMIN_STATUS_READ_PERMISSION, ADMIN_POLICY_READ_PERMISSION]});
+    let mut config = test_config(Vec::new());
+    config.auth_enabled = false;
+    let file = TempPolicyFile::new(&document.to_string());
+    config.policy_file = Some(file.path.to_string_lossy().into_owned());
+    let router = status_router(config, Instant::now());
+    let (status, _, _) = Call::post(CONFIG_EXPORTS_ADMIN_ROUTE, json!({}))
+        .by(someone("user-4", "exporter"))
+        .send(&router)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }

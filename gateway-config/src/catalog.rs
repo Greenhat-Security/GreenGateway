@@ -42,8 +42,10 @@
 //! compiler's own types.
 //!
 //! Some of ADR-0008's catalog columns are not here yet, because nothing
-//! decides or checks them today: exportability and template placeholders,
-//! membership of the static-configuration fingerprint, and doctor checks.
+//! decides or checks them today: membership of the static-configuration
+//! fingerprint, and doctor checks. An export (`crate::bundle::export`) needs
+//! no column: what a field's document form cannot hold is not exportable, and
+//! [`Field::environment_specific`] says what a template leaves out.
 
 mod fields;
 mod reference;
@@ -79,7 +81,29 @@ pub struct Field {
     pub cloudflare: Cloudflare,
 }
 
+/// The fields whose value names one environment: its addresses, its origins and
+/// hosts, the proxies in front of it and its identity. An export made as a
+/// template leaves them for each environment to fill in.
+const ENVIRONMENT_SPECIFIC: &[&str] = &[
+    "LISTEN_ADDR",
+    "ADMIN_LISTEN_ADDR",
+    "GRPC_LISTEN_ADDR",
+    "GATEWAY_PUBLIC_URL",
+    "CORS_ALLOW_ORIGINS",
+    "TRUSTED_PROXY_CIDRS",
+    "CSRF_COOKIE_DOMAIN",
+    "EGRESS_ALLOWED_HOSTS",
+    "EGRESS_NAT64_PREFIXES",
+    "DEPLOYMENT_ID",
+];
+
 impl Field {
+    /// Whether the value names one environment rather than how a gateway
+    /// behaves in all of them.
+    pub fn environment_specific(&self) -> bool {
+        ENVIRONMENT_SPECIFIC.contains(&self.environment)
+    }
+
     /// When a new value takes effect.
     pub fn reload(&self) -> ReloadClass {
         match self.bundle {

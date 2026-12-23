@@ -291,6 +291,10 @@ pub struct Config {
     /// mode. Not part of the static-configuration fingerprint: how a setting
     /// is delivered is not what it is.
     pub bundle: Option<std::sync::Arc<bundle::BundleAuthority>>,
+    /// What `POST /config/exports` releases beside the policy and tools:
+    /// names of host inputs and, in environment mode, the deployment document
+    /// this configuration is. No secret value and no host path.
+    pub host_inputs: std::sync::Arc<gateway_config::bundle::export::HostInputs>,
 }
 
 impl Config {
@@ -311,9 +315,9 @@ impl Config {
     // reported them. A `Config` is built only from a plan no stage refused.
     #[cfg(any(test, feature = "postgres"))]
     pub(crate) fn from_env_vars(
-        get_var: impl FnMut(&str) -> Result<String, VarError>,
+        mut get_var: impl FnMut(&str) -> Result<String, VarError>,
     ) -> Result<Self, ConfigError> {
-        source::compile_selected(get_var).map(into_config)
+        source::compile_selected(&mut get_var).map(|plan| from_environment(plan, get_var))
     }
 
     pub fn signal_detector_config(&self) -> SignalDetectorConfig {
@@ -464,6 +468,17 @@ pub(crate) struct InboundTlsSettings<'a> {
     /// Client-certificate authentication for this listener, or `None` to
     /// request no certificate.
     pub(crate) client_auth: Option<InboundClientAuthSettings<'a>>,
+}
+
+/// The `Config` of a gateway its environment configures, compiled from
+/// `get_var`.
+pub(crate) fn from_environment(
+    plan: ConfigPlan,
+    get_var: impl FnMut(&str) -> Result<String, VarError>,
+) -> Config {
+    let mut config = into_config(plan);
+    config.host_inputs = gateway_config::bundle::export::HostInputs::environment(get_var).into();
+    config
 }
 
 /// The `Config` a compiled plan describes: the same values, with the
@@ -751,6 +766,7 @@ pub(crate) fn into_config(plan: ConfigPlan) -> Config {
         deployment_id,
         database: database.into_settings(),
         bundle: None,
+        host_inputs: Default::default(),
     }
 }
 

@@ -247,3 +247,107 @@ fn an_output_that_holds_anything_is_refused_and_options_are_checked() {
         assert!(captured.stdout().is_empty());
     }
 }
+
+const POLICY: &str = r#"{"schema_version": "0.1.0", "id": "p", "default_action": "deny", "enforcement_mode": "enforce", "roles": {}, "routes": []}"#;
+
+/// `ggctl convert --env` over `environment`, with a policy file beside it.
+fn convert_environment(
+    parent: &Fixture,
+    environment: &str,
+    more: &[&str],
+) -> (Exit, crate::report::tests::Captured) {
+    let file = |name: &str, text: &str| {
+        let path = parent.root.join(name);
+        fs::write(&path, text).expect("the file writes");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("the mode sets");
+        }
+        path.to_str().expect("UTF-8").to_owned()
+    };
+    let env = file("gateway.env", environment);
+    let policy = file("policy.json", POLICY);
+    let output = parent.root.join("bundle");
+    let mut arguments = vec!["convert", "--env", &env, "--to", V1ALPHA1];
+    arguments.extend(["--output", output.to_str().expect("UTF-8")]);
+    arguments.extend(
+        more.iter()
+            .map(|word| if *word == "POLICY" { &policy } else { *word }),
+    );
+    run(&arguments)
+}
+
+#[test]
+fn an_environment_file_becomes_a_valid_bundle() {
+    let parent = Fixture::empty();
+    let environment =
+        "JWT_ISSUER=https://idp.example.test\nJWT_JWKS_URL=https://idp.example.test/jwks\nJWT_AUDIENCE=orders\nMAX_BODY_SIZE=4096\nPOLICY_FILE=/etc/zqcanary/policy.json\nLISTEN_ADDR=127.0.0.1:9\n";
+    let (exit, captured) = convert_environment(
+        &parent,
+        environment,
+        &["--policy", "POLICY", "--format", "json"],
+    );
+    assert_eq!(exit, Exit::Success, "{}", captured.stdout());
+    let found = report(&captured);
+    let result = &found["result"];
+    assert_eq!(result["written"], true);
+    assert_eq!(result["unresolved"], json!([]));
+    assert_eq!(result["converted"]["policy"]["source"], "bundle");
+    assert!(!captured.stdout().contains("zqcanary"));
+    let written = parent.root.join("bundle");
+    assert_eq!(
+        fs::read_to_string(written.join("policy.json")).expect("the policy"),
+        POLICY
+    );
+    let (exit, captured) = run(&["validate", written.to_str().expect("UTF-8"), "--strict"]);
+    assert_eq!(exit, Exit::Success, "{}", captured.stdout());
+}
+
+#[test]
+fn a_secret_in_an_environment_file_is_left_to_fill_in() {
+    let parent = Fixture::empty();
+    let environment = r#"JWT_ISSUER=https://idp.example.test
+JWT_JWKS_URL=https://idp.example.test/jwks
+JWT_AUDIENCE=orders
+UPSTREAM_ROUTES=[{"id":"a","path_prefix":"/a","upstream_url":"https://a.example.test","add_request_headers":{"x-key":"zqcanary"}}]
+"#;
+    let (exit, captured) = convert_environment(&parent, environment, &["--format", "json"]);
+    assert_eq!(exit, Exit::Invalid);
+    let found = report(&captured);
+    assert_eq!(found["result"]["written"], true);
+    assert!(found["result"]["unresolved"]
+        .as_array()
+        .expect("placeholders")
+        .iter()
+        .any(
+            |value| value["pointer"] == "/spec/upstream/routes/0/add_request_headers"
+                && value["reason"] == "legacy_inline_secret"
+        ));
+    assert!(codes(&found).contains(&"reference.unresolved".to_owned()));
+    for (_, bytes) in contents(&parent.root.join("bundle")) {
+        assert!(!String::from_utf8(bytes).expect("text").contains("zqcanary"));
+    }
+    assert!(!captured.stdout().contains("zqcanary") && !captured.stderr().contains("zqcanary"));
+}
+
+#[test]
+fn an_environment_file_that_cannot_be_converted_writes_nothing() {
+    for (environment, more, expected) in [
+        // A path in the file is never opened, so the document has to be named.
+        (
+            "AUTH_ENABLED=false\nPOLICY_FILE=/p.json\n",
+            &[][..],
+            Exit::Usage,
+        ),
+        ("AUTH_ENABLED=false\n", &["--policy", "POLICY"], Exit::Usage),
+        ("AUTH_ENABLED=false\n", &["--in-place"], Exit::Usage),
+        ("MAX_BODY_SIZE=many\n", &[], Exit::Invalid),
+        ("GATEWAY_CONFIG_SOURCE=ledger\n", &[], Exit::Invalid),
+    ] {
+        let parent = Fixture::empty();
+        let (exit, captured) = convert_environment(&parent, environment, more);
+        assert_eq!(exit, expected, "{environment}: {}", captured.stderr());
+        assert!(!parent.root.join("bundle").exists(), "{environment}");
+    }
+}
