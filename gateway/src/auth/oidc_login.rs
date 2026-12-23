@@ -22,7 +22,6 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::time::timeout;
 use url::Url;
-use uuid::Uuid;
 
 use crate::{egress::EgressClient, metrics::LOCK_POISON_RECOVERIES_TOTAL};
 
@@ -264,7 +263,9 @@ impl OidcLoginState {
         getrandom::fill(&mut random).map_err(OidcLoginError::Random)?;
         let browser_binding = base64url_no_padding(&random);
         let state = browser_bound_state(&browser_binding);
-        let nonce = Uuid::new_v4().to_string();
+        let mut random = [0u8; 32];
+        getrandom::fill(&mut random).map_err(OidcLoginError::Random)?;
+        let nonce = base64url_no_padding(&random);
         let pkce = PkcePair::generate()?;
         let authorization_url = self.authorization_url(&state, &nonce, &pkce.code_challenge)?;
 

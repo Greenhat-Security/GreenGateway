@@ -197,7 +197,11 @@ impl AdminSessions {
             authority,
             store,
             csrf_header: csrf_header.to_owned(),
-            cookie_name: format!("__Host-ggw-admin-session-{}", &namespace[..16]),
+            cookie_name: format!(
+                "__Host-{}session-{}",
+                crate::ADMIN_COOKIE_NAMESPACE,
+                &namespace[..16]
+            ),
             api_prefix: format!("/v1{admin_prefix}/"),
             origin,
         })

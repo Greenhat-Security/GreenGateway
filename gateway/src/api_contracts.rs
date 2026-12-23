@@ -1143,13 +1143,6 @@ pub(super) struct MiddlewareStack {
     pub(super) proxy_dispatch_state: ProxyDispatchState,
 }
 
-#[derive(Clone)]
-pub(super) struct ManagedAdminCacheControlState {
-    pub(super) connections_route: String,
-    pub(super) connection_secrets_route: String,
-    pub(super) tools_route: String,
-}
-
 #[derive(Default)]
 pub(super) struct GatewayAppBuildOverrides {
     pub(super) lifecycle: Option<GatewayLifecycle>,

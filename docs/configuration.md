@@ -466,6 +466,8 @@ The protected-resource requirement applies to every credential type that can oth
 
 The [MCP client configuration templates](#mcp-client-templates) name this same resource identifier, `{GATEWAY_PUBLIC_URL}/mcp` in canonical form, and are refused with `409 Conflict` while this setting is unset; see the [MCP client guide](mcp-clients.md).
 
+An `https` value also says that clients reach the gateway over HTTPS, so every response then carries `Strict-Transport-Security: max-age=31536000`, unless the upstream already sends a policy of at least a year. A listener that terminates TLS itself (`TLS_CERT_FILE`, `ADMIN_TLS_CERT_FILE`) sends the header without this setting, and a request for `localhost` or a name under it never gets one. Subdomains are left out, because the gateway cannot know whether every other name under its host is served over HTTPS; a front proxy can send a wider policy.
+
 ### AUDIT_DURABILITY
 
 Whether a request's security decision must be durably recorded before the gateway acts on it (issue #425).

@@ -129,18 +129,28 @@ pub async fn csrf_middleware(
     let mut response = next.run(request).await;
 
     if !is_state_changing(&method) && existing.as_deref().is_none_or(str::is_empty) {
-        let token = uuid::Uuid::new_v4().to_string();
-        match set_cookie_header_value(&config, &token) {
-            Ok(value) => {
-                response.headers_mut().append(SET_COOKIE, value);
-            }
-            Err(err) => {
-                tracing::error!(error = %err, "failed to build CSRF Set-Cookie header");
-            }
+        match new_csrf_token() {
+            Ok(token) => match set_cookie_header_value(&config, &token) {
+                Ok(value) => {
+                    response.headers_mut().append(SET_COOKIE, value);
+                }
+                Err(err) => {
+                    tracing::error!(error = %err, "failed to build CSRF Set-Cookie header");
+                }
+            },
+            // Without a cookie the caller's next state change is refused.
+            Err(err) => tracing::error!(error = %err, "failed to generate a CSRF token"),
         }
     }
 
     response
+}
+
+/// 256 random bits, as every other secret the gateway mints for a browser.
+fn new_csrf_token() -> Result<String, getrandom::Error> {
+    let mut random = [0u8; 32];
+    getrandom::fill(&mut random)?;
+    Ok(hex::encode(random))
 }
 
 /// Mandatory check for issued-session lifecycle endpoints, including when a
