@@ -3,7 +3,7 @@ use axum::{
     body::Body,
     extract::State,
     http::{HeaderName, HeaderValue, Request, StatusCode},
-    middleware::from_fn,
+    middleware::from_fn_with_state,
     response::IntoResponse,
     routing::get,
     Router,
@@ -30,7 +30,10 @@ async fn hardened_response(upstream_headers: &'static [(&'static str, &'static s
     Router::new()
         .route("/", get(handler))
         .with_state(upstream_headers)
-        .layer(from_fn(header_hardening_middleware))
+        .layer(from_fn_with_state(
+            TransportSecurityPolicy::default(),
+            header_hardening_middleware,
+        ))
         .oneshot(
             Request::builder()
                 .uri("/")
@@ -63,7 +66,10 @@ async fn strips_spoofed_headers_before_handler() {
 
     let response = Router::new()
         .route("/", get(echo_header))
-        .layer(from_fn(header_hardening_middleware))
+        .layer(from_fn_with_state(
+            TransportSecurityPolicy::default(),
+            header_hardening_middleware,
+        ))
         .oneshot(
             Request::builder()
                 .uri("/")
@@ -131,7 +137,10 @@ async fn strips_every_client_certificate_assertion_header() {
     for header in ASSERTION_HEADERS {
         let response = Router::new()
             .route("/", get(echo_surviving_headers))
-            .layer(from_fn(header_hardening_middleware))
+            .layer(from_fn_with_state(
+                TransportSecurityPolicy::default(),
+                header_hardening_middleware,
+            ))
             .oneshot(
                 Request::builder()
                     .uri("/")
@@ -158,7 +167,10 @@ async fn strips_every_client_certificate_assertion_header() {
 async fn adds_baseline_security_headers() {
     let response = Router::new()
         .route("/", get(|| async { "ok" }))
-        .layer(from_fn(header_hardening_middleware))
+        .layer(from_fn_with_state(
+            TransportSecurityPolicy::default(),
+            header_hardening_middleware,
+        ))
         .oneshot(
             Request::builder()
                 .uri("/")
@@ -231,4 +243,110 @@ async fn keeps_upstream_content_security_policy() {
         response.headers()["content-security-policy"],
         "default-src 'self'"
     );
+}
+
+async fn transport_security_header(
+    policy: TransportSecurityPolicy,
+    scheme: Option<ConnectionScheme>,
+    host: &'static str,
+    upstream: &'static [&'static str],
+) -> Vec<String> {
+    let mut request = Request::builder()
+        .uri("/")
+        .header("host", host)
+        .header("x-forwarded-proto", "https")
+        .body(Body::empty())
+        .expect("request should build");
+    if let Some(scheme) = scheme {
+        request.extensions_mut().insert(scheme);
+    }
+    let response = Router::new()
+        .route(
+            "/",
+            get(move || async move {
+                let mut headers = HeaderMap::new();
+                for value in upstream {
+                    headers.append(
+                        header::STRICT_TRANSPORT_SECURITY,
+                        HeaderValue::from_static(value),
+                    );
+                }
+                (headers, "ok")
+            }),
+        )
+        .layer(from_fn_with_state(policy, header_hardening_middleware))
+        .oneshot(request)
+        .await
+        .expect("request should complete");
+    response
+        .headers()
+        .get_all(header::STRICT_TRANSPORT_SECURITY)
+        .iter()
+        .map(|value| value.to_str().expect("header should be text").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn https_is_required_only_where_the_gateway_knows_it_is_served() {
+    let plain = TransportSecurityPolicy::default();
+    let public_https = TransportSecurityPolicy {
+        public_url_is_https: true,
+    };
+    let (http, https) = (Some(ConnectionScheme::Http), Some(ConnectionScheme::Https));
+    for (policy, scheme, host, expected) in [
+        (plain, https, "gateway.example.test", true),
+        (public_https, http, "gateway.example.test", true),
+        (public_https, None, "gateway.example.test:8443", true),
+        // A forwarding header the caller wrote is not evidence of TLS.
+        (plain, http, "gateway.example.test", false),
+        (plain, None, "gateway.example.test", false),
+        (plain, https, "localhost:8443", false),
+        (public_https, http, "app.localhost", false),
+    ] {
+        let sent = transport_security_header(policy, scheme, host, &[]).await;
+        let expected: &[&str] = if expected { &[HSTS_VALUE] } else { &[] };
+        assert_eq!(sent, expected, "{policy:?} {scheme:?} {host}");
+    }
+}
+
+#[tokio::test]
+async fn an_upstream_may_lengthen_the_https_policy_but_not_shorten_it() {
+    for (upstream, expected) in [
+        (
+            &["max-age=63072000; includeSubDomains; preload"][..],
+            "max-age=63072000; includeSubDomains; preload",
+        ),
+        (&["Max-Age=\"31536000\""], "Max-Age=\"31536000\""),
+        (&["max-age=0"], HSTS_VALUE),
+        (&["max-age=300; includeSubDomains"], HSTS_VALUE),
+        (&["includeSubDomains"], HSTS_VALUE),
+        (&["max-age=99999999; max-age=0"], HSTS_VALUE),
+        (&["max-age=63072000", "max-age=0"], HSTS_VALUE),
+    ] {
+        let sent = transport_security_header(
+            TransportSecurityPolicy::default(),
+            Some(ConnectionScheme::Https),
+            "gateway.example.test",
+            upstream,
+        )
+        .await;
+        assert_eq!(sent, [expected], "{upstream:?}");
+    }
+}
+
+#[test]
+fn the_public_url_scheme_is_read_from_configuration() {
+    let mut config = Config::test_defaults();
+    for (url, expected) in [
+        (None, false),
+        (Some("http://gateway.example.test"), false),
+        (Some("https://gateway.example.test/base"), true),
+    ] {
+        config.gateway_public_url = url.map(str::to_owned);
+        assert_eq!(
+            TransportSecurityPolicy::from_config(&config).public_url_is_https,
+            expected,
+            "{url:?}"
+        );
+    }
 }
