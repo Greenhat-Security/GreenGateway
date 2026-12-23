@@ -912,6 +912,9 @@
         "audience": {
           "$ref": "#/$defs/text"
         },
+        "resource": {
+          "$ref": "#/$defs/text"
+        },
         "jwks_timeout_ms": {
           "type": "integer",
           "minimum": 0,

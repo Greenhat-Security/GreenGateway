@@ -133,6 +133,7 @@ async fn oauth_protected_resource_metadata_returns_mcp_resource_document() {
         jwks_url: Some("https://auth.example.test/.well-known/jwks.json".to_owned()),
         issuer: Some("https://auth.example.test/".to_owned()),
         audience: None,
+        resource: None,
         jwks_timeout_ms: config.jwt_jwks_timeout_ms,
         jwks_max_key_age_secs: 300,
         require_jti: false,

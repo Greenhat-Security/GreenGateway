@@ -791,6 +791,70 @@ async fn admin_oidc_browser_cookie_tracks_custom_prefix_https_and_expiry() {
     token_endpoint.abort();
 }
 
+/// A provider that takes HTTP Basic only and issues a JWT access token only
+/// for a named resource, and refuses a client in the form body.
+#[tokio::test]
+async fn admin_oidc_login_names_its_resource_and_authenticates_with_basic_when_that_is_offered() {
+    const RESOURCE: &str = "https://gateway.example.test/api";
+    let jwks_addr = spawn_test_jwks_server().await;
+    let token_endpoint = spawn_mock_oidc_token_endpoint(Ipv4Addr::new(127, 0, 0, 2), None).await;
+    let oidc = spawn_mock_oidc_discovery_endpoint_with(
+        Some(token_endpoint.url.clone()),
+        json!({"token_endpoint_auth_methods_supported": ["client_secret_basic"]}),
+    );
+    let access_token = signed_token_with_issuer("admin-operator", &["admin"], &oidc.issuer);
+    token_endpoint.set_access_token(access_token.clone());
+    let mut config = admin_oidc_login_config(&oidc.issuer);
+    config.auth_providers[0].jwks_url =
+        Some(format!("http://127.0.0.1:{}/jwks.json", jwks_addr.port()));
+    config.auth_providers[0].resource = Some(RESOURCE.to_owned());
+    let router = admin_oidc_login_router_from_config(config);
+
+    let login = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/admin/auth/login")
+                .body(Body::empty())
+                .expect("login request"),
+        )
+        .await
+        .expect("login response");
+    let cookies = admin_oidc_cookies(&login);
+    let query = url_query_pairs(&Url::parse(&response_location(&login)).expect("location"));
+    assert_eq!(query["resource"], RESOURCE);
+    token_endpoint.set_id_token(signed_admin_id_token(
+        &oidc.issuer,
+        "admin-ui",
+        &query["nonce"],
+    ));
+
+    let completed = router
+        .oneshot(admin_oidc_complete_request(
+            &cookies,
+            "admin-code",
+            &query["state"],
+        ))
+        .await
+        .expect("completion response");
+    assert_admin_oidc_token(completed, &access_token).await;
+
+    let requests = token_endpoint.requests();
+    assert_eq!(requests.len(), 1);
+    // base64("admin-ui:secret-value")
+    assert_eq!(
+        requests[0].headers[header::AUTHORIZATION],
+        "Basic YWRtaW4tdWk6c2VjcmV0LXZhbHVl"
+    );
+    let form = form_pairs(&requests[0].body);
+    assert_eq!(form["resource"], RESOURCE);
+    assert!(!form.contains_key("client_id"));
+    assert!(!form.contains_key("client_secret"));
+
+    oidc.finish();
+    token_endpoint.abort();
+}
+
 #[tokio::test]
 async fn admin_oidc_login_rejects_token_response_without_id_token() {
     let token_endpoint = spawn_mock_oidc_token_endpoint(Ipv4Addr::new(127, 0, 0, 2), None).await;

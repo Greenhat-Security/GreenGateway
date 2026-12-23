@@ -2396,6 +2396,7 @@ fn auth_providers_parse_ordered_jwt_list() {
                 jwks_url: Some("https://primary.example.test/.well-known/jwks.json".to_owned(),),
                 issuer: Some("https://primary.example.test".to_owned()),
                 audience: Some("greengateway".to_owned()),
+                resource: None,
                 jwks_timeout_ms: 7000,
                 jwks_max_key_age_secs: 300,
                 require_jti: true,
@@ -2418,6 +2419,7 @@ fn auth_providers_parse_ordered_jwt_list() {
                 jwks_url: Some("https://secondary.example.test/.well-known/jwks.json".to_owned(),),
                 issuer: Some("https://secondary.example.test".to_owned()),
                 audience: None,
+                resource: None,
                 jwks_timeout_ms: DEFAULT_JWT_JWKS_TIMEOUT_MS,
                 jwks_max_key_age_secs: 300,
                 require_jti: false,
@@ -2902,6 +2904,7 @@ fn auth_providers_treat_empty_optional_claim_mapping_fields_as_unset() {
             jwks_url: Some("https://primary.example.test/.well-known/jwks.json".to_owned()),
             issuer: None,
             audience: None,
+            resource: None,
             jwks_timeout_ms: DEFAULT_JWT_JWKS_TIMEOUT_MS,
             jwks_max_key_age_secs: 300,
             require_jti: false,
@@ -2949,6 +2952,7 @@ fn auth_providers_parse_cookie_session_provider() {
             jwks_url: None,
             issuer: None,
             audience: None,
+            resource: None,
             jwks_timeout_ms: DEFAULT_JWT_JWKS_TIMEOUT_MS,
             jwks_max_key_age_secs: 300,
             require_jti: false,
@@ -2987,6 +2991,45 @@ fn auth_providers_reject_cookie_session_provider_without_required_fields() {
     assert!(message.contains("AUTH_PROVIDERS[0].user_id_claim must be a non-empty string"));
     assert!(message.contains("AUTH_PROVIDERS[0].cache_ttl_ms must be greater than 0"));
     assert_eq!(error.problems().len(), 3);
+}
+
+#[test]
+fn auth_providers_parse_a_resource_indicator_and_refuse_a_malformed_one() {
+    let parse = |resource: &str| {
+        let providers = serde_json::json!([{
+            "name": "corp",
+            "type": "jwt",
+            "issuer": "https://idp.example.test",
+            "resource": resource
+        }])
+        .to_string();
+        Config::from_env_vars(|name| match name {
+            AUTH_PROVIDERS => Ok(providers.clone()),
+            _ => Err(VarError::NotPresent),
+        })
+    };
+
+    for (written, read) in [
+        (
+            " https://api.example.test/v1 ",
+            Some("https://api.example.test/v1"),
+        ),
+        ("urn:example:api", Some("urn:example:api")),
+        ("  ", None),
+    ] {
+        let config = parse(written).expect("a valid resource");
+        assert_eq!(config.auth_providers[0].resource.as_deref(), read);
+    }
+    for refused in ["greengateway", "/api", "https://api.example.test/#part"] {
+        let error = parse(refused)
+            .expect_err("a malformed resource")
+            .to_string();
+        assert!(
+            error.contains("AUTH_PROVIDERS[0].resource must be an absolute URI without a fragment"),
+            "{error}"
+        );
+        assert!(!error.contains(refused), "{error}");
+    }
 }
 
 #[test]
@@ -3237,6 +3280,7 @@ fn jwt_doc_provider(
         jwks_url: None,
         issuer: canonical_issuer(issuer),
         audience: audience.map(str::to_owned),
+        resource: None,
         jwks_timeout_ms: DEFAULT_JWT_JWKS_TIMEOUT_MS,
         jwks_max_key_age_secs: 300,
         require_jti: false,
@@ -3277,6 +3321,7 @@ fn auth_providers_accept_issuer_only_jwt_provider_for_oidc_discovery() {
             jwks_url: None,
             issuer: Some("https://issuer.example.test".to_owned()),
             audience: Some("greengateway".to_owned()),
+            resource: None,
             jwks_timeout_ms: DEFAULT_JWT_JWKS_TIMEOUT_MS,
             jwks_max_key_age_secs: 300,
             require_jti: false,
@@ -3456,6 +3501,7 @@ fn legacy_jwt_settings_create_implicit_auth_provider_when_auth_providers_unset()
             jwks_url: Some("https://legacy.example.test/.well-known/jwks.json".to_owned()),
             issuer: Some("https://legacy.example.test/".to_owned()),
             audience: Some("greengateway".to_owned()),
+            resource: None,
             jwks_timeout_ms: 6000,
             jwks_max_key_age_secs: 300,
             require_jti: true,
@@ -3509,6 +3555,7 @@ fn auth_providers_take_precedence_over_legacy_jwt_settings() {
             jwks_url: Some("https://declared.example.test/.well-known/jwks.json".to_owned()),
             issuer: Some("https://declared.example.test".to_owned()),
             audience: Some("declared-audience".to_owned()),
+            resource: None,
             jwks_timeout_ms: 8000,
             jwks_max_key_age_secs: 300,
             require_jti: false,

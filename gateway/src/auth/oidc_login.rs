@@ -13,8 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use base64::Engine as _;
 use http::{
-    header::{ACCEPT, CONTENT_TYPE},
+    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
     HeaderMap, HeaderValue, Method, StatusCode,
 };
 use serde::Deserialize;
@@ -48,11 +49,22 @@ impl Default for PendingLoginLimits {
     }
 }
 
+/// How the client proves itself at the token endpoint (RFC 6749 section
+/// 2.3.1): with its ID and secret in the form body, or in HTTP Basic.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClientAuthentication {
+    Post,
+    Basic,
+}
+
 #[derive(Clone, Eq, PartialEq)]
 pub struct OidcLoginConfig {
     pub client_id: String,
     pub client_secret: String,
     pub redirect_uri: String,
+    /// RFC 8707 resource indicator for the authorization and token requests.
+    pub resource: Option<String>,
+    pub client_authentication: ClientAuthentication,
     pub issuer: String,
     pub jwks_url: String,
     pub authorization_endpoint: String,
@@ -69,6 +81,8 @@ impl fmt::Debug for OidcLoginConfig {
             .field("client_id", &self.client_id)
             .field("client_secret", &"<redacted>")
             .field("redirect_uri", &self.redirect_uri)
+            .field("resource", &self.resource)
+            .field("client_authentication", &self.client_authentication)
             .field("issuer", &self.issuer)
             .field("jwks_url", &self.jwks_url)
             .field("authorization_endpoint", &self.authorization_endpoint)
@@ -338,6 +352,9 @@ impl OidcLoginState {
             .append_pair("nonce", nonce)
             .append_pair("code_challenge", code_challenge)
             .append_pair("code_challenge_method", "S256");
+        if let Some(resource) = &self.cfg.resource {
+            url.query_pairs_mut().append_pair("resource", resource);
+        }
 
         Ok(url.into())
     }
@@ -354,19 +371,13 @@ impl OidcLoginState {
             client_ip: _,
         } = pending;
 
-        let body = token_exchange_body(
-            code,
-            &self.cfg.redirect_uri,
-            &self.cfg.client_id,
-            &self.cfg.client_secret,
-            &code_verifier,
-        );
+        let body = token_exchange_body(&self.cfg, code, &code_verifier);
         let response = timeout(
             self.cfg.http_timeout,
             self.egress_client.request_with_headers(
                 Method::POST,
                 &self.cfg.token_endpoint,
-                token_exchange_headers(),
+                token_exchange_headers(&self.cfg)?,
                 Some(body),
             ),
         )
@@ -541,32 +552,53 @@ fn remove_expired_pending_logins(inner: &mut HashMap<String, PendingLogin>, ttl:
     });
 }
 
-fn token_exchange_body(
-    code: &str,
-    redirect_uri: &str,
-    client_id: &str,
-    client_secret: &str,
-    code_verifier: &str,
-) -> Vec<u8> {
+fn token_exchange_body(cfg: &OidcLoginConfig, code: &str, code_verifier: &str) -> Vec<u8> {
     let mut serializer = url::form_urlencoded::Serializer::new(String::new());
     serializer
         .append_pair("grant_type", "authorization_code")
         .append_pair("code", code)
-        .append_pair("redirect_uri", redirect_uri)
-        .append_pair("client_id", client_id)
-        .append_pair("client_secret", client_secret)
-        .append_pair("code_verifier", code_verifier);
+        .append_pair("redirect_uri", &cfg.redirect_uri);
+    // RFC 6749 section 2.3: a client uses one authentication method per request.
+    if cfg.client_authentication == ClientAuthentication::Post {
+        serializer
+            .append_pair("client_id", &cfg.client_id)
+            .append_pair("client_secret", &cfg.client_secret);
+    }
+    serializer.append_pair("code_verifier", code_verifier);
+    if let Some(resource) = &cfg.resource {
+        serializer.append_pair("resource", resource);
+    }
     serializer.finish().into_bytes()
 }
 
-fn token_exchange_headers() -> HeaderMap {
+fn token_exchange_headers(cfg: &OidcLoginConfig) -> Result<HeaderMap, OidcLoginError> {
     let mut headers = HeaderMap::new();
     headers.insert(
         CONTENT_TYPE,
         HeaderValue::from_static("application/x-www-form-urlencoded"),
     );
     headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
-    headers
+    if cfg.client_authentication == ClientAuthentication::Basic {
+        headers.insert(AUTHORIZATION, basic_client_authorization(cfg)?);
+    }
+    Ok(headers)
+}
+
+/// RFC 6749 section 2.3.1: the ID and the secret are each form-encoded before
+/// they are joined, so a colon in either cannot move the boundary.
+fn basic_client_authorization(cfg: &OidcLoginConfig) -> Result<HeaderValue, OidcLoginError> {
+    let encode = |value: &str| -> String {
+        url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+    };
+    let credentials = base64::engine::general_purpose::STANDARD.encode(format!(
+        "{}:{}",
+        encode(&cfg.client_id),
+        encode(&cfg.client_secret)
+    ));
+    let mut value = HeaderValue::try_from(format!("Basic {credentials}"))
+        .map_err(|_| OidcLoginError::TokenExchangeFailed)?;
+    value.set_sensitive(true);
+    Ok(value)
 }
 
 fn base64url_no_padding(bytes: &[u8]) -> String {
@@ -600,6 +632,8 @@ mod tests {
             client_id: "admin-ui".to_owned(),
             client_secret: secret.to_owned(),
             redirect_uri: "https://gateway.example.test/v1/admin/auth/callback".to_owned(),
+            resource: None,
+            client_authentication: ClientAuthentication::Post,
             issuer: "https://issuer.example.test".to_owned(),
             jwks_url: "https://issuer.example.test/jwks.json".to_owned(),
             authorization_endpoint: "https://issuer.example.test/oauth2/authorize".to_owned(),
@@ -624,6 +658,8 @@ mod tests {
             client_id: "admin-ui".to_owned(),
             client_secret: "oidc-client-secret-value".to_owned(),
             redirect_uri: "https://gateway.example.test/v1/admin/auth/callback".to_owned(),
+            resource: None,
+            client_authentication: ClientAuthentication::Post,
             issuer: "https://issuer.example.test".to_owned(),
             jwks_url: "https://issuer.example.test/jwks.json".to_owned(),
             authorization_endpoint: "https://issuer.example.test/oauth2/authorize".to_owned(),
@@ -647,6 +683,75 @@ mod tests {
             1,
             "the ID-token validator's JWKS refresh is a registered background task"
         );
+    }
+
+    fn login_config(
+        client_authentication: ClientAuthentication,
+        resource: Option<&str>,
+    ) -> OidcLoginConfig {
+        OidcLoginConfig {
+            client_id: "admin ui".to_owned(),
+            client_secret: "s:e+cret".to_owned(),
+            redirect_uri: "https://gateway.example.test/callback".to_owned(),
+            resource: resource.map(str::to_owned),
+            client_authentication,
+            issuer: "https://issuer.example.test".to_owned(),
+            jwks_url: "https://issuer.example.test/jwks.json".to_owned(),
+            authorization_endpoint: "https://issuer.example.test/oauth2/authorize".to_owned(),
+            token_endpoint: "https://issuer.example.test/oauth2/token".to_owned(),
+            http_timeout: Duration::from_secs(2),
+            jwks_max_key_age: Duration::from_secs(300),
+        }
+    }
+
+    fn body_names(config: &OidcLoginConfig) -> Vec<String> {
+        url::form_urlencoded::parse(&token_exchange_body(config, "code", "verifier"))
+            .map(|(name, _)| name.into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn basic_client_authentication_keeps_the_client_out_of_the_body() {
+        let config = login_config(ClientAuthentication::Basic, None);
+
+        let headers = token_exchange_headers(&config).expect("headers");
+        let authorization = &headers[AUTHORIZATION];
+        // base64("admin+ui:s%3Ae%2Bcret")
+        assert_eq!(authorization, "Basic YWRtaW4rdWk6cyUzQWUlMkJjcmV0");
+        assert!(authorization.is_sensitive());
+        assert_eq!(
+            body_names(&config),
+            ["grant_type", "code", "redirect_uri", "code_verifier"]
+        );
+    }
+
+    #[test]
+    fn post_client_authentication_sends_no_authorization_header() {
+        let config = login_config(ClientAuthentication::Post, None);
+
+        let headers = token_exchange_headers(&config).expect("headers");
+        assert!(!headers.contains_key(AUTHORIZATION));
+        assert_eq!(
+            body_names(&config),
+            [
+                "grant_type",
+                "code",
+                "redirect_uri",
+                "client_id",
+                "client_secret",
+                "code_verifier"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_configured_resource_is_in_the_token_request() {
+        let resource = "https://gateway.example.test/api";
+        let config = login_config(ClientAuthentication::Basic, Some(resource));
+
+        let body = token_exchange_body(&config, "code", "verifier");
+        assert!(url::form_urlencoded::parse(&body)
+            .any(|(name, value)| name == "resource" && value == resource));
     }
 
     #[test]

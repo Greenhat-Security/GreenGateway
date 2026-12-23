@@ -179,6 +179,8 @@ pub(crate) fn admin_auth_state_from_config(
             "redirect_uri",
             &provider.redirect_uri,
         )?,
+        resource: provider.resource.clone(),
+        client_authentication: endpoints.client_authentication,
         issuer: endpoints.issuer.clone(),
         jwks_url: endpoints.jwks_url.clone(),
         authorization_endpoint: endpoints.authorization_endpoint.clone(),
@@ -313,6 +315,7 @@ pub(crate) fn discover_oidc_from_config(
             jwks_url,
             authorization_endpoint,
             token_endpoint,
+            client_authentication: document.client_authentication(),
         });
     }
 

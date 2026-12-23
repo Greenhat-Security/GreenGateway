@@ -1185,6 +1185,7 @@ fn jwt_provider(
         jwks_url: Some("https://keys.example.test/jwks.json".to_owned()),
         issuer: issuer.map(str::to_owned),
         audience: None,
+        resource: None,
         jwks_timeout_ms: 2_000,
         jwks_max_key_age_secs: 300,
         require_jti: false,

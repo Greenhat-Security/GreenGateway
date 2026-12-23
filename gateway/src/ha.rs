@@ -610,6 +610,11 @@ fn insert_auth_settings(input: &mut BTreeMap<String, String>, config: &Config) {
                 provider.verified_claims.join("\n"),
             );
         }
+        // Decides which API the admin login's access token is for. Absent, it
+        // keeps the earlier projection, as verified_claims does.
+        if let Some(resource) = &provider.resource {
+            input.insert(format!("{prefix}.resource"), resource.clone());
+        }
         input.insert(
             format!("{prefix}.introspection_url"),
             provider.introspection_url.clone().unwrap_or_default(),
@@ -1527,6 +1532,28 @@ mod tests {
         assert_ne!(
             static_config_fingerprint(&captured),
             static_config_fingerprint(&provider(r#","verified_claims":["amr"]"#)),
+        );
+    }
+
+    #[test]
+    fn fingerprint_covers_a_provider_resource_only_when_one_is_set() {
+        let provider = |extra: &str| {
+            config_from(&[(
+                "AUTH_PROVIDERS",
+                &format!(
+                    r#"[{{"name":"primary","type":"jwt","issuer":"https://idp.example.test"{extra}}}]"#
+                ),
+            )])
+        };
+        let plain = provider("");
+        let mut projection = BTreeMap::new();
+        insert_auth_settings(&mut projection, &plain);
+        assert!(projection.keys().all(|key| !key.ends_with(".resource")));
+
+        let named = provider(r#","resource":"https://gateway.example.test/api""#);
+        assert_ne!(
+            static_config_fingerprint(&plain),
+            static_config_fingerprint(&named)
         );
     }
 
