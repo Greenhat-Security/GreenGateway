@@ -51,6 +51,16 @@ class PromotionTests(unittest.TestCase):
         self.assertNotIn("ghcr.io/example/gateway:latest", command)
         self.assertEqual(command[-1], f"ghcr.io/example/gateway@{DIGEST}")
 
+    def test_release_candidate_promotion_publishes_only_its_own_version(self):
+        result, calls = self.invoke(environment("refs/tags/v1.2.3-rc.1"))
+        self.assertTrue(result)
+        command = calls[1].args[0]
+        self.assertEqual([command[index + 1] for index, word in enumerate(command) if word == "--tag"], [
+            f"ghcr.io/example/gateway:{SHA}",
+            "ghcr.io/example/gateway:v1.2.3-rc.1", "ghcr.io/example/gateway:1.2.3-rc.1",
+        ])
+        self.assertEqual(command[-1], f"ghcr.io/example/gateway@{DIGEST}")
+
     def test_superseded_main_or_moved_tag_cannot_promote(self):
         for ref in ["refs/heads/main", "refs/tags/v1.2.3"]:
             with self.subTest(ref=ref):
@@ -67,6 +77,8 @@ class PromotionTests(unittest.TestCase):
             ("VERIFIED_DIGEST", ""), ("VERIFIED_DIGEST", "sha256:" + "e" * 64), ("CANDIDATE_DIGEST", DIGEST + ";echo bad"),
             ("GITHUB_REPOSITORY", "../other"), ("GITHUB_REF", "refs/heads/feature"),
             ("GITHUB_REF", "refs/tags/v1.2.3-rc1"), ("GITHUB_REF", "refs/tags/v01.2.3"),
+            ("GITHUB_REF", "refs/tags/v1.2.3-rc.0"), ("GITHUB_REF", "refs/tags/v1.2.3-rc.01"),
+            ("GITHUB_REF", "refs/tags/v1.2.3-beta.1"), ("GITHUB_REF", "refs/tags/v1.2.3-rc.1.2"),
         ]:
             with self.subTest(field=field, value=value):
                 env = environment()

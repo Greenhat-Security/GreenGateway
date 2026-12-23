@@ -54,7 +54,7 @@ fn accepted() -> String {
          export POLICY_FILE=/srv/{CANARY}/policy.json\n\
          TLS_CERT_FILE=/run/tls/data.crt\n\
          TLS_KEY_FILE=/run/secrets/{CANARY}.key\n\
-         AUTH_PROVIDERS=[{{\"name\":\"primary\",\"type\":\"jwt\",\"issuer\":\"https://issuer.example.test\",\"client_id\":\"admin-ui\",\"client_secret\":\"{CANARY}\",\"redirect_uri\":\"https://management.example.test/v1/admin/auth/callback\"}}]\n\
+         AUTH_PROVIDERS=[{{\"name\":\"primary\",\"type\":\"jwt\",\"audience\":\"greengateway\",\"issuer\":\"https://issuer.example.test\",\"client_id\":\"admin-ui\",\"client_secret\":\"{CANARY}\",\"redirect_uri\":\"https://management.example.test/v1/admin/auth/callback\"}}]\n\
          UPSTREAM_ROUTES=[{{\"id\":\"billing\",\"path_prefix\":\"/billing\",\"upstreams\":[{{\"id\":\"primary\",\"url\":\"https://{CANARY}.example.test\"}}],\"add_request_headers\":{{\"x-route-label\":\"{CANARY}\"}}}}]\n\
          {CANARY}_NOT_A_SETTING={CANARY}\n"
     )

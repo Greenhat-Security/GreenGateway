@@ -313,7 +313,7 @@ fn the_admin_login_members_are_the_ones_the_provider_form_moves() {
 // --- environment fixtures convert to the document form ------------------------------
 
 /// The admin login provider fixture the compiler's own tests use.
-const ADMIN_LOGIN_PROVIDERS: &str = r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#;
+const ADMIN_LOGIN_PROVIDERS: &str = r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#;
 
 /// Every provider member the document can hold.
 const EVERY_PROVIDER_MEMBER: &str = r#"[
@@ -778,7 +778,7 @@ fn each_structured_member_is_held_to_its_form() {
             with(
                 "/spec/authentication/providers",
                 json!([
-                    { "name": "corp", "type": "jwt", "roles_claim_delimiter": " " },
+                    { "name": "corp", "type": "jwt", "audience": "greengateway", "roles_claim_delimiter": " " },
                     { "name": " padded", "type": CANARY, "client_secret": CANARY },
                     { "type": "cookie_session", "roles_claim_delimiter": "" }
                 ]),

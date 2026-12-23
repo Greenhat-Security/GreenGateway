@@ -369,7 +369,7 @@ For now, the appropriate production audience is a guided early adopter that can 
 
 ## Project Status
 
-GreenGateway is pre-GA alpha. Its core runtime is implemented; release, operator, and advanced policy-analysis maturity are still in progress. The latest tagged release is [`v1.0.1`](https://github.com/Greenhat-Security/GreenGateway/releases/tag/v1.0.1), while `main` contains substantial newer work. Do not deploy a floating `latest` tag: pin and validate an exact image digest.
+GreenGateway is pre-GA alpha. Its core runtime is implemented; release, operator, and advanced policy-analysis maturity are still in progress. The latest stable release is [`v1.0.1`](https://github.com/Greenhat-Security/GreenGateway/releases/tag/v1.0.1); `2.0.0-rc.1` is the first release candidate of 2.0.0, for testing and not for production. Do not deploy a floating `latest` tag: pin and validate an exact image digest.
 
 Current status:
 

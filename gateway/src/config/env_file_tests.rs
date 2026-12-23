@@ -23,7 +23,7 @@ use super::{from_environment, Config};
 /// An upstream route document, and an identity provider document holding a
 /// client secret inline.
 const ROUTES: &str = r#"[{"id":"billing","path_prefix":"/billing","upstreams":[{"id":"primary","url":"https://billing.example.test"}],"add_request_headers":{"x-route-label":"zqcanary"}}]"#;
-const PROVIDERS: &str = r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"zqcanary","redirect_uri":"https://management.example.test/v1/admin/auth/callback"}]"#;
+const PROVIDERS: &str = r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"zqcanary","redirect_uri":"https://management.example.test/v1/admin/auth/callback"}]"#;
 
 const PARITY_FIXTURES: &[(&str, &[(&str, &str)])] = &[
     ("the empty environment", &[]),

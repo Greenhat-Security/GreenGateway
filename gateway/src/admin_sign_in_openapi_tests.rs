@@ -311,7 +311,7 @@ fn under_prefix(documented: &str, prefix: &str) -> String {
 fn the_admin_openapi_sign_in_operations_are_exactly_the_exempt_routes() {
     let document = admin_openapi_document();
     let prefix = "/operations";
-    let provider = r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#;
+    let provider = r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#;
     // The real compiler, not a fixture's hand-pushed exempt lists.
     let config = crate::config::Config::from_env_vars(|name| match name {
         "ADMIN_LOGIN_PROVIDER" => Ok("primary".to_owned()),

@@ -999,6 +999,7 @@ The `rule` of a `config` diagnostic: the compiler check that refused it (`gatewa
 | `client_cert_identity_source_unused` | An identity source while both listeners' client-certificate modes are `off`. |
 | `admin_session_settings_without_mode` | Admin session settings without a session mode that reads them. |
 | `admin_session_idle_timeout_bounds` | An idle timeout outside 1 and the session's absolute lifetime. |
+| `jwt_audience_required` | `JWT_JWKS_URL` without `JWT_AUDIENCE`, while `AUTH_PROVIDERS` is unset. |
 | `admin_login_provider_unusable` | An `ADMIN_LOGIN_PROVIDER` that cannot serve the admin login. |
 | `admin_session_requirements` | An admin session store without the login, authentication, CSRF protection or HTTPS redirect it relies on. |
 | `admin_session_csrf_exemption` | CSRF exemptions for admin API routes while an admin session store is on. |

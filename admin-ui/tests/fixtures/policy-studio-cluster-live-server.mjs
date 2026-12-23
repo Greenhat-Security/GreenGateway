@@ -471,6 +471,7 @@ function sharedEnvironment() {
       {
         name: 'policy-studio-cluster-jwt',
         type: 'jwt',
+        audience: 'greengateway',
         jwks_url: `http://${HOST}:${FIXTURE_PORT}/jwks.json`,
         roles_claim: 'roles',
         // The shared denylist names a token by its jti.
@@ -615,6 +616,7 @@ function signedToken(subject, roles) {
   const payload = base64Url(
     JSON.stringify({
       sub: subject,
+      aud: 'greengateway',
       email: `${subject}@example.test`,
       roles,
       iat: now,

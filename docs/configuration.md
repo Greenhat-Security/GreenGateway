@@ -1876,7 +1876,7 @@ Default: empty, which means the legacy single-provider `JWT_*` settings below ar
 
 Format and validation: unset, empty, or whitespace-only values use the legacy fallback. Non-empty values must be a JSON array. Each entry must include a non-empty unique `name` and `type` set to `jwt` or `cookie_session`.
 
-For `type:"jwt"`, each entry must set at least one of `jwks_url` or `issuer`. When the array contains more than one JWT provider, every JWT provider must set `issuer`; startup rejects an issuerless JWT chain because validators that share keys could otherwise assign identity according to provider order. Optional fields are `audience`, `resource`, `jwks_timeout_ms`, `jwks_max_key_age_secs`, `require_jti`, `roles_claim`, `roles_claim_delimiter`, `org_claim`, `verified_claims`, `client_id`, `client_secret`, and `redirect_uri`. The OAuth client fields are ignored unless `ADMIN_LOGIN_PROVIDER` names that provider; when selected for admin login, `client_id`, `client_secret`, and `redirect_uri` are required and the provider must use OIDC discovery through `issuer`. `jwks_url`, `audience`, `org_claim`, `client_id`, `client_secret`, and `redirect_uri` are trimmed, and blank values are treated as unset. `issuer` is trimmed and trailing slashes are removed; an explicitly configured value that becomes empty after canonicalization is rejected at startup. `roles_claim_delimiter` preserves its exact configured value so a single space can split OAuth2-style scope strings; an empty delimiter is treated as unset. `jwks_timeout_ms` defaults to `2000`, `jwks_max_key_age_secs` defaults to `300` (see `JWT_JWKS_MAX_KEY_AGE_SECS`), `require_jti` defaults to `false`, and `roles_claim` defaults to `roles`.
+For `type:"jwt"`, each entry must set `audience` and at least one of `jwks_url` or `issuer`. When the array contains more than one JWT provider, every JWT provider must set `issuer`; startup rejects an issuerless JWT chain because validators that share keys could otherwise assign identity according to provider order. Optional fields are `resource`, `jwks_timeout_ms`, `jwks_max_key_age_secs`, `require_jti`, `roles_claim`, `roles_claim_delimiter`, `org_claim`, `verified_claims`, `client_id`, `client_secret`, and `redirect_uri`. The OAuth client fields are ignored unless `ADMIN_LOGIN_PROVIDER` names that provider; when selected for admin login, `client_id`, `client_secret`, and `redirect_uri` are required and the provider must use OIDC discovery through `issuer`. `jwks_url`, `audience`, `org_claim`, `client_id`, `client_secret`, and `redirect_uri` are trimmed, and blank values are treated as unset. `issuer` is trimmed and trailing slashes are removed; an explicitly configured value that becomes empty after canonicalization is rejected at startup. `roles_claim_delimiter` preserves its exact configured value so a single space can split OAuth2-style scope strings; an empty delimiter is treated as unset. `jwks_timeout_ms` defaults to `2000`, `jwks_max_key_age_secs` defaults to `300` (see `JWT_JWKS_MAX_KEY_AGE_SECS`), `require_jti` defaults to `false`, and `roles_claim` defaults to `roles`.
 
 For `type:"cookie_session"`, each entry must set `introspection_url` and `user_id_claim`. Optional fields are `introspection_timeout_ms`, `cache_ttl_ms`, `email_claim`, `org_claim`, `roles_claim`, and `roles_claim_delimiter`. `introspection_timeout_ms` defaults to `2000`; `cache_ttl_ms` defaults to `5000` and must be greater than `0`; `roles_claim` defaults to `roles`. Cookie-session-irrelevant JWT fields and JWT-irrelevant cookie-session fields are accepted by the flat JSON schema but ignored for the wrong provider type, so they do not affect validator construction or egress allowlisting.
 
@@ -1920,7 +1920,7 @@ bundles also require an HTTPS cookie-session introspection endpoint.
 
 JWT types: a token whose JOSE header has a `typ` is accepted only when that is `JWT` or `at+jwt`, with or without `application/` and in any letter case; a token without one is accepted. An issuer signs its logout tokens, security events, DPoP proofs and request objects with the same keys, and none of them is a credential.
 
-Audience: set `audience` for every JWT provider. Without it the gateway accepts any token the issuer signs, including one made for another application, and logs a warning at startup.
+Audience: every JWT provider must set `audience`, the value a token's `aud` claim must hold for this gateway. An issuer signs tokens for every application it serves, so without it a token made for another application would be accepted. The gateway refuses to start, and `ggctl validate` refuses a bundle, when a JWT provider has none.
 
 JWT algorithms: JWKS keys with `kty` `RSA` validate RS256 tokens, `kty` `EC` with `crv` `P-256` validates ES256 tokens, and `kty` `OKP` with `crv` `Ed25519` validates EdDSA tokens. Unsupported or incomplete keys are skipped during JWKS refresh.
 
@@ -1948,11 +1948,11 @@ Egress trust: if this value is a URL with a host, that host is automatically tru
 
 ### JWT_AUDIENCE
 
-Optional expected JWT audience.
+Expected JWT audience for the legacy single-provider JWT settings.
 
-Default: empty, which disables audience checking.
+Default: empty.
 
-Format and validation: unset, empty, or whitespace-only values become `None`. When set, bearer JWTs must include a matching `aud` claim.
+Format and validation: must be set when `JWT_JWKS_URL` is set and `AUTH_PROVIDERS` is not; the gateway refuses to start otherwise. Unset, empty, or whitespace-only values count as not set. Bearer JWTs must include a matching `aud` claim.
 
 ### JWT_JWKS_TIMEOUT_MS
 
