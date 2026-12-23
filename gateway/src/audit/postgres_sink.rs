@@ -64,9 +64,8 @@
 //!   short window, the last store call's duration capped at
 //!   [`POSTGRES_GROUP_COMMIT_MAX_WAIT`], for the records arriving behind
 //!   it. Every commit ends in a WAL flush that every other writer of the
-//!   database queues behind (the shared rate-limit bucket commits once per
-//!   request), so a commit per arriving record would slow the very request
-//!   path it is meant to evidence. Nothing is acknowledged before the
+//!   database queues behind, so a commit per arriving record would slow the
+//!   very request path it is meant to evidence. Nothing is acknowledged before the
 //!   commit that carries it.
 //!
 //! Threading model. The SQLite sink runs its flusher on a thread of its own

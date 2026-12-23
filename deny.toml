@@ -12,7 +12,7 @@ confidence-threshold = 0.95
 unused-allowed-license = "deny"
 allow = ["Apache-2.0", "MIT", "MIT-0", "ISC", "BSD-3-Clause", "Unicode-3.0", "Zlib"]
 exceptions = [
-  { crate = "notify@9.0.0", allow = ["CC0-1.0"] },
+  { crate = "notify@9.0.1", allow = ["CC0-1.0"] },
   { crate = "webpki-root-certs@1.0.10", allow = ["CDLA-Permissive-2.0"] },
   { crate = "winx@0.36.4", allow = ["Apache-2.0 WITH LLVM-exception"] },
   { crate = "xxhash-rust@0.8.21", allow = ["BSL-1.0"] },
@@ -61,6 +61,8 @@ skip = [
   { crate = "tungstenite@0.29.0", reason = "Axum downstream WebSockets still use 0.29; upstream sockets use 0.30. The explicit 0.29 alias preserves downstream typed error classification." },
   { crate = "untrusted@0.7.1", reason = "AWS-LC and ring/webpki select distinct parsing interfaces; changing TLS backends is out of scope." },
   { crate = "wasi@0.11.1+wasi-snapshot-preview1", reason = "Existing socket/randomness support and wasite use separate WASI interface generations." },
-  { crate = "windows-sys@0.52.0", reason = "fs-set-times, io-extras, winx and ring use windows-sys 0.52 while cap-std, the runtime, TLS and notification dependencies use 0.61: distinct Windows ABI binding generations." },
+  { crate = "windows-link@0.2.1", reason = "windows-sys 0.61 and the other Windows support crates use windows-link 0.2 while windows-sys 0.101, which notify 9.0.1 uses, needs windows-link 0.101: distinct Windows import-library generations." },
+  { crate = "windows-sys@0.52.0", reason = "fs-set-times, io-extras, winx and ring use windows-sys 0.52, cap-std, the runtime and TLS dependencies use 0.61, and notify 9.0.1 uses 0.101: distinct Windows ABI binding generations." },
+  { crate = "windows-sys@0.61.2", reason = "fs-set-times, io-extras, winx and ring use windows-sys 0.52, cap-std, the runtime and TLS dependencies use 0.61, and notify 9.0.1 uses 0.101: distinct Windows ABI binding generations." },
 ]
 skip-tree = []

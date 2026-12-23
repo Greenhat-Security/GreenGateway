@@ -34,7 +34,7 @@ Four requirements are permitted only at their reviewed versions:
 
 | Dependency | License | Reason and distribution obligation |
 | --- | --- | --- |
-| notify 9.0.0 | CC0-1.0 | Existing file watcher; retain the supplied text. This does not approve new CC0 code dependencies or assert a patent grant. |
+| notify 9.0.1 | CC0-1.0 | Existing file watcher; retain the supplied text. This does not approve new CC0 code dependencies or assert a patent grant. |
 | webpki-root-certs 1.0.9 | CDLA-Permissive-2.0 | Existing certificate-root data; preserve the data license when sharing the roots. |
 | winx 0.36.4 | Apache-2.0 WITH LLVM-exception | Existing Windows filesystem binding; preserve the Apache license and its exception. |
 | xxhash-rust 0.8.21 | BSL-1.0 | Hash function that notify 9 brings in; keep the Boost license text and copyright notice in source distributions. This does not approve other BSL-1.0 dependencies. |

@@ -829,8 +829,9 @@ async fn every_pre_upstream_refusal_costs_zero_dns_lookups_and_zero_upstream_con
         );
     }
 
-    // Draining is checked separately because it changes gateway state.
+    // Closed admission is checked separately because it changes gateway state.
     harness.lifecycle.begin_draining();
+    harness.lifecycle.close_admission();
     let response = call(
         &harness,
         grpc_request("/pkg.Service/Method", TestBody::empty()),

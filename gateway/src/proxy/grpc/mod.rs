@@ -354,7 +354,7 @@ async fn attempt_call(
     let Some(registration) = proxy.lifecycle.try_register_response_stream() else {
         return Err(shutdown_denial());
     };
-    if proxy.lifecycle.draining() {
+    if proxy.lifecycle.admission_closed() {
         return Err(shutdown_denial());
     }
 
@@ -381,7 +381,7 @@ async fn attempt_call(
             },
         )
     })?;
-    if proxy.lifecycle.draining() {
+    if proxy.lifecycle.admission_closed() {
         drop(admission_permit);
         return Err(shutdown_denial());
     }

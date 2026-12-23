@@ -1166,7 +1166,7 @@
           "metrics-exporter-prometheus@0.19.0|registry+https://github.com/rust-lang/crates.io-index",
           "metrics@0.25.1|registry+https://github.com/rust-lang/crates.io-index",
           "mime_guess@2.0.5|registry+https://github.com/rust-lang/crates.io-index",
-          "notify@9.0.0|registry+https://github.com/rust-lang/crates.io-index",
+          "notify@9.0.1|registry+https://github.com/rust-lang/crates.io-index",
           "num-bigint@0.4.8|registry+https://github.com/rust-lang/crates.io-index",
           "percent-encoding@2.3.2|registry+https://github.com/rust-lang/crates.io-index",
           "proc-macro2@1.0.107|registry+https://github.com/rust-lang/crates.io-index",
@@ -2244,8 +2244,8 @@
         ]
       },
       {
-        "package": "notify@9.0.0|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "5482d5bd11b91a337521980e5d52fe115bdccfb4c217099daaf0abd69159dc4e",
+        "package": "notify@9.0.1|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "e881f5cf1b314c98756a76a7e169f7108228ab74654c749b1c7bcf9127ce257f",
         "features": [
           "default",
           "macos_fsevent",
@@ -2263,7 +2263,7 @@
           "objc2-core-foundation@0.3.2|registry+https://github.com/rust-lang/crates.io-index",
           "objc2-core-services@0.3.2|registry+https://github.com/rust-lang/crates.io-index",
           "walkdir@2.5.0|registry+https://github.com/rust-lang/crates.io-index",
-          "windows-sys@0.61.2|registry+https://github.com/rust-lang/crates.io-index",
+          "windows-sys@0.101.0|registry+https://github.com/rust-lang/crates.io-index",
           "xxhash-rust@0.8.21|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
@@ -4836,6 +4836,12 @@
         ]
       },
       {
+        "package": "windows-link@0.101.0|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4",
+        "features": [],
+        "dependencies": []
+      },
+      {
         "package": "windows-link@0.2.1|registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5",
         "features": [],
@@ -4850,6 +4856,26 @@
         ],
         "dependencies": [
           "windows-link@0.2.1|registry+https://github.com/rust-lang/crates.io-index"
+        ]
+      },
+      {
+        "package": "windows-sys@0.101.0|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c",
+        "features": [
+          "Win32",
+          "Win32_Foundation",
+          "Win32_Security",
+          "Win32_Storage",
+          "Win32_Storage_FileSystem",
+          "Win32_System",
+          "Win32_System_IO",
+          "Win32_System_LibraryLoader",
+          "Win32_System_Threading",
+          "Win32_System_WindowsProgramming",
+          "default"
+        ],
+        "dependencies": [
+          "windows-link@0.101.0|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
@@ -5799,7 +5825,7 @@
             "rename": null,
             "kind": null,
             "target": null,
-            "req": "^9.0.0",
+            "req": "^9.0.1",
             "optional": false,
             "uses_default_features": true,
             "features": [],
@@ -11483,7 +11509,7 @@
         "capability-in-macro-input"
       ],
       "scope": "gateway::lifecycle::coordinated_shutdown#1",
-      "sha256": "402940414bf73d70e5417d9292a179a44c0e8ac6f42067bd23ff0fa9b9f0ac9e",
+      "sha256": "314f7467c9f6b6cf574f899acfdc83b094c53bd27042bf9232763fca0ac2b7ce",
       "owner": "GreenGateway maintainers",
       "purpose": "Inbound listener binding, TLS wrapping, admission or lifecycle management under operator configuration."
     },
@@ -12205,7 +12231,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::proxy::forward::forward_to_upstream#1",
-      "sha256": "44fb585f3fa31be145d4bf1a4c5883e89e7a4a28c3b6a06b9ce76a42fc388dd0",
+      "sha256": "7c00c53669a1b9446ce63d6eaa6fc5d114173991ad032a383e6bc6ce6649e0af",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact GreenPM research byte budgets, bounded single-export buffering, retained admission lifetime and replica agreement; no additional transport authority. Caller-assertion admission, signing-key load and signing for attested Connection routes (#463), and buffering a body the assertion binds within the existing size and deadline bounds, add one header on the same checked destination; no additional transport authority. Refuse unenforceable assertion settings before reading the body, with an audit record and zero egress attempts (#757)."
     },
@@ -12216,7 +12242,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::proxy::forward::reserve_retry#1",
-      "sha256": "0a6438e3faf2ee60bb355dc5056f17cd75c778bed244f82c35ba136cbf1915d7",
+      "sha256": "379b84a70668013abb9188f79c7f6635a90dff1ae3b971debf71478376907a8b",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
@@ -12377,7 +12403,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::proxy::grpc::attempt_call#1",
-      "sha256": "3b6331323404e094c2eab34babbd876aeaf4eb1ade5b2b9ae86f2b0a06b8f82d",
+      "sha256": "5a1b79819e0cf287034380426c114e71914624f5c4e887bf59d91b495fd8bbf8",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
@@ -12479,7 +12505,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::proxy::websocket::attempt_upgrade#1",
-      "sha256": "71263926288b3c16a14a90ffa5cbd27977a52dde8e8e699c80c4e1cf24382815",
+      "sha256": "8f73c6c533cff22b6146e9c47ab75ce340bdff0fccc88ed44e63b7685f75aeaa",
       "owner": "GreenGateway maintainers",
       "purpose": "Bounded WebSocket adaptation of checked upgraded streams; the egress owner performs the upstream HTTP handshake."
     },
@@ -13210,7 +13236,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres::apply_session_settings#1",
-      "sha256": "a425fd7f1cf99dd8d1dccd3db4cdd448c6d1a98ccfb4ecaf96f8fe896e7e901a",
+      "sha256": "e98073ea0e5cc85b52b3bfbb2ddb8da74f3914be5dd45aa4af698211c8f8087c",
       "owner": "GreenGateway maintainers",
       "purpose": "Operator-configured PostgreSQL foundation: verified connector, bounded shared pool and connection lifecycle."
     },
@@ -13220,7 +13246,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres::build_pool#1",
-      "sha256": "ebccf9c17f2463604ea95299d7f37422fcfc56a51dd7b9bfe46e13d11ef90a54",
+      "sha256": "0aa9803e762fa0c293feafb7abd81f424f6a992eb15141046a8937ab3c0c421e",
       "owner": "GreenGateway maintainers",
       "purpose": "Operator-configured PostgreSQL foundation: verified connector, bounded shared pool and connection lifecycle."
     },

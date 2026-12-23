@@ -580,3 +580,111 @@ fn hard_shutdown_cancels_sse_before_persisted_audit_drain() {
 
     let _ = fs::remove_file(audit_path);
 }
+
+/// One `GET` on its own connection, as `(status line, body)`; `None` once the
+/// listener is gone.
+fn get(listen_addr: &str, path: &str) -> Option<(String, String)> {
+    let mut stream = TcpStream::connect(listen_addr).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("response timeout should configure");
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    )
+    .ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    let (head, body) = response.split_once("\r\n\r\n")?;
+    Some((
+        head.lines().next().unwrap_or_default().to_owned(),
+        body.to_owned(),
+    ))
+}
+
+/// A load balancer learns of a drain by asking `/readyz`, so until the drain
+/// delay ends the gateway must serve what is still sent to it. Refusing it
+/// would turn every planned replacement into failed requests.
+#[test]
+fn new_requests_are_served_until_the_drain_delay_ends() {
+    let startup = startup_guard();
+    let listen_addr = unused_loopback_address();
+    let upstream_listener = TcpListener::bind(("127.0.0.1", 0)).expect("test upstream should bind");
+    let upstream_addr = upstream_listener
+        .local_addr()
+        .expect("test upstream address should be available");
+    // Serves for as long as the test process runs.
+    thread::spawn(move || {
+        for stream in upstream_listener.incoming() {
+            let mut stream = stream.expect("test upstream should accept");
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut buffer) {
+                    Ok(count) if count > 0 => request.extend_from_slice(&buffer[..count]),
+                    _ => break,
+                }
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nserved",
+            );
+        }
+    });
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gateway"))
+        .env_clear()
+        .env("LISTEN_ADDR", &listen_addr)
+        .env("AUTH_ENABLED", "false")
+        .env("CSRF_ENABLED", "false")
+        .env("AUDIT_DURABILITY", "best_effort")
+        .env("UPSTREAM_URL", format!("http://{upstream_addr}"))
+        .env("EGRESS_ALLOWED_HOSTS", "127.0.0.1")
+        .env("EGRESS_DENY_PRIVATE_IPS", "false")
+        .env("SHUTDOWN_DRAIN_DELAY_MS", "3000")
+        .env("SHUTDOWN_TIMEOUT_MS", "5000")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("gateway subprocess should start");
+    wait_until_serving(&mut child, &listen_addr);
+    drop(startup);
+
+    let signal_status = Command::new("kill")
+        .arg("-TERM")
+        .arg(child.id().to_string())
+        .status()
+        .expect("kill command should send SIGTERM");
+    assert!(signal_status.success(), "SIGTERM delivery should succeed");
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let (status, body) = get(&listen_addr, "/readyz").expect("the probe should be answered");
+        if status.contains("503") {
+            assert!(body.contains("draining"), "{body}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "readiness never turned false");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let (status, body) =
+        get(&listen_addr, "/orders").expect("a draining gateway must still accept connections");
+    assert!(status.contains("200"), "{status}: {body}");
+    assert!(body.contains("served"), "{body}");
+
+    let exit_deadline = Instant::now() + Duration::from_secs(10);
+    let exit_status = loop {
+        if let Some(status) = child
+            .try_wait()
+            .expect("gateway subprocess status should be readable")
+        {
+            break status;
+        }
+        assert!(
+            Instant::now() < exit_deadline,
+            "gateway did not exit after its drain delay"
+        );
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert!(exit_status.success(), "the drain should exit zero");
+    assert!(get(&listen_addr, "/orders").is_none());
+}
