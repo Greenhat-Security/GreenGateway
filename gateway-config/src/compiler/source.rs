@@ -21,6 +21,14 @@ pub const SELECTORS: [&str; 3] = [
     GATEWAY_STATE_DIR,
 ];
 
+pub const GATEWAY_SECRET_FILES: &str = "GATEWAY_SECRET_FILES";
+pub const GATEWAY_SECRET_FILES_DIR: &str = "GATEWAY_SECRET_FILES_DIR";
+
+/// The variables the gateway reads before any configuration source, to write
+/// secret files a platform could only hand it in the environment (ADR-0010).
+/// The process that compiles configuration never sees them.
+pub const SECRET_FILE_HANDOFF: [&str; 2] = [GATEWAY_SECRET_FILES, GATEWAY_SECRET_FILES_DIR];
+
 /// Stable, value-free reasons a configuration source cannot be used.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceRefusal {

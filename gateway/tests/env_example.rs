@@ -184,6 +184,7 @@ fn source_selectors_and_field_catalog_match_gateway_env_reads() {
         .iter()
         .map(|field| field.environment)
         .chain(gateway_config::compiler::source::SELECTORS)
+        .chain(gateway_config::compiler::source::SECRET_FILE_HANDOFF)
         .map(str::to_owned)
         .collect();
     let code_reads = gateway_env_reads(&gateway_root);
@@ -222,7 +223,11 @@ fn cloudflare_forwarding_matches_supported_gateway_env_vars() {
     let expected: BTreeSet<String> = catalog::FIELDS
         .iter()
         .filter(|field| field.cloudflare == Cloudflare::Forwarded)
-        .map(|field| field.environment.to_owned())
+        .map(|field| field.environment)
+        // Read before configuration, so not catalog fields: the only way
+        // this deployment can give the gateway a secret file.
+        .chain(gateway_config::compiler::source::SECRET_FILE_HANDOFF)
+        .map(str::to_owned)
         .collect();
     let forwarded = cloudflare_forwarded_env_vars(&repo_root.join("cloudflare/src/config.ts"));
 

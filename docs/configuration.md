@@ -14,6 +14,24 @@ Selects `environment`, `bundle` or `ledger`. The native gateway checks source co
 
 Default: `environment` when unset. An empty value is invalid.
 
+### GATEWAY_SECRET_FILES
+
+Secret files for the gateway to write before it reads any configuration. It is for a platform that can give a container secrets only as environment variables, such as [Cloudflare Containers](deployment/cloudflare.md#secret-files). Where a file can be mounted, mount it and leave this unset. The value is itself a secret.
+
+Default: unset.
+
+Format and validation: a JSON object of 1 to 16 files by name. Each file is `{"text": "..."}` for text such as a database URL, or `{"base64": "..."}` (standard, padded) for binary material such as a 32-byte keyring key. A name is 1 to 64 letters, digits, dots, dashes or underscores and starts with a letter or digit. A file holds 1 byte to 64 KiB. A repeated name, an unknown member or any other shape is refused, and no refusal quotes the value.
+
+The gateway writes each file with mode `0400` beneath `GATEWAY_SECRET_FILES_DIR` and then replaces itself with the same command without either variable, so the process that serves does not have them in its environment. This applies to every command except `gateway healthcheck`. Settings then name the files as they would name mounted ones, for example `DATABASE_URL_FILE=/tmp/greengateway-secrets/database-url`, and every check on a mounted file still applies. The variable remains visible to whoever can read the container's own configuration on the platform. It needs a Unix host; on Windows the gateway refuses to start with it. See [ADR-0010](adr/0010-secret-files-from-the-environment.md).
+
+### GATEWAY_SECRET_FILES_DIR
+
+The directory `GATEWAY_SECRET_FILES` are written to. The two are set together: either one alone stops startup.
+
+Default: unset.
+
+Format and validation: an absolute path whose parent exists. The gateway creates the directory with mode `0700`, or uses one that exists if it is the gateway account's own, is not a symbolic link and grants group and other nothing. A file of the same name from an earlier start is replaced, and other files there are left alone.
+
 ### GATEWAY_CONFIG_BUNDLE
 
 Bundle directory. Required in bundle mode. Environment and ledger modes refuse any assignment, including an empty value.
@@ -1278,7 +1296,7 @@ Rules defined directly in the policy file without an explicit `id` still use the
 
 Every successful policy mutation through the admin API appends one row to policy version history. This includes whole-policy replace, rule create/update/delete/reorder, rollback, and draft publication. History is append-only: rollback never deletes, rewrites, or truncates earlier versions; it restores a stored snapshot and then appends a new version whose `diff_summary` is `{"action":"policy_rolled_back","target_version":N}`. Version rows store a monotonic integer `version`, the acting principal's `user_id`, an RFC 3339 `created_at` timestamp, the structured `diff_summary`, and the full validated policy snapshot after the mutation.
 
-Policy file persistence and live-policy reload are the commit point for policy mutations. Whole-policy replacement and rollback reject an `egress` change with `409 Conflict` before this commit point, so the file and live policy remain unchanged. File-watcher and `SIGHUP` hot reloads that change `egress` are rejected wholesale and log an operator-facing error; the existing live policy, including its startup egress allowlist, remains active until the gateway is restarted. If the policy commit succeeds but the secondary history append fails, the mutation response still uses the normal success status, body, and ETag for that endpoint, and the gateway logs a `tracing::error!` for operators. Those rare responses include `X-GreenGateway-Policy-History-Warning: policy_history_append_failed` so API clients and admin UI code can surface that this mutation may have created a hole in version history. The header is omitted in the normal case where the history row is appended successfully.
+Policy file persistence and live-policy reload are the commit point for policy mutations. Whole-policy replacement and rollback reject an `egress` change with `409 Conflict` before this commit point, so the file and live policy remain unchanged. A hot reload that finds the policy unchanged leaves the live policy and its rate-limit buckets as they are; one that changes the policy starts the policy's rate-limit buckets afresh. File-watcher and `SIGHUP` hot reloads that change `egress` are rejected wholesale and log an operator-facing error; the existing live policy, including its startup egress allowlist, remains active until the gateway is restarted. If the policy commit succeeds but the secondary history append fails, the mutation response still uses the normal success status, body, and ETag for that endpoint, and the gateway logs a `tracing::error!` for operators. Those rare responses include `X-GreenGateway-Policy-History-Warning: policy_history_append_failed` so API clients and admin UI code can surface that this mutation may have created a hole in version history. The header is omitted in the normal case where the history row is appended successfully.
 
 Every successful rule mutation emits `policy.changed` with actor attribution, the same lightweight `before`/`after` policy summaries and `changed_sections` used by whole-policy replace, plus a granular `diff_summary`: `{"action":"rule_created","rule_id":"...","position":N}`, `{"action":"rule_updated","rule_id":"...","changed_fields":[...]}`, `{"action":"rule_deleted","rule_id":"...","position":N}`, or `{"action":"rules_reordered","new_order":[...]}`. Whole-policy replace uses `{"action":"policy_replaced"}`. Rollback uses `{"action":"policy_rolled_back","target_version":N}`. Publishing a draft uses `{"action":"policy_draft_published","draft_id":"...","draft_revision":N,"base_etag":"..."}`. A `rule_updated` made with a shadow-review binding also carries `"shadow_review":{"transition":"promote"|"disable","policy_etag":"...","evidence_window":{...},"evidence_digest":"sha256:..."}`, the binding it was verified against; the same `diff_summary` is stored in policy history.
 

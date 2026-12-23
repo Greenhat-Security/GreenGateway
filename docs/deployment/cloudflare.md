@@ -62,6 +62,22 @@ The [configuration field catalog](../configuration-catalog.json) marks every set
 
 Secrets such as OIDC client secrets should be configured as Worker secrets or embedded inside a secret-backed `AUTH_PROVIDERS` value, not committed to the repository.
 
+### Secret files
+
+Some settings take the path of a protected file and never the secret itself, and this deployment has no volume to mount one on. `GATEWAY_SECRET_FILES` and `GATEWAY_SECRET_FILES_DIR` fill that gap: the gateway writes the files each time the container starts, readable only by its own account, and then starts again without the variables. See [the configuration reference](../configuration.md#gateway_secret_files) for the format and limits.
+
+Set the first as a Worker secret, which prompts for the value, and the second as a variable:
+
+```sh
+npx --no-install wrangler secret put GATEWAY_SECRET_FILES
+```
+
+```json
+"GATEWAY_SECRET_FILES_DIR": "/tmp/greengateway-secrets"
+```
+
+Keyring settings can then name files in that directory through `CONNECTION_SECRETS_ROOT`. Use `{"base64": "..."}` for a 32-byte key. Cloudflare limits the size of one secret, so keep the set small. This provides the files, not durable storage: the limitations below still apply, and cluster mode is still not forwarded.
+
 These values are passed to the container when it starts. If you change a Worker variable after the container is already running, redeploy or restart the container before relying on the new value.
 
 ### Blank values
@@ -129,7 +145,7 @@ To proxy gRPC through GreenGateway, run it somewhere the container is reached ov
 
 - Cloudflare Containers use an ephemeral container filesystem by default. GreenGateway settings such as `AUDIT_SQLITE_PATH`, `DISCOVERY_SQLITE_PATH`, `PRINCIPAL_SQLITE_PATH`, `SERVICE_TOKEN_SQLITE_PATH`, and `CONNECTIONS_SQLITE_PATH` can work for evaluation, but their contents are lost on container replacement unless the deployment explicitly supplies durable storage. A redeploy must be treated as potential state loss, not as a persistence mechanism.
 - The default `AUDIT_SQLITE_PATH` above lets the gateway wait for each authentication and authorization record to commit before acting on it, and refuse the request with `503 audit_unavailable` when it cannot, but the committed records live only as long as the container. Treat a container replacement as the loss of that audit history, collect stdout if you need the events beyond it, and do not read this deployment's audit store as a durable record. Setting `AUDIT_DURABILITY=best_effort` does not make it more durable; it only stops the gateway waiting for the record.
-- File-backed settings such as `POLICY_FILE`, `TOOLS_FILE`, `OPENAPI_SPEC_PATH`, `CONNECTION_SECRETS_ROOT`, CA bundles, and mTLS client identities must point at files that exist inside the image or are otherwise created at runtime. The one-click wrapper does not create a secure mount. A plain or secret Worker variable is not a mounted private-key file; do not put PEM key material, local encryption keys, or resolved Connection secrets in `wrangler.jsonc`, public variables, image layers, or inline route JSON.
+- File-backed settings such as `POLICY_FILE`, `TOOLS_FILE`, `OPENAPI_SPEC_PATH`, `CONNECTION_SECRETS_ROOT`, CA bundles, and mTLS client identities must point at files that exist inside the image or are otherwise created at runtime. The one-click wrapper does not create a secure mount; [Secret files](#secret-files) covers small protected files. A plain or secret Worker variable is not a mounted private-key file; do not put PEM key material, local encryption keys, or resolved Connection secrets in `wrangler.jsonc`, public variables, image layers, or inline route JSON.
 - The one-click wrapper does not expose `ADMIN_LISTEN_ADDR`; use the shared `ADMIN_PREFIX` surface with normal authentication/RBAC.
 - The one-click wrapper does not expose the inbound TLS settings; TLS is terminated by Cloudflare and the container is reached over HTTP/1.1.
 - **gRPC cannot work on this deployment at all.** The container is reached over HTTP/1.1, so no HTTP/2 connection preface ever arrives. `GRPC_LISTEN_ADDR` is not forwarded and setting it has no effect.

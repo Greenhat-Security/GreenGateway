@@ -16,6 +16,10 @@ export const CONTAINER_PING_ENDPOINT = "localhost/livez";
 // is not, and "," is the forwardable way to clear one. See
 // docs/architecture/configuration-compiler.md#blank-values.
 export const GREEN_GATEWAY_ENV_KEYS = [
+  // Read before configuration (ADR-0010). The first is itself a secret: set
+  // it as a Worker secret, never in wrangler.jsonc.
+  "GATEWAY_SECRET_FILES",
+  "GATEWAY_SECRET_FILES_DIR",
   "ADMIN_PREFIX",
   "ADMIN_LOGIN_PROVIDER",
   "ADMIN_LOGIN_PENDING_TTL_SECS",

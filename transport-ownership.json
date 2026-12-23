@@ -6112,6 +6112,13 @@
               "test"
             ],
             "file": "gateway/tests/release_gate_workflow.rs"
+          },
+          {
+            "name": "secret_files_process",
+            "kind": [
+              "test"
+            ],
+            "file": "gateway/tests/secret_files_process.rs"
           }
         ]
       },
@@ -6530,6 +6537,56 @@
   ],
   "scopes": [
     {
+      "file": "gateway/src/bootstrap/secret_files.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::bootstrap::secret_files::platform::start_again#1",
+      "sha256": "5c044155a915c335ea3ed1168eea66d15e3a244d6e04966245abcc0ea9f8cf5f",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Replaces the gateway process with its own executable and arguments after removing GATEWAY_SECRET_FILES and GATEWAY_SECRET_FILES_DIR (ADR-0010); opens no network connection and runs no other program."
+    },
+    {
+      "file": "gateway/src/bootstrap/secret_files.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::bootstrap::secret_files::platform::use cap_std :: { ambient_authority , fs :: { Dir , OpenOptions , OpenOptionsExt } , }#1",
+      "sha256": "c284d02d42c5cd92d01dc2d539865a72885841b01f148db8db8f11f5c5743bf5",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/bootstrap/secret_files.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::bootstrap::secret_files::platform::use std :: { fs , io :: { ErrorKind , Write as _ } , os :: unix :: { fs :: { DirBuilderExt , MetadataExt } , process :: CommandExt , } , path :: Path , process :: Command , }#1",
+      "sha256": "ac756cc4ff49e4730d6d0b2256198aed41945fc07a75bed8b454b920e9efa8f6",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/bootstrap/secret_files.rs",
+      "reasons": [
+        "capability-in-macro-input"
+      ],
+      "scope": "gateway::bootstrap::secret_files::platform::write#1",
+      "sha256": "a0da1cfc5b140c4f2c573430a401fa87c389299dbdbb915c6907110b7c9095d9",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Writes the handed-over files beneath a checked owner-only directory (ADR-0010); opens no network connection and starts no process."
+    },
+    {
+      "file": "gateway/src/bootstrap/secret_files.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::bootstrap::secret_files::use base64 :: Engine as _#1",
+      "sha256": "0ec0fcd621234deae72cc8e26ec92c979612a11b70a23cad219f03df96f033fb",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
       "file": "gateway/src/main.rs",
       "reasons": [
         "unexpanded-attribute"
@@ -6725,7 +6782,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::bootstrap::commands::run_one_shot_command#1",
-      "sha256": "19db8574f6d5c2464e85e2795f9399b1cda8b636d27cd2e0bb2e23194a463a31",
+      "sha256": "a099b73674363c428a5170b2009a3a9e842827319ecd01d1f1096eaf9eb86a7c",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing application transport references or syntax in this exact item; new or changed authority requires explicit review."
     },
