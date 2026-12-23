@@ -245,8 +245,14 @@ function fillAudit() {
   }
 }
 
-function memoryMiB(field) {
-  const line = readFileSync(`/proc/${gateway.pid}/status`, 'utf8').match(new RegExp(`^${field}:\\s+(\\d+) kB`, 'm'));
+/** Forgets the gateway's peak memory, so the next reading covers what follows. */
+function resetPeakMemory() {
+  writeFileSync(`/proc/${gateway.pid}/clear_refs`, '5');
+}
+
+/** The most memory the gateway held since the last reset, however briefly. */
+function peakMemoryMiB() {
+  const line = readFileSync(`/proc/${gateway.pid}/status`, 'utf8').match(/^VmHWM:\s+(\d+) kB/m);
   return Number(line[1]) / 1024;
 }
 
@@ -260,13 +266,11 @@ async function measure(port, bearer) {
   const latencies = [];
   const failures = {};
   const inFlight = [];
-  let peakRss = 0;
   const started = performance.now();
   for (let index = 0; index < total; index += 1) {
     const due = started + (index * 1_000) / rate;
     const wait = due - performance.now();
     if (wait > 0) await delay(wait);
-    if (index % rate === 0) peakRss = Math.max(peakRss, memoryMiB('VmRSS'));
     inFlight.push(
       call(port, 'GET', `/work/${index % 100}`, { bearer }).then(
         ({ status }) => {
@@ -290,7 +294,7 @@ async function measure(port, bearer) {
     p95Ms: quantile(0.95),
     p99Ms: quantile(0.99),
     maxMs: latencies.at(-1),
-    peakRssMiB: peakRss,
+    peakRssMiB: peakMemoryMiB(),
   };
 }
 
@@ -369,6 +373,10 @@ function startLoad(port, policy, etag) {
         seen.replayRecordsRead = Math.max(seen.replayRecordsRead, read);
         if (!['queued', 'running'].includes(job.state)) {
           seen.replaysFinished += 1;
+          // A replay that failed was no load.
+          if (!['completed', 'completed_incomplete'].includes(job.state)) {
+            seen.unexpected[`replay ${job.state}`] ??= JSON.stringify(job).slice(0, 300);
+          }
           break;
         }
         await delay(100);
@@ -400,12 +408,16 @@ async function run() {
   const current = await call(port, 'GET', '/v1/admin/policy', { bearer });
   if (current.status !== 200) throw new Error(`the policy read answered ${current.status}: ${current.text}`);
 
+  resetPeakMemory();
   const before = await measure(port, bearer);
+  // From before the load starts, so its first allocations count too.
+  resetPeakMemory();
   const load = startLoad(port, policy, current.headers.etag);
   await delay(1_000);
   const loaded = await measure(port, bearer);
   const ready = (await call(port, 'GET', '/readyz')).status;
   await load.stop();
+  resetPeakMemory();
   const after = await measure(port, bearer);
 
   // The slower of the two quiet runs, so a machine that got busier part way
