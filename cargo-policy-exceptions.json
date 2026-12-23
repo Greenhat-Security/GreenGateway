@@ -491,14 +491,38 @@
       }
     },
     {
-      "name": "windows-sys",
+      "name": "windows-link",
       "versions": [
-        "0.52.0",
-        "0.61.2"
+        "0.2.1",
+        "0.101.0"
       ],
       "owner": "GreenGateway maintainers",
       "expires": "2027-02-22",
-      "reason": "fs-set-times, io-extras, winx and ring use windows-sys 0.52 while cap-std, the runtime, TLS and notification dependencies use 0.61: distinct Windows ABI binding generations.",
+      "reason": "windows-sys 0.61 and the other Windows support crates use windows-link 0.2 while windows-sys 0.101, which notify 9.0.1 uses, needs windows-link 0.101: distinct Windows import-library generations.",
+      "remediation": "Re-evaluate when the listed parent dependencies update; remove the exception once their version requirements converge.",
+      "parents": {
+        "0.2.1": [
+          "generator@0.8.9",
+          "jni@0.22.4",
+          "parking_lot_core@0.9.12",
+          "windows-result@0.4.1",
+          "windows-sys@0.61.2"
+        ],
+        "0.101.0": [
+          "windows-sys@0.101.0"
+        ]
+      }
+    },
+    {
+      "name": "windows-sys",
+      "versions": [
+        "0.52.0",
+        "0.61.2",
+        "0.101.0"
+      ],
+      "owner": "GreenGateway maintainers",
+      "expires": "2027-02-22",
+      "reason": "fs-set-times, io-extras, winx and ring use windows-sys 0.52, cap-std, the runtime and TLS dependencies use 0.61, and notify 9.0.1 uses 0.101: distinct Windows ABI binding generations.",
       "remediation": "Re-evaluate when the listed parent dependencies update; remove the exception once their version requirements converge.",
       "parents": {
         "0.52.0": [
@@ -513,7 +537,6 @@
           "errno@0.3.14",
           "gateway@1.0.1",
           "mio@1.2.3",
-          "notify@9.0.0",
           "nu-ansi-term@0.50.3",
           "quinn-udp@0.5.16",
           "rustix@1.1.6",
@@ -523,13 +546,16 @@
           "tempfile@3.27.0",
           "tokio@1.54.1",
           "winapi-util@0.1.11"
+        ],
+        "0.101.0": [
+          "notify@9.0.1"
         ]
       }
     }
   ],
   "licenses": [
     {
-      "crate": "notify@9.0.0",
+      "crate": "notify@9.0.1",
       "allow": [
         "CC0-1.0"
       ],

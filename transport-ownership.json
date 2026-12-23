@@ -1163,7 +1163,7 @@
           "metrics-exporter-prometheus@0.19.0|registry+https://github.com/rust-lang/crates.io-index",
           "metrics@0.25.1|registry+https://github.com/rust-lang/crates.io-index",
           "mime_guess@2.0.5|registry+https://github.com/rust-lang/crates.io-index",
-          "notify@9.0.0|registry+https://github.com/rust-lang/crates.io-index",
+          "notify@9.0.1|registry+https://github.com/rust-lang/crates.io-index",
           "num-bigint@0.4.8|registry+https://github.com/rust-lang/crates.io-index",
           "percent-encoding@2.3.2|registry+https://github.com/rust-lang/crates.io-index",
           "proc-macro2@1.0.107|registry+https://github.com/rust-lang/crates.io-index",
@@ -2241,8 +2241,8 @@
         ]
       },
       {
-        "package": "notify@9.0.0|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "5482d5bd11b91a337521980e5d52fe115bdccfb4c217099daaf0abd69159dc4e",
+        "package": "notify@9.0.1|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "e881f5cf1b314c98756a76a7e169f7108228ab74654c749b1c7bcf9127ce257f",
         "features": [
           "default",
           "macos_fsevent",
@@ -2260,7 +2260,7 @@
           "objc2-core-foundation@0.3.2|registry+https://github.com/rust-lang/crates.io-index",
           "objc2-core-services@0.3.2|registry+https://github.com/rust-lang/crates.io-index",
           "walkdir@2.5.0|registry+https://github.com/rust-lang/crates.io-index",
-          "windows-sys@0.61.2|registry+https://github.com/rust-lang/crates.io-index",
+          "windows-sys@0.101.0|registry+https://github.com/rust-lang/crates.io-index",
           "xxhash-rust@0.8.21|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
@@ -4833,6 +4833,12 @@
         ]
       },
       {
+        "package": "windows-link@0.101.0|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4",
+        "features": [],
+        "dependencies": []
+      },
+      {
         "package": "windows-link@0.2.1|registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5",
         "features": [],
@@ -4847,6 +4853,26 @@
         ],
         "dependencies": [
           "windows-link@0.2.1|registry+https://github.com/rust-lang/crates.io-index"
+        ]
+      },
+      {
+        "package": "windows-sys@0.101.0|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c",
+        "features": [
+          "Win32",
+          "Win32_Foundation",
+          "Win32_Security",
+          "Win32_Storage",
+          "Win32_Storage_FileSystem",
+          "Win32_System",
+          "Win32_System_IO",
+          "Win32_System_LibraryLoader",
+          "Win32_System_Threading",
+          "Win32_System_WindowsProgramming",
+          "default"
+        ],
+        "dependencies": [
+          "windows-link@0.101.0|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
@@ -5796,7 +5822,7 @@
             "rename": null,
             "kind": null,
             "target": null,
-            "req": "^9.0.0",
+            "req": "^9.0.1",
             "optional": false,
             "uses_default_features": true,
             "features": [],
