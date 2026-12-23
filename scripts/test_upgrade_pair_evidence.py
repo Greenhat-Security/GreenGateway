@@ -298,6 +298,36 @@ class VerifyTests(unittest.TestCase):
         self.assertIsNone(summary["pair"]["operation"])
         self.assertEqual(set(summary["rows"]), {SERVE_ROW})
 
+    def test_a_pair_that_adds_nothing_is_qualified_only_when_both_say_so(self):
+        def fixture_with(pin_says, matrix_says):
+            fixture = Fixture(self)
+            pin = {"schema": 1, "issue": 426, "prepared": {"commit": PREPARED},
+                   "successor": {"commit": SUCCESSOR}, "schema_version": 18,
+                   "schema_step": None, "operation": None, "capability": None, **pin_says}
+            fixture.write(fixture.pin, pin)
+            entry = fixture.matrix["qualified_pairs"][0]
+            entry.update({"operation": None, "capability": None, **matrix_says})
+            del entry["evidence"][GATE_ROW]
+            fixture.write(fixture.matrix_path, fixture.matrix)
+            (fixture.dir / "evidence" / f"{GATE_ROW}.json").unlink()
+            return fixture
+
+        same = {"same_contract": True}
+        summary = fixture_with(same, same).verify()
+        self.assertIs(summary["pair"]["same_contract"], True)
+        self.assertEqual(set(summary["rows"]), {SERVE_ROW})
+        for pin_says, matrix_says, pattern in (
+            (same, {}, "published pair says same_contract"),
+            ({}, same, "published pair says same_contract"),
+            ({}, {}, "must state an operation, a schema_step, or same_contract"),
+            ({"same_contract": False}, {"same_contract": False}, "must state an operation"),
+            ({"same_contract": 1}, {"same_contract": 1}, "must state an operation"),
+            ({**same, "operation": "policy.role_descriptions"},
+             {**same, "operation": "policy.role_descriptions"}, "must state an operation"),
+        ):
+            with self.subTest(pin=pin_says, matrix=matrix_says):
+                self.assert_refused(fixture_with(pin_says, matrix_says), pattern)
+
     def test_a_schema_step_the_pin_and_the_matrix_disagree_on_is_refused(self):
         def published_pair(m):
             return m["qualified_pairs"][0]

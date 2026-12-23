@@ -63,8 +63,11 @@ failed validation jobs never authorize promotion.
 
 The HA mixed-binary tripwire inspects the newest release tag on a different
 commit. Tags naming the current candidate are excluded, including annotated
-aliases. Once a previous release supports PostgreSQL, the gate still requires
-real mixed-binary coverage before a later commit can be published.
+aliases. When that release supports PostgreSQL, the tripwire requires
+`gateway/tests/ha/rolling-upgrade-pair.json` to pin its commit as the prepared
+side, so the gate runs the released code beside a later build. Every commit after
+a release fails the gate until the pair is re-pinned: do that in the first pull
+request after the release, and merge it with a merge commit.
 
 ## Release Checklist
 

@@ -11,8 +11,9 @@ suite, verify the evidence.
 * The pin must be a qualified pair that the published matrix
   (`docs/deployment/upgrade-support-matrix.json`) lists, with the same schema
   point, operation and capability, and the same schema step when the pair
-  crosses one. A pair across a schema step must also be the qualified pair of
-  that step: the matrix's `schema_steps` entry for it is `rolling`, carries
+  crosses one. A pair whose successor adds neither an operation nor a
+  migration says `same_contract: true` in both. A pair across a schema step
+  must also be the qualified pair of that step: the matrix's `schema_steps` entry for it is `rolling`, carries
   the same migration and checksum, and names this pair.
 * The manifest must name the pinned commits, and each binary must still hash
   to what the build recorded: two distinct builds.
@@ -75,12 +76,19 @@ def find_pair(matrix, pin: dict) -> dict:
     entry = found[0]
     for key, pinned in (("schema", pin.get("schema_version")), ("operation", pin.get("operation")),
                         ("capability", pin.get("capability")),
-                        ("schema_step", pin.get("schema_step"))):
+                        ("schema_step", pin.get("schema_step")),
+                        ("same_contract", pin.get("same_contract"))):
         if entry.get(key) != pinned:
             raise EvidenceError(
                 f"the published pair says {key} {entry.get(key)!r} but the pin says {pinned!r}"
             )
     step = pin.get("schema_step")
+    same = pin.get("same_contract")
+    if same not in (None, True) or (same is True) != (pin.get("operation") is None and step is None):
+        raise EvidenceError(
+            "the pin must state an operation, a schema_step, or same_contract: true for a "
+            "successor that adds neither"
+        )
     if step is not None:
         check_schema_step(matrix, step, pin.get("schema_version"),
                           {"prepared": prepared, "successor": successor})
@@ -255,6 +263,7 @@ def verify(pair_dir: Path, pin_path: Path = pair.PIN, matrix_path: Path = MATRIX
         "pair": {
             "schema": entry["schema"],
             "schema_step": entry.get("schema_step"),
+            "same_contract": entry.get("same_contract"),
             "procedure": entry.get("procedure"),
             "operation": entry["operation"],
             "capability": entry["capability"],

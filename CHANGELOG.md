@@ -7,9 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Production readiness fixes
-
 - Hold requests through a short restart of the database instead of refusing them (part of #44). A cluster-mode gateway answered `503` to every request from the moment PostgreSQL stopped until it was back, and dropped the audit records of that time. It now holds both until the database answers, at most until `DATABASE_OUTAGE_WAIT_MS` (new, `10000` by default, `0` to refuse at once as before) after the outage began, and then decides each request as usual. A longer outage is still refused, at once, and nothing is decided without the database. `greengateway_database_outage_waits_total` counts the waits. Keep the value below the timeout of whatever is in front of the gateway.
+- Start the release gate's upgrade pair from 2.0.0-rc.1, the first release that can join a cluster (part of #426). The pair is that release and the first commit after it, which share one schema and one set of operations. The gate's guard now fails when a newer cluster-capable release exists that the pair does not start from. [What the pair proves](docs/architecture/ha-state-model.md#the-pair-that-starts-from-200-rc1).
 
 ## [2.0.0-rc.1] - 2026-12-23
 
