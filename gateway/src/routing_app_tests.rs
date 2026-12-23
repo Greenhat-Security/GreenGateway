@@ -948,115 +948,115 @@ fn admin_routes_keep_default_api_prefix_and_remap_custom_api_under_v1() {
 }
 
 #[test]
-fn capability_inventory_cache_control_matches_inventory_and_exact_execute_paths() {
-    for (collection_route, matching_paths) in [
-        (
-            "/v1/admin/tools",
-            [
-                "/v1/admin/tools",
-                "/v1/admin/tools/cap_123",
-                "/v1/admin/tools/cap_123/execute",
-            ],
-        ),
-        (
-            "/v1/ops/tools",
-            [
-                "/v1/ops/tools",
-                "/v1/ops/tools/not-yet-valid",
-                "/v1/ops/tools/not-yet-valid/execute",
-            ],
-        ),
+fn the_admin_api_prefix_covers_its_own_paths_only() {
+    for (path, prefix) in [
+        ("/v1/admin", "/v1/admin"),
+        ("/v1/admin/status", "/v1/admin"),
+        ("/v1/admin/tools/cap_123/extra", "/v1/admin"),
+        ("/v1/ops/tokens", "/v1/ops"),
     ] {
-        for path in matching_paths {
-            assert!(
-                is_capability_inventory_path(path, collection_route),
-                "{path} should be treated as a capability inventory path"
-            );
-        }
+        assert!(is_admin_api_path(path, prefix), "{path} under {prefix}");
     }
-
-    for path in [
-        "/v1/admin/tool",
-        "/v1/admin/toolsmith",
-        "/v1/admin/tools/",
-        "/v1/admin/tools/cap_123/extra",
-        "/v1/admin/tools/cap_123/execute/",
-        "/v1/admin/tools/cap_123/execute/extra",
-        "/v1/admin/tools//execute",
-        "/v1/admin/tools/openapi/preview",
-        "/v1/ops/tools/cap_123/extra",
-        "/v1/ops/tools/cap_123/run",
+    for (path, prefix) in [
+        ("/v1/administrators", "/v1/admin"),
+        ("/admin/", "/v1/admin"),
+        ("/api/v1/admin", "/v1/admin"),
+        ("/v1/admin/status", "/v1/ops"),
     ] {
-        assert!(
-            !is_capability_inventory_path(path, "/v1/admin/tools")
-                && !is_capability_inventory_path(path, "/v1/ops/tools"),
-            "{path} must not change unrelated cache behavior"
+        assert!(!is_admin_api_path(path, prefix), "{path} under {prefix}");
+    }
+}
+
+#[tokio::test]
+async fn admin_api_answers_are_never_stored_and_other_answers_keep_their_own_rule() {
+    let answer = |value: Option<&'static str>| {
+        get(move || async move {
+            let mut response = "ok".into_response();
+            if let Some(value) = value {
+                response
+                    .headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
+            }
+            response
+        })
+    };
+    let router = Router::new()
+        .route("/v1/admin/silent", answer(None))
+        .route("/v1/admin/stream", answer(Some("no-cache")))
+        .route("/v1/admin/policy", answer(Some("private, no-store")))
+        .route("/app/asset", answer(Some("public, max-age=60")))
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::<str>::from("/v1/admin"),
+            admin_api_no_store_middleware,
+        ));
+
+    for (path, expected) in [
+        ("/v1/admin/silent", "no-store"),
+        ("/v1/admin/stream", "no-store"),
+        ("/v1/admin/policy", "private, no-store"),
+        ("/v1/admin/missing", "no-store"),
+        ("/app/asset", "public, max-age=60"),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .body(Body::empty())
+                    .expect("request should build"),
+            )
+            .await
+            .expect("request should complete");
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            expected,
+            "{path}"
         );
     }
 }
 
-#[test]
-fn managed_admin_cache_control_matches_only_managed_routes() {
-    let state = ManagedAdminCacheControlState {
-        connections_route: "/v1/admin/connections".to_owned(),
-        connection_secrets_route: "/v1/admin/connection-secrets".to_owned(),
-        tools_route: "/v1/admin/tools".to_owned(),
-    };
-
-    for path in [
-        "/v1/admin/connections",
-        "/v1/admin/connections/connection-id",
-        "/v1/admin/connections/connection-id/refresh",
-        "/v1/admin/connections/connection-id/test",
-        "/v1/admin/connections/connection-id/openapi/preview",
-        "/v1/admin/connections/connection-id/openapi/register",
-        "/v1/admin/connection-secrets",
-        "/v1/admin/connection-secrets/secret-id",
-        "/v1/admin/tools",
-        "/v1/admin/tools/capability-id",
-        "/v1/admin/tools/capability-id/execute",
-        "/v1/admin/tools/openapi/preview",
-        "/v1/admin/tools/openapi/register",
+#[tokio::test]
+async fn a_caller_request_id_is_kept_only_when_it_is_one_short_identifier() {
+    let router = app(
+        test_config(Vec::new()),
+        PrometheusBuilder::new().build_recorder().handle(),
+        test_audit_log(),
+        test_audit_event_sender(),
+    )
+    .expect("app should build");
+    let longest = "a".repeat(MAX_REQUEST_ID_BYTES);
+    let too_long = "a".repeat(MAX_REQUEST_ID_BYTES + 1);
+    for (sent, kept) in [
+        (vec!["run-7-0001"], true),
+        (vec!["Root=1-67891233/abc+d.e:f_g"], true),
+        (vec![longest.as_str()], true),
+        (vec![too_long.as_str()], false),
+        (vec![""], false),
+        (vec!["two words"], false),
+        (vec!["<b>markup</b>"], false),
+        (vec!["first", "second"], false),
     ] {
-        assert!(
-            is_managed_admin_path(path, &state),
-            "{path} should receive Cache-Control: no-store"
-        );
-    }
-
-    for path in [
-        "/v1/admin/connections/",
-        "/v1/admin/connections/connection-id/refresh/",
-        "/v1/admin/connections/connection-id/openapi/delete",
-        "/v1/admin/connection-secrets/",
-        "/v1/admin/connection-secrets/secret-id/extra",
-        "/v1/admin/tools/",
-        "/v1/admin/tools/capability-id/extra",
-        "/v1/admin/tools/openapi/preview/extra",
-        "/v1/admin/tokens",
-    ] {
-        assert!(
-            !is_managed_admin_path(path, &state),
-            "{path} must not change unrelated cache behavior"
-        );
-    }
-
-    let custom = ManagedAdminCacheControlState {
-        connections_route: "/v1/ops/connections".to_owned(),
-        connection_secrets_route: "/v1/ops/connection-secrets".to_owned(),
-        tools_route: "/v1/ops/tools".to_owned(),
-    };
-    for path in [
-        "/v1/ops/connections",
-        "/v1/ops/connections/connection-id/test",
-        "/v1/ops/connection-secrets/secret-id",
-        "/v1/ops/tools/capability-id/execute",
-        "/v1/ops/tools/openapi/register",
-    ] {
-        assert!(
-            is_managed_admin_path(path, &custom),
-            "{path} should follow the configured admin prefix"
-        );
+        let mut request = Request::builder().uri("/livez");
+        for value in &sent {
+            request = request.header(REQUEST_ID_HEADER, *value);
+        }
+        let response = router
+            .clone()
+            .oneshot(request.body(Body::empty()).expect("request should build"))
+            .await
+            .expect("request should complete");
+        let answered = response
+            .headers()
+            .get_all(REQUEST_ID_HEADER)
+            .iter()
+            .map(|value| value.to_str().expect("request id should be text"))
+            .collect::<Vec<_>>();
+        if kept {
+            assert_eq!(answered, sent);
+        } else {
+            assert_eq!(answered.len(), 1, "{sent:?}");
+            uuid::Uuid::parse_str(answered[0]).expect("a generated id should replace it");
+        }
     }
 }
 

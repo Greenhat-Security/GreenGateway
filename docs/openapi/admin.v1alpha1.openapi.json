@@ -3,7 +3,7 @@
   "info": {
     "title": "GreenGateway Admin API",
     "version": "0.1.0",
-    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the configuration state, plan and revision routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, the legacy tool registration (tools-file import) routes, the observability routes (schema coverage and inference, signals and their acknowledge and dismiss transitions, traffic inventory and review, principal directory and delegated-token purge), the rule suggestion routes, and the policy document, history, rule, draft, validation, conversion, simulation, test, replay, analysis and evidence routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with."
+    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the configuration state, plan and revision routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, the legacy tool registration (tools-file import) routes, the observability routes (schema coverage and inference, signals and their acknowledge and dismiss transitions, traffic inventory and review, principal directory and delegated-token purge), the rule suggestion routes, and the policy document, history, rule, draft, validation, conversion, simulation, test, replay, analysis and evidence routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with. Every answer to a request under this prefix carries `Cache-Control: no-store`, whichever part of the gateway gave it; the header is listed on the answers whose handler sets it."
   },
   "servers": [
     {
@@ -1546,7 +1546,7 @@
             "description": "A server-sent event stream of audit events, ending with a stream.closed frame when the gateway ends it.",
             "headers": {
               "Cache-Control": {
-                "$ref": "#/components/headers/NoCache"
+                "$ref": "#/components/headers/NoStore"
               }
             },
             "content": {
@@ -3195,15 +3195,10 @@
             "description": "RBAC is not configured: no POLICY_FILE is set (`principal directory requires POLICY_FILE to be configured`). This route does not need the principal directory, so it never answers the PRINCIPAL_SQLITE_PATH or `principal was not found` messages."
           },
           "409": {
-            "description": "Either this cluster-mode replica cannot record the purge for the other replicas and refused before reading the body, purging nothing (`purging delegated tokens by principal is not available on this replica, which cannot record the purge for the other replicas; disable the Connection instead`, an AdminError without Cache-Control), or the purge ran here but the operation gate refused to record it because a live replica does not apply recorded purges (a DelegatedTokenPurgeNotRecorded body, reason `capability_not_advertised`, with `Cache-Control: no-store`); the other replicas may still serve the principal's delegated tokens.",
+            "description": "Either this cluster-mode replica cannot record the purge for the other replicas and refused before reading the body, purging nothing (`purging delegated tokens by principal is not available on this replica, which cannot record the purge for the other replicas; disable the Connection instead`, an AdminError), or the purge ran here but the operation gate refused to record it because a live replica does not apply recorded purges (a DelegatedTokenPurgeNotRecorded body, reason `capability_not_advertised`, with `Cache-Control: no-store`); the other replicas may still serve the principal's delegated tokens.",
             "headers": {
               "Cache-Control": {
-                "description": "Sent with the not-recorded answer only.",
-                "required": false,
-                "schema": {
-                  "type": "string",
-                  "const": "no-store"
-                }
+                "$ref": "#/components/headers/NoStore"
               }
             },
             "content": {
@@ -3236,15 +3231,10 @@
             }
           },
           "503": {
-            "description": "Either the purge ran here but could not be recorded for the other replicas, which may still serve the principal's delegated tokens (a DelegatedTokenPurgeNotRecorded body with `Cache-Control: no-store`: reason `purge_not_recorded` when the authority did not take the record, or the operation gate's reason when it could not decide, for example `roster_unavailable`; retry), or the admin API could not prove a current policy revision (cluster mode's revision gate, `policy state unavailable`) or the request pipeline could not verify the credential or reach its rate limiter (an AdminError without Cache-Control, before the handler).",
+            "description": "Either the purge ran here but could not be recorded for the other replicas, which may still serve the principal's delegated tokens (a DelegatedTokenPurgeNotRecorded body with `Cache-Control: no-store`: reason `purge_not_recorded` when the authority did not take the record, or the operation gate's reason when it could not decide, for example `roster_unavailable`; retry), or the admin API could not prove a current policy revision (cluster mode's revision gate, `policy state unavailable`) or the request pipeline could not verify the credential or reach its rate limiter (an AdminError, before the handler).",
             "headers": {
               "Cache-Control": {
-                "description": "Sent with the not-recorded answer only.",
-                "required": false,
-                "schema": {
-                  "type": "string",
-                  "const": "no-store"
-                }
+                "$ref": "#/components/headers/NoStore"
               }
             },
             "content": {
@@ -3286,7 +3276,7 @@
                 }
               },
               "Set-Cookie": {
-                "description": "On the provider redirect, the binding cookie `<name>=<value>; Path=/; HttpOnly; SameSite=Lax; Max-Age=<ADMIN_LOGIN_PENDING_TTL_SECS>`, with `; Secure` appended when the redirect_uri is https. On any answer, the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. The binding cookie is named `ggw-admin-login-<16>`, prefixed `__Host-` when the login provider's redirect_uri is https, where `<16>` is the first 16 lowercase hex characters of SHA-256 of ADMIN_PREFIX; its `<value>` is 43 base64url characters. Several cookies come as several Set-Cookie headers. No cookie value is shown.",
+                "description": "On the provider redirect, the binding cookie `<name>=<value>; Path=/; HttpOnly; SameSite=Lax; Max-Age=<ADMIN_LOGIN_PENDING_TTL_SECS>`, with `; Secure` appended when the redirect_uri is https. On any answer, the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is 32 random bytes as 64 lowercase hex digits, sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. The binding cookie is named `ggw-admin-login-<16>`, prefixed `__Host-` when the login provider's redirect_uri is https, where `<16>` is the first 16 lowercase hex characters of SHA-256 of ADMIN_PREFIX; its `<value>` is 43 base64url characters. Several cookies come as several Set-Cookie headers. No cookie value is shown.",
                 "schema": {
                   "type": "string"
                 }
@@ -3361,7 +3351,7 @@
                 }
               },
               "Set-Cookie": {
-                "description": "Only the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. Several cookies come as several Set-Cookie headers. No cookie value is shown.",
+                "description": "Only the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is 32 random bytes as 64 lowercase hex digits, sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. Several cookies come as several Set-Cookie headers. No cookie value is shown.",
                 "schema": {
                   "type": "string"
                 }
@@ -3531,7 +3521,7 @@
             "description": "The sign-in configuration.",
             "headers": {
               "Set-Cookie": {
-                "description": "Sets the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. No cookie value is shown.",
+                "description": "Sets the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is 32 random bytes as 64 lowercase hex digits, sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. No cookie value is shown.",
                 "schema": {
                   "type": "string"
                 }
@@ -3918,6 +3908,11 @@
         "responses": {
           "200": {
             "description": "The document could be published here by this caller now.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4025,6 +4020,11 @@
         "responses": {
           "200": {
             "description": "The converted document. It decides every request as the source does.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4191,6 +4191,9 @@
           "200": {
             "description": "The new policy, as committed. In cluster mode an exact retry under the same Idempotency-Key answers 200 with the first request's receipt (no ETag, `Cache-Control: no-store`) and changes nothing.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -4315,6 +4318,11 @@
         "responses": {
           "200": {
             "description": "One page of versions.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4412,6 +4420,9 @@
           "200": {
             "description": "The restored policy, as committed. In cluster mode an exact retry under the same Idempotency-Key answers 200 with the first request's receipt (no ETag, `Cache-Control: no-store`) and changes nothing.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -4549,6 +4560,9 @@
           "201": {
             "description": "The rule was added.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -4670,6 +4684,9 @@
           "200": {
             "description": "The changed rule. In cluster mode an exact retry under the same Idempotency-Key answers 200 with the first request's receipt (no ETag, `Cache-Control: no-store`) and changes nothing.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -4801,6 +4818,9 @@
           "200": {
             "description": "The rule was deleted. In cluster mode an exact retry under the same Idempotency-Key answers 200 with the first request's receipt (no ETag, `Cache-Control: no-store`) and changes nothing.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -4923,6 +4943,9 @@
           "200": {
             "description": "The new order. In cluster mode an exact retry under the same Idempotency-Key answers 200 with the first request's receipt (no ETag, `Cache-Control: no-store`) and changes nothing.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -5015,6 +5038,11 @@
         "responses": {
           "200": {
             "description": "One count per rule.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5082,6 +5110,11 @@
         "responses": {
           "200": {
             "description": "The counts and the newest matches.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5166,6 +5199,11 @@
         "responses": {
           "200": {
             "description": "Every enabled shadow rule with its evidence.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5575,7 +5613,12 @@
         ],
         "responses": {
           "204": {
-            "description": "The draft was deleted."
+            "description": "The draft was deleted.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
           },
           "400": {
             "description": "The If-Match header is not one strong entity tag (reason `policy_draft_etag_invalid`).",
@@ -5683,6 +5726,9 @@
           "200": {
             "description": "The published policy. In cluster mode an exact retry under the same Idempotency-Key answers 200 with the first request's receipt (no ETag, `Cache-Control: no-store`) and changes nothing.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -5869,6 +5915,11 @@
         "responses": {
           "200": {
             "description": "One page of suggestions.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5934,6 +5985,11 @@
         "responses": {
           "200": {
             "description": "What the run wrote and left out.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6028,6 +6084,11 @@
         "responses": {
           "200": {
             "description": "The dismissed suggestion.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6137,6 +6198,9 @@
           "201": {
             "description": "The rule was added.",
             "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
               "ETag": {
                 "$ref": "#/components/headers/PolicyETag"
               },
@@ -7913,7 +7977,12 @@
             }
           },
           "204": {
-            "description": "The finished job and its result were deleted."
+            "description": "The finished job and its result were deleted.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -9047,15 +9116,8 @@
           "const": "no-store"
         }
       },
-      "NoCache": {
-        "description": "The stream is not cached.",
-        "schema": {
-          "type": "string",
-          "const": "no-cache"
-        }
-      },
       "PragmaNoCache": {
-        "description": "The sign-in answer is not cached (`Pragma: no-cache`). Every sign-in handler answer sets it. The CSRF layer's 403 and the Idempotency-Key 400 are answered outside the sign-in handlers and may lack Cache-Control and Pragma, while `Referrer-Policy: no-referrer` is on every response.",
+        "description": "The sign-in answer is not cached (`Pragma: no-cache`). Every sign-in handler answer sets it. The CSRF layer's 403 and the Idempotency-Key 400 are answered outside the sign-in handlers and may lack Pragma, while `Referrer-Policy: no-referrer` is on every response.",
         "required": false,
         "schema": {
           "type": "string",
@@ -9063,7 +9125,7 @@
         }
       },
       "NoReferrer": {
-        "description": "No referrer is sent from the page (`Referrer-Policy: no-referrer`). Every sign-in handler answer sets it, and the gateway sets it on every other response too. The CSRF layer's 403 and the Idempotency-Key 400 are answered outside the sign-in handlers and may lack Cache-Control and Pragma, while `Referrer-Policy: no-referrer` is on every response.",
+        "description": "No referrer is sent from the page (`Referrer-Policy: no-referrer`). Every sign-in handler answer sets it, and the gateway sets it on every other response too. The CSRF layer's 403 and the Idempotency-Key 400 are answered outside the sign-in handlers and may lack Pragma, while `Referrer-Policy: no-referrer` is on every response.",
         "required": false,
         "schema": {
           "type": "string",
@@ -9541,10 +9603,10 @@
         }
       },
       "SignInUnavailable": {
-        "description": "A sign-in dependency is unavailable: `admin session authority is unavailable` (in a session mode, the session authority or session store could not be reached or was full) or `login state store is unavailable` (the pending-login store could not be consulted). On POST /auth/callback a session authority failure after the code exchange also carries the cleared binding cookie; a login state store failure does not. On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one.",
+        "description": "A sign-in dependency is unavailable: `admin session authority is unavailable` (in a session mode, the session authority or session store could not be reached or was full) or `login state store is unavailable` (the pending-login store could not be consulted). On POST /auth/callback a session authority failure after the code exchange also carries the cleared binding cookie; a login state store failure does not. On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is 32 random bytes as 64 lowercase hex digits, sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one.",
         "headers": {
           "Set-Cookie": {
-            "description": "On POST /auth/callback, after the code exchange, the cleared binding cookie `<name>=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`, with `; Secure` appended when the redirect_uri is https. On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. No cookie value is shown.",
+            "description": "On POST /auth/callback, after the code exchange, the cleared binding cookie `<name>=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`, with `; Secure` appended when the redirect_uri is https. On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is 32 random bytes as 64 lowercase hex digits, sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. No cookie value is shown.",
             "schema": {
               "type": "string"
             }
@@ -9571,10 +9633,10 @@
         }
       },
       "SignInFailed": {
-        "description": "The answer could not be built: `redirect location was invalid` (a redirect Location was not a valid header value) or `login cookie could not be set` (the binding cookie was not a valid header value). On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one.",
+        "description": "The answer could not be built: `redirect location was invalid` (a redirect Location was not a valid header value) or `login cookie could not be set` (the binding cookie was not a valid header value). On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is 32 random bytes as 64 lowercase hex digits, sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one.",
         "headers": {
           "Set-Cookie": {
-            "description": "On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. No cookie value is shown.",
+            "description": "On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is 32 random bytes as 64 lowercase hex digits, sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. No cookie value is shown.",
             "schema": {
               "type": "string"
             }
@@ -9601,7 +9663,7 @@
         }
       },
       "SignInForbidden": {
-        "description": "The request is forbidden: `invalid_origin_or_csrf` (POST /auth/logout, or POST /auth/callback in cookie mode, without exactly one Origin equal to the redirect_uri origin and exactly one matching CSRF cookie and header), `invalid_origin` (POST /auth/callback with an Origin not equal to the redirect_uri origin), or `csrf token missing or invalid` (the global CSRF layer, on either POST, refused a request with neither a bearer credential nor the matching CSRF cookie and header). The CSRF layer's 403 and the Idempotency-Key 400 are answered outside the sign-in handlers and may lack Cache-Control and Pragma, while `Referrer-Policy: no-referrer` is on every response.",
+        "description": "The request is forbidden: `invalid_origin_or_csrf` (POST /auth/logout, or POST /auth/callback in cookie mode, without exactly one Origin equal to the redirect_uri origin and exactly one matching CSRF cookie and header), `invalid_origin` (POST /auth/callback with an Origin not equal to the redirect_uri origin), or `csrf token missing or invalid` (the global CSRF layer, on either POST, refused a request with neither a bearer credential nor the matching CSRF cookie and header). The CSRF layer's 403 and the Idempotency-Key 400 are answered outside the sign-in handlers and may lack Pragma, while `Referrer-Policy: no-referrer` is on every response.",
         "headers": {
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
@@ -9662,10 +9724,10 @@
         }
       },
       "SignInCallbackBadRequest": {
-        "description": "The query string could not be read (for example a repeated `code`), refused before the handler with a text/plain body. On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one.",
+        "description": "The query string could not be read (for example a repeated `code`), refused before the handler with a text/plain body. On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is 32 random bytes as 64 lowercase hex digits, sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one.",
         "headers": {
           "Set-Cookie": {
-            "description": "On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is a new random UUID (version 4), sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. No cookie value is shown.",
+            "description": "On an answer to GET /auth/login, GET /auth/callback or GET /auth/config: the CSRF cookie `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure` (`<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Domain=<CSRF_COOKIE_DOMAIN>; Secure` when CSRF_COOKIE_DOMAIN is set), whose `<value>` is 32 random bytes as 64 lowercase hex digits, sent when CSRF_ENABLED is true, the path is not in CSRF_EXEMPT_PATHS, and the request carries no CSRF cookie or an empty one. No cookie value is shown.",
             "schema": {
               "type": "string"
             }
@@ -9689,7 +9751,7 @@
         }
       },
       "SignInCompletionBadRequest": {
-        "description": "The completion is refused: `cookie_session_unavailable` (cookie mode without ADMIN_SESSION_MODE), `invalid_state` (a `code` empty after trimming or over 8192 bytes, a `state` not bound to the binding cookie, or a state the pending-login store does not hold, for example an already completed login), `token_exchange_failed` (any other failure of the code exchange, for example the provider refusing the code or the ID token failing validation), the AdminReasonedError `idempotency_key_unsupported` (an Idempotency-Key header, refused before the handler), or a body that is not JSON (text/plain, before the handler). Only the answers after the code exchange, `invalid_state` from the store and `token_exchange_failed`, also carry the cleared binding cookie. The CSRF layer's 403 and the Idempotency-Key 400 are answered outside the sign-in handlers and may lack Cache-Control and Pragma, while `Referrer-Policy: no-referrer` is on every response.",
+        "description": "The completion is refused: `cookie_session_unavailable` (cookie mode without ADMIN_SESSION_MODE), `invalid_state` (a `code` empty after trimming or over 8192 bytes, a `state` not bound to the binding cookie, or a state the pending-login store does not hold, for example an already completed login), `token_exchange_failed` (any other failure of the code exchange, for example the provider refusing the code or the ID token failing validation), the AdminReasonedError `idempotency_key_unsupported` (an Idempotency-Key header, refused before the handler), or a body that is not JSON (text/plain, before the handler). Only the answers after the code exchange, `invalid_state` from the store and `token_exchange_failed`, also carry the cleared binding cookie. The CSRF layer's 403 and the Idempotency-Key 400 are answered outside the sign-in handlers and may lack Pragma, while `Referrer-Policy: no-referrer` is on every response.",
         "headers": {
           "Set-Cookie": {
             "description": "On `invalid_state` from the pending-login store and on `token_exchange_failed`, the cleared binding cookie `<name>=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`, with `; Secure` appended when the redirect_uri is https. No cookie value is shown.",
@@ -9749,7 +9811,7 @@
         }
       },
       "SignInIdempotencyKeyUnsupported": {
-        "description": "An Idempotency-Key header was sent; this route does not honour one, and nothing was changed. Answered before the handler, so it may lack Cache-Control and Pragma; `Referrer-Policy: no-referrer` is on every response.",
+        "description": "An Idempotency-Key header was sent; this route does not honour one, and nothing was changed. Answered before the handler, so it may lack Pragma; `Referrer-Policy: no-referrer` is on every response.",
         "headers": {
           "Referrer-Policy": {
             "$ref": "#/components/headers/NoReferrer"

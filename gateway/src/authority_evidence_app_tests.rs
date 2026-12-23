@@ -5347,7 +5347,11 @@ mod cluster_token_keys {
             refused.get("reason")
         );
         assert_eq!(refused["reason"], json!("capability_not_advertised"));
-        assert_eq!(cache_control, None, "an error sets no Cache-Control");
+        assert_eq!(
+            cache_control.as_deref(),
+            Some("no-store"),
+            "an error is not to be stored"
+        );
         assert_token_cache_control(&document, TOKENS_ADMIN_ROUTE, "post", status, None);
         assert_token_answer(
             &document,
@@ -5395,7 +5399,11 @@ mod cluster_token_keys {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{first}");
-        assert_eq!(cache_control, None, "a keyed revoke sets no Cache-Control");
+        assert_eq!(
+            cache_control.as_deref(),
+            Some("no-store"),
+            "a keyed revoke is not to be stored"
+        );
         assert_token_cache_control(
             &document,
             TOKEN_KEYED_REVOKE_ADMIN_ROUTE,
@@ -5413,7 +5421,11 @@ mod cluster_token_keys {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{retry}");
-        assert_eq!(cache_control, None, "a keyed revoke sets no Cache-Control");
+        assert_eq!(
+            cache_control.as_deref(),
+            Some("no-store"),
+            "a keyed revoke is not to be stored"
+        );
         assert_token_cache_control(
             &document,
             TOKEN_KEYED_REVOKE_ADMIN_ROUTE,
@@ -5505,14 +5517,22 @@ mod cluster_token_keys {
         let (status, cache_control, page) =
             token_call(&router, Method::GET, TOKENS_ADMIN_ROUTE, &admin, None, None).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(cache_control, None, "the list sets no Cache-Control");
+        assert_eq!(
+            cache_control.as_deref(),
+            Some("no-store"),
+            "the list is not to be stored"
+        );
         assert_token_cache_control(&document, TOKENS_ADMIN_ROUTE, "get", status, None);
         assert_token_answer(&document, TOKENS_ADMIN_ROUTE, "get", status, &page, None);
         let record_uri = format!("{TOKENS_ADMIN_ROUTE}/{id}");
         let (status, cache_control, record) =
             token_call(&router, Method::GET, &record_uri, &admin, None, None).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(cache_control, None, "a record sets no Cache-Control");
+        assert_eq!(
+            cache_control.as_deref(),
+            Some("no-store"),
+            "a record is not to be stored"
+        );
         assert_token_cache_control(&document, TOKEN_ADMIN_ROUTE, "get", status, None);
         assert_token_answer(&document, TOKEN_ADMIN_ROUTE, "get", status, &record, None);
         let rotate_key = caller_key(143);
@@ -5582,7 +5602,11 @@ mod cluster_token_keys {
         let (status, cache_control, deleted) =
             token_call(&router, Method::DELETE, &record_uri, &admin, None, None).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(cache_control, None, "DELETE sets no Cache-Control");
+        assert_eq!(
+            cache_control.as_deref(),
+            Some("no-store"),
+            "DELETE is not to be stored"
+        );
         assert_token_cache_control(&document, TOKEN_ADMIN_ROUTE, "delete", status, None);
         assert!(deleted.get("revoked_at").is_some());
         assert_token_answer(
