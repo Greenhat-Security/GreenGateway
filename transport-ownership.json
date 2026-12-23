@@ -11453,7 +11453,7 @@
         "capability-in-macro-input"
       ],
       "scope": "gateway::lifecycle::coordinated_shutdown#1",
-      "sha256": "402940414bf73d70e5417d9292a179a44c0e8ac6f42067bd23ff0fa9b9f0ac9e",
+      "sha256": "314f7467c9f6b6cf574f899acfdc83b094c53bd27042bf9232763fca0ac2b7ce",
       "owner": "GreenGateway maintainers",
       "purpose": "Inbound listener binding, TLS wrapping, admission or lifecycle management under operator configuration."
     },
@@ -12175,7 +12175,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::proxy::forward::forward_to_upstream#1",
-      "sha256": "44fb585f3fa31be145d4bf1a4c5883e89e7a4a28c3b6a06b9ce76a42fc388dd0",
+      "sha256": "7c00c53669a1b9446ce63d6eaa6fc5d114173991ad032a383e6bc6ce6649e0af",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact GreenPM research byte budgets, bounded single-export buffering, retained admission lifetime and replica agreement; no additional transport authority. Caller-assertion admission, signing-key load and signing for attested Connection routes (#463), and buffering a body the assertion binds within the existing size and deadline bounds, add one header on the same checked destination; no additional transport authority. Refuse unenforceable assertion settings before reading the body, with an audit record and zero egress attempts (#757)."
     },
@@ -12186,7 +12186,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::proxy::forward::reserve_retry#1",
-      "sha256": "0a6438e3faf2ee60bb355dc5056f17cd75c778bed244f82c35ba136cbf1915d7",
+      "sha256": "379b84a70668013abb9188f79c7f6635a90dff1ae3b971debf71478376907a8b",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
@@ -12347,7 +12347,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::proxy::grpc::attempt_call#1",
-      "sha256": "3b6331323404e094c2eab34babbd876aeaf4eb1ade5b2b9ae86f2b0a06b8f82d",
+      "sha256": "5a1b79819e0cf287034380426c114e71914624f5c4e887bf59d91b495fd8bbf8",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
@@ -12449,7 +12449,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::proxy::websocket::attempt_upgrade#1",
-      "sha256": "71263926288b3c16a14a90ffa5cbd27977a52dde8e8e699c80c4e1cf24382815",
+      "sha256": "8f73c6c533cff22b6146e9c47ab75ce340bdff0fccc88ed44e63b7685f75aeaa",
       "owner": "GreenGateway maintainers",
       "purpose": "Bounded WebSocket adaptation of checked upgraded streams; the egress owner performs the upstream HTTP handshake."
     },

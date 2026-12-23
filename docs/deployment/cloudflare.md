@@ -118,6 +118,7 @@ The value is a whole number from 1 to 20, at or below `max_instances` in `wrangl
 - Each request goes to a randomly chosen container whose `/readyz` answers `200`. The Worker reuses an answer for two seconds, so a container that has just failed can still be chosen for that long, and it does not send a failed request again. When none is ready, the request goes to the first choice and gets that container's own answer.
 - The containers stay up instead of sleeping, so you pay for them continuously. Each starts when the Worker first tries it, and one that stops starts again when the Worker next tries it. After you lower the count, a container that is no longer used goes to sleep once it has been idle for ten minutes.
 - Every container opens its own connection pool. Size `DATABASE_POOL_MAX` for the whole set, as [pool sizing](pool-sizing.md) describes.
+- Set `SHUTDOWN_DRAIN_DELAY_MS` to `5000`. A container that is asked to stop goes on serving for that long, and the default of `1000` is shorter than the two seconds the Worker reuses a readiness answer.
 - There is no automatic scaling, and Cloudflare chooses where each container runs. Changing the count is a deploy.
 
 These values are passed to the container when it starts. If you change a Worker variable after the container is already running, redeploy or restart the container before relying on the new value.

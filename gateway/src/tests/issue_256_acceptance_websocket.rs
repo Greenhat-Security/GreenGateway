@@ -1698,6 +1698,7 @@ async fn an_established_connection_survives_drain_and_dies_at_forced_shutdown() 
         .expect("the upgrade should succeed");
 
     gateway.lifecycle.begin_draining();
+    gateway.lifecycle.close_admission();
     socket
         .send(Message::text("still alive"))
         .await
@@ -1740,15 +1741,16 @@ async fn an_established_connection_survives_drain_and_dies_at_forced_shutdown() 
 }
 
 #[tokio::test]
-async fn a_draining_gateway_refuses_a_new_upgrade_without_touching_the_upstream() {
+async fn a_gateway_that_closed_admission_refuses_a_new_upgrade_without_touching_the_upstream() {
     let upstream = spawn_ws_upstream(UpstreamPlan::default(), echo_handler()).await;
     let config = websocket_config(UPSTREAM_HOST, upstream.addr, |_| {});
     let gateway = spawn_gateway(config, upstream_dns()).await;
 
     gateway.lifecycle.begin_draining();
+    gateway.lifecycle.close_admission();
     let error = connect_client(gateway.addr, "/socket/room", &[])
         .await
-        .expect_err("a draining gateway must refuse a new upgrade");
+        .expect_err("a gateway that closed admission must refuse a new upgrade");
     assert_eq!(refusal(error).status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(gateway.dns_calls(), 0);
     assert_eq!(
