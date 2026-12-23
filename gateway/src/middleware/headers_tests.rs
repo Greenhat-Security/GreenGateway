@@ -268,7 +268,7 @@ async fn transport_security_header(
                 for value in upstream {
                     headers.append(
                         header::STRICT_TRANSPORT_SECURITY,
-                        HeaderValue::from_static(value),
+                        HeaderValue::from_bytes(value.as_bytes()).expect("header should build"),
                     );
                 }
                 (headers, "ok")
@@ -322,6 +322,8 @@ async fn an_upstream_may_lengthen_the_https_policy_but_not_shorten_it() {
         (&["includeSubDomains"], HSTS_VALUE),
         (&["max-age=99999999; max-age=0"], HSTS_VALUE),
         (&["max-age=63072000", "max-age=0"], HSTS_VALUE),
+        // Not text a browser could read, so the gateway's own policy stands.
+        (&["max-age=63072000; \u{e9}"], HSTS_VALUE),
     ] {
         let sent = transport_security_header(
             TransportSecurityPolicy::default(),
