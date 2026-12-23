@@ -48,6 +48,7 @@ import { PrincipalDetail } from './views/PrincipalDetail';
 import { RuleEditor } from './views/RuleEditor';
 import { RuleTable } from './views/RuleTable';
 import { ShadowReviewView } from './views/ShadowReviewView';
+import { SetupCenterView } from './views/SetupCenterView';
 import { SignalsView } from './views/SignalsView';
 import { StatusPage } from './views/StatusPage';
 import { TrafficEndpointDetail } from './views/TrafficEndpointDetail';
@@ -207,6 +208,9 @@ export function AdminShell() {
           <NavLink to="/cluster" className={navItemClassName}>
             Cluster
           </NavLink>
+          <NavLink to="/setup" className={navItemClassName}>
+            Setup Center
+          </NavLink>
           <NavLink to="/status" className={navItemClassName}>
             Status
           </NavLink>
@@ -269,6 +273,7 @@ export function AdminShell() {
           <Route path="/policy/studio" element={<PolicyStudioView />} />
           <Route path="/live" element={<LiveTail />} />
           <Route path="/cluster" element={<ClusterView />} />
+          <Route path="/setup" element={<SetupCenterView />} />
           <Route path="/status" element={<StatusPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
@@ -361,6 +366,10 @@ function Dashboard({
           <Link to="/cluster">
             <span>Cluster</span>
             <small>Readiness, replicas, and background task health</small>
+          </Link>
+          <Link to="/setup">
+            <span>Setup Center</span>
+            <small>Production readiness and configuration revisions</small>
           </Link>
           <Link to="/status">
             <span>Status</span>
@@ -883,6 +892,9 @@ function pageTitleForPath(pathname: string): string {
   }
   if (pathname === '/cluster') {
     return 'Cluster';
+  }
+  if (pathname === '/setup') {
+    return 'Setup Center';
   }
   if (pathname === '/status') {
     return 'Status';

@@ -309,6 +309,10 @@ pub(super) fn add_admin_api_routes(
                     post(config_validate_endpoint),
                 )
                 .route(
+                    routes.admin.setup_status_route.as_str(),
+                    get(setup_status_endpoint),
+                )
+                .route(
                     routes.admin.config_exports_route.as_str(),
                     post(config_exports_endpoint),
                 )

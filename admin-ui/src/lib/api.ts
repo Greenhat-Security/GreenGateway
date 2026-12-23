@@ -192,10 +192,13 @@ export type CallerKeyedRoute = Readonly<{ method: string; route: string }>;
 // API base; `{id}` is one non-empty path segment. Each is a route the gateway
 // honours a key on in both standalone and cluster mode (`KEYED_ROUTES` in
 // gateway/src/routing.rs); the policy family, which standalone refuses a key
-// on, is left out. Withdrawals stay unkeyed: an unkeyed delete is admitted in
+// on, is left out. The configuration routes honour one wherever they work,
+// which is in ledger mode. Withdrawals stay unkeyed: an unkeyed delete is admitted in
 // every form and is safe to repeat, and a keyed one would be refused while a
 // cluster's operation gate refuses.
 export const CALLER_KEYED_ROUTES: readonly CallerKeyedRoute[] = Object.freeze([
+  Object.freeze({ method: 'POST', route: '/config/revisions' }),
+  Object.freeze({ method: 'POST', route: '/config/rollback/{id}' }),
   Object.freeze({ method: 'POST', route: '/tokens' }),
   Object.freeze({ method: 'POST', route: '/tokens/{id}/rotate' }),
   Object.freeze({ method: 'POST', route: '/connections' }),

@@ -788,6 +788,8 @@ describe('admin API caller operation keys', () => {
     expect(Object.isFrozen(CALLER_KEYED_ROUTES)).toBe(true);
     const callerKeyed = CALLER_KEYED_ROUTES.map(({ method, route }) => `${method} /v1{ADMIN_PREFIX}${route}`);
     expect(callerKeyed).toEqual([
+      'POST /v1{ADMIN_PREFIX}/config/revisions',
+      'POST /v1{ADMIN_PREFIX}/config/rollback/{id}',
       'POST /v1{ADMIN_PREFIX}/tokens',
       'POST /v1{ADMIN_PREFIX}/tokens/{id}/rotate',
       'POST /v1{ADMIN_PREFIX}/connections',

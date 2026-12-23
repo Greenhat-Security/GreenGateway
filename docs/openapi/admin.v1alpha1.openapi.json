@@ -296,7 +296,7 @@
           "Status"
         ],
         "summary": "Get the gateway's configuration capabilities",
-        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. It lists what this gateway's source mode allows: validate always, and plan, stage and rollback in ledger mode. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. It lists what this gateway's source mode allows: validate and export always, and plan, stage and rollback in ledger mode. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
         "x-greengateway-permission": "admin:config:read",
         "responses": {
           "200": {
@@ -886,6 +886,46 @@
           },
           "503": {
             "$ref": "#/components/responses/ConfigExportUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/setup/status": {
+      "get": {
+        "operationId": "getSetupStatus",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Get the setup checklist",
+        "description": "Requires admin:config:read. Checks the configuration this gateway serves, its policy and its ledger against what a production deployment needs, and says which configuration actions this caller can take in this source mode. The checks are advice. The answer holds fixed identifiers only, never a setting's value, a name or a path. Read-only and not cacheable. Without a configured policy it answers 404.",
+        "x-greengateway-permission": "admin:config:read",
+        "responses": {
+          "200": {
+            "description": "The readiness checklist and the caller's configuration actions.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
           }
         }
       }
@@ -17855,6 +17895,116 @@
               "junit"
             ],
             "default": "json"
+          }
+        }
+      },
+      "SetupStatus": {
+        "description": "What is left to do before a gateway is ready for production, and what this caller can do about its configuration.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceMode",
+          "checks",
+          "actions"
+        ],
+        "properties": {
+          "sourceMode": {
+            "description": "Where the served configuration came from.",
+            "type": "string",
+            "enum": [
+              "environment",
+              "bundle",
+              "ledger"
+            ]
+          },
+          "checks": {
+            "description": "Every check, in a fixed order.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SetupCheck"
+            }
+          },
+          "actions": {
+            "$ref": "#/components/schemas/SetupActions"
+          }
+        }
+      },
+      "SetupCheck": {
+        "description": "One check of the served configuration.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "description": "The check's stable identifier.",
+            "type": "string",
+            "enum": [
+              "authentication",
+              "identity_provider",
+              "admin_login",
+              "public_url",
+              "policy_default_deny",
+              "policy_enforced",
+              "policy_roles",
+              "csrf",
+              "private_egress",
+              "audit_durability",
+              "audit_storage",
+              "upstream",
+              "configuration_active"
+            ]
+          },
+          "status": {
+            "description": "skipped is a check that does not apply or was not made; it never counts as pass.",
+            "type": "string",
+            "enum": [
+              "pass",
+              "warning",
+              "skipped"
+            ]
+          },
+          "reason": {
+            "description": "passed, or a stable code for why the check did not pass.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        }
+      },
+      "SetupActions": {
+        "description": "Whether the source mode offers each action and the caller holds the permission it always needs.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "validate",
+          "export",
+          "plan",
+          "stage",
+          "rollback"
+        ],
+        "properties": {
+          "validate": {
+            "description": "Check a bundle.",
+            "type": "boolean"
+          },
+          "export": {
+            "description": "Export this gateway's configuration.",
+            "type": "boolean"
+          },
+          "plan": {
+            "description": "Plan a change.",
+            "type": "boolean"
+          },
+          "stage": {
+            "description": "Record a planned bundle. The plan names any further permission the change needs.",
+            "type": "boolean"
+          },
+          "rollback": {
+            "description": "Record an earlier revision's content again. The plan names any further permission the change needs.",
+            "type": "boolean"
           }
         }
       }

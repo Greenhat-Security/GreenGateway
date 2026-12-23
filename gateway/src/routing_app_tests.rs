@@ -621,6 +621,7 @@ fn admin_routes_keep_default_api_prefix_and_remap_custom_api_under_v1() {
         default_routes.config_exports_route,
         CONFIG_EXPORTS_ADMIN_ROUTE
     );
+    assert_eq!(default_routes.setup_status_route, SETUP_STATUS_ADMIN_ROUTE);
     assert_eq!(default_routes.config_plans_route, CONFIG_PLANS_ADMIN_ROUTE);
     assert_eq!(default_routes.config_plan_route, CONFIG_PLAN_ADMIN_ROUTE);
     assert_eq!(

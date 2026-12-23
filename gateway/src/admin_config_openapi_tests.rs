@@ -15,7 +15,7 @@ use gateway_config::{
 use std::{collections::BTreeSet, time::SystemTime};
 
 /// Every component schema this family adds.
-pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 30] = [
+pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 33] = [
     "ConfigState",
     "ConfigServedBundle",
     "ConfigLedger",
@@ -46,6 +46,9 @@ pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 30] = [
     "ConfigExportRequest",
     "ConfigExport",
     "ConfigUnresolvedValue",
+    "SetupStatus",
+    "SetupCheck",
+    "SetupActions",
 ];
 
 const READER: &str = "owner";
@@ -287,11 +290,15 @@ async fn the_config_reads_need_the_permission_and_serve_only_the_documented_meth
     config.policy_file = Some(file.path.to_string_lossy().into_owned());
     // The handler's own check decides, not the route rule before it.
     config.rbac_exempt_paths.push("/v1/admin/config".to_owned());
+    config
+        .rbac_exempt_paths
+        .push(SETUP_STATUS_ADMIN_ROUTE.to_owned());
     let router = status_router(config, Instant::now());
     for path in [
         CONFIG_ADMIN_ROUTE,
         CONFIG_REVISIONS_ADMIN_ROUTE,
         CONFIG_REVISION_ADMIN_ROUTE,
+        SETUP_STATUS_ADMIN_ROUTE,
     ] {
         let item = document["paths"][path].as_object().expect("a path item");
         // Staging a revision posts to the collection.

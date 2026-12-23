@@ -30,6 +30,7 @@ pub(super) const CONFIG_PLANS_ADMIN_ROUTE: &str = "/v1/admin/config/plans";
 pub(super) const CONFIG_PLAN_ADMIN_ROUTE: &str = "/v1/admin/config/plans/{id}";
 pub(super) const CONFIG_ACKNOWLEDGEMENTS_ADMIN_ROUTE: &str =
     "/v1/admin/config/plans/{id}/acknowledgements";
+pub(super) const SETUP_STATUS_ADMIN_ROUTE: &str = "/v1/admin/setup/status";
 pub(super) const CONFIG_EXPORTS_ADMIN_ROUTE: &str = "/v1/admin/config/exports";
 pub(super) const CONFIG_ROLLBACK_ADMIN_ROUTE: &str = "/v1/admin/config/rollback/{id}";
 pub(super) const CONFIG_OPERATION_ADMIN_ROUTE: &str = "/v1/admin/config/operations/{id}";
@@ -373,6 +374,7 @@ pub(super) struct AdminRoutes {
     pub(super) config_revision_route: String,
     pub(super) config_validate_route: String,
     pub(super) config_exports_route: String,
+    pub(super) setup_status_route: String,
     pub(super) config_plans_route: String,
     pub(super) config_plan_route: String,
     pub(super) config_acknowledgements_route: String,
@@ -510,6 +512,7 @@ impl AdminRoutes {
             config_revision_route: format!("{api_prefix}/config/revisions/{{id}}"),
             config_validate_route: format!("{api_prefix}/config/validate"),
             config_exports_route: format!("{api_prefix}/config/exports"),
+            setup_status_route: format!("{api_prefix}/setup/status"),
             config_plans_route: format!("{api_prefix}/config/plans"),
             config_plan_route: format!("{api_prefix}/config/plans/{{id}}"),
             config_acknowledgements_route: format!(
