@@ -48,15 +48,15 @@ describe('policy studio section editors', () => {
   });
 
   it.each([
-    ['rules', RulesSection, { id: 'one', path: '/x', action: 'deny' }, 'rule one'],
-    ['routes', RoutesSection, { id: 'one', path_prefix: '/', permission: 'p' }, 'route one'],
-    ['rate_limits', RateLimitsSection, { id: 'one', requests_per_second: 1, burst: 1 }, 'rate limit one'],
-    ['identity_mappings', IdentityMappingsSection, { id: 'one', issuer: 'i', grant_roles: ['r'] }, 'mapping one'],
-  ] as const)('edits the metadata of an element of %s and removes it when emptied', (member, section, element, label) => {
+    ['rules', RulesSection, { id: 'one', path: '/x', action: 'deny' }],
+    ['routes', RoutesSection, { id: 'one', path_prefix: '/', permission: 'p' }],
+    ['rate_limits', RateLimitsSection, { id: 'one', requests_per_second: 1, burst: 1 }],
+    ['identity_mappings', IdentityMappingsSection, { id: 'one', issuer: 'i', grant_roles: ['r'] }],
+  ] as const)('edits the metadata of an element of %s and removes it when emptied', (member, section, element) => {
     const initial = { schema_version: '1.0.0', roles: { r: {} }, [member]: [element] };
     const latest = renderSection(section, initial);
     const group = within(
-      screen.getByLabelText(`Name, owner and tags of ${label}`).closest('details') as HTMLElement,
+      screen.getByText('Name, owner and tags').closest('details') as HTMLElement,
     );
     fireEvent.change(group.getByLabelText('Owner'), { target: { value: 'platform' } });
     fireEvent.change(group.getByLabelText('Status'), { target: { value: 'deprecated' } });
@@ -78,14 +78,14 @@ describe('policy studio section editors', () => {
   it('leaves metadata it cannot show to Source and offers none for a 0.x policy', () => {
     const rule = { id: 'one', path: '/x', action: 'deny', metadata: { owner: 7 } };
     renderSection(RulesSection, { schema_version: '1.0.0', rules: [rule] });
-    expect(screen.queryByLabelText(/^Name, owner and tags/)).toBeNull();
+    expect(screen.queryByText('Name, owner and tags')).toBeNull();
     expect(screen.getByRole('heading', { name: 'Edit /rules/0/metadata in Source' })).toBeTruthy();
     cleanup();
     renderSection(RulesSection, {
       schema_version: '0.1.0',
       rules: [{ id: 'one', path: '/x', action: 'deny' }],
     });
-    expect(screen.queryByLabelText(/^Name, owner and tags/)).toBeNull();
+    expect(screen.queryByText('Name, owner and tags')).toBeNull();
   });
 
   it('opens the metadata of an element with a problem in it, so the problem can take focus', () => {
@@ -101,7 +101,7 @@ describe('policy studio section editors', () => {
         blocks: ['publication'],
       } as unknown as PolicyDiagnostic,
     ]);
-    const details = screen.getByLabelText('Name, owner and tags of rule one').closest('details');
+    const details = screen.getByText('Name, owner and tags').closest('details');
     expect(details?.open).toBe(true);
     expect(screen.getAllByText(/metadata problem/)).toHaveLength(1);
   });

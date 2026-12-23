@@ -433,7 +433,6 @@ export function IdentityMappingsSection({
               key={`metadata-${pointer}`}
               document={document}
               element={mapping}
-              label={`mapping ${id || index + 1}`}
               pointer={pointer}
               disabled={disabled}
               diagnostics={diagnostics}
@@ -587,7 +586,6 @@ export function RoutesSection({
               key={`metadata-${pointer}`}
               document={document}
               element={route}
-              label={label}
               pointer={pointer}
               disabled={disabled}
               diagnostics={diagnostics}
@@ -836,7 +834,6 @@ export function RulesSection({
               key={`metadata-${pointer}`}
               document={document}
               element={rule}
-              label={label}
               pointer={pointer}
               disabled={disabled}
               diagnostics={diagnostics}
@@ -1276,7 +1273,6 @@ export function RateLimitsSection({
               key={`metadata-${pointer}`}
               document={document}
               element={override}
-              label={label}
               pointer={pointer}
               disabled={disabled}
               diagnostics={diagnostics}
@@ -1539,7 +1535,6 @@ function metadataPointers(document: JsonObject, element: JsonObject, pointer: st
 function MetadataFields({
   document,
   element,
-  label,
   pointer,
   disabled,
   diagnostics,
@@ -1548,7 +1543,6 @@ function MetadataFields({
 }: {
   document: JsonObject;
   element: JsonObject;
-  label: string;
   pointer: string;
   disabled: boolean;
   diagnostics: readonly PolicyDiagnostic[];
@@ -1579,7 +1573,7 @@ function MetadataFields({
       open={open || hasProblems}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary aria-label={`Name, owner and tags of ${label}`}>
+      <summary>
         Name, owner and tags
         {summary ? <span className="rule-hint"> {summary}</span> : null}
       </summary>

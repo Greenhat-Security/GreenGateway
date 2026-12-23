@@ -173,6 +173,13 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
     for (const section of STUDIO_SECTIONS) {
       await openSection(page, section.id, section.label);
       await expectPublishReady(page);
+      // A closed disclosure hides its fields from the scan.
+      while (await page.locator('.studio-metadata:not([open])').count() > 0) {
+        await page.locator('.studio-metadata:not([open]) > summary').first().click();
+      }
+      if (section.id === 'rules') {
+        await expect(page.getByLabel('Owner', { exact: true }).first()).toBeVisible();
+      }
       await expectStudioAccessible(page, `edit-${section.id}`);
     }
   });
