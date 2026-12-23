@@ -14,8 +14,56 @@
 //! explicit value from the route wins and the baseline covers the responses
 //! that express nothing.
 
-use axum::{extract::Request, middleware::Next, response::Response};
-use http::HeaderMap;
+use axum::{
+    extract::{Request, State},
+    middleware::Next,
+    response::Response,
+};
+use http::{header, HeaderMap, HeaderValue, Uri};
+
+use crate::{config::Config, inbound_tls::ConnectionScheme, upstream_route};
+
+/// How long a browser keeps using HTTPS for the gateway's host after it has
+/// seen one response: one year, the shortest period OWASP ASVS 3.4.1 accepts.
+const HSTS_MAX_AGE_SECS: u64 = 31_536_000;
+const HSTS_VALUE: &str = "max-age=31536000";
+
+/// Which responses tell the browser to come back over HTTPS only.
+///
+/// A response does when the listener that carried its request terminated TLS,
+/// or when `GATEWAY_PUBLIC_URL` says a proxy in front of the gateway did. The
+/// request's own forwarding headers never decide it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TransportSecurityPolicy {
+    public_url_is_https: bool,
+}
+
+impl TransportSecurityPolicy {
+    pub fn from_config(config: &Config) -> Self {
+        Self {
+            public_url_is_https: config
+                .gateway_public_url
+                .as_deref()
+                .and_then(|url| url.parse::<Uri>().ok())
+                .is_some_and(|url| url.scheme() == Some(&http::uri::Scheme::HTTPS)),
+        }
+    }
+
+    /// `localhost` names are left out: a browser applies the policy to every
+    /// port of a host, so one TLS test on a workstation would otherwise break
+    /// each plain-HTTP development server on it for a year.
+    fn applies_to(self, req: &Request) -> bool {
+        let https = self.public_url_is_https
+            || req.extensions().get::<ConnectionScheme>() == Some(&ConnectionScheme::Https);
+        https
+            && !upstream_route::request_host_without_port(req.uri(), req.headers()).is_some_and(
+                |host| {
+                    let host = host.trim_end_matches('.').to_ascii_lowercase();
+                    host == "localhost" || host.ends_with(".localhost")
+                },
+            )
+    }
+}
 
 /// The baseline `permissions-policy`. It denies the asynchronous clipboard
 /// API (`clipboard-read`, `clipboard-write`) along with the device and
@@ -112,7 +160,12 @@ const SPOOFABLE_REQUEST_HEADERS: &[&str] = &[
     "proxy-authorization",
 ];
 
-pub async fn header_hardening_middleware(mut req: Request, next: Next) -> Response {
+pub async fn header_hardening_middleware(
+    State(transport_security): State<TransportSecurityPolicy>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let require_https = transport_security.applies_to(&req);
     for &header in SPOOFABLE_REQUEST_HEADERS {
         req.headers_mut().remove(header);
     }
@@ -138,6 +191,17 @@ pub async fn header_hardening_middleware(mut req: Request, next: Next) -> Respon
         headers.insert(
             "x-frame-options",
             "DENY".parse().expect("static header value should parse"),
+        );
+    }
+
+    // Floor: the host is the gateway's, and the admin session lives on it, so
+    // an upstream may ask for a longer or wider policy but not a shorter one.
+    // Subdomains are not included by default, because the gateway cannot know
+    // whether every other name under its host is served over HTTPS.
+    if require_https && !keeps_https_long_enough(headers) {
+        headers.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static(HSTS_VALUE),
         );
     }
 
@@ -192,6 +256,28 @@ fn restricts_framing(headers: &HeaderMap) -> bool {
         let value = value.trim();
         value.eq_ignore_ascii_case("deny") || value.eq_ignore_ascii_case("sameorigin")
     })
+}
+
+/// Whether the response already carries one `strict-transport-security` value
+/// that lasts at least as long as the gateway's own.
+fn keeps_https_long_enough(headers: &HeaderMap) -> bool {
+    let mut values = headers.get_all(header::STRICT_TRANSPORT_SECURITY).iter();
+    let (Some(value), None) = (values.next(), values.next()) else {
+        return false;
+    };
+    let Ok(value) = value.to_str() else {
+        return false;
+    };
+    let mut max_ages = value.split(';').filter_map(|directive| {
+        let (name, seconds) = directive.split_once('=')?;
+        name.trim()
+            .eq_ignore_ascii_case("max-age")
+            .then(|| seconds.trim().trim_matches('"').parse::<u64>().ok())
+    });
+    matches!(
+        (max_ages.next(), max_ages.next()),
+        (Some(Some(seconds)), None) if seconds >= HSTS_MAX_AGE_SECS
+    )
 }
 
 #[cfg(test)]

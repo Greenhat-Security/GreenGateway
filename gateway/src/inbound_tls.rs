@@ -140,10 +140,9 @@ const TLS_WATCH_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 /// The scheme the listener that carried a request terminated.
 ///
 /// Inserted as a request extension by every listener, TLS or not, so a consumer
-/// can read it without knowing how the process was configured. Nothing enforces
-/// scheme-dependent policy yet -- HSTS and secure-cookie enforcement are
-/// follow-ups -- but they need this to exist first, and it can only be known at
-/// the listener.
+/// can read it without knowing how the process was configured. It decides
+/// whether a response carries HSTS (`middleware::headers`), and it can only be
+/// known at the listener.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConnectionScheme {
     Http,

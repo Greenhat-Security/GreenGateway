@@ -3,6 +3,11 @@ use super::*;
 
 pub(super) const REQUEST_COUNTER: &str = "gateway_http_requests";
 pub(super) const REQUEST_ID_HEADER: &str = "x-request-id";
+/// What the name of every cookie the admin console issues starts with, after
+/// any `__Host-` prefix.
+pub(super) const ADMIN_COOKIE_NAMESPACE: &str = "ggw-admin-";
+/// The longest `x-request-id` the gateway takes from a caller.
+pub(super) const MAX_REQUEST_ID_BYTES: usize = 128;
 #[cfg(test)]
 pub(super) const X_FORWARDED_FOR_HEADER: HeaderName = HeaderName::from_static("x-forwarded-for");
 #[cfg(test)]
@@ -848,7 +853,7 @@ impl AdminAuthState {
             ""
         };
         let namespace = hex::encode(Sha256::digest(self.admin_prefix.as_bytes()));
-        format!("{prefix}ggw-admin-login-{}", &namespace[..16])
+        format!("{prefix}{ADMIN_COOKIE_NAMESPACE}login-{}", &namespace[..16])
     }
 
     pub(super) fn browser_binding(&self, headers: &HeaderMap) -> Option<String> {

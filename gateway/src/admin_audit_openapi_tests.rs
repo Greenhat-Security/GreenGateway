@@ -909,7 +909,7 @@ async fn the_admin_openapi_audit_schemas_accept_every_body_the_routes_send() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.headers().get(header::CACHE_CONTROL),
-        Some(&header::HeaderValue::from_static("no-cache"))
+        Some(&header::HeaderValue::from_static("no-store"))
     );
     assert_eq!(
         resolve_local_ref(
@@ -917,7 +917,7 @@ async fn the_admin_openapi_audit_schemas_accept_every_body_the_routes_send() {
             &document["paths"][AUDIT_EVENTS_STREAM_ROUTE]["get"]["responses"]["200"]["headers"]
                 ["Cache-Control"]
         )["schema"]["const"],
-        "no-cache"
+        "no-store"
     );
     let with_actor = audit::AuditEvent::new(
         "audit.openapi_stream",

@@ -558,10 +558,12 @@ pub(super) fn assert_token_answer(
     );
 }
 
-/// The document declares a `Cache-Control` header on the answer `method`
-/// gives on `path` with `status` exactly when the router sent one, and then
-/// as the always-present `NoStore` header whose value the router sent. Only
-/// the header is compared, never a body.
+/// The document lists a `Cache-Control` header on the answer `method` gives on
+/// `path` with `status` exactly when the handler sets one itself, which it
+/// does on an answer that carries a secret or its receipt: `cache_control` is
+/// then the value the router sent, and `None` otherwise. Every other answer
+/// gets `no-store` from the admin API's own layer, which the document states
+/// once. Only the header is compared, never a body.
 pub(super) fn assert_token_cache_control(
     document: &Value,
     path: &str,
@@ -588,7 +590,7 @@ pub(super) fn assert_token_cache_control(
         }
         None => assert!(
             declared.is_null(),
-            "{what} sets no Cache-Control, so the document declares none"
+            "{what} gets Cache-Control from the shared layer, so the document lists none"
         ),
     }
 }
@@ -2233,8 +2235,8 @@ async fn the_admin_openapi_token_request_schemas_match_what_the_handlers_accept(
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{what}");
-        // An error carries no secret and sets no Cache-Control.
-        assert_eq!(cache_control, None, "{what}");
+        // An error carries no secret, and is not to be stored either.
+        assert_eq!(cache_control.as_deref(), Some("no-store"), "{what}");
         assert_token_cache_control(&document, TOKENS_ADMIN_ROUTE, "post", status, None);
         assert!(
             refused["error"]
@@ -2380,8 +2382,8 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
     );
 
     // List, a first page of one with a cursor, then the page it names. The
-    // answers that carry no secret set no Cache-Control: only the two that
-    // carry one are marked no-store.
+    // answers that carry no secret are no-store by the admin API's own rule,
+    // not by their handler's.
     let (status, cache_control, page) = token_exchange(
         &router,
         token_request(
@@ -2394,7 +2396,11 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(cache_control, None, "the list sets no Cache-Control");
+    assert_eq!(
+        cache_control.as_deref(),
+        Some("no-store"),
+        "the list is not to be stored"
+    );
     assert_token_cache_control(&document, TOKENS_ADMIN_ROUTE, "get", status, None);
     assert_token_answer(&document, TOKENS_ADMIN_ROUTE, "get", status, &page, None);
     assert_eq!(page["next_cursor"], Value::Null);
@@ -2411,7 +2417,11 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(cache_control, None, "a first page sets no Cache-Control");
+    assert_eq!(
+        cache_control.as_deref(),
+        Some("no-store"),
+        "a first page is not to be stored"
+    );
     assert_token_cache_control(&document, TOKENS_ADMIN_ROUTE, "get", status, None);
     assert_token_answer(&document, TOKENS_ADMIN_ROUTE, "get", status, &first, None);
     let cursor = first["next_cursor"]
@@ -2430,7 +2440,11 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(cache_control, None, "a later page sets no Cache-Control");
+    assert_eq!(
+        cache_control.as_deref(),
+        Some("no-store"),
+        "a later page is not to be stored"
+    );
     assert_token_cache_control(&document, TOKENS_ADMIN_ROUTE, "get", status, None);
     assert_token_answer(&document, TOKENS_ADMIN_ROUTE, "get", status, &second, None);
     assert_eq!(second["tokens"].as_array().map(Vec::len), Some(1));
@@ -2460,7 +2474,11 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(cache_control, None, "a record sets no Cache-Control");
+    assert_eq!(
+        cache_control.as_deref(),
+        Some("no-store"),
+        "a record is not to be stored"
+    );
     assert_token_cache_control(&document, TOKEN_ADMIN_ROUTE, "get", status, None);
     assert_token_answer(&document, TOKEN_ADMIN_ROUTE, "get", status, &used, None);
     assert!(used.get("last_used_at").is_some(), "the token was used");
@@ -2480,7 +2498,11 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(cache_control, None, "DELETE sets no Cache-Control");
+    assert_eq!(
+        cache_control.as_deref(),
+        Some("no-store"),
+        "DELETE is not to be stored"
+    );
     assert_token_cache_control(&document, TOKEN_ADMIN_ROUTE, "delete", status, None);
     assert_token_answer(
         &document,
@@ -2632,8 +2654,7 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
         }
     }
 
-    // A keyed revoke and its retry answer the same body, and set no
-    // Cache-Control.
+    // A keyed revoke and its retry answer the same body.
     let revoke_key = token_key(32);
     let mut receipts = Vec::new();
     for _ in 0..2 {
@@ -2649,7 +2670,11 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(cache_control, None, "a keyed revoke sets no Cache-Control");
+        assert_eq!(
+            cache_control.as_deref(),
+            Some("no-store"),
+            "a keyed revoke is not to be stored"
+        );
         assert_token_cache_control(
             &document,
             TOKEN_KEYED_REVOKE_ADMIN_ROUTE,
@@ -2670,8 +2695,7 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
     assert_eq!(receipts[0], receipts[1], "a retry answers the same body");
     other_bodies.extend(receipts);
 
-    // Rotating the revoked token is refused, and the refusal, which carries
-    // no secret, sets no Cache-Control.
+    // Rotating the revoked token is refused.
     let (status, cache_control, refused) = token_exchange(
         &router,
         token_request(
@@ -2684,7 +2708,11 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(cache_control, None, "an error sets no Cache-Control");
+    assert_eq!(
+        cache_control.as_deref(),
+        Some("no-store"),
+        "an error is not to be stored"
+    );
     assert_token_cache_control(&document, TOKEN_ROTATE_ADMIN_ROUTE, "post", status, None);
     other_bodies.push(refused);
 
