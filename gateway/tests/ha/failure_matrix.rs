@@ -1781,15 +1781,15 @@ async fn a_paused_replica_stops_answering_while_the_deployment_holds_its_roster(
 /// second after the frozen member's last statement finished.
 ///
 /// The row makes the freeze land in the gap every time. It holds the
-/// stream table, so the append blocks *after* taking the lock; finds that
+/// stream's counter row, so the append blocks *after* taking the lock; finds that
 /// backend and the replica it belongs to by `application_name`; freezes
-/// that replica; then releases the table. The append finishes on the
+/// that replica; then releases the row. The append finishes on the
 /// server, the frozen client never sends `COMMIT`, and the idle timer —
 /// armed only at the `ReadyForQuery` after that append — is the one thing
 /// that can free the lock. So the bound is measured from the release.
 ///
 /// `DATABASE_LOCK_TIMEOUT_MS` is raised to 10 s for this row only. The
-/// holder's append waits on the table lock as a running statement under
+/// holder's append waits on the row lock as a running statement under
 /// the gateway's `lock_timeout` (5 s by default); a cancelled wait aborts
 /// the transaction, which releases the lock and reverts the bound, and the
 /// row would then pass without exercising the bound at all. 10 s stays
@@ -1808,9 +1808,9 @@ async fn a_frozen_holder_of_the_audit_stream_lock_is_released_within_the_idle_bo
     };
     let admin = admin_token(&cluster.oidc, "admin@ha.test");
 
-    // Stall the append after the lock: hold the stream table, then send
+    // Stall the append after the lock: hold the counter row, then send
     // one audited request whose batch will take the lock and block.
-    let table = cluster.database.hold_audit_stream_exclusively().await;
+    let counter = cluster.database.hold_audit_stream_counter().await;
     let stalled = tokio::spawn(cluster.get("a", PROXIED_PATH).bearer(&admin).send());
     let (holder, detected) = cluster
         .database
@@ -1831,32 +1831,32 @@ async fn a_frozen_holder_of_the_audit_stream_lock_is_released_within_the_idle_bo
             "skipping the frozen-holder row: this platform has no SIGSTOP, so the holder \
              cannot be frozen here"
         );
-        table.release().await;
+        counter.release().await;
         stalled.abort();
         cluster.shutdown();
         return;
     }
 
-    // The holder must still be the state the row is about when the table
-    // goes: holding the stream lock and blocked on the table, inside its
+    // The holder must still be the state the row is about when the counter
+    // goes: holding the stream lock and blocked on the counter, inside its
     // lock_timeout. Anything else and the release would test nothing.
     let holders = cluster.database.audit_stream_holders().await;
     let since_detection = detected.elapsed();
     assert!(
         holders.iter().any(|current| current.pid == holder.pid
             && current.wait_event_type == "Lock"
-            && current.wait_event == "relation"),
-        "before releasing the stream table: pid {} no longer holds the stream lock while \
-         blocked on the table, {since_detection:?} after it was found; holders now: {holders:?}",
+            && current.wait_event == "transactionid"),
+        "before releasing the stream counter: pid {} no longer holds the stream lock while \
+         blocked on the counter, {since_detection:?} after it was found; holders now: {holders:?}",
         holder.pid
     );
     assert!(
         since_detection < Duration::from_secs(8),
-        "before releasing the stream table: {since_detection:?} passed since the holder was \
+        "before releasing the stream counter: {since_detection:?} passed since the holder was \
          found, too close to its 10 s lock_timeout for the release to be the thing that \
          unblocks it"
     );
-    table.release().await;
+    counter.release().await;
     let released = Instant::now();
 
     // Right after the release: watch for the frozen holder's session to
@@ -1888,7 +1888,7 @@ async fn a_frozen_holder_of_the_audit_stream_lock_is_released_within_the_idle_bo
     let (gone, (status, body, served_in)) = tokio::join!(gone, served);
     eprintln!(
         "frozen holder {holder:?} on replica {holder_name}: session gone {gone:?} after the \
-         table was released; survivor {survivor} answered {status} in {served_in:?}"
+         counter was released; survivor {survivor} answered {status} in {served_in:?}"
     );
     assert_eq!(
         status, 200,
@@ -1897,7 +1897,7 @@ async fn a_frozen_holder_of_the_audit_stream_lock_is_released_within_the_idle_bo
     );
     let gone = gone.unwrap_or_else(|| {
         panic!(
-            "the frozen holder's session (pid {}) was still connected {:?} after the table \
+            "the frozen holder's session (pid {}) was still connected {:?} after the counter \
              was released; nothing ended it",
             holder.pid,
             released.elapsed()

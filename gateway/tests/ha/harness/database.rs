@@ -1112,15 +1112,21 @@ impl Database {
         }
     }
 
-    /// Hold `ACCESS EXCLUSIVE` on `greengateway.audit_stream` until the
-    /// returned guard is released or dropped.
+    /// Hold the audit stream's position counter row until the returned guard
+    /// is released or dropped.
     ///
-    /// [`Self::hold_audit_events_exclusively`] on the stream table instead.
-    /// The difference is where it stops a writer: the append takes the
-    /// stream's advisory lock first and only then touches
-    /// `audit_stream`, so a batch stalled here is stalled *holding* the
-    /// lock, which is the state the frozen-holder row needs to pause.
-    pub async fn hold_audit_stream_exclusively(&self) -> AuditTableLock {
+    /// Where it stops a writer is what sets it apart from
+    /// [`Self::hold_audit_events_exclusively`]: the append takes the
+    /// stream's advisory lock first and only then updates the counter, so a
+    /// batch stalled here is stalled *holding* the lock, which is the state
+    /// the frozen-holder row needs to pause.
+    ///
+    /// A row lock and not a table lock. A pooled connection prepares the
+    /// append's statements before its first batch takes the advisory lock,
+    /// and preparing one waits for a table lock but never for a row lock.
+    /// Behind a table lock, a batch on a connection that had not appended
+    /// yet would stall without the advisory lock.
+    pub async fn hold_audit_stream_counter(&self) -> AuditTableLock {
         let (client, connection) = tokio_postgres::connect(&self.migrator_dsn, NoTls)
             .await
             .unwrap_or_else(|error| panic!("the locking session should establish: {error}"));
@@ -1128,9 +1134,17 @@ impl Database {
             let _ = connection.await;
         });
         client
-            .batch_execute("BEGIN; LOCK TABLE greengateway.audit_stream IN ACCESS EXCLUSIVE MODE")
+            .batch_execute("BEGIN")
             .await
-            .unwrap_or_else(|error| panic!("the audit stream table should lock: {error}"));
+            .unwrap_or_else(|error| panic!("the locking transaction should open: {error}"));
+        let locked = client
+            .query(
+                "SELECT 1 FROM greengateway.audit_stream_state WHERE singleton FOR UPDATE",
+                &[],
+            )
+            .await
+            .unwrap_or_else(|error| panic!("the audit stream counter should lock: {error}"));
+        assert_eq!(locked.len(), 1, "the audit stream has exactly one counter");
         AuditTableLock {
             client: Some(client),
             pump: Some(pump),
@@ -1163,9 +1177,8 @@ impl Database {
     /// waiting on a lock of its own, and answer it with the instant it was
     /// first seen; fail after `budget`.
     ///
-    /// Behind [`Self::hold_audit_stream_exclusively`] that is an append
-    /// that took the stream lock and is now blocked on the table: the
-    /// holder the frozen-holder row pauses. A holder that is not waiting
+    /// Behind [`Self::hold_audit_stream_counter`] that is an append that
+    /// took the stream lock and is now blocked on the counter: the holder the frozen-holder row pauses. A holder that is not waiting
     /// (a batch committing normally) does not count, because pausing it
     /// would race the commit it is about to send.
     pub async fn wait_for_audit_stream_holder(
@@ -1184,7 +1197,7 @@ impl Database {
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "no backend held the audit stream lock while blocked on the held stream table \
+                "no backend held the audit stream lock while blocked on the held stream counter \
                  within {budget:?}; no append reached the lock, so pausing a replica would test \
                  nothing"
             );
@@ -1211,9 +1224,9 @@ impl Database {
     }
 }
 
-/// An open transaction holding `ACCESS EXCLUSIVE` on an audit table; see
-/// [`Database::hold_audit_events_exclusively`] and
-/// [`Database::hold_audit_stream_exclusively`].
+/// An open transaction holding an audit table, or the audit stream's counter
+/// row; see [`Database::hold_audit_events_exclusively`] and
+/// [`Database::hold_audit_stream_counter`].
 pub struct AuditTableLock {
     client: Option<tokio_postgres::Client>,
     pump: Option<tokio::task::JoinHandle<()>>,

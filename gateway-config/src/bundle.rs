@@ -58,6 +58,7 @@
 //! [`DeploymentDocument::offline_plan`].
 
 pub mod convert;
+mod deploy;
 mod diagnostic;
 mod document;
 pub mod init;
@@ -89,6 +90,7 @@ use crate::{
     tools::definitions::{definitions_from_json_value, ToolDefinition},
 };
 
+pub use deploy::{FlatEnvironment, HostNeeds, ListenerNeeds};
 pub use diagnostic::{BundleDiagnostic, Code, Pointer, Position, Severity};
 pub use document::{ApiVersion, Profile, POLICY_SCHEMA_VERSIONS, TOOLS_SCHEMA_VERSIONS};
 pub use resource::{MAX_RESOURCE_BYTES, POLICY_TOP_LEVEL_MEMBERS};
@@ -445,6 +447,7 @@ impl ManifestSummary {
             ResourceSource::Bundle {
                 reference,
                 schema_version,
+                ..
             } => ResourceDeclaration::Bundle {
                 file: reference.file.clone(),
                 schema_version,
@@ -489,6 +492,29 @@ impl<P, T> Bundle<P, T> {
     /// its pin.
     pub fn source_files(&self) -> &[SourceFile] {
         &self.files
+    }
+
+    /// The bundle's files with the policy's or the tools' document replaced
+    /// by `document`: its pin, and its `schema_version` when that differs,
+    /// are replaced in place, so every other byte of the manifest is kept.
+    ///
+    /// Nothing is validated here; the caller compiles what it gets. `None`
+    /// when this bundle does not bring that resource, or its manifest writes
+    /// either value in a spelling that cannot be replaced ([`pin`]).
+    pub(crate) fn files_with_document(
+        &self,
+        role: FileRole,
+        document: Vec<u8>,
+    ) -> Option<BTreeMap<FileName, Vec<u8>>> {
+        let mut files: BTreeMap<FileName, Vec<u8>> = self
+            .files
+            .iter()
+            .map(|file| (file.name.clone(), file.bytes.clone()))
+            .collect();
+        let manifest = files.get_mut(&FileName::manifest())?;
+        let name = pin::replace_document(manifest, role, &document)?;
+        files.insert(name, document);
+        Some(files)
     }
 }
 
@@ -942,6 +968,7 @@ fn read_resource<T>(
         ResourceSource::Bundle {
             reference,
             schema_version,
+            ..
         } => (reference, *schema_version),
     };
     let bytes = read_pinned(

@@ -22,6 +22,16 @@ pub(super) const ADMIN_AUTH_LOGIN_ROUTE: &str = "/v1/admin/auth/login";
 pub(super) const ADMIN_AUTH_CALLBACK_ROUTE: &str = "/v1/admin/auth/callback";
 pub(super) const ADMIN_CAPABILITIES_ROUTE: &str = "/v1/admin/capabilities";
 pub(super) const STATUS_ADMIN_ROUTE: &str = "/v1/admin/status";
+pub(super) const CONFIG_ADMIN_ROUTE: &str = "/v1/admin/config";
+pub(super) const CONFIG_REVISIONS_ADMIN_ROUTE: &str = "/v1/admin/config/revisions";
+pub(super) const CONFIG_REVISION_ADMIN_ROUTE: &str = "/v1/admin/config/revisions/{id}";
+pub(super) const CONFIG_VALIDATE_ADMIN_ROUTE: &str = "/v1/admin/config/validate";
+pub(super) const CONFIG_PLANS_ADMIN_ROUTE: &str = "/v1/admin/config/plans";
+pub(super) const CONFIG_PLAN_ADMIN_ROUTE: &str = "/v1/admin/config/plans/{id}";
+pub(super) const CONFIG_ACKNOWLEDGEMENTS_ADMIN_ROUTE: &str =
+    "/v1/admin/config/plans/{id}/acknowledgements";
+pub(super) const CONFIG_ROLLBACK_ADMIN_ROUTE: &str = "/v1/admin/config/rollback/{id}";
+pub(super) const CONFIG_OPERATION_ADMIN_ROUTE: &str = "/v1/admin/config/operations/{id}";
 pub(super) const CONFIG_CAPABILITIES_ADMIN_ROUTE: &str = "/v1/admin/config/capabilities";
 /// Credential-free MCP client configuration templates (issue #242).
 pub(super) const MCP_CLIENT_CONFIGS_ADMIN_ROUTE: &str = "/v1/admin/mcp/client-configs";
@@ -152,6 +162,9 @@ pub(super) const ADMIN_STATUS_READ_PERMISSION: &str = "admin:status:read";
 /// (issue #242, ADR-0008). Later slices extend what it grants; it never grants
 /// a write.
 pub(super) const ADMIN_CONFIG_READ_PERMISSION: &str = "admin:config:read";
+/// Validates a submitted configuration bundle and plans a change with it
+/// (issue #242, ADR-0008). It records nothing.
+pub(super) const ADMIN_CONFIG_VALIDATE_PERMISSION: &str = "admin:config:validate";
 /// Reads the MCP client configuration templates (issue #242, ADR-0008). It
 /// is not `admin:config:read` and implies nothing else: the templates name
 /// only the gateway's public MCP endpoint and hold no credential.
@@ -205,11 +218,12 @@ pub(super) const ADMIN_PRINCIPALS_WRITE_PERMISSION: &str = "admin:principals:wri
 /// validation reports an `admin:` grant outside it that no route of the
 /// policy requires (`admin_permission_unknown`). A test scans the sources so
 /// that a permission declared anywhere else cannot be left out.
-pub(crate) const ADMIN_PERMISSIONS: [&str; 34] = [
+pub(crate) const ADMIN_PERMISSIONS: [&str; 35] = [
     ADMIN_AUDIT_READ_PERMISSION,
     ADMIN_AUDIT_STREAM_PERMISSION,
     ADMIN_STATUS_READ_PERMISSION,
     ADMIN_CONFIG_READ_PERMISSION,
+    ADMIN_CONFIG_VALIDATE_PERMISSION,
     gateway_config::revisions::ADMIN_CONFIG_WRITE,
     gateway_config::revisions::ADMIN_CONFIG_SECRETS_WRITE,
     ADMIN_MCP_CLIENTS_READ_PERMISSION,
@@ -350,7 +364,16 @@ pub(super) struct AdminRoutes {
     pub(super) auth_login_route: String,
     pub(super) auth_callback_route: String,
     pub(super) status_route: String,
+    pub(super) config_route: String,
     pub(super) config_capabilities_route: String,
+    pub(super) config_revisions_route: String,
+    pub(super) config_revision_route: String,
+    pub(super) config_validate_route: String,
+    pub(super) config_plans_route: String,
+    pub(super) config_plan_route: String,
+    pub(super) config_acknowledgements_route: String,
+    pub(super) config_rollback_route: String,
+    pub(super) config_operation_route: String,
     pub(super) mcp_client_configs_route: String,
     pub(super) cluster_route: String,
     pub(super) cluster_replicas_route: String,
@@ -477,7 +500,18 @@ impl AdminRoutes {
             auth_login_route: format!("{api_prefix}/auth/login"),
             auth_callback_route: format!("{api_prefix}/auth/callback"),
             status_route: format!("{api_prefix}/status"),
+            config_route: format!("{api_prefix}/config"),
             config_capabilities_route: format!("{api_prefix}/config/capabilities"),
+            config_revisions_route: format!("{api_prefix}/config/revisions"),
+            config_revision_route: format!("{api_prefix}/config/revisions/{{id}}"),
+            config_validate_route: format!("{api_prefix}/config/validate"),
+            config_plans_route: format!("{api_prefix}/config/plans"),
+            config_plan_route: format!("{api_prefix}/config/plans/{{id}}"),
+            config_acknowledgements_route: format!(
+                "{api_prefix}/config/plans/{{id}}/acknowledgements"
+            ),
+            config_rollback_route: format!("{api_prefix}/config/rollback/{{id}}"),
+            config_operation_route: format!("{api_prefix}/config/operations/{{id}}"),
             mcp_client_configs_route: format!("{api_prefix}/mcp/client-configs"),
             cluster_route: format!("{api_prefix}/cluster"),
             cluster_replicas_route: format!("{api_prefix}/cluster/replicas"),
@@ -595,6 +629,7 @@ pub(super) struct StatusAdminState {
     pub(super) process_started_at: Instant,
     pub(super) proxy: Option<ProxyState>,
     pub(super) lifecycle: GatewayLifecycle,
+    pub(super) audit: audit::AuditLog,
 }
 
 /// The cluster status API's state (issue #241, PR 14).

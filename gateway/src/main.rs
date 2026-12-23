@@ -88,6 +88,8 @@ mod admin_events;
 use admin_events::*;
 mod admin_config;
 use admin_config::*;
+mod admin_config_changes;
+use admin_config_changes::*;
 mod admin_mcp_clients;
 use admin_mcp_clients::*;
 mod admin_responses;

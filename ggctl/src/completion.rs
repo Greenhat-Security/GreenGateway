@@ -567,7 +567,7 @@ mod tests {
             powershell.matches(')').count()
         );
         assert!(powershell.contains(
-            "$previous -in @('--against', '--against-env', '--answers', '--attestation', '--ca-file', '--candidate', '--env', '--output', '--state-dir', '--token-file', '--trust')"
+            "$previous -in @('--against', '--against-env', '--answers', '--attestation', '--ca-file', '--candidate', '--code-file', '--env', '--output', '--state-dir', '--token-file', '--trust')"
         ));
         // A bundle directory completes directory names.
         assert!(bash
@@ -584,7 +584,7 @@ mod tests {
             "complete -c ggctl -n '__fish_seen_subcommand_from policy; and __fish_seen_subcommand_from lint' -F\n"
         ));
         assert!(powershell.contains(
-            "$command -in @('validate', 'pin', 'convert', 'doctor', 'diff', 'ledger seed', 'backup verify', 'backup restore', 'policy lint', 'policy test', 'policy explain', 'evidence verify')"
+            "$command -in @('validate', 'pin', 'convert', 'doctor', 'diff', 'plan', 'apply', 'ledger seed', 'backup verify', 'backup restore', 'deploy render', 'policy lint', 'policy test', 'policy explain', 'evidence verify')"
         ));
         for script in [&bash, &zsh, &fish] {
             // Single quotes pair up once escaped quotes are removed.
@@ -597,7 +597,7 @@ mod tests {
     fn a_family_completes_its_commands_then_each_commands_options() {
         let [bash, zsh, fish, powershell] = scripts().map(|(_, script)| script);
         // The family's name is offered first; its commands after it.
-        assert!(bash.contains("compgen -W 'version schema init validate pin convert doctor diff ledger backup policy evidence mcp-config completion help'"));
+        assert!(bash.contains("compgen -W 'version schema init validate pin convert doctor diff plan apply status history rollback ledger backup deploy policy evidence mcp-config completion help'"));
         assert!(bash.contains(
             "        ledger)\n            if [ \"$COMP_CWORD\" -eq 2 ]; then\n                COMPREPLY=($(compgen -W 'seed verify rollback --help -h' -- \"$cur\"))"
         ));
@@ -650,7 +650,7 @@ mod tests {
     #[test]
     fn a_second_family_completes_its_commands_too() {
         let [bash, zsh, fish, powershell] = scripts().map(|(_, script)| script);
-        assert!(bash.contains("compgen -W 'version schema init validate pin convert doctor diff ledger backup policy evidence mcp-config completion help'"));
+        assert!(bash.contains("compgen -W 'version schema init validate pin convert doctor diff plan apply status history rollback ledger backup deploy policy evidence mcp-config completion help'"));
         assert!(bash.contains(
             "        backup)\n            if [ \"$COMP_CWORD\" -eq 2 ]; then\n                COMPREPLY=($(compgen -W 'create verify restore --help -h' -- \"$cur\"))"
         ));

@@ -97,10 +97,10 @@ pub enum StateFile {
     Connections,
     /// Service tokens (`SERVICE_TOKEN_SQLITE_PATH`).
     ServiceTokens,
-    /// Policy publication history (`POLICY_HISTORY_SQLITE_PATH`). The name is
-    /// fixed now so no later store can take it; whether bundle mode keeps a
-    /// policy history beside a bundle-owned policy is decided with bundle
-    /// mode itself. In ledger mode the ledger is the history.
+    /// Policy publication history, drafts, the stored test suite and analysis
+    /// suppressions (`POLICY_HISTORY_SQLITE_PATH`). Ledger mode keeps it for
+    /// the policy admin API; the ledger alone decides what is served. Bundle
+    /// mode has none, because no policy change is made there.
     PolicyHistory,
     /// The configuration revision ledger ([`crate::ledger`]), which
     /// environment mode does not have.

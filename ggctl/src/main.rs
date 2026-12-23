@@ -10,20 +10,24 @@
 //! and diff of an environment file with the gateway's own configuration
 //! compiler (`gateway-config`), the offline commands over a standalone
 //! revision ledger (`ggctl ledger`), offline backups of a standalone state
-//! directory and their restore (`ggctl backup`), the policy commands, which
+//! directory and their restore (`ggctl backup`), the commands that plan, record
+//! and read a running gateway's configuration (`ggctl plan`), the policy commands, which
 //! ask a gateway's own validator and evaluator (`ggctl policy`), and offline
 //! evidence package verification (`ggctl evidence verify`).
 //!
 //! `ggctl` reads no configuration file of its own and no environment
 //! variable, reads only the files its arguments name, never accepts a secret
 //! as an argument, and makes no network request unless a command is given
-//! `--server`. The command reference is `docs/ggctl.md`.
+//! `--server`. `ggctl init --web` listens on loopback and connects to
+//! nothing. The command reference is `docs/ggctl.md`.
 
 mod backup;
+mod change;
 mod cli;
 mod completion;
 mod convert;
 mod credential;
+mod deploy;
 mod diagnostic;
 mod diff;
 mod doctor;
@@ -57,12 +61,15 @@ fn main() -> ExitCode {
     let stdin_is_terminal = stdin.is_terminal();
     let mut stdin = stdin.lock();
     let mut stdout = std::io::stdout().lock();
-    let mut stderr = std::io::stderr().lock();
+    let stderr = std::io::stderr();
+    let stderr_is_terminal = stderr.is_terminal();
+    let mut stderr = stderr.lock();
     let mut io = Io {
         stdout: &mut stdout,
         stderr: &mut stderr,
         stdin: &mut stdin,
         stdin_is_terminal,
+        stderr_is_terminal,
     };
     let exit = run(&arguments, &mut io);
     let _ = io.stdout.flush();
@@ -266,9 +273,11 @@ mod tests {
     /// import such as `use crate::{cli, policy}` gets past it.
     fn network_capability(source: &str) -> Option<&'static str> {
         [
+            "crate::change",
             "crate::policy",
             "crate::version",
             "crate::credential",
+            "super::change",
             "super::policy",
             "super::version",
             "super::credential",

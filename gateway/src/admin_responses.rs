@@ -82,31 +82,22 @@ pub(super) fn policy_not_configured() -> Response {
         .into_response()
 }
 
-/// The stable reason of [`resource_managed_by`] for a mounted bundle (ADR-0008).
+/// The stable reason of [`resource_managed_by_bundle`] (ADR-0008).
 pub(super) const RESOURCE_MANAGED_BY_BUNDLE_REASON: &str = "resource_managed_by_bundle";
 
 /// The stable reason of a change this configuration source does not take
 /// through the admin API (ADR-0008).
 pub(super) const CONFIG_SOURCE_READ_ONLY_REASON: &str = "config_source_read_only";
 
-/// A change to a policy or tools document `owner` holds: `409`, and nothing
-/// changed. A mounted bundle's remedy is a new bundle and a restart; a
-/// ledger's documents change only in a new revision.
-pub(super) fn resource_managed_by(owner: &config::bundle::BundleAuthority) -> Response {
-    use gateway_config::capabilities::SourceMode;
-    let (error, reason) = match owner.source_mode() {
-        SourceMode::Ledger => (
-            "this resource is part of the configuration ledger, which this gateway does not change through the admin API. Nothing was changed",
-            CONFIG_SOURCE_READ_ONLY_REASON,
-        ),
-        SourceMode::Bundle | SourceMode::Environment => (
-            "this resource is managed by the configuration bundle; change the bundle and restart the gateway. Nothing was changed",
-            RESOURCE_MANAGED_BY_BUNDLE_REASON,
-        ),
-    };
+/// A change to a policy or tools document a mounted bundle holds: `409`, and
+/// nothing changed. The remedy is a new bundle and a restart.
+pub(super) fn resource_managed_by_bundle() -> Response {
     (
         StatusCode::CONFLICT,
-        Json(json!({ "error": error, "reason": reason })),
+        Json(json!({
+            "error": "this resource is managed by the configuration bundle; change the bundle and restart the gateway. Nothing was changed",
+            "reason": RESOURCE_MANAGED_BY_BUNDLE_REASON,
+        })),
     )
         .into_response()
 }

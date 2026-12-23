@@ -12,6 +12,14 @@ gateway-config.workspace = true
 # The admin API client (`src/remote.rs`, its only network capability):
 # HTTP/1.1, rustls with platform roots, redirects and proxies off.
 reqwest.workspace = true
+# The `init --web` wizard's loopback server (`src/init/web.rs`): HTTP/1.1
+# only, so not the workspace's `hyper`, which asks for HTTP/2. These crates,
+# and `getrandom` for the setup code and session, are already in ggctl's
+# graph through reqwest and gateway-config: edges, not crates.
+getrandom.workspace = true
+http.workspace = true
+hyper = { version = "1.10.1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.20", default-features = false, features = ["tokio"] }
 serde.workspace = true
 serde_json.workspace = true
 # A current-thread runtime for the one sequential request a command makes.

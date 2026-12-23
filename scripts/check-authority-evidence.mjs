@@ -73,12 +73,17 @@ const WITHDRAWAL_PAIRS = new Set(["service_token.revoke/postgres", "service_toke
 const ADMITTED_UNQUALIFIED = { no_caller_key: NO_CALLER_KEY_PAIRS, withdrawal_admitted: WITHDRAWAL_PAIRS };
 // The admin handler files whose mutation endpoints must each be an inventory
 // entry point or a reviewed exclusion.
-const ADMIN_FILES = ["admin_policy.rs", "admin_policy_drafts.rs", "admin_policy_tests.rs", "admin_observability.rs", "admin_tools.rs", "admin_mutation_approvals.rs", "admin_connections.rs", "admin_tokens.rs"];
-const MUTATION_ENDPOINT = /(?:create|put|post|patch|delete|rollback|register|rotate|revoke|refresh|accept|publish)_endpoint$/;
+const ADMIN_FILES = ["admin_policy.rs", "admin_policy_drafts.rs", "admin_policy_tests.rs", "admin_observability.rs", "admin_tools.rs", "admin_mutation_approvals.rs", "admin_connections.rs", "admin_tokens.rs", "admin_config_changes.rs"];
+const MUTATION_ENDPOINT = /(?:create|put|post|patch|delete|rollback|register|rotate|revoke|refresh|accept|publish|stage)_endpoint$/;
 // Endpoints the scan finds that are not authority changes, each with the
 // reason it is outside the inventory. An exclusion must name an endpoint
 // that exists and that no row claims.
 export const NOT_AUTHORITY_CHANGES = {
+  "gateway/src/admin_config_changes.rs::config_validate_endpoint": "validating a submitted configuration bundle records nothing and changes no authority",
+  "gateway/src/admin_config_changes.rs::config_plans_endpoint": "a configuration plan is held in memory and changes no authority; only a gateway start activates a revision",
+  "gateway/src/admin_config_changes.rs::config_acknowledgements_endpoint": "acknowledging a configuration plan's risks changes the plan only, never authority",
+  "gateway/src/admin_config_changes.rs::config_stage_endpoint": "staging a configuration revision moves only the ledger's desired pointer; the hash-chained revision record is its evidence, and the next start activates it",
+  "gateway/src/admin_config_changes.rs::config_rollback_endpoint": "staging a configuration rollback moves only the ledger's desired pointer; the hash-chained revision record is its evidence, and the next start activates it",
   "gateway/src/admin_policy_drafts.rs::policy_draft_create_endpoint": "a policy draft is not active policy; only publishing one changes authority, and that is policy.publish",
   "gateway/src/admin_policy_drafts.rs::policy_draft_patch_endpoint": "a policy draft is not active policy; only publishing one changes authority, and that is policy.publish",
   "gateway/src/admin_policy_drafts.rs::policy_draft_delete_endpoint": "a policy draft is not active policy; only publishing one changes authority, and that is policy.publish",
@@ -414,6 +419,13 @@ export const QUALIFIED_PATHS = Object.freeze({
 export const SHARED_KEYED_ROUTES = Object.freeze({
   "POST /v1{ADMIN_PREFIX}/policy/drafts/{id}/publish": Object.freeze(["policy.publish/postgres", "policy.suggestion.accept/postgres"]),
 });
+// Routes whose key the configuration ledger keeps in the revision it records,
+// in the same transaction (gateway-config/src/revisions.rs). They commit no
+// authority event, so they have no reviewed path.
+export const LEDGER_KEYED_ROUTES = Object.freeze([
+  "POST /v1{ADMIN_PREFIX}/config/revisions",
+  "POST /v1{ADMIN_PREFIX}/config/rollback/{id}",
+]);
 // The dispatcher that delivers a qualified pair in each mode.
 const QUALIFIED_DELIVERY = { postgres: "journaled_dispatch", standalone: "standalone_cursor_dispatch" };
 
@@ -471,7 +483,7 @@ export function summary(result) {
     + (result.activationRefusedAtStartup ? " Required mode refuses to start until #242 provides activation evidence." : "");
 }
 
-export function validateInventory(inventory, readSource = (path) => readFileSync(resolve(ROOT, path), "utf8"), qualifiedPaths = QUALIFIED_PATHS, sharedRoutes = SHARED_KEYED_ROUTES) {
+export function validateInventory(inventory, readSource = (path) => readFileSync(resolve(ROOT, path), "utf8"), qualifiedPaths = QUALIFIED_PATHS, sharedRoutes = SHARED_KEYED_ROUTES, ledgerRoutes = LEDGER_KEYED_ROUTES) {
   check(inventory.version === 1 && inventory.issue === 425, "unknown inventory contract");
   check(/^[0-9a-f]{40}$/.test(inventory.reviewed_revision), "missing reviewed revision");
   assert.deepEqual(inventory.storage_modes, MODES, "storage modes changed without contract review");
@@ -648,8 +660,12 @@ export function validateInventory(inventory, readSource = (path) => readFileSync
       check(Object.hasOwn(qualifiedPaths, pair), `shared keyed route ${route} names ${pair}, which has no reviewed qualified path`);
     }
   }
+  for (const route of ledgerRoutes) {
+    check(honoured.has(route), `ledger keyed route ${route} is not honoured by KEYED_ROUTES in ${ROUTING_PATH}`);
+    check(!reviewed.has(route) && !Object.hasOwn(sharedRoutes, route), `ledger keyed route ${route} is also a reviewed or shared route`);
+  }
   for (const route of honoured) {
-    check(reviewed.has(route) || Object.hasOwn(sharedRoutes, route),
+    check(reviewed.has(route) || Object.hasOwn(sharedRoutes, route) || ledgerRoutes.includes(route),
       `KEYED_ROUTES in ${ROUTING_PATH} honours ${route}, which no reviewed qualified path names`);
   }
   assert.deepEqual([...schema.properties.operation.enum].sort(), [...OPERATIONS].sort(), "event schema and coverage operations diverged");

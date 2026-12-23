@@ -19,14 +19,24 @@
 //!   the one operation and document version it is about to use are listed.
 //!   Anything not listed is refused.
 //!
-//! The gateway reports environment or bundle mode, accepts no configuration documents
-//! and enables no configuration operations today; the #242 slices that add
-//! them extend these lists.
+//! Every gateway accepts a bundle to validate. Only one serving from a ledger
+//! can plan a change against what it has and record it.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::documents::{API_VERSION_V1ALPHA1, CAPABILITIES_KIND};
+use crate::documents::{API_VERSION_V1ALPHA1, BUNDLE_KIND, CAPABILITIES_KIND, DEPLOYMENT_KIND};
+
+/// Validate a submitted bundle (`POST /config/validate`).
+pub const OPERATION_VALIDATE: &str = "validate";
+/// Plan a change and acknowledge its risks (`POST /config/plans`).
+pub const OPERATION_PLAN: &str = "plan";
+/// Record a planned bundle as the desired revision (`POST
+/// /config/revisions`).
+pub const OPERATION_STAGE: &str = "stage";
+/// Record an earlier revision's content as the desired one (`POST
+/// /config/rollback/{id}`).
+pub const OPERATION_ROLLBACK: &str = "rollback";
 
 /// The largest capability document a reader accepts.
 pub const MAX_CAPABILITIES_BYTES: usize = 64 * 1024;
@@ -91,22 +101,35 @@ pub struct GatewayCapabilities {
 }
 
 impl GatewayCapabilities {
-    /// What a gateway in environment mode reports today: no configuration
-    /// document is accepted and no configuration operation is enabled over
-    /// the admin API.
+    /// What this build's gateway enables over the admin API in environment
+    /// mode.
     pub fn environment(gateway_version: &str) -> Self {
-        Self::read_only(gateway_version, SourceMode::Environment)
+        Self::serving(gateway_version, SourceMode::Environment)
     }
 
-    /// A gateway whose configuration nothing in the admin API can change.
-    pub fn read_only(gateway_version: &str, source_mode: SourceMode) -> Self {
+    /// What this build's gateway enables over the admin API in `source_mode`.
+    pub fn serving(gateway_version: &str, source_mode: SourceMode) -> Self {
+        let operations: &[&str] = match source_mode {
+            SourceMode::Environment | SourceMode::Bundle => &[OPERATION_VALIDATE],
+            SourceMode::Ledger => &[
+                OPERATION_VALIDATE,
+                OPERATION_PLAN,
+                OPERATION_STAGE,
+                OPERATION_ROLLBACK,
+            ],
+        };
         Self {
             api_version: API_VERSION_V1ALPHA1.to_owned(),
             kind: CAPABILITIES_KIND.to_owned(),
             gateway_version: gateway_version.to_owned(),
             source_mode,
-            documents: Vec::new(),
-            operations: Vec::new(),
+            documents: [BUNDLE_KIND, DEPLOYMENT_KIND]
+                .map(|kind| DocumentVersion {
+                    api_version: API_VERSION_V1ALPHA1.to_owned(),
+                    kind: kind.to_owned(),
+                })
+                .into(),
+            operations: operations.iter().map(|name| (*name).to_owned()).collect(),
         }
     }
 
@@ -312,14 +335,23 @@ mod tests {
                 "kind": "GatewayCapabilities",
                 "gatewayVersion": "1.0.1",
                 "sourceMode": "environment",
-                "documents": [],
-                "operations": []
+                "documents": [
+                    {"apiVersion": "greengateway.dev/v1alpha1", "kind": "GatewayBundle"},
+                    {"apiVersion": "greengateway.dev/v1alpha1", "kind": "GatewayDeployment"}
+                ],
+                "operations": ["validate"]
             })
         );
         assert!(schema_validator().is_valid(&serialized));
         assert_eq!(read_value(&serialized), Ok(capabilities.clone()));
-        assert!(!capabilities.supports_operation("validate"));
-        assert!(!capabilities.accepts_document(API_VERSION_V1ALPHA1, BUNDLE_KIND));
+        assert!(capabilities.accepts_document(API_VERSION_V1ALPHA1, BUNDLE_KIND));
+        // Only a ledger can be planned against and changed.
+        for operation in [OPERATION_PLAN, OPERATION_STAGE, OPERATION_ROLLBACK] {
+            assert!(!capabilities.supports_operation(operation));
+            let ledger = GatewayCapabilities::serving("1.0.1", SourceMode::Ledger);
+            assert!(ledger.supports_operation(operation));
+            assert_eq!(read_value(&json!(ledger)), Ok(ledger));
+        }
     }
 
     #[test]

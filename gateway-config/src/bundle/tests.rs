@@ -736,6 +736,7 @@ fn a_complete_manifest_is_typed() {
     let Some(ResourceSource::Bundle {
         reference,
         schema_version,
+        ..
     }) = &manifest.policy
     else {
         panic!("policy should come from the bundle");
@@ -2883,18 +2884,19 @@ fn read_bundles_are_diffed_by_their_documents() {
 // --- secret references in the shared compiler (#242 PR 2) -------------------
 
 /// A development deployment that sets `extra` under `spec`.
-fn deployment_with(extra: &str) -> String {
+pub(super) fn deployment_with(extra: &str) -> String {
     format!(
         "apiVersion: greengateway.dev/v1alpha1\nkind: GatewayDeployment\nspec:\n  profile: development\n{extra}"
     )
 }
 
 /// The upstream as a secret reference whose alias is the canary.
-const REFERENCED_UPSTREAM: &str = "  upstream:\n    url: { secret: zqcanary-upstream }\n";
+pub(super) const REFERENCED_UPSTREAM: &str =
+    "  upstream:\n    url: { secret: zqcanary-upstream }\n";
 /// A refusal that has nothing to do with the reference.
 const UNTRUSTED_PROXY_HEADERS: &str = "  trusted_proxies:\n    trust_headers: true\n";
 /// Every standalone store, which binding needs a state directory for.
-const ALL_STORES: &str =
+pub(super) const ALL_STORES: &str =
     "  state:\n    stores: [audit, discovery, principals, connections, service_tokens]\n";
 
 /// Reads a bundle of `deployment` alone, with the production validators.
@@ -2915,17 +2917,17 @@ fn production_report(deployment: &str) -> BundleReport<super::Policy, Vec<super:
     read_bundle_files(files, ReadOptions::default(), &super::ProductionValidators)
 }
 
-fn production_bundle(deployment: &str) -> super::ProductionBundle {
+pub(super) fn production_bundle(deployment: &str) -> super::ProductionBundle {
     let report = production_report(deployment);
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
     report.bundle.expect("the bundle is valid")
 }
 
 /// A fresh state directory for one binding, removed when dropped.
-struct StateRoot(PathBuf);
+pub(super) struct StateRoot(PathBuf);
 
 impl StateRoot {
-    fn new(label: &str) -> Self {
+    pub(super) fn new(label: &str) -> Self {
         let root = std::env::temp_dir().join(format!(
             "greengateway-bundle-state-{label}-{}",
             uuid::Uuid::new_v4()
@@ -2936,7 +2938,7 @@ impl StateRoot {
         Self(root)
     }
 
-    fn acquire(&self) -> crate::state_dir::StateDirectory {
+    pub(super) fn acquire(&self) -> crate::state_dir::StateDirectory {
         crate::state_dir::StateDirectory::acquire(&self.0).expect("the state directory locks")
     }
 }
@@ -2961,7 +2963,9 @@ fn no_secrets(
 }
 
 /// The host's bootstrap environment declaring each alias.
-fn declaring(aliases: &[&str]) -> impl FnMut(&str) -> Result<String, std::env::VarError> {
+pub(super) fn declaring(
+    aliases: &[&str],
+) -> impl FnMut(&str) -> Result<String, std::env::VarError> {
     let document: Vec<_> = aliases
         .iter()
         .map(|alias| {
@@ -3018,25 +3022,25 @@ fn valid_reference_bundles_compile_without_a_retained_plan() {
 }
 
 /// A route's own destination as a secret reference.
-const REFERENCED_ROUTE: &str = concat!(
+pub(super) const REFERENCED_ROUTE: &str = concat!(
     "  upstream:\n    routes:\n      - id: orders\n        path_prefix: /orders\n",
     "        upstream_url: { secret: zqcanary-route }\n",
 );
 /// A route's pool, each endpoint a secret reference.
-const REFERENCED_POOL: &str = concat!(
+pub(super) const REFERENCED_POOL: &str = concat!(
     "  upstream:\n    routes:\n      - id: orders\n        path_prefix: /orders\n",
     "        upstreams:\n",
     "          - id: orders-a\n            url: { secret: zqcanary-pool-a }\n",
     "          - id: orders-b\n            url: { secret: zqcanary-pool-b }\n",
 );
 /// An MCP upstream server, whose URL is a secret reference.
-const REFERENCED_MCP: &str = concat!(
+pub(super) const REFERENCED_MCP: &str = concat!(
     "  upstream:\n    mcp_servers:\n      - name: tools\n",
     "        url: { secret: zqcanary-mcp }\n",
 );
 /// Two providers, the login naming the second, and its client secret a
 /// reference.
-const REFERENCED_LOGIN: &str = concat!(
+pub(super) const REFERENCED_LOGIN: &str = concat!(
     "  authentication:\n    providers:\n",
     "      - name: partners\n        type: jwt\n        issuer: https://partners.example.test\n        audience: greengateway\n",
     "      - name: corporate\n        type: jwt\n        issuer: https://idp.example.test\n        audience: greengateway\n",

@@ -1638,7 +1638,7 @@
       "sources": [
         {
           "path": "gateway/src/admin_tools.rs",
-          "anchor": "|| fs::write(tools_file, &merged.candidate_contents)"
+          "anchor": "fs::write(tools_file, &merged.candidate_contents)"
         },
         {
           "path": "gateway/src/tools/definitions.rs",

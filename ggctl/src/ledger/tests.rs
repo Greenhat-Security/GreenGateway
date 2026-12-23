@@ -5,6 +5,7 @@ use std::{
     time::SystemTime,
 };
 
+use gateway_config::ledger::Operation;
 use gateway_config::{
     bundle::{read_bundle, PublishedSchemasOnly, ReadOptions},
     ledger::{

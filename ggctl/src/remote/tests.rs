@@ -965,6 +965,7 @@ async fn an_exchange_sends_its_body_as_json_and_reads_the_headers_it_asks_for() 
         .exchange(&Exchange {
             method: Method::Post,
             path: "/policy/validate",
+            request_headers: &[],
             body: Some(b"{\"a\": 1}".to_vec()),
             accept: JSON_MEDIA_TYPE,
             headers: &["x-greengateway-policy-tests-status", "x-spaced", "x-absent"],
@@ -1021,6 +1022,7 @@ async fn an_exchange_reads_only_the_media_type_it_accepts() {
     let exchange = Exchange {
         method: Method::Post,
         path: "/policy/tests/runs",
+        request_headers: &[],
         body: Some(b"{}".to_vec()),
         accept: "application/xml",
         headers: &[],
@@ -1037,6 +1039,7 @@ async fn an_exchange_reads_only_the_media_type_it_accepts() {
         .exchange(&Exchange {
             method: Method::Delete,
             path: "/policy/replays/rpl_0",
+            request_headers: &[],
             body: None,
             accept: JSON_MEDIA_TYPE,
             headers: &[],
@@ -1080,6 +1083,7 @@ async fn a_post_whose_connection_was_refused_is_never_retried_and_never_sent() {
         .exchange(&Exchange {
             method: Method::Post,
             path: "/policy/replays",
+            request_headers: &[],
             body: Some(b"{}".to_vec()),
             accept: JSON_MEDIA_TYPE,
             headers: &[],

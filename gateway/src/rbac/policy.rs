@@ -59,7 +59,7 @@ impl PolicyFile for Policy {
 
     fn from_config(config: &Config) -> Result<Option<Self>, PolicyError> {
         if let Some(bundle) = config.bundle.as_ref() {
-            return Ok(bundle.policy().cloned());
+            return Ok(bundle.served().policy.clone());
         }
         match config.policy_file.as_deref() {
             Some(path) => Self::from_file(path).map(Some),

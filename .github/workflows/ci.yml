@@ -500,6 +500,12 @@ jobs:
       - name: Test the operator CLI and the shared configuration library
         run: cargo test --locked -p ggctl -p gateway-config
 
+      - name: Check rendered deployment files with Docker Compose and kubectl
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          cargo build --locked -p ggctl
+          scripts/check-rendered-deployments.sh target/debug/ggctl
+
   # PostgreSQL foundation (issue #241, PR 3): the gateway suite against a real
   # PostgreSQL 16 service container, in both feature states.
   #

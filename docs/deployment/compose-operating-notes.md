@@ -30,6 +30,8 @@ has no shell, `curl`, `apt`, Perl, mount tools or OpenSSL libraries.
 
 ## The checked-in Compose file
 
+This file runs the gateway from environment variables. For a [configuration bundle](../configuration-bundles.md), [`ggctl deploy render --target compose`](../ggctl.md#deploy-render) writes a Compose project instead.
+
 [docker-compose.yml](../../docker-compose.yml) defines one `gateway` service,
 built from the repository root with the Dockerfile above. It sets:
 

@@ -15,7 +15,7 @@
       "const": "GgctlReport"
     },
     "command": {
-      "enum": ["version", "schema", "init", "validate", "pin", "convert", "doctor", "diff", "ledger seed", "ledger verify", "ledger rollback", "backup create", "backup verify", "backup restore", "policy lint", "policy test", "policy explain", "policy replay", "evidence verify"]
+      "enum": ["version", "schema", "init", "validate", "pin", "convert", "doctor", "diff", "plan", "apply", "status", "history", "rollback", "ledger seed", "ledger verify", "ledger rollback", "backup create", "backup verify", "backup restore", "deploy render", "policy lint", "policy test", "policy explain", "policy replay", "evidence verify"]
     },
     "exitCode": {
       "type": "integer",
@@ -102,6 +102,46 @@
     },
     {
       "if": {
+        "properties": {"command": {"const": "plan"}}
+      },
+      "then": {
+        "properties": {"result": {"$ref": "#/$defs/planResult"}}
+      }
+    },
+    {
+      "if": {
+        "properties": {"command": {"const": "apply"}}
+      },
+      "then": {
+        "properties": {"result": {"$ref": "#/$defs/changeResult"}}
+      }
+    },
+    {
+      "if": {
+        "properties": {"command": {"const": "status"}}
+      },
+      "then": {
+        "properties": {"result": {"$ref": "#/$defs/statusResult"}}
+      }
+    },
+    {
+      "if": {
+        "properties": {"command": {"const": "history"}}
+      },
+      "then": {
+        "properties": {"result": {"$ref": "#/$defs/historyResult"}}
+      }
+    },
+    {
+      "if": {
+        "properties": {"command": {"const": "rollback"}}
+      },
+      "then": {
+        "properties": {"result": {"$ref": "#/$defs/changeResult"}}
+      }
+    },
+    {
+      "if": {
         "properties": {"command": {"const": "ledger seed"}}
       },
       "then": {
@@ -146,6 +186,14 @@
       },
       "then": {
         "properties": {"result": {"$ref": "#/$defs/backupRestoreResult"}}
+      }
+    },
+    {
+      "if": {
+        "properties": {"command": {"const": "deploy render"}}
+      },
+      "then": {
+        "properties": {"result": {"$ref": "#/$defs/deployRenderResult"}}
       }
     },
     {
@@ -198,7 +246,7 @@
         "code": {
           "description": "The stable family.reason code. docs/ggctl.md lists every ggctl code by family, docs/configuration-bundles.md every bundle reader code, and docs/archive-admission.md every archive admission code.",
           "type": "string",
-          "pattern": "^(usage|credential|trust|remote|input|policy|evidence|compat|schema|mcp|validate|doctor|diff|env|config|source|init|convert|pin|state_dir|ledger|backup|restore|output|internal|bundle|syntax|json|yaml|reference|secret|resource|profile|archive)\\.[a-z][a-z0-9_]*$"
+          "pattern": "^(usage|credential|trust|remote|input|change|render|policy|evidence|compat|schema|mcp|validate|doctor|diff|env|config|source|init|convert|pin|state_dir|ledger|backup|restore|output|internal|bundle|syntax|json|yaml|reference|secret|resource|profile|archive)\\.[a-z][a-z0-9_]*$"
         },
         "severity": {
           "enum": ["error", "warning", "info"]
@@ -703,13 +751,14 @@
     "initResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["created", "profile"],
+      "required": ["created"],
       "properties": {
         "created": {
           "description": "The bundle is at the --output directory. It was read back with the bundle reader and the production policy and tools validators before it was moved there.",
           "type": "boolean"
         },
         "profile": {
+          "description": "Absent only when the --web wizard ended before a bundle was asked for.",
           "enum": ["production", "migration", "development"]
         },
         "topology": {
@@ -846,6 +895,294 @@
         }
       }
     },
+    "planResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bundle": {
+          "$ref": "#/$defs/bundle"
+        },
+        "plan": {
+          "$ref": "#/$defs/configPlan"
+        },
+        "refusal": {
+          "$ref": "#/$defs/changeRefusal"
+        }
+      }
+    },
+    "changeResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bundle": {
+          "$ref": "#/$defs/bundle"
+        },
+        "plan": {
+          "description": "The plan, when the gateway still held it.",
+          "$ref": "#/$defs/configPlan"
+        },
+        "change": {
+          "description": "The revision recorded, and where the ledger's pointer is.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "revision",
+            "replayed",
+            "desired",
+            "active",
+            "restartPending"
+          ],
+          "properties": {
+            "revision": {
+              "$ref": "#/$defs/ledgerRevision"
+            },
+            "replayed": {
+              "description": "An earlier run already recorded it; nothing new was recorded.",
+              "type": "boolean"
+            },
+            "desired": {
+              "type": "boolean"
+            },
+            "active": {
+              "description": "The gateway serves it.",
+              "type": "boolean"
+            },
+            "restartPending": {
+              "description": "The gateway serves another revision until it restarts.",
+              "type": "boolean"
+            }
+          }
+        },
+        "refusal": {
+          "$ref": "#/$defs/changeRefusal"
+        }
+      }
+    },
+    "statusResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "description": "Present once the gateway answered.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceMode",
+            "bundle",
+            "ledger"
+          ],
+          "properties": {
+            "sourceMode": {
+              "enum": [
+                "environment",
+                "bundle",
+                "ledger"
+              ]
+            },
+            "bundle": {
+              "description": "The bundle the gateway serves; null in environment mode.",
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "apiVersion",
+                    "sourceDigest",
+                    "semanticDigest"
+                  ],
+                  "properties": {
+                    "apiVersion": {
+                      "type": "string"
+                    },
+                    "sourceDigest": {
+                      "$ref": "#/$defs/digest"
+                    },
+                    "semanticDigest": {
+                      "$ref": "#/$defs/digest"
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ledger": {
+              "description": "The ledger's pointer; null outside ledger mode.",
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ledgerPointer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "historyResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revisions",
+        "more"
+      ],
+      "properties": {
+        "revisions": {
+          "description": "Newest first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ledgerRevision"
+          }
+        },
+        "more": {
+          "description": "Older revisions exist beyond --limit.",
+          "type": "boolean"
+        }
+      }
+    },
+    "changeRefusal": {
+      "description": "A request the gateway refused: its HTTP status and its stable reason. The answer's text is never repeated.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "maxLength": 64
+        }
+      }
+    },
+    "configPlan": {
+      "description": "A plan the gateway made, value-free.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "operation",
+        "base",
+        "baseEtag",
+        "sourceDigest",
+        "semanticDigest",
+        "diff",
+        "riskCodes",
+        "acknowledgeableOnline",
+        "changedSections",
+        "requiredPermissions",
+        "activation",
+        "createdAtMs",
+        "expiresAtMs",
+        "acknowledgement"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^plan-[0-9a-f]{32}$"
+        },
+        "operation": {
+          "enum": [
+            "apply",
+            "rollback"
+          ]
+        },
+        "rollbackOf": {
+          "$ref": "#/$defs/revisionId"
+        },
+        "base": {
+          "$ref": "#/$defs/revisionId"
+        },
+        "baseEtag": {
+          "description": "The --if-match of a change under the plan.",
+          "type": "string"
+        },
+        "sourceDigest": {
+          "$ref": "#/$defs/digest"
+        },
+        "semanticDigest": {
+          "$ref": "#/$defs/digest"
+        },
+        "diff": {
+          "$ref": "#/$defs/diffResult"
+        },
+        "riskCodes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/riskCode"
+          }
+        },
+        "acknowledgeableOnline": {
+          "type": "boolean"
+        },
+        "changedSections": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/configSection"
+          }
+        },
+        "requiredPermissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "activation": {
+          "enum": [
+            "live",
+            "restart",
+            null
+          ]
+        },
+        "createdAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expiresAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "acknowledgement": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "riskCodes",
+                "expiresAtMs"
+              ],
+              "properties": {
+                "riskCodes": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/riskCode"
+                  }
+                },
+                "expiresAtMs": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "ledgerSeedResult": {
       "type": "object",
       "additionalProperties": false,
@@ -970,7 +1307,7 @@
           "minimum": 0
         },
         "appliedOnline": {
-          "description": "The revision records the online request it was applied under; false for a seed and for an offline command's revision.",
+          "description": "The revision was recorded through the admin API; false for a seed and for an offline command's revision.",
           "type": "boolean"
         },
         "changedSections": {
@@ -1248,6 +1585,42 @@
           }
         },
         "diagnosticsTruncated": {"const": true}
+      }
+    },
+    "deployRenderResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "written", "files"],
+      "properties": {
+        "target": {
+          "enum": ["compose", "kubernetes", "cloudflare"]
+        },
+        "written": {
+          "description": "The files are at the --output directory.",
+          "type": "boolean"
+        },
+        "bundle": {
+          "description": "BUNDLE, once its manifest was read.",
+          "$ref": "#/$defs/bundle"
+        },
+        "files": {
+          "description": "The path of each file written, beneath --output and with / separators. Empty when nothing was written.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)?$"
+          }
+        },
+        "notProjectable": {
+          "description": "The deployment document path of each setting the target cannot serve as the bundle states it. Absent when there is none.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^/spec(/[a-z_]+)*$"
+          }
+        }
       }
     },
     "policyLintResult": {

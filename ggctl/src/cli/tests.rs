@@ -768,6 +768,8 @@ fn every_ggctl_command_in_the_gitops_guide_parses() {
             "diff" => (has("--against") != has("--against-env")) && (bundle != has("--env")),
             "doctor" => bundle || has("--env") || has("--state-dir"),
             "ledger seed" => bundle && has("--state-dir"),
+            "plan" => has("--server") && (bundle != has("--rollback")),
+            "apply" => bundle && has("--server") && has("--plan") && has("--if-match"),
             other => panic!("the guide runs `ggctl {other}`, which this test has no rule for"),
         };
         assert!(
@@ -776,7 +778,15 @@ fn every_ggctl_command_in_the_gitops_guide_parses() {
         );
         names.push(name);
     }
-    for expected in ["init", "pin", "validate", "diff", "ledger seed"] {
+    for expected in [
+        "init",
+        "pin",
+        "validate",
+        "diff",
+        "ledger seed",
+        "plan",
+        "apply",
+    ] {
         assert!(
             names.contains(&expected),
             "the guide has no fenced `ggctl {expected}` line"

@@ -30,7 +30,8 @@ use std::{collections::BTreeMap, path::Path};
 
 use super::{
     diagnostic::{BundleDiagnostic, Code, Pointer, Position},
-    read_bundle_files, report,
+    document::{self, ResourceSource},
+    parse_document, read_bundle_files, report, sha256_pin,
     source::{BundleDirectory, FileName},
     Bundle, FileRole, ManifestSummary, Pins, ReadOptions, RecordedPin, ResourceValidators,
     SourceFile,
@@ -231,6 +232,61 @@ fn rewrite(
     (!refused).then_some(rewritten)
 }
 
+/// Rewrites `manifest` for a new `document` of `role`, a bundled policy or
+/// tools resource, and answers with the resource's file name.
+pub(super) fn replace_document(
+    manifest: &mut Vec<u8>,
+    role: FileRole,
+    document: &[u8],
+) -> Option<FileName> {
+    let mut found = Vec::new();
+    let node = parse_document(manifest, &FileName::manifest(), &mut found)?;
+    let read = document::manifest(&node, &mut found)?;
+    let source = match role {
+        FileRole::Policy => read.policy,
+        FileRole::Tools => read.tools,
+        FileRole::Manifest | FileRole::Deployment => None,
+    };
+    let Some(ResourceSource::Bundle {
+        reference,
+        schema_version,
+        schema_version_position,
+    }) = source
+    else {
+        return None;
+    };
+    let value: serde_json::Value = serde_json::from_slice(document).ok()?;
+    // Only a version's own characters are ever written between the quotes. A
+    // document with any other keeps the old one, and the reader refuses it.
+    let version = value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_str)
+        .filter(|version| {
+            version
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        })
+        .unwrap_or(schema_version);
+    let mut replaced = [
+        (
+            quoted_digits(manifest, reference.sha256_position, &reference.sha256)?,
+            PIN_DIGITS,
+            sha256_pin(document),
+        ),
+        (
+            quoted_digits(manifest, schema_version_position, schema_version)?,
+            schema_version.len(),
+            version.to_owned(),
+        ),
+    ];
+    // From the end, so the earlier offset still holds.
+    replaced.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
+    for (start, length, text) in replaced {
+        manifest.splice(start..start + length, text.into_bytes());
+    }
+    Some(reference.file)
+}
+
 /// Where the manifest pins a file of `role`.
 fn pin_pointer(role: FileRole) -> Pointer {
     let spec = Pointer::root().member("spec");
@@ -244,7 +300,7 @@ fn pin_pointer(role: FileRole) -> Pointer {
     reference.member("sha256")
 }
 
-/// The byte offset of the digits of the scalar that starts at `position`
+/// The byte offset of the text of the scalar that starts at `position`
 /// (1-based line, and column in characters, as the YAML reader counts them),
 /// when that scalar is written as exactly `digits` between two double or two
 /// single quotes. Inside quotes with no escape, the written digits are the

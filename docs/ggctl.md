@@ -2,7 +2,7 @@
 
 `ggctl` is GreenGateway's operator command-line tool (issue #242, [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md)). It is a separate binary: the `gateway` server keeps its name, its no-argument startup, its Docker entrypoint and its one-shot commands (`gateway migrate`, `gateway healthcheck`, `gateway import-standalone`, ...) unchanged.
 
-**Status: alpha.** This build implements `version`, `schema`, `init`, `validate`, `pin`, `convert`, `doctor`, `diff`, `ledger seed`, `ledger verify`, `ledger rollback`, `backup create`, `backup verify`, `backup restore`, the `policy` commands (`lint`, `test`, `explain`, `replay`), `evidence verify`, `mcp-config`, `completion` and `help`, the output contract, the exit codes, secure bearer-token input and the version handshake with a running gateway. `init` writes a new [configuration bundle](configuration-bundles.md) for a deployment profile, `validate` and `doctor` check one offline with the gateway's own bundle reader, `pin` rewrites its SHA-256 pins once its files validate, `convert` converts one between document versions, and `diff` compares two bundles semantically and classifies each change's risk. `validate`, `doctor` and `diff` also take an [environment file](#environment-files) instead of a bundle (`--env`, `--against-env`), for a deployment that stays in environment mode, and run the gateway's own configuration compiler over it. `doctor --state-dir` checks a stopped standalone state directory and its stores offline, under the directory's lock. The `ledger` commands seed, verify and roll back a standalone state directory's [configuration revision ledger](configuration-ledger.md) offline, under the directory's lock. The `backup` commands back up the stores beneath a standalone state directory offline, under the directory's lock, verify a backup completely, and restore one into an empty or stopped state directory, which they leave as it was on any failure ([standalone backups](standalone-backup.md)). The [policy commands](#policy-commands) ask a gateway's own policy validator and evaluator (issue #243), and [`evidence verify`](#evidence-verify) checks a policy evidence package's integrity offline. `mcp-config` writes a credential-free MCP client configuration template from a running gateway. `ggctl` cannot yet plan, apply or export anything, it has no browser wizard (`init --web`), and it cannot yet convert an environment file (`convert --env`) or diff against a server (`diff --server`): those are later #242 slices (see the ADR's [rollout](adr/0008-setup-cli-and-configuration-bundles.md#rollout)), and a name this build does not implement is refused as an unknown command (exit 2). Native gateway startup verifies a selected bundle and its state-directory declaration. Bundle and ledger activation remain unavailable.
+**Status: alpha.** This build implements `version`, `schema`, `init`, `validate`, `pin`, `convert`, `doctor`, `diff`, `plan`, `apply`, `status`, `history`, `rollback`, `ledger seed`, `ledger verify`, `ledger rollback`, `backup create`, `backup verify`, `backup restore`, `deploy render`, the `policy` commands (`lint`, `test`, `explain`, `replay`), `evidence verify`, `mcp-config`, `completion` and `help`, the output contract, the exit codes, secure bearer-token input and the version handshake with a running gateway. `init` writes a new [configuration bundle](configuration-bundles.md) for a deployment profile, `validate` and `doctor` check one offline with the gateway's own bundle reader, `pin` rewrites its SHA-256 pins once its files validate, `convert` converts one between document versions, and `diff` compares two bundles semantically and classifies each change's risk. `validate`, `doctor` and `diff` also take an [environment file](#environment-files) instead of a bundle (`--env`, `--against-env`), for a deployment that stays in environment mode, and run the gateway's own configuration compiler over it. `doctor --state-dir` checks a stopped standalone state directory and its stores offline, under the directory's lock. The `ledger` commands seed, verify and roll back a standalone state directory's [configuration revision ledger](configuration-ledger.md) offline, under the directory's lock. The `backup` commands back up the stores beneath a standalone state directory offline, under the directory's lock, verify a backup completely, and restore one into an empty or stopped state directory, which they leave as it was on any failure ([standalone backups](standalone-backup.md)). [`deploy render`](#deploy-render) writes the files Docker Compose, Kubernetes or Cloudflare needs to run a bundle. The [policy commands](#policy-commands) ask a gateway's own policy validator and evaluator (issue #243), and [`evidence verify`](#evidence-verify) checks a policy evidence package's integrity offline. `mcp-config` writes a credential-free MCP client configuration template from a running gateway. [`plan`, `apply` and `rollback`](#plan-apply-and-rollback) change the configuration of a running gateway that serves from its ledger, and [`status` and `history`](#status-and-history) read it. `ggctl` cannot yet export a configuration, and it cannot yet convert an environment file (`convert --env`) or diff against a server (`diff --server`): those are later #242 slices (see the ADR's [rollout](adr/0008-setup-cli-and-configuration-bundles.md#rollout)), and a name this build does not implement is refused as an unknown command (exit 2). A gateway [serves a bundle](configuration-bundles.md) or its [ledger](configuration-ledger.md#starting-from-the-ledger) from its start.
 
 ## Building
 
@@ -104,6 +104,11 @@ ggctl pin BUNDLE [--strict] [--format human|json]
 ggctl convert BUNDLE --to VERSION (--output DIR | --in-place) [--strict] [--format human|json]
 ggctl doctor (BUNDLE | --env FILE | [BUNDLE] --state-dir DIR) [--format human|json]
 ggctl diff (BUNDLE | --env FILE) (--against BUNDLE | --against-env FILE) [--check] [--strict] [--format human|json|sarif]
+ggctl plan (BUNDLE | --rollback REVISION) --server URL [REMOTE] [--format human|json]
+ggctl apply BUNDLE --server URL [REMOTE] --plan PLAN_ID --if-match ETAG [--acknowledge RISK_CODE]... [--wait] [--format human|json]
+ggctl status --server URL [REMOTE] [--format human|json]
+ggctl history --server URL [REMOTE] [--limit N] [--format human|json]
+ggctl rollback REVISION --server URL [REMOTE] --plan PLAN_ID --if-match ETAG [--acknowledge RISK_CODE]... [--wait] [--format human|json]
 ggctl ledger seed BUNDLE --state-dir DIR [--format human|json]
 ggctl ledger verify --state-dir DIR [--format human|json]
 ggctl ledger rollback REVISION --state-dir DIR [--acknowledge RISK_CODE]... [--format human|json]
@@ -134,13 +139,13 @@ Without `KIND`, lists every document kind and version this `ggctl` publishes a J
 
 ### `init`
 
-Creates a new bundle in the directory `--output` for the deployment profile `--profile` (`production`, `migration` or `development`; required): `bundle.yaml`, a deployment document declaring the profile and, in the default standalone topology, a policy that denies by default and enforces its decisions with no route and no role, and a tools document with no tools, each pinned by its SHA-256 digest, plus a `.gitattributes` that keeps their line endings LF. What each profile and topology writes is in [generated bundles](configuration-bundles.md#generated-bundles); the permissive starter policy is never written, and no file holds a secret or a credential. The output is deterministic: the same profile and answers always give the same bytes.
+Creates a new bundle in the directory `--output` for the deployment profile `--profile` (`production`, `migration` or `development`; required without `--web`): `bundle.yaml`, a deployment document declaring the profile and, in the default standalone topology, a policy that denies by default and enforces its decisions with no route and no role, and a tools document with no tools, each pinned by its SHA-256 digest, plus a `.gitattributes` that keeps their line endings LF. What each profile and topology writes is in [generated bundles](configuration-bundles.md#generated-bundles); the permissive starter policy is never written, and no file holds a secret or a credential. The output is deterministic: the same profile and answers always give the same bytes.
 
 - `--answers FILE` replaces the defaults with a `GatewayInitAnswers` document ([schema](schemas/gateway-init-answers.v1alpha1.schema.json); YAML, or strict JSON when `FILE` ends in `.json`): the bundle's `name`, the `cluster` topology, which selects PostgreSQL and leaves policy and tools to the server, or an `operator` role bound to one issuer and explicit authentication methods that may read status and configuration capabilities and nothing more. No member can hold a secret value. Because the answers decide which issuer the operator role trusts, `FILE` is read like `--ca-file`: a regular file of at most 64 KiB that, on Unix, no other account can change, either by writing it or by changing what its path resolves to (the rules are under [Remote server](#remote-server)). A problem in the document is reported with the bundle reader's code, located by the position of `--answers` with a JSON Pointer, line and column, never by its path.
 - `--output DIR` must not exist, or must be an empty directory that is not a link; anything else is refused with `output.destination_exists` (exit `5`) and left exactly as it was. `ggctl` never overwrites.
 - The files are written into a new hidden directory beside `DIR` (`.NAME.ggctl-staging-PID-N`, created exclusively), each created new and flushed to storage with the manifest last, read back with the gateway's bundle reader strictly, and only then renamed onto `DIR` (an empty `DIR` is removed first) and the parent directory flushed. Any failure removes the staging directory, so nothing that looks like a bundle is ever left at `DIR`; only a process killed mid-write can leave the hidden staging directory, which is safe to delete. On Unix the directory is `0700` and each file `0600`, checked after writing, and a filesystem that does not keep those modes is refused (`output.permissions_unavailable`). Windows has no mode bits: the new entries inherit the ACL of the directory they are created in, which, as for the bundle reader, is left to the operator.
 - Standalone declares the SQLite audit store for required audit durability. Its state directory is supplied at startup. Cluster uses the PostgreSQL audit store and its own database bootstrap.
-- `ggctl` prompts for nothing, starts and deploys nothing, and makes no network request. The human result names the bundle, its digests, files and profile (marking `development` non-production) and the next step: review the files and run `ggctl validate --strict` on `DIR`. `--format json` writes one `GgctlReport` whose `result` holds `created`, `profile`, `topology`, `operator` and, once written, `bundle` as `validate` reports it.
+- Without [`--web`](#init---web), `ggctl` prompts for nothing, starts and deploys nothing, and makes no network request. The human result names the bundle, its digests, files and profile (marking `development` non-production) and the next step: review the files and run `ggctl validate --strict` on `DIR`. `--format json` writes one `GgctlReport` whose `result` holds `created`, `profile`, `topology`, `operator` and, once written, `bundle` as `validate` reports it.
 
 As for `validate`, the bundle is read back with the production policy and tools validators, and `gateway-config`'s tests hold every bundle `init` can write to them for every profile and kind of answer. A gateway can [start from the bundle](configuration-bundles.md#starting-from-a-bundle), and the generated policy and tools documents are also usable as `POLICY_FILE` and `TOOLS_FILE` in environment mode.
 
@@ -150,6 +155,23 @@ Exit codes: `0` written, `3` invalid answers (or an answers file over 64 KiB), `
 ggctl init --profile production --output deploy/bundle --answers deploy/init-answers.yaml
 ggctl validate deploy/bundle --strict
 ```
+
+#### `init --web`
+
+`ggctl init --web --output DIR` takes the answers from a form in a browser on this machine instead of from `--answers`, then writes the same bundle the same way. `--profile` is optional with it and only sets what the form starts with. It shows the address and a one-time setup code on standard error:
+
+```sh
+ggctl init --web --output deploy/bundle
+```
+
+Open the address, enter the code, choose the settings, review the files and create the bundle. From another machine, forward the port over SSH, for example `ssh -L 8765:127.0.0.1:PORT HOST`, and open `http://127.0.0.1:8765/`.
+
+- **It is not part of a gateway.** It is a server inside this `ggctl` process, on `127.0.0.1` (and `[::1]` where there is one) and a port the system chooses. No option makes it listen elsewhere, and it makes no network request.
+- **The setup code** works once, within 10 minutes; the fifth wrong code ends the wizard. When standard error is not a terminal, `--code-file FILE` is required: the code is written to that new owner-only file, which is removed when the wizard ends. The code is never part of an address.
+- **Only this machine's own pages can use it.** Requests for any other host name, and forms sent from any other site, are refused before the code is looked at. After the code, a session cookie and a token in every form are required, and a second browser is refused.
+- The pages have no script and load nothing from elsewhere. The browser chooses the form's values only; every file goes to `--output`. No field takes a secret.
+- It ends when the bundle is written, on **Cancel setup**, after 15 minutes without use, or after 60 minutes in all. Ctrl+C stops it at any time and leaves nothing behind but, with `--code-file`, that file.
+- The result is reported as without `--web`. `--answers` cannot be given with it.
 
 ### `validate`
 
@@ -379,13 +401,40 @@ Inspect `result.diff.changes` in `change.json` to see which fields triggered the
 
 When editing a referenced document, run `ggctl pin` on the candidate during authoring and commit the manifest alongside the document. CI verifies those committed pins. A successful review checks the proposed files. Host-bound settings, state and activation still need verification on the deployment target.
 
+### `plan`, `apply` and `rollback`
+
+These change the configuration of a running gateway that [serves from its ledger](configuration-ledger.md#starting-from-the-ledger), through its [admin API](configuration.md#configuration-changes). With any other gateway they exit `3` (`remote.operation_unavailable`).
+
+```sh
+S="--server https://gateway.example.test/v1/admin --token-file admin.token"
+ggctl plan ./bundle $S                    # what would change, its risks, the plan ID and ETag
+ggctl apply ./bundle $S --plan plan-0f... --if-match '"sha256:..."' \
+  --acknowledge risk.policy_broadened     # record exactly that
+ggctl plan --rollback rev-0f... $S        # the same, for an earlier revision
+ggctl rollback rev-0f... $S --plan plan-1f... --if-match '"sha256:..."'
+```
+
+- **`plan`** changes nothing. It holds the bundle to `ggctl validate --strict` first, so an invalid one is never sent. A plan lasts 15 minutes, and only the caller that made it can use it.
+- **Every risk is acknowledged by name.** `--acknowledge` must name exactly the plan's risk codes; otherwise nothing is sent and the plan is reported. There is no option that accepts them all. A risk such as `risk.admin_access_path_removed` cannot be accepted online at all (`change.not_acknowledgeable_online`).
+- **A recorded revision is not served yet.** The gateway keeps serving its active one until it restarts, and `ggctl` restarts nothing. `--wait` polls for at most 10 minutes until the gateway serves the new one, so run it beside the restart.
+- **A change is sent once and is safe to repeat.** The same command run again answers with the revision already recorded. When an answer is lost, `ggctl` asks the gateway what it recorded, and reports `change.outcome_unknown` (exit `1`) if that does not settle it.
+- `rollback` records the content of `REVISION` again as a new revision. To recover a gateway no administrator can reach, use [`ledger rollback`](#ledger-rollback) with it stopped.
+
+The caller needs `admin:config:read`; `plan` also needs `admin:config:validate`, and `apply` and `rollback` need `admin:config:write` and every permission the plan lists. `--format json` writes one `GgctlReport`: `plan`'s `result` holds the `bundle` and the `plan`, and the others' the `plan` and the recorded `change`. A refusal is `result.refusal`, with its HTTP status and reason.
+
+Exit codes: `0` planned or recorded, `2` for a malformed plan ID, ETag or revision, `3` for an invalid bundle, an unknown revision or a risk not acknowledged, `5` when the plan or ETag no longer holds, `6` when nothing was done and it is safe to retry, `8` when a permission is missing, `1` when the outcome is unknown or `--wait` ran out.
+
+### `status` and `history`
+
+`status` reports the gateway's source mode, the digests of the bundle it serves and, in ledger mode, the desired and active revisions and whether a restart is pending. `history` lists the ledger's revisions, newest first: 20, or `--limit N` up to 1000. It lists nothing outside ledger mode. Both only read, need `admin:config:read`, and exit `0` when they could.
+
 ### `ledger seed`
 
 Creates the [configuration revision ledger](configuration-ledger.md) of the standalone state directory `--state-dir` (required) names, with the bundle in the directory `BUNDLE` as its first revision ([ADR-0008, "Seeding a ledger"](adr/0008-setup-cli-and-configuration-bundles.md#bootstrap-model)). The bundle is read with the gateway's own bundle reader strictly, as `validate --strict` reads it, so an entry the manifest does not reference is an error; an invalid bundle is reported like `validate` reports it, and the state directory is not touched. Then `ggctl` takes the state directory's [exclusive lock](configuration-bundles.md#the-state-directory) without waiting, and `RevisionLedger::seed` builds the ledger under a temporary name, commits and flushes it, and links it into place without replacing anything, so an interrupted seed leaves no ledger. The new revision is desired and not active, records `ggctl-ledger` as its system actor, no request and the `restart` activation class: no gateway has compiled it yet.
 
 - A state directory that already holds `config-ledger.sqlite3`, or a previous ledger's `-wal`, `-shm` or `-journal` file, which a new ledger could replay, is refused with `ledger.exists` (exit `5`) and left exactly as it was. A ledger is created only once; there is no option that replaces one.
 - A state directory a gateway or another `ggctl` holds is `state_dir.locked` (exit `5`); one that is missing, a link, not a directory or, on Unix, writable by group or other is refused with its [`state_dir` code](#state_dir-diagnostics) (exit `3`).
-- The bundled policy and tools documents are held to the production validators, as `validate` holds them. A gateway starting from the ledger compiles its desired revision again, with the same validators, and refuses to start if it does not compile (`ledger.gateway_recompiles_at_start`). Ledger mode itself (`GATEWAY_CONFIG_SOURCE=ledger`) is a later #242 slice: no gateway starts from a ledger yet.
+- The bundled policy and tools documents are held to the production validators, as `validate` holds them. A gateway starting from the ledger compiles its desired revision again, with the same validators, and refuses to start if it does not compile (`ledger.gateway_recompiles_at_start`). `GATEWAY_CONFIG_SOURCE=ledger` starts one ([starting from the ledger](configuration-ledger.md#starting-from-the-ledger)).
 - The human result names the bundle as `validate` does, then the desired revision (its `rev-` ID, sequence and operation) and the active one (`none`). `--format json` writes one `GgctlReport` whose `result` holds `valid`, `seeded`, `bundle` and, once seeded, `ledger`: the revision count, the `desired` revision, `active` (`null`) and `restartPending`.
 
 Exit codes: `0` seeded, `3` for an invalid bundle or an unusable state directory, `5` when the state directory is locked or already holds a ledger or a ledger's journal file, `1` when the bundle or the ledger could not be read or written.
@@ -461,6 +510,33 @@ Exit codes: `0` restored, `7` when the archive does not verify (truncation, tamp
 ```sh
 ggctl backup restore /backups/greengateway.ggbk --state-dir /var/lib/greengateway/state
 ggctl backup restore /backups/greengateway.ggbk --state-dir /var/lib/greengateway/state --replace-existing-state
+```
+
+### `deploy render`
+
+Writes the files a platform needs to run a gateway from the bundle in the directory `BUNDLE`, and a `README.md` with the steps to apply them, into a new directory `--output` names. `--target` is `compose`, `kubernetes` or `cloudflare`. The bundle is read with every check of [`validate`](#validate) first. `ggctl` deploys nothing: it calls no platform tool, makes no network request and reads no environment variable, and the same bundle, target and image always give the same bytes.
+
+`--image` is the gateway image pinned by digest, `NAME@sha256:DIGEST`, and is required for `compose` and `kubernetes`; a tag alone is refused. `cloudflare` refuses it, because the Worker's image is built from a checkout of the release.
+
+| Target | Files | What it runs |
+| --- | --- | --- |
+| `compose` | `compose.yaml`, `bundle/`, `README.md` | The container in [bundle mode](configuration-bundles.md): user `10001`, read-only root filesystem, no capabilities, the bundle mounted read-only, the state in a named volume. The admin and gRPC ports, and a public port without TLS, are published to `127.0.0.1` only. |
+| `kubernetes` | `kustomization.yaml` and the objects it lists, `migrate.yaml` for a cluster deployment, `README.md` | The container in bundle mode under the `restricted` Pod Security Standard, with the bundle in an immutable ConfigMap named by its digest. A standalone deployment is one replica with a `Recreate` strategy and a PersistentVolumeClaim. A cluster deployment has no volume, and its schema migration is a separate Job that `kubectl apply -k` does not start. |
+| `cloudflare` | `vars.json`, `secret-files.json` when there are files to carry, `README.md` | The Worker's flat variables, for [Cloudflare Containers](deployment/cloudflare.md), which mount no bundle. |
+
+- **No secret is rendered.** Each secret is a file the operator supplies; `README.md` lists their names and what each holds. A bundle's `{ secret: <alias-id> }` becomes the file `alias-<alias-id>.secret`, which the rendered `CONNECTION_SECRET_ALIASES` declares. The rendered files name the aliases; the report does not.
+- **Nothing is weakened to fit.** A deployment the target cannot serve as the bundle states it is refused, `result.notProjectable` lists the document paths concerned, and nothing is written. Compose and Kubernetes need listeners bound to an address a container can be reached on. Kubernetes cannot probe a public listener that requires client certificates. Cloudflare refuses the listener and TLS settings its container does not have, and any setting whose value is a secret reference, because flat variables have no form for one.
+- **What runs can be named.** The Compose and Kubernetes objects carry the bundle's source digest and the image digest as `greengateway.dev/source-digest` and `greengateway.dev/image-digest`.
+- The directory is written beside `--output` and renamed into place, readable by everyone (`0755` and `0644` on Unix), since it holds no secret and the container's account must read the bundle. A directory that exists and is not empty is refused.
+- `--format json` writes one `GgctlReport` whose `result` holds `target`, `written`, `files` and the bundle's identity.
+
+On Cloudflare every change is a redeploy, and stores on the container's disk are lost when it is replaced; both are reported ([render diagnostics](#render-diagnostics)).
+
+Exit codes: `0` rendered, `3` for an invalid bundle or one the target cannot serve, `5` when `--output` exists and is not empty, `2` for a missing or unpinned `--image`, `1` when the files could not be written.
+
+```sh
+ggctl deploy render deploy/production --target compose --image REGISTRY/greengateway@sha256:DIGEST --output rendered
+ggctl deploy render deploy/production --target cloudflare --output rendered
 ```
 
 ### Policy commands
@@ -597,7 +673,7 @@ Writes a completion script to standard output. It completes commands, a family's
 - **Diagnostics go to standard error** in human form. With `--format json` or `--format sarif` they are in the document instead and standard error stays empty. A JUnit report has no place for them, so with `--format junit` they stay on standard error.
 - **An argument error found before a command runs** (an unknown option, a refused secret or insecure option, a malformed `--server`) is written to standard error only, exits `2`, and writes no report.
 - **No color, no prompts, no progress output.** `ggctl` reads no configuration file of its own and no environment variable, reads only the files and directories its arguments name, and makes no network request unless a command is given `--server`.
-- **Files are written only where a command is told to.** `init` and `convert --output` create the one directory `--output` names, and never write anything else, overwrite anything, or echo the path. `pin` replaces only `BUNDLE`'s `bundle.yaml`. The `ledger` commands write only beneath `--state-dir`: its lock file, which they create if it is missing; `ledger seed` creates the ledger and never replaces one, `ledger rollback` appends one revision to it, and `ledger verify` writes nothing in it. `backup create` creates the archive at `--output` and nothing else that stays: in `--state-dir` it writes only the lock file, if that is missing, and the hidden working, partial and verification entries it makes beside `--output` are removed. `backup verify` writes only a hidden staging directory beside `FILE`, which it removes. `doctor --state-dir` writes nothing in a store: in `--state-dir` it creates only the lock file, if that is missing, and SQLite may create a write-ahead store's `-wal` and `-shm` files to read it. `backup restore` writes only a hidden staging directory beside `--state-dir`, which becomes `--state-dir` or is removed, and the lock file in `--state-dir`, which it removes again when the restore fails and the directory had none; the replaced directory, renamed aside, is removed. `mcp-config` writes only to standard output and never opens a client's configuration file.
+- **Files are written only where a command is told to.** `init`, `convert --output` and `deploy render` create the one directory `--output` names, and never write anything else, overwrite anything, or echo the path. `pin` replaces only `BUNDLE`'s `bundle.yaml`. The `ledger` commands write only beneath `--state-dir`: its lock file, which they create if it is missing; `ledger seed` creates the ledger and never replaces one, `ledger rollback` appends one revision to it, and `ledger verify` writes nothing in it. `backup create` creates the archive at `--output` and nothing else that stays: in `--state-dir` it writes only the lock file, if that is missing, and the hidden working, partial and verification entries it makes beside `--output` are removed. `backup verify` writes only a hidden staging directory beside `FILE`, which it removes. `doctor --state-dir` writes nothing in a store: in `--state-dir` it creates only the lock file, if that is missing, and SQLite may create a write-ahead store's `-wal` and `-shm` files to read it. `backup restore` writes only a hidden staging directory beside `--state-dir`, which becomes `--state-dir` or is removed, and the lock file in `--state-dir`, which it removes again when the restore fails and the directory had none; the replaced directory, renamed aside, is removed. `plan`, `apply`, `rollback`, `status` and `history` write no file. `mcp-config` writes only to standard output and never opens a client's configuration file.
 
 A report always has `apiVersion: greengateway.dev/v1alpha1`, `kind: GgctlReport`, the `command`, the process `exitCode` and its stable `outcome` name, the `diagnostics`, and a command-specific `result`. Every diagnostic has a stable `code`, a `severity` (`error`, `warning` or `info`), fixed `message` text, an optional fixed `hint`, a `remediation` anchor and at most one location: when it concerns one argument, that argument's 1-based `location.argument` position; when the bundle reader found it, the bundle-relative `location.file`, a `location.pointer` built from member names the reader defines, and the 1-based `location.line` and `location.column` where the reader has them. Diagnostics are value-free by construction: they never contain an argument, token, URL, path, address, document value, server response or library error text. An unknown option is reported by its position, never by its spelling, because the spelling may be a mistyped secret. A published code never changes meaning; renaming or removing one needs a new report version.
 
@@ -621,7 +697,7 @@ SARIF 2.1.0 output belongs to `validate`, which ADR-0008 gives it, to `diff`, wh
 | `7` | `integrity` | Backup, archive or evidence package integrity failure, or restore verification failure. |
 | `8` | `denied` | Authentication or authorization refused. |
 
-When several errors apply, the one that must not be hidden wins: `1` over everything, and `6` only when nothing else went wrong, so a pipeline that retries on `6` never resends work another error left in doubt. Today `4` comes from `diff --check`; `5` from an `init` or `convert --output` directory that is not empty, a `bundle.yaml` that changed while `pin` ran, a state directory another process holds locked (`state_dir.locked`), a `ledger seed` into a state directory that already holds a ledger (`ledger.exists`), a `backup create --output` that exists, a `backup restore` target that holds stores without `--replace-existing-state` or changed while it ran, and a stale ETag, draft or idempotency key or a replay whose base changed in the policy commands; and `7` from a backup archive that does not verify or would restore a store under another store's identity, and from `evidence verify`. The plan conflicts of `5` belong to commands later slices add.
+When several errors apply, the one that must not be hidden wins: `1` over everything, and `6` only when nothing else went wrong, so a pipeline that retries on `6` never resends work another error left in doubt. Today `4` comes from `diff --check`; `8` from `init --web` after five wrong setup codes; `5` from an `init`, `convert --output` or `deploy render` directory that is not empty, a `bundle.yaml` that changed while `pin` ran, a state directory another process holds locked (`state_dir.locked`), a `ledger seed` into a state directory that already holds a ledger (`ledger.exists`), a `backup create --output` that exists, a `backup restore` target that holds stores without `--replace-existing-state` or changed while it ran, and a stale ETag, draft or idempotency key or a replay whose base changed in the policy commands; and `7` from a backup archive that does not verify or would restore a store under another store's identity, and from `evidence verify`. The plan conflicts of `5` belong to commands later slices add.
 
 ## Credentials
 
@@ -647,7 +723,7 @@ printf '%s' "$ADMIN_TOKEN" | ggctl version --server https://gateway.example.test
 - A user name or password, a query, a fragment, percent-escapes, backslashes, `.` or `..` segments, and any space, tab, line break or other control character are refused, so the base used is exactly the one written.
 - Redirects are refused, never followed. Ambient proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) are ignored. Requests use HTTP/1.1 without compression or `Referer`.
 - Each request is bounded by `--timeout` (default 30 seconds, at most 300; the connection phase at most 10), and a response body by 8 MiB or less (64 KiB for the capability document). Requests are sequential.
-- An idempotent read is retried at most twice, and only when the connection was never established. Nothing that reached the server is resent, and mutations (later slices) are never retried.
+- An idempotent read is retried at most twice, and only when the connection was never established. Nothing that reached the server is resent, and mutations are never retried.
 
 ## Version handshake
 
@@ -657,7 +733,7 @@ A gateway serves its configuration capability document at `GET /v1{ADMIN_PREFIX}
 {"methods": ["GET"], "path_prefix": "/v1/admin/config", "permission": "admin:config:read"}
 ```
 
-The document states the gateway version, the configuration source mode, the configuration document versions the server accepts and the configuration operations it has enabled. Today a gateway reports environment or bundle mode with no documents and no operations, because nothing in the admin API accepts configuration yet.
+The document states the gateway version, the configuration source mode, the configuration document versions the server accepts and the configuration operations it has enabled. Every gateway accepts a bundle to validate (`validate`); one that serves from its ledger also reports `plan`, `stage` and `rollback`, which `ggctl plan`, `apply` and `rollback` need.
 
 Compatibility is exact. `ggctl` reads only the capability document versions it implements, and only as a closed document: a member it does not define, a duplicate member or a value outside its grammar makes the document unreadable as a whole (`compat.capabilities_invalid`), and another document version is `compat.unsupported_capabilities_version`. Both exit `3`, and a server that does not serve the document at all is `compat.capabilities_unavailable`. `version --server` still reports the gateway version when the document stated a well-formed one. The lists of documents and operations are open: a configuration command (later slices) asks only whether the one document version and operation it is about to use are listed, and refuses to proceed when they are not.
 
@@ -729,6 +805,7 @@ Each code below is stable. The exit column is the exit code the diagnostic produ
 | `remote.unexpected_status` | 1 | Any other HTTP status. |
 | `remote.response_too_large` | 1 | The response is larger than `ggctl` accepts. |
 | `remote.unexpected_content_type` | 1 | The response is not `application/json` (for `policy test --format junit`, `application/xml`). |
+| `remote.operation_unavailable` | 3 | The gateway serves from its environment or a mounted bundle, so there is no ledger to plan against or change. Change its environment or bundle instead. |
 
 ### Input diagnostics
 
@@ -738,6 +815,20 @@ Each code below is stable. The exit column is the exit code the diagnostic produ
 | `input.not_regular_file` | 2 | A document file is not a regular file, such as a directory, FIFO or device. |
 | `input.too_large` | 3 | A document file is larger than 2 MiB, the gateway's request bound. |
 | `input.not_json` | 3 | A document `ggctl` embeds in a request is not exactly one JSON value in UTF-8. Nothing was sent. |
+
+### Change diagnostics
+
+| Code | Exit | Meaning |
+| --- | --- | --- |
+| `change.refused` | 3 | HTTP 400, 404, 413, 415 or 422: for example an unknown revision (`plan.rollback_target_unknown`) or a bundle over the gateway's `MAX_BODY_SIZE`. `result.refusal` holds the status and reason. |
+| `change.conflict` | 5 | HTTP 409, 410, 412 or 428: the configuration changed, or the plan expired, belongs to someone else or describes another bundle. Plan again. |
+| `change.busy` | 6 | HTTP 408 or 429: too many live plans, or the caller is rate limited. Safe to retry. |
+| `change.acknowledgement_required` | 3 | `--acknowledge` did not name exactly the plan's risk codes. Nothing was sent, and the plan is reported. |
+| `change.not_acknowledgeable_online` | 3 | The plan carries a risk such as `risk.admin_access_path_removed`, which no online request can acknowledge. Nothing was sent. |
+| `change.response_invalid` | 3 | The gateway's answer is not the record this `ggctl` reads, or holds a control or bidirectional formatting character. |
+| `change.outcome_unknown` | 1 | The change reached the gateway, its answer was lost, and the gateway could not say what it recorded. Nothing was resent; running the same command again is safe. |
+| `change.wait_timed_out` | 1 | The revision is recorded, but the gateway did not serve it within 10 minutes: it probably has not restarted. |
+| `change.superseded` | 5 | While `--wait` waited, a later revision became the desired one, or the gateway came back without a ledger. |
 
 ### Policy diagnostics
 
@@ -919,6 +1010,12 @@ its effective line when present. These checks read only the supplied file.
 | `init.answers_not_regular_file` | 2 | The `--answers` file is not a regular file. |
 | `init.answers_unsafe_permissions` | 2 | Another account could change the `--answers` file (Unix), under the same rules as `trust.ca_file_unsafe_permissions`. |
 | `init.answers_too_large` | 3 | The `--answers` file is larger than 64 KiB. |
+| `init.web_no_terminal` | 2 | `--web` shows its setup code on the terminal, and standard error is not one, so the code would end up in a log. Give `--code-file`. |
+| `init.web_code_file_unusable` | 1 | The `--code-file` file exists already, or could not be created for its owner only. |
+| `init.web_unavailable` | 1 | The wizard could not listen on this machine's loopback address, or the system gave it no random numbers. |
+| `init.web_code_refused` | 8 | A wrong setup code was entered five times. No bundle was written; run the command again for a new code. |
+| `init.web_cancelled` | 1 | The wizard was cancelled in the browser. No bundle was written. |
+| `init.web_expired` | 1 | The code was not entered within 10 minutes, the session was unused for 15, or the wizard had run for 60. No bundle was written. |
 
 A problem inside the answers document is reported with the [bundle reader's code](configuration-bundles.md#diagnostics), such as `schema.unknown_member` or `schema.not_applicable`.
 
@@ -1044,6 +1141,19 @@ The `backup restore` codes beyond the backup codes above, which it reports for a
 | `restore.previous_not_removed` | 0 | Information: the restore is in place, but the replaced stores could not all be removed. Delete `.NAME.ggrestore-previous-HEX` beside the state directory: it holds them. |
 | `restore.secret_keys_required` | 0 | Information: the restored Connections store holds its secrets as ciphertext only. Put the key files under `CONNECTION_SECRETS_ROOT` back from their own backup before the gateway starts. |
 
+### Render diagnostics
+
+The `deploy render` codes beyond the bundle reader's own. Every error leaves nothing at `--output`.
+
+| Code | Exit | Meaning |
+| --- | --- | --- |
+| `render.listener_unreachable` | 3 | A listener is bound to an address a container cannot be reached on; `result.notProjectable` names it. Bind it to `0.0.0.0` in the deployment document. |
+| `render.not_projectable` | 3 | The target cannot serve the deployment as the bundle states it; `result.notProjectable` names the settings. Change the deployment document or use another target. |
+| `render.too_large` | 3 | The bundle is larger than the target can hold: one Cloudflare variable or secret holds at most 5 KB, and one Kubernetes ConfigMap 1 MiB. |
+| `render.name_unusable` | 3 | The bundle's name cannot name the target's objects: Kubernetes needs one that starts with a letter and has at most 44 characters. |
+| `render.ephemeral_state` | 0 | Information: the stores are kept on a disk the platform discards, the audit history included. PostgreSQL (`spec.state.backend: postgres`) keeps them. |
+| `render.redeploy_only` | 0 | Information: the target has no durable apply, rollback, backup or restore. Every change is a redeploy. |
+
 ### Output diagnostics
 
 | Code | Exit | Meaning |
@@ -1063,4 +1173,4 @@ The `backup restore` codes beyond the backup codes above, which it reports for a
 
 ## Platform notes
 
-`ggctl` is tested on Linux, macOS and Windows. Exit codes, stream separation, terminal detection, token-file and document type and size checks, the remote client and evidence verification behave the same on all three. The owner-only permission check on token files applies on Unix only, as do the owner, mode and path checks on `--ca-file` and `--answers` files, and so do the bundle reader's refusal of a group- or other-writable bundle directory or file ([files and the directory](configuration-bundles.md#files-and-the-directory)) and the same refusal of an environment file; on Windows the reader enforces the link, reparse-point, regular-file and name rules, and ACLs are left to the operator. Likewise `init` and `convert --output` create their directory `0700` and its files `0600` on Unix and check those modes, and `pin` writes its new `bundle.yaml` `0600` and checks it, and `backup create` writes its archive `0600` and its working and staging directories `0700` and checks the archive, and `backup restore` stages `0600` stores in a `0700` directory and checks both, while on Windows the new entries inherit the ACL of the directory they are created in. Shell completion is generated for bash, zsh, fish and PowerShell.
+`ggctl` is tested on Linux, macOS and Windows. Exit codes, stream separation, terminal detection, token-file and document type and size checks, the remote client and evidence verification behave the same on all three. The owner-only permission check on token files applies on Unix only, as do the owner, mode and path checks on `--ca-file` and `--answers` files, and so do the bundle reader's refusal of a group- or other-writable bundle directory or file ([files and the directory](configuration-bundles.md#files-and-the-directory)) and the same refusal of an environment file; on Windows the reader enforces the link, reparse-point, regular-file and name rules, and ACLs are left to the operator. `deploy render` writes its directory `0755` and its files `0644` on Unix. Likewise `init` and `convert --output` create their directory `0700` and its files `0600` on Unix and check those modes, and `pin` writes its new `bundle.yaml` `0600` and checks it, and `backup create` writes its archive `0600` and its working and staging directories `0700` and checks the archive, and `backup restore` stages `0600` stores in a `0700` directory and checks both, while on Windows the new entries inherit the ACL of the directory they are created in. Shell completion is generated for bash, zsh, fish and PowerShell.

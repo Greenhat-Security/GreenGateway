@@ -374,9 +374,9 @@ The repository's permissive starter policy (`docs/examples/policy.starter.json`,
 
 - It binds `127.0.0.1` and `[::1]` on an ephemeral port. There is no public bind option; a remote operator uses an SSH tunnel.
 - It accepts a request only when `Host` is `127.0.0.1`, `[::1]`, or `localhost` (any port, so tunnels work) and, for every non-`GET`, `Origin` is exactly `http://` plus that `Host` and `Sec-Fetch-Site` is `same-origin`. This defeats DNS rebinding and cross-site requests.
-- A one-time setup code of at least 60 bits from the operating system's CSPRNG, in a typeable alphabet, is printed to the controlling terminal or written once to a new owner-only file. Only its hash is kept in memory. It is entered in a form body, never a URL or fragment; it expires after 10 minutes, allows 5 attempts, after which the process exits, and is consumed on first success.
-- The exchange sets an `HttpOnly`, `SameSite=Strict`, `Path=/` session cookie (`Secure` where the browser accepts it on loopback). Every form carries a CSRF token bound to the session.
-- Pages are server-rendered HTML with no script: `Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, plus `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and same-origin opener and resource policies. No CORS, third-party asset, analytics, service worker, or remote font. Because there is no script there is no browser storage use at all, and `ggctl` builds without a Node toolchain.
+- A one-time setup code of at least 60 bits from the operating system's CSPRNG, in a typeable alphabet, is printed to standard error when that is a terminal, or written once to the new owner-only file `--code-file` names. Only its hash is kept in memory. It is entered in a form body, never a URL or fragment; it expires after 10 minutes, allows 5 attempts, after which the process exits, and is consumed on first success.
+- The exchange sets an `HttpOnly`, `SameSite=Strict`, `Path=/` session cookie. It is not `Secure`: the server speaks plain HTTP on loopback, and not every browser returns such a cookie there. Every form carries a CSRF token bound to the session.
+- Pages are server-rendered HTML with no script: `Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, plus `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` (with `no-referrer` a browser sends `Origin: null` with a form, which the origin check refuses), and same-origin opener and resource policies. No CORS, third-party asset, analytics, service worker, or remote font. Because there is no script there is no browser storage use at all, and `ggctl` builds without a Node toolchain.
 - Wizard state lives in process memory. Forms collect secret references, not values.
 - The browser chooses typed field values only. Every file goes inside the output root fixed on the command line.
 - It shuts down on completion, cancel, 15 minutes of inactivity, or 60 minutes total.
@@ -412,7 +412,7 @@ At start, the gateway activates the desired revision. If the desired revision no
 
 While a restart is pending, every new revision is staged only. Rollback creates a new forward revision from prior content and runs current validation, compatibility, permission, risk, and preflight checks; it never deletes or reorders history, downgrades a schema, or restores secret material, revoked credentials, or Connections. When a ledger's stored documents no longer match their recorded digests, for example after an edit outside the gateway, the gateway refuses to start.
 
-In ledger mode, policy and tools writes through their existing admin APIs, under their existing permissions, become ledger revisions, and there is no file-watcher or SIGHUP activation path. That gives #425 what [the authority-evidence contract](../authority-evidence.md) asks of this ledger: a ledger-owned manifest and digest, parent revision and compare-and-set, actor and operation intent, atomic activation and evidence, and authoritative replay after interruption. The Connections store stays its own authority, and the ledger does not claim atomicity with it; a change that would need both is rejected.
+In ledger mode, policy and tools writes through their existing admin APIs, under their existing permissions, become ledger revisions (they carry no plan and no per-code risk acknowledgment, because those APIs run their own checks; the risk codes are recorded, and an edit is refused while a restart is pending), and there is no file-watcher or SIGHUP activation path. That gives #425 what [the authority-evidence contract](../authority-evidence.md) asks of this ledger: a ledger-owned manifest and digest, parent revision and compare-and-set, actor and operation intent, atomic activation and evidence, and authoritative replay after interruption. The Connections store stays its own authority, and the ledger does not claim atomicity with it; a change that would need both is rejected.
 
 #### Cluster mode
 
@@ -459,7 +459,7 @@ ggctl pin BUNDLE
 ggctl convert (BUNDLE | --env FILE) --to API_VERSION (--output DIR | --in-place)
 ggctl doctor [BUNDLE | --env FILE | --server URL [--network]] [--format human|json]
 ggctl diff (BUNDLE | --env FILE) (--against BUNDLE | --against-env FILE | --server URL) [--check]
-ggctl plan (BUNDLE | --rollback REVISION) --server URL [--output FILE]
+ggctl plan (BUNDLE | --rollback REVISION) --server URL [--format human|json]
 ggctl apply BUNDLE --server URL --if-match ETAG --plan PLAN_ID [--acknowledge RISK_CODE]... [--stage-only] [--wait]
 ggctl status --server URL
 ggctl history --server URL [--limit N]
@@ -471,7 +471,7 @@ ggctl ledger rollback REVISION --state-dir DIR [--acknowledge RISK_CODE]...
 ggctl backup create --state-dir DIR --output FILE
 ggctl backup verify FILE
 ggctl backup restore FILE --state-dir DIR
-ggctl deploy render BUNDLE --target compose|kubernetes|cloudflare --output DIR
+ggctl deploy render BUNDLE --target compose|kubernetes|cloudflare [--image NAME@sha256:DIGEST] --output DIR
 ggctl mcp-config --server URL --client generic|claude-desktop|cursor|vscode
 ggctl policy lint FILE --server URL [--warnings-as-errors] [--format human|json|sarif]
 ggctl policy test SUITE --server URL [--candidate FILE | --draft ID --draft-etag ETAG] [--format human|json|junit]
@@ -484,6 +484,8 @@ ggctl completion SHELL
 The `policy` and `evidence` families are #243's contribution to this tree (ADR-0004, "Relationship to other epics"), added with the commands themselves. A policy command sends its document to the gateway's own endpoint (`POST /policy/validate`, `POST /policy/tests/runs`, `POST /policy/simulations`, `/policy/replays`) and reports the answer, so a policy command judges nothing offline. `ggctl` links no policy evaluator, and the one policy validator it links is the gateway's own document parse (`gateway_config::rbac`), which only the bundle commands run offline; the cross-resource checks, tests and simulations need the live deployment, so they stay the gateway's and `ggctl` cannot become the second, approximate policy implementation ADR-0004 forbids. The commands share the remote client below, the output contract and the exit codes; they read no capability document, because they touch no configuration and a policy pipeline's token need not hold `admin:config:read`. A replay start is the one request that creates anything, a bounded job, and it follows the mutation rules: sent once, never retried, and after an ambiguous outcome reported as such, with the request's own idempotency key as the way to find the job. `evidence verify` is the offline half of ADR-0004's evidence: it makes no network request and checks a package's canonical bytes, manifest, media types, sizes and ADR-0004 digests with the digest code the gateway uses (`gateway-config`). On its own a package that passes is reported as `integrity_valid` and `unsigned`, never as trusted. With `--attestation` and `--trust` it also checks the gateway's detached signature against a trust bundle the operator supplies out of band.
 
 `--env FILE` reads a `KEY=VALUE` file as data, in the grammar `gateway import-standalone` already accepts for its source file; it never reads the process environment for that purpose and never sources the file. A key assigned twice is a warning (`env.duplicate_key`), and an error under `--strict`, because a reviewer may read the first assignment while every reader applies the last. This lets a deployment that stays in environment mode get the same offline validation, doctor, and diff in CI.
+
+`plan` has no `--output`: `--format json` is its file form, on standard output like every other report, so the command writes nothing. Until the gateway activates a revision while it runs, every online apply and rollback is stored for the next start and `--stage-only` would change nothing, so the option arrives with live activation.
 
 The names `ggctl db` and `ggctl cluster` are reserved. `ggctl` never opens a PostgreSQL connection: database migration, import, revocation, and cluster maintenance stay on the `gateway` one-shot commands (#241), which run where the DDL role and network already are. Invoking a reserved name exits `2` with `usage.reserved_command` and names the `gateway` command to run. Renderers emit the migration Job; `ggctl` does not run it.
 
@@ -635,7 +637,7 @@ The Setup Center (PR 13) is an authenticated admin UI route over a configured ga
 
 ### Deployment renderers
 
-`ggctl deploy render` (PR 16) writes deterministic files and never invokes Docker, `kubectl`, Wrangler, or a package manager. Output is plain YAML or JSON that Helm, Kustomize, Argo CD, Flux, or a human can consume unchanged.
+`ggctl deploy render` (PR 16) writes deterministic files and never invokes Docker, `kubectl`, Wrangler, or a package manager. Output is plain YAML or JSON that Helm, Kustomize, Argo CD, Flux, or a human can consume unchanged. `--image` pins the image by digest and is required except for Cloudflare, whose image is built from the repository.
 
 - **Kubernetes.** Immutable, digest-named ConfigMaps for the bundle in a read-only projected volume; secrets through Secret volumes, `envFrom` for the variables aliases name, or the Kubernetes Secrets API provider — never generated Secret literals; image pinned by digest; `runAsNonRoot`, user `10001`, read-only root filesystem, dropped capabilities, `RuntimeDefault` seccomp, and bounded resources; #239's startup, liveness, and readiness probes and termination grace. Standalone renders `replicas: 1`, a `Recreate` strategy, and a PersistentVolumeClaim for `GATEWAY_STATE_DIR`. Cluster renders no PVC, a separate migration Job running `gateway migrate up` under the DDL role, and application pods that never run production DDL.
 - **Compose.** A read-only bundle mount, a separate named state volume, user `10001:10001`, a read-only root filesystem with tmpfs, Compose secrets under `/run/secrets` through file aliases, an image pinned by digest, and `gateway healthcheck`.

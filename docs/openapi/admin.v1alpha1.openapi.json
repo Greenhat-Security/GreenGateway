@@ -3,7 +3,7 @@
   "info": {
     "title": "GreenGateway Admin API",
     "version": "0.1.0",
-    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, the legacy tool registration (tools-file import) routes, the observability routes (schema coverage and inference, signals and their acknowledge and dismiss transitions, traffic inventory and review, principal directory and delegated-token purge), the rule suggestion routes, and the policy document, history, rule, draft, validation, conversion, simulation, test, replay, analysis and evidence routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with. Every answer to a request under this prefix carries `Cache-Control: no-store`, whichever part of the gateway gave it; the header is listed on the answers whose handler sets it."
+    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the configuration state, plan and revision routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, the legacy tool registration (tools-file import) routes, the observability routes (schema coverage and inference, signals and their acknowledge and dismiss transitions, traffic inventory and review, principal directory and delegated-token purge), the rule suggestion routes, and the policy document, history, rule, draft, validation, conversion, simulation, test, replay, analysis and evidence routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with. Every answer to a request under this prefix carries `Cache-Control: no-store`, whichever part of the gateway gave it; the header is listed on the answers whose handler sets it."
   },
   "servers": [
     {
@@ -25,6 +25,9 @@
     },
     {
       "name": "Status"
+    },
+    {
+      "name": "Configuration"
     },
     {
       "name": "Audit"
@@ -293,7 +296,7 @@
           "Status"
         ],
         "summary": "Get the gateway's configuration capabilities",
-        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. A gateway in environment or bundle mode lists no documents and no operations. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. It lists what this gateway's source mode allows: validate always, and plan, stage and rollback in ledger mode. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
         "x-greengateway-permission": "admin:config:read",
         "responses": {
           "200": {
@@ -322,6 +325,999 @@
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config": {
+      "get": {
+        "operationId": "getConfigState",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Get where the served configuration came from",
+        "description": "Requires admin:config:read. Reports the source mode, the digests of the bundle this gateway serves and, in ledger mode, the ledger's pointer. It holds no setting's value, path or document content. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "x-greengateway-permission": "admin:config:read",
+        "responses": {
+          "200": {
+            "description": "The configuration's source and identity.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ConfigETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigState"
+                },
+                "example": {
+                  "sourceMode": "ledger",
+                  "bundle": {
+                    "apiVersion": "greengateway.dev/v1alpha1",
+                    "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "semanticDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "ledger": {
+                    "revisions": 1,
+                    "desired": {
+                      "revision": "rev-00000000000000000000000000000000",
+                      "sequence": 1,
+                      "recordHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                      "operation": "seed",
+                      "actorKind": "system",
+                      "activation": "restart",
+                      "recordedAtMs": 1767225600000,
+                      "appliedOnline": false,
+                      "changedSections": [],
+                      "riskCodes": [],
+                      "bundle": {
+                        "apiVersion": "greengateway.dev/v1alpha1",
+                        "name": "example",
+                        "profile": "production",
+                        "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    },
+                    "active": "rev-00000000000000000000000000000000",
+                    "restartPending": false
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config/revisions": {
+      "get": {
+        "operationId": "listConfigRevisions",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "List configuration revisions",
+        "description": "Requires admin:config:read. Lists the configuration ledger's revisions, newest first. A gateway in environment or bundle mode has none. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "x-greengateway-permission": "admin:config:read",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "Only revisions with a smaller sequence: `nextBefore` of the previous page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "The most revisions to return.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of revisions.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigRevisionPage"
+                },
+                "example": {
+                  "revisions": [
+                    {
+                      "revision": "rev-00000000000000000000000000000000",
+                      "sequence": 1,
+                      "recordHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                      "operation": "seed",
+                      "actorKind": "system",
+                      "activation": "restart",
+                      "recordedAtMs": 1767225600000,
+                      "appliedOnline": false,
+                      "changedSections": [],
+                      "riskCodes": [],
+                      "bundle": {
+                        "apiVersion": "greengateway.dev/v1alpha1",
+                        "name": "example",
+                        "profile": "production",
+                        "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "nextBefore": null
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ConfigQueryBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
+          }
+        }
+      },
+      "post": {
+        "operationId": "stageConfigRevision",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Record a planned bundle as the desired revision",
+        "description": "Requires admin:config:write. Also requires every permission the plan names. The bundle is compiled again and must still be what the plan described. The running gateway keeps serving the active revision; the next start activates this one. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
+        "x-greengateway-permission": "admin:config:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConfigIfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/ConfigIdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigStageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The same request was already recorded under this key.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ConfigETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigChangeResult"
+                },
+                "example": {
+                  "revision": {
+                    "revision": "rev-00000000000000000000000000000000",
+                    "sequence": 2,
+                    "recordHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "operation": "apply",
+                    "actorKind": "principal",
+                    "activation": "live",
+                    "recordedAtMs": 1767225600000,
+                    "appliedOnline": true,
+                    "changedSections": [
+                      "policy"
+                    ],
+                    "riskCodes": [],
+                    "bundle": {
+                      "apiVersion": "greengateway.dev/v1alpha1",
+                      "name": "example",
+                      "profile": "production",
+                      "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                    }
+                  },
+                  "replayed": true,
+                  "desired": true,
+                  "active": false,
+                  "restartPending": true
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The revision was recorded.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ConfigETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigChangeResult"
+                },
+                "example": {
+                  "revision": {
+                    "revision": "rev-00000000000000000000000000000000",
+                    "sequence": 2,
+                    "recordHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "operation": "apply",
+                    "actorKind": "principal",
+                    "activation": "live",
+                    "recordedAtMs": 1767225600000,
+                    "appliedOnline": true,
+                    "changedSections": [
+                      "policy"
+                    ],
+                    "riskCodes": [],
+                    "bundle": {
+                      "apiVersion": "greengateway.dev/v1alpha1",
+                      "name": "example",
+                      "profile": "production",
+                      "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                    }
+                  },
+                  "replayed": false,
+                  "desired": true,
+                  "active": false,
+                  "restartPending": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ConfigBodyBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ConfigForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConfigConflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/ConfigPreconditionFailed"
+          },
+          "413": {
+            "$ref": "#/components/responses/ConfigPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ConfigUnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ConfigUnprocessable"
+          },
+          "428": {
+            "$ref": "#/components/responses/ConfigPreconditionRequired"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config/revisions/{id}": {
+      "get": {
+        "operationId": "getConfigRevision",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Get one configuration revision",
+        "description": "Requires admin:config:read. Returns a revision and its redacted change from its parent, compiled again with this gateway's validators. With a policy loaded, a path containing a percent-encoding, an empty or dot segment, or a backslash is refused before routing with 403 `forbidden`. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "x-greengateway-permission": "admin:config:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConfigRevisionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The revision.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigRevisionDetail"
+                },
+                "example": {
+                  "revision": {
+                    "revision": "rev-00000000000000000000000000000000",
+                    "sequence": 1,
+                    "recordHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "operation": "seed",
+                    "actorKind": "system",
+                    "activation": "restart",
+                    "recordedAtMs": 1767225600000,
+                    "appliedOnline": false,
+                    "changedSections": [],
+                    "riskCodes": [],
+                    "bundle": {
+                      "apiVersion": "greengateway.dev/v1alpha1",
+                      "name": "example",
+                      "profile": "production",
+                      "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                    }
+                  },
+                  "parent": null,
+                  "comparison": "first_revision",
+                  "diff": null
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRevisionNotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config/validate": {
+      "post": {
+        "operationId": "validateConfig",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Validate a configuration bundle",
+        "description": "Requires admin:config:validate. Runs a submitted bundle through the validators a gateway starts with, in any source mode, and keeps nothing. An invalid bundle is a 200 with `valid` false. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
+        "x-greengateway-permission": "admin:config:validate",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigValidateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigValidation"
+                },
+                "example": {
+                  "valid": true,
+                  "bundle": {
+                    "apiVersion": "greengateway.dev/v1alpha1",
+                    "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "semanticDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "diagnostics": []
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ConfigBodyBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ConfigForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "413": {
+            "$ref": "#/components/responses/ConfigPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ConfigUnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config/plans": {
+      "post": {
+        "operationId": "createConfigPlan",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Plan a configuration change",
+        "description": "Requires admin:config:validate. Also requires admin:config:read. In ledger mode, compares a submitted bundle, or an earlier revision, with the desired revision, and keeps the plan for 15 minutes. It changes no configuration. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
+        "x-greengateway-permission": "admin:config:validate",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigPlanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The plan.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigPlan"
+                },
+                "example": {
+                  "id": "plan-00000000000000000000000000000000",
+                  "operation": "apply",
+                  "base": "rev-00000000000000000000000000000000",
+                  "baseEtag": "\"sha256:0000000000000000000000000000000000000000000000000000000000000000\"",
+                  "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "semanticDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "diff": {
+                    "changed": false,
+                    "severity": "none",
+                    "riskCodes": [],
+                    "sections": [],
+                    "changes": []
+                  },
+                  "riskCodes": [],
+                  "acknowledgeableOnline": true,
+                  "changedSections": [],
+                  "requiredPermissions": [
+                    "admin:config:write"
+                  ],
+                  "activation": null,
+                  "createdAtMs": 1767225600000,
+                  "expiresAtMs": 1767226500000,
+                  "acknowledgement": null
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ConfigBodyBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ConfigForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigTargetNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConfigConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/ConfigPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ConfigUnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ConfigUnprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/ConfigTooManyPlans"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config/plans/{id}": {
+      "get": {
+        "operationId": "getConfigPlan",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Get one of your plans",
+        "description": "Requires admin:config:read. Returns a live plan to the principal that created it. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "x-greengateway-permission": "admin:config:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConfigPlanId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The plan.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigPlan"
+                },
+                "example": {
+                  "id": "plan-00000000000000000000000000000000",
+                  "operation": "apply",
+                  "base": "rev-00000000000000000000000000000000",
+                  "baseEtag": "\"sha256:0000000000000000000000000000000000000000000000000000000000000000\"",
+                  "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "semanticDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "diff": {
+                    "changed": false,
+                    "severity": "none",
+                    "riskCodes": [],
+                    "sections": [],
+                    "changes": []
+                  },
+                  "riskCodes": [],
+                  "acknowledgeableOnline": true,
+                  "changedSections": [],
+                  "requiredPermissions": [
+                    "admin:config:write"
+                  ],
+                  "activation": null,
+                  "createdAtMs": 1767225600000,
+                  "expiresAtMs": 1767226500000,
+                  "acknowledgement": null
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ConfigForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigPlanNotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config/plans/{id}/acknowledgements": {
+      "post": {
+        "operationId": "acknowledgeConfigPlan",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Acknowledge a plan's risks",
+        "description": "Requires admin:config:write. Accepts exactly the risk codes of a plan you created, for 10 minutes at most. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
+        "x-greengateway-permission": "admin:config:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConfigPlanId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigAcknowledgeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The plan, acknowledged.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigPlan"
+                },
+                "example": {
+                  "id": "plan-00000000000000000000000000000000",
+                  "operation": "apply",
+                  "base": "rev-00000000000000000000000000000000",
+                  "baseEtag": "\"sha256:0000000000000000000000000000000000000000000000000000000000000000\"",
+                  "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "semanticDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "diff": {
+                    "changed": false,
+                    "severity": "none",
+                    "riskCodes": [],
+                    "sections": [],
+                    "changes": []
+                  },
+                  "riskCodes": [],
+                  "acknowledgeableOnline": true,
+                  "changedSections": [],
+                  "requiredPermissions": [
+                    "admin:config:write"
+                  ],
+                  "activation": null,
+                  "createdAtMs": 1767225600000,
+                  "expiresAtMs": 1767226500000,
+                  "acknowledgement": null
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ConfigBodyBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ConfigForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConfigConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/ConfigPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ConfigUnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ConfigUnprocessable"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config/rollback/{id}": {
+      "post": {
+        "operationId": "rollBackConfig",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Record an earlier revision's content again",
+        "description": "Requires admin:config:write. Also requires every permission the plan names. Records a new revision with the content of the one named, under a plan made with `rollbackTo`. The running gateway keeps serving the active revision; the next start activates this one. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
+        "x-greengateway-permission": "admin:config:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConfigRevisionId"
+          },
+          {
+            "$ref": "#/components/parameters/ConfigIfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/ConfigIdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigRollbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The same request was already recorded under this key.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ConfigETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigChangeResult"
+                },
+                "example": {
+                  "revision": {
+                    "revision": "rev-00000000000000000000000000000000",
+                    "sequence": 2,
+                    "recordHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "operation": "apply",
+                    "actorKind": "principal",
+                    "activation": "live",
+                    "recordedAtMs": 1767225600000,
+                    "appliedOnline": true,
+                    "changedSections": [
+                      "policy"
+                    ],
+                    "riskCodes": [],
+                    "bundle": {
+                      "apiVersion": "greengateway.dev/v1alpha1",
+                      "name": "example",
+                      "profile": "production",
+                      "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                    }
+                  },
+                  "replayed": true,
+                  "desired": true,
+                  "active": false,
+                  "restartPending": true
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The revision was recorded.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ConfigETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigChangeResult"
+                },
+                "example": {
+                  "revision": {
+                    "revision": "rev-00000000000000000000000000000000",
+                    "sequence": 2,
+                    "recordHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "operation": "apply",
+                    "actorKind": "principal",
+                    "activation": "live",
+                    "recordedAtMs": 1767225600000,
+                    "appliedOnline": true,
+                    "changedSections": [
+                      "policy"
+                    ],
+                    "riskCodes": [],
+                    "bundle": {
+                      "apiVersion": "greengateway.dev/v1alpha1",
+                      "name": "example",
+                      "profile": "production",
+                      "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                    }
+                  },
+                  "replayed": false,
+                  "desired": true,
+                  "active": false,
+                  "restartPending": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ConfigBodyBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ConfigForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigTargetNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConfigConflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/ConfigPreconditionFailed"
+          },
+          "413": {
+            "$ref": "#/components/responses/ConfigPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ConfigUnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ConfigUnprocessable"
+          },
+          "428": {
+            "$ref": "#/components/responses/ConfigPreconditionRequired"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config/operations/{id}": {
+      "get": {
+        "operationId": "getConfigOperation",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Read what an idempotency key recorded",
+        "description": "Requires admin:config:read. Returns the revision recorded under the idempotency key, with the pointer as it is now. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "x-greengateway-permission": "admin:config:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The Idempotency-Key the change was sent with.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The recorded change.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ConfigETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigChangeResult"
+                },
+                "example": {
+                  "revision": {
+                    "revision": "rev-00000000000000000000000000000000",
+                    "sequence": 2,
+                    "recordHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "operation": "apply",
+                    "actorKind": "principal",
+                    "activation": "live",
+                    "recordedAtMs": 1767225600000,
+                    "appliedOnline": true,
+                    "changedSections": [
+                      "policy"
+                    ],
+                    "riskCodes": [],
+                    "bundle": {
+                      "apiVersion": "greengateway.dev/v1alpha1",
+                      "name": "example",
+                      "profile": "production",
+                      "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                    }
+                  },
+                  "replayed": true,
+                  "desired": true,
+                  "active": false,
+                  "restartPending": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigOperationNotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
           }
         }
       }
@@ -3749,7 +4745,7 @@
           },
           "409": {
             "$ref": "#/components/responses/PolicyChangeConflict",
-            "description": "As for every policy change; and for a `shadow_review` patch, the rule is no longer an enabled shadow rule (`shadow_review_rule_not_shadow`) or its evidence has changed (`shadow_evidence_window_stale`, `shadow_evidence_digest_stale`). Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added."
+            "description": "As for every policy change; and for a `shadow_review` patch, the rule is no longer an enabled shadow rule (`shadow_review_rule_not_shadow`) or its evidence has changed (`shadow_evidence_window_stale`, `shadow_evidence_digest_stale`). Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added."
           },
           "412": {
             "description": "If-Match names no current ETag (AdminError), or the policy changed after the shadow review was read (reason `shadow_review_revision_stale`). Nothing was changed.",
@@ -4373,7 +5369,7 @@
             "$ref": "#/components/responses/PolicyNotConfigured"
           },
           "409": {
-            "description": "The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or the candidate changes the egress allowlist, which only a restart applies (AdminError). Nothing was changed.",
+            "description": "The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`), or the candidate changes the egress allowlist, which only a restart applies (AdminError). Nothing was changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4553,7 +5549,7 @@
             "$ref": "#/components/responses/PolicyDraftNotFound"
           },
           "409": {
-            "description": "The draft is already published (reason `policy_draft_published`). The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or the candidate changes the egress allowlist, which only a restart applies (AdminError). Nothing was changed.",
+            "description": "The draft is already published (reason `policy_draft_published`). The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`), or the candidate changes the egress allowlist, which only a restart applies (AdminError). Nothing was changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4652,7 +5648,7 @@
             "$ref": "#/components/responses/PolicyDraftNotFound"
           },
           "409": {
-            "description": "The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`).",
+            "description": "The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -4793,7 +5789,7 @@
             "description": "The caller owns no draft with this id (reason `policy_draft_not_found`); or the bound suggestion was not found, this deployment keeps no suggestions, or no POLICY_FILE is set (AdminError)."
           },
           "409": {
-            "description": "Nothing was changed: the draft is already published (`policy_draft_published`), its base is no longer the live policy (`policy_draft_base_stale`), its resources have changed (`policy_draft_resources_stale`), its risks are not confirmed (PolicyRisksRefused), the bound suggestion has moved (`suggestion_stale`) or is not in the draft (`suggestion_rule_absent`), or any refusal a policy change can get. Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
+            "description": "Nothing was changed: the draft is already published (`policy_draft_published`), its base is no longer the live policy (`policy_draft_base_stale`), its resources have changed (`policy_draft_resources_stale`), its risks are not confirmed (PolicyRisksRefused), the bound suggestion has moved (`suggestion_stale`) or is not in the draft (`suggestion_rule_absent`), or any refusal a policy change can get. Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5254,7 +6250,7 @@
             "$ref": "#/components/responses/SuggestionNotFound"
           },
           "409": {
-            "description": "The suggestion is not open (`suggestion_not_open`) or not at the revision sent (`suggestion_revision_mismatch`); it was generated against a policy or resources that are no longer live (`suggestion_binding_stale`, `suggestion_binding_unrecorded`); the policy already holds its rule (`suggestion_rule_already_present`); or its traffic cannot be described by a direct rule (AdminError). Nothing was changed. The one exception is reason `suggestion_transitioned_concurrently`: the rule was created, but the suggestion had moved. Also any refusal a policy change can get. Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
+            "description": "The suggestion is not open (`suggestion_not_open`) or not at the revision sent (`suggestion_revision_mismatch`); it was generated against a policy or resources that are no longer live (`suggestion_binding_stale`, `suggestion_binding_unrecorded`); the policy already holds its rule (`suggestion_rule_already_present`); or its traffic cannot be described by a direct rule (AdminError). Nothing was changed. The one exception is reason `suggestion_transitioned_concurrently`: the rule was created, but the suggestion had moved. Also any refusal a policy change can get. Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5421,7 +6417,7 @@
             "description": "The caller owns no draft with this id (reason `policy_draft_not_found`); or the suggestion was not found, or this deployment keeps no suggestions or has no policy (AdminError)."
           },
           "409": {
-            "description": "The suggestion is not open (`suggestion_not_open`) or not at the revision sent (`suggestion_revision_mismatch`); its traffic cannot be described by a direct rule (AdminError); the draft already holds its rule (`suggestion_rule_already_present`) or a rule with its id (`suggestion_rule_id_taken`), is already published (`policy_draft_published`), or is not based on the live policy (`policy_draft_base_stale`). The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or the candidate changes the egress allowlist, which only a restart applies (AdminError). Nothing was changed.",
+            "description": "The suggestion is not open (`suggestion_not_open`) or not at the revision sent (`suggestion_revision_mismatch`); its traffic cannot be described by a direct rule (AdminError); the draft already holds its rule (`suggestion_rule_already_present`) or a rule with its id (`suggestion_rule_id_taken`), is already published (`policy_draft_published`), or is not based on the live policy (`policy_draft_base_stale`). The configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`), or the candidate changes the egress allowlist, which only a restart applies (AdminError). Nothing was changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7956,6 +8952,43 @@
           "type": "string"
         }
       },
+      "ConfigRevisionId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The revision's ID, as `revision` in its record.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ConfigPlanId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The plan's ID.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ConfigIfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": false,
+        "description": "Required, or the answer is 428: the plan's `baseEtag`, exactly.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ConfigIdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "description": "Required, or the answer is 428. The same request under the same key answers with the revision it recorded; a different one is 409. After a lost answer, read `/config/operations/{id}` or send the same request again.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        }
+      },
       "PolicyIfMatch": {
         "name": "If-Match",
         "in": "header",
@@ -8101,6 +9134,14 @@
       },
       "ToolsETag": {
         "description": "The tools document's ETag; send it as If-Match. Its format is not pinned.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "\"sha256:0000000000000000000000000000000000000000000000000000000000000000\""
+      },
+      "ConfigETag": {
+        "description": "In ledger mode only: the strong validator of a revision; on a change, of the revision it recorded. Opaque; compare it byte for byte.",
+        "required": false,
         "schema": {
           "type": "string"
         },
@@ -9014,6 +10055,217 @@
           }
         }
       },
+      "ConfigLedgerUnavailable": {
+        "description": "The configuration ledger could not be read (`reason` is its ledger.* code), the admin API could not prove a current policy revision (cluster mode, `policy state unavailable`), or the request pipeline could not verify the credential or reach its rate limiter.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "the configuration ledger is unavailable",
+              "reason": "ledger.unavailable"
+            }
+          }
+        }
+      },
+      "ConfigQueryBadRequest": {
+        "description": "The query has an unknown or repeated parameter, or a value out of range. Nothing of it is echoed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigError"
+            },
+            "example": {
+              "error": "the query accepts before, a revision sequence, and limit, 1 to 100, each at most once",
+              "reason": "invalid_query"
+            }
+          }
+        }
+      },
+      "ConfigRevisionNotFound": {
+        "description": "This gateway has no such revision, which is every ID outside ledger mode (`reason` `revision_not_found`), or RBAC is not configured: no POLICY_FILE is set.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "this gateway has no such configuration revision",
+              "reason": "revision_not_found"
+            }
+          }
+        }
+      },
+      "ConfigBodyBadRequest": {
+        "description": "The body is not the JSON object the route accepts (`invalid_body`), If-Match is not one strong entity tag (`invalid_if_match`), the Idempotency-Key is outside its grammar or repeated (`apply.idempotency_key_invalid`), or the route takes no key (`idempotency_key_unsupported`). Nothing of the request is echoed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "the request body is not the JSON object this route accepts",
+              "reason": "invalid_body"
+            }
+          }
+        }
+      },
+      "ConfigConflict": {
+        "description": "Nothing was recorded. `config_source_read_only`: the gateway is not in ledger mode. `plan.unknown`: no live plan of yours has this ID. `plan.stale`: plan again. `plan.risk_not_acknowledgeable`, `apply.acknowledgement_required`, `apply.no_change`, `apply.idempotency_conflict`: a key already used for a different request. Other `plan.*`, `apply.*` and `ledger.full` codes say why in `error`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigError"
+            },
+            "example": {
+              "error": "the plan no longer describes this candidate against the current revision; plan again",
+              "reason": "plan.stale"
+            }
+          }
+        }
+      },
+      "ConfigForbidden": {
+        "description": "The principal does not hold the operation's permission (`forbidden`); it lacks one of the permissions the change needs, which `error` names (`apply.permission_denied`); its identity cannot be recorded (`actor_not_recordable`); or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "forbidden"
+            }
+          }
+        }
+      },
+      "ConfigTargetNotFound": {
+        "description": "The rollback target is not a revision of this ledger (`plan.rollback_target_unknown`), or RBAC is not configured: no POLICY_FILE is set.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "the rollback target is not a revision of this ledger",
+              "reason": "plan.rollback_target_unknown"
+            }
+          }
+        }
+      },
+      "ConfigPlanNotFound": {
+        "description": "No live plan of yours has this ID: it expired, was used, belongs to someone else or never existed (`plan.unknown`); or RBAC is not configured: no POLICY_FILE is set.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "no live plan of yours has this ID",
+              "reason": "plan.unknown"
+            }
+          }
+        }
+      },
+      "ConfigOperationNotFound": {
+        "description": "No change was recorded under this idempotency key (`operation_not_found`), or RBAC is not configured: no POLICY_FILE is set.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "no configuration change was recorded under this idempotency key",
+              "reason": "operation_not_found"
+            }
+          }
+        }
+      },
+      "ConfigPreconditionFailed": {
+        "description": "Someone else changed the configuration first. `error` holds the current ETag; plan again. Nothing was recorded.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigError"
+            },
+            "example": {
+              "error": "the configuration ledger head has changed; its ETag is now \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"",
+              "reason": "apply.precondition_failed"
+            }
+          }
+        }
+      },
+      "ConfigPreconditionRequired": {
+        "description": "If-Match (`apply.if_match_required`) or Idempotency-Key (`apply.idempotency_key_required`) is missing.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigError"
+            },
+            "example": {
+              "error": "an apply needs an idempotency key",
+              "reason": "apply.idempotency_key_required"
+            }
+          }
+        }
+      },
+      "ConfigPayloadTooLarge": {
+        "description": "The body is over MAX_BODY_SIZE, or 64 KiB on a route that takes no bundle.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PayloadTooLarge"
+            },
+            "example": {
+              "error": "payload too large",
+              "max_body_size": 65536
+            }
+          }
+        }
+      },
+      "ConfigUnsupportedMediaType": {
+        "description": "The body is not application/json.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/UnsupportedMediaType"
+            },
+            "example": {
+              "error": "unsupported media type",
+              "allowed_content_types": [
+                "application/json"
+              ]
+            }
+          }
+        }
+      },
+      "ConfigUnprocessable": {
+        "description": "The submitted bundle, or the revision to restore, is invalid (`plan.candidate_invalid`, with `diagnostics`), it cannot be compared (`plan.change_unclassified`, `plan.candidate_not_normalizable`), or the acknowledged codes are not exactly the plan's (`plan.acknowledgement_mismatch`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigError"
+            },
+            "example": {
+              "error": "an acknowledgement must name exactly the plan's risk codes",
+              "reason": "plan.acknowledgement_mismatch"
+            }
+          }
+        }
+      },
+      "ConfigTooManyPlans": {
+        "description": "You hold 8 live plans, or the gateway holds 64 (`plan.quota_exceeded`). Plans expire after 15 minutes. The request pipeline also answers 429 to a rate-limited caller.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConfigRefusal"
+            },
+            "example": {
+              "error": "too many live plans",
+              "reason": "plan.quota_exceeded"
+            }
+          }
+        }
+      },
       "PolicyNotConfigured": {
         "description": "The policy API is not configured: no POLICY_FILE is set.",
         "content": {
@@ -9055,7 +10307,7 @@
         }
       },
       "PolicyChangeConflict": {
-        "description": "Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
+        "description": "Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
         "content": {
           "application/json": {
             "schema": {
@@ -10359,7 +11611,7 @@
         ],
         "properties": {
           "permissions": {
-            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
+            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:validate, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
             "type": "array",
             "uniqueItems": true,
             "items": {
@@ -10410,7 +11662,7 @@
         ],
         "properties": {
           "permissions": {
-            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
+            "description": "The admin permissions the caller holds, in this order; a permission the caller does not hold is absent. admin:config:read, admin:config:validate, admin:config:write, admin:config:secrets:write and admin:tools:approvals:review are never listed.",
             "type": "array",
             "uniqueItems": true,
             "items": {
@@ -12683,6 +13935,892 @@
             "type": "integer",
             "minimum": 0,
             "description": "Cache entries this replica purged anyway; those are gone."
+          }
+        }
+      },
+      "ConfigState": {
+        "description": "Where the configuration this gateway serves came from.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceMode",
+          "bundle",
+          "ledger"
+        ],
+        "properties": {
+          "sourceMode": {
+            "description": "The source mode selected by GATEWAY_CONFIG_SOURCE.",
+            "type": "string",
+            "enum": [
+              "environment",
+              "bundle",
+              "ledger"
+            ]
+          },
+          "bundle": {
+            "description": "The bundle this process compiled and serves; null when the process environment is the configuration.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfigServedBundle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ledger": {
+            "description": "The ledger's pointer; null outside ledger mode.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfigLedger"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ConfigServedBundle": {
+        "description": "The identity of the bundle a gateway serves, by digest.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "apiVersion",
+          "sourceDigest",
+          "semanticDigest"
+        ],
+        "properties": {
+          "apiVersion": {
+            "description": "The bundle's document version.",
+            "type": "string"
+          },
+          "sourceDigest": {
+            "description": "The digest of the manifest, and through its pins of every file.",
+            "type": "string"
+          },
+          "semanticDigest": {
+            "description": "The digest of the validated, normalized bundle, insensitive to formatting and member order.",
+            "type": "string"
+          }
+        }
+      },
+      "ConfigLedger": {
+        "description": "The configuration ledger's pointer.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revisions",
+          "desired",
+          "active",
+          "restartPending"
+        ],
+        "properties": {
+          "revisions": {
+            "description": "How many revisions the ledger holds.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "desired": {
+            "$ref": "#/components/schemas/ConfigRevisionRecord"
+          },
+          "active": {
+            "description": "The ID of the revision a gateway last activated, or null when none has.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "restartPending": {
+            "description": "The desired revision is not the active one: the next start activates it.",
+            "type": "boolean"
+          }
+        }
+      },
+      "ConfigRevisionRecord": {
+        "description": "One ledger revision. It never names the actor or holds document content.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "sequence",
+          "recordHash",
+          "operation",
+          "actorKind",
+          "activation",
+          "recordedAtMs",
+          "appliedOnline",
+          "changedSections",
+          "riskCodes",
+          "bundle"
+        ],
+        "properties": {
+          "revision": {
+            "description": "The opaque revision ID.",
+            "type": "string"
+          },
+          "sequence": {
+            "description": "The revision's place in the ledger; the first is 1.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "recordHash": {
+            "description": "The hash of the revision's record, which its successor's record names.",
+            "type": "string"
+          },
+          "operation": {
+            "description": "What the revision did.",
+            "type": "string",
+            "enum": [
+              "seed",
+              "apply",
+              "rollback"
+            ]
+          },
+          "rollbackOf": {
+            "description": "The revision a rollback restored; absent for any other operation.",
+            "type": "string"
+          },
+          "actorKind": {
+            "description": "The kind of actor that recorded it.",
+            "type": "string",
+            "enum": [
+              "principal",
+              "service_token",
+              "system"
+            ]
+          },
+          "activation": {
+            "description": "Whether the change can take effect in a running gateway or needs a restart.",
+            "type": "string",
+            "enum": [
+              "live",
+              "restart"
+            ]
+          },
+          "recordedAtMs": {
+            "description": "When it was recorded, in milliseconds since the Unix epoch.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "appliedOnline": {
+            "description": "It was recorded through the admin API, not by an offline operator command.",
+            "type": "boolean"
+          },
+          "changedSections": {
+            "description": "The sorted names of the changed sections.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "riskCodes": {
+            "description": "The sorted risk codes of the change.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bundle": {
+            "$ref": "#/components/schemas/ConfigRecordedBundle"
+          }
+        }
+      },
+      "ConfigRecordedBundle": {
+        "description": "The bundle a revision recorded.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "apiVersion",
+          "name",
+          "profile",
+          "sourceDigest"
+        ],
+        "properties": {
+          "apiVersion": {
+            "description": "The bundle's document version.",
+            "type": "string"
+          },
+          "name": {
+            "description": "metadata.name in the manifest.",
+            "type": "string"
+          },
+          "profile": {
+            "description": "The deployment's profile.",
+            "type": "string"
+          },
+          "sourceDigest": {
+            "description": "The digest of the manifest, and through its pins of every file.",
+            "type": "string"
+          }
+        }
+      },
+      "ConfigRevisionPage": {
+        "description": "A page of revisions, newest first.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revisions",
+          "nextBefore"
+        ],
+        "properties": {
+          "revisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigRevisionRecord"
+            }
+          },
+          "nextBefore": {
+            "description": "The `before` of the next page, or null on the last one.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        }
+      },
+      "ConfigRevisionDetail": {
+        "description": "One revision and its redacted change from its parent.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "parent",
+          "comparison",
+          "diff"
+        ],
+        "properties": {
+          "revision": {
+            "$ref": "#/components/schemas/ConfigRevisionRecord"
+          },
+          "parent": {
+            "description": "The parent's revision ID, or null for the first revision.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "comparison": {
+            "description": "Whether diff is present: compared; first_revision, which has no parent; or not_comparable, when this gateway's validators no longer accept the stored content of the revision or its parent.",
+            "type": "string",
+            "enum": [
+              "compared",
+              "first_revision",
+              "not_comparable"
+            ]
+          },
+          "diff": {
+            "description": "The change from the parent, or null unless comparison is compared.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfigDiff"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ConfigDiff": {
+        "description": "The redacted semantic diff, as ggctl diff reports it.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "changed",
+          "severity",
+          "riskCodes",
+          "sections",
+          "changes"
+        ],
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "severity": {
+            "description": "The highest severity of any change, or none.",
+            "type": "string"
+          },
+          "riskCodes": {
+            "description": "The sorted risk codes of the changes.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sections": {
+            "description": "The sections with a change.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigChange"
+            }
+          }
+        }
+      },
+      "ConfigChange": {
+        "description": "One changed setting or rule group.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "section",
+          "kind",
+          "class",
+          "effect",
+          "severity",
+          "riskCodes",
+          "value"
+        ],
+        "properties": {
+          "field": {
+            "description": "The stable ID of what changed.",
+            "type": "string"
+          },
+          "section": {
+            "description": "Its section.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "added, removed or changed.",
+            "type": "string"
+          },
+          "class": {
+            "description": "When and how a change like this takes effect.",
+            "type": "string"
+          },
+          "effect": {
+            "description": "Whether it loosens or tightens the configuration.",
+            "type": "string"
+          },
+          "severity": {
+            "description": "Its severity, or none.",
+            "type": "string"
+          },
+          "riskCodes": {
+            "description": "Its sorted risk codes.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "value": {
+            "$ref": "#/components/schemas/ConfigChangeValue"
+          },
+          "entries": {
+            "$ref": "#/components/schemas/ConfigEntryCounts"
+          }
+        }
+      },
+      "ConfigChangeValue": {
+        "description": "What may be shown of the value: before and after for a closed, harmless vocabulary; withheld; or, for a secret, only that its reference changed.",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "display",
+              "before",
+              "after"
+            ],
+            "properties": {
+              "display": {
+                "const": "shown"
+              },
+              "before": {
+                "type": [
+                  "boolean",
+                  "string",
+                  "number",
+                  "null"
+                ]
+              },
+              "after": {
+                "type": [
+                  "boolean",
+                  "string",
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "display"
+            ],
+            "properties": {
+              "display": {
+                "enum": [
+                  "withheld",
+                  "reference"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "ConfigEntryCounts": {
+        "description": "How many entries of a set or list changed.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "added",
+          "removed",
+          "changed"
+        ],
+        "properties": {
+          "added": {
+            "description": "Entries added.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "removed": {
+            "description": "Entries removed.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "changed": {
+            "description": "Entries changed.",
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ConfigError": {
+        "description": "A refusal with a stable reason.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "reason"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "A stable code. The list is open: treat an unknown one as a refusal.",
+            "type": "string"
+          },
+          "diagnostics": {
+            "description": "Only with `plan.candidate_invalid`: what is wrong with the submitted bundle.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigDiagnostic"
+            }
+          }
+        }
+      },
+      "ConfigRefusal": {
+        "description": "A refusal by the configuration API, or by the admin API's own layers, which give no reason.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AdminError"
+          },
+          {
+            "$ref": "#/components/schemas/ConfigError"
+          }
+        ]
+      },
+      "ConfigValidateRequest": {
+        "description": "A bundle to validate.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "$ref": "#/components/schemas/ConfigBundleFiles"
+          }
+        }
+      },
+      "ConfigPlanFromBundleRequest": {
+        "description": "Plan a new bundle.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "$ref": "#/components/schemas/ConfigBundleFiles"
+          }
+        }
+      },
+      "ConfigPlanFromRevisionRequest": {
+        "description": "Plan the content of an earlier revision again.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rollbackTo"
+        ],
+        "properties": {
+          "rollbackTo": {
+            "description": "A revision ID.",
+            "type": "string"
+          }
+        }
+      },
+      "ConfigPlanRequest": {
+        "description": "What to plan.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ConfigPlanFromBundleRequest"
+          },
+          {
+            "$ref": "#/components/schemas/ConfigPlanFromRevisionRequest"
+          }
+        ]
+      },
+      "ConfigAcknowledgeRequest": {
+        "description": "The risks accepted.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "riskCodes"
+        ],
+        "properties": {
+          "riskCodes": {
+            "description": "Exactly the plan's risk codes, in any order.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ConfigStageRequest": {
+        "description": "The planned bundle again.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "planId",
+          "files"
+        ],
+        "properties": {
+          "planId": {
+            "description": "The ID of a live plan of yours.",
+            "type": "string"
+          },
+          "files": {
+            "$ref": "#/components/schemas/ConfigBundleFiles"
+          }
+        }
+      },
+      "ConfigRollbackRequest": {
+        "description": "The rollback plan.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "planId"
+        ],
+        "properties": {
+          "planId": {
+            "description": "The ID of a live plan of yours.",
+            "type": "string"
+          }
+        }
+      },
+      "ConfigValidation": {
+        "description": "Whether a bundle passes the production validators.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "valid",
+          "bundle",
+          "diagnostics"
+        ],
+        "properties": {
+          "valid": {
+            "description": "Every check passed.",
+            "type": "boolean"
+          },
+          "bundle": {
+            "description": "The bundle's identity, or null when it is invalid.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfigServedBundle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diagnostics": {
+            "description": "Every problem found, warnings included.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigDiagnostic"
+            }
+          }
+        }
+      },
+      "ConfigDiagnostic": {
+        "description": "One problem with a bundle, by code and place, never a value.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "severity",
+          "code",
+          "message",
+          "file",
+          "pointer",
+          "line",
+          "column"
+        ],
+        "properties": {
+          "severity": {
+            "description": "error or warning.",
+            "type": "string",
+            "enum": [
+              "error",
+              "warning"
+            ]
+          },
+          "code": {
+            "description": "The stable code ggctl validate reports.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Fixed text for the code.",
+            "type": "string"
+          },
+          "file": {
+            "description": "The file, or null for the bundle as a whole.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pointer": {
+            "description": "A JSON pointer into the file, empty for all of it.",
+            "type": "string"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "column": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        }
+      },
+      "ConfigPlan": {
+        "description": "A plan: what a change would do, held to the revision it was made against. Only its creator can read or use it.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "operation",
+          "base",
+          "baseEtag",
+          "sourceDigest",
+          "semanticDigest",
+          "diff",
+          "riskCodes",
+          "acknowledgeableOnline",
+          "changedSections",
+          "requiredPermissions",
+          "activation",
+          "createdAtMs",
+          "expiresAtMs",
+          "acknowledgement"
+        ],
+        "properties": {
+          "id": {
+            "description": "The plan's ID.",
+            "type": "string"
+          },
+          "operation": {
+            "description": "What it does.",
+            "type": "string",
+            "enum": [
+              "apply",
+              "rollback"
+            ]
+          },
+          "rollbackOf": {
+            "description": "The revision it restores; absent for a new bundle.",
+            "type": "string"
+          },
+          "base": {
+            "description": "The revision it was made against.",
+            "type": "string"
+          },
+          "baseEtag": {
+            "description": "The If-Match a change under it must send.",
+            "type": "string"
+          },
+          "sourceDigest": {
+            "description": "The candidate's source digest.",
+            "type": "string"
+          },
+          "semanticDigest": {
+            "description": "The candidate's semantic digest.",
+            "type": "string"
+          },
+          "diff": {
+            "$ref": "#/components/schemas/ConfigDiff"
+          },
+          "riskCodes": {
+            "description": "The sorted risk codes, which must be acknowledged when there are any.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "acknowledgeableOnline": {
+            "description": "Whether this API can acknowledge every risk code. When false, make the change through the deployment channel.",
+            "type": "boolean"
+          },
+          "changedSections": {
+            "description": "The sorted names of the changed sections.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "requiredPermissions": {
+            "description": "Every permission a change under the plan needs.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "activation": {
+            "description": "Whether the change can take effect in a running gateway or needs a restart; null when the plan changes nothing.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "live",
+              "restart",
+              null
+            ]
+          },
+          "createdAtMs": {
+            "description": "Milliseconds since the Unix epoch.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "expiresAtMs": {
+            "description": "Milliseconds since the Unix epoch, 15 minutes after its creation.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "acknowledgement": {
+            "description": "Your acknowledgement of the risk codes, or null.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfigAcknowledgement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ConfigAcknowledgement": {
+        "description": "An acknowledgement of a plan's risk codes.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "riskCodes",
+          "expiresAtMs"
+        ],
+        "properties": {
+          "riskCodes": {
+            "description": "The codes acknowledged.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expiresAtMs": {
+            "description": "Milliseconds since the Unix epoch, at most 10 minutes after it was made and never after the plan.",
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ConfigChangeResult": {
+        "description": "The revision a change recorded.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "replayed",
+          "desired",
+          "active",
+          "restartPending"
+        ],
+        "properties": {
+          "revision": {
+            "$ref": "#/components/schemas/ConfigRevisionRecord"
+          },
+          "replayed": {
+            "description": "This repeats an earlier request's answer; nothing new was recorded.",
+            "type": "boolean"
+          },
+          "desired": {
+            "description": "It is the desired revision now.",
+            "type": "boolean"
+          },
+          "active": {
+            "description": "It is the active revision now.",
+            "type": "boolean"
+          },
+          "restartPending": {
+            "description": "The desired revision is not the active one: the next start activates it.",
+            "type": "boolean"
+          }
+        }
+      },
+      "ConfigBundleFiles": {
+        "description": "The bundle's files: each file's text by its name in the flat bundle directory. Every file must be one the manifest references, and no name may repeat.",
+        "type": "object",
+        "maxProperties": 256,
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "UnsupportedMediaType": {
+        "type": "object",
+        "description": "The request body has a media type the route does not accept.",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "allowed_content_types"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "allowed_content_types": {
+            "description": "The media types accepted.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

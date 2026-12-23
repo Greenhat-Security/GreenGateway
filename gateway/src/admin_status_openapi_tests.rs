@@ -44,8 +44,9 @@ const STATUS_FAMILY_SCHEMAS: [&str; 16] = [
 /// The permissions `ADMIN_PERMISSIONS` names that `/capabilities` never
 /// lists. The schema's `permissions` description says so, and test 4 fails
 /// when that stops being true.
-const PERMISSIONS_CAPABILITIES_OMIT: [&str; 4] = [
+const PERMISSIONS_CAPABILITIES_OMIT: [&str; 5] = [
     "admin:config:read",
+    "admin:config:validate",
     "admin:config:write",
     "admin:config:secrets:write",
     "admin:tools:approvals:review",
@@ -795,6 +796,8 @@ async fn the_admin_openapi_status_schemas_accept_every_body_the_routes_send() {
             schema_name == "AdminError"
                 || schema_name.starts_with("Cluster")
                 || STATUS_FAMILY_SCHEMAS.contains(&schema_name.as_str())
+                || super::admin_config_openapi_tests::CONFIG_FAMILY_SCHEMAS
+                    .contains(&schema_name.as_str())
                 || super::admin_audit_openapi_tests::AUDIT_FAMILY_SCHEMAS
                     .contains(&schema_name.as_str())
                 || super::admin_tokens_openapi_tests::TOKEN_FAMILY_SCHEMAS

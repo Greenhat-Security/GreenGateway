@@ -1,0 +1,234 @@
+//! A ledger's revisions as every report shows them (issue #242): the
+//! gateway's configuration admin API and `ggctl` write and read these
+//! records, so neither can approximate the other's.
+//!
+//! A record holds a revision's opaque ID, its place in the chain, its
+//! operation, actor kind and codes, and its bundle's identity. It never
+//! holds the actor's subject or issuer, and never document content.
+
+use serde::{Deserialize, Serialize};
+
+use super::{Applied, Plan};
+use crate::ledger::{ActorKind, LedgerState, Operation, RevisionSummary};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// One revision.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RevisionRecord {
+    pub revision: String,
+    pub sequence: u64,
+    pub record_hash: String,
+    /// `seed`, `apply` or `rollback`.
+    pub operation: String,
+    /// The revision a rollback restored; absent for any other operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_of: Option<String>,
+    pub actor_kind: String,
+    /// `live` or `restart`.
+    pub activation: String,
+    pub recorded_at_ms: u64,
+    /// The revision was recorded through the admin API, not by an offline
+    /// operator command.
+    pub applied_online: bool,
+    pub changed_sections: Vec<String>,
+    pub risk_codes: Vec<String>,
+    pub bundle: RecordedBundleRecord,
+}
+
+/// The bundle a revision recorded.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecordedBundleRecord {
+    pub api_version: String,
+    pub name: String,
+    pub profile: String,
+    pub source_digest: String,
+}
+
+impl RevisionRecord {
+    pub fn of(summary: &RevisionSummary) -> Self {
+        Self {
+            revision: summary.revision.as_str().to_owned(),
+            sequence: summary.sequence,
+            record_hash: summary.record_hash.clone(),
+            operation: summary.operation.as_str().to_owned(),
+            rollback_of: match &summary.operation {
+                Operation::Rollback { target } => Some(target.as_str().to_owned()),
+                Operation::Seed | Operation::Apply => None,
+            },
+            actor_kind: summary.actor.kind().as_str().to_owned(),
+            activation: summary.activation.as_str().to_owned(),
+            recorded_at_ms: summary.recorded_at_ms,
+            applied_online: summary.actor.kind() != ActorKind::System,
+            changed_sections: summary.codes.changed_sections().to_vec(),
+            risk_codes: summary.codes.risk_codes().to_vec(),
+            bundle: RecordedBundleRecord {
+                api_version: summary.bundle.api_version.as_str().to_owned(),
+                name: summary.bundle.name.clone(),
+                profile: summary.bundle.profile.as_str().to_owned(),
+                source_digest: summary.bundle.source_digest.clone(),
+            },
+        }
+    }
+}
+
+/// A ledger's pointer.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LedgerRecord {
+    /// How many revisions the ledger holds.
+    pub revisions: u64,
+    pub desired: RevisionRecord,
+    /// `null` until a gateway has activated a revision.
+    pub active: Option<String>,
+    /// The desired revision is not the active one: the next start activates
+    /// it.
+    pub restart_pending: bool,
+}
+
+impl LedgerRecord {
+    pub fn of(state: &LedgerState) -> Self {
+        Self {
+            revisions: state.revisions,
+            desired: RevisionRecord::of(&state.desired),
+            active: state.active.as_ref().map(|id| id.as_str().to_owned()),
+            restart_pending: state.restart_pending(),
+        }
+    }
+}
+
+/// `GET /config`: which configuration a gateway serves.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StateRecord {
+    /// `environment`, `bundle` or `ledger`.
+    pub source_mode: String,
+    /// The bundle the process compiled and serves; `null` when the process
+    /// environment is the configuration.
+    pub bundle: Option<ServedBundleRecord>,
+    /// The ledger's pointer; `null` outside ledger mode.
+    pub ledger: Option<LedgerRecord>,
+}
+
+/// The identity of a bundle a gateway compiled.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServedBundleRecord {
+    pub api_version: String,
+    pub source_digest: String,
+    pub semantic_digest: String,
+}
+
+/// `GET /config/revisions`, newest first.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RevisionPageRecord {
+    pub revisions: Vec<RevisionRecord>,
+    /// The `before` of the next page; `null` on the last one.
+    pub next_before: Option<u64>,
+}
+
+/// A plan, as its creator sees it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlanRecord {
+    pub id: String,
+    /// `apply` or `rollback`.
+    pub operation: String,
+    /// The revision a rollback plan restores; absent for an apply plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_of: Option<String>,
+    /// The revision the plan was made against, and the `If-Match` a change
+    /// under it must send.
+    pub base: String,
+    pub base_etag: String,
+    pub source_digest: String,
+    pub semantic_digest: String,
+    /// The redacted semantic diff, in the form `ggctl diff` reports.
+    pub diff: serde_json::Value,
+    pub risk_codes: Vec<String>,
+    /// Whether the admin API can acknowledge every risk code; when not, the
+    /// change goes through the deployment channel.
+    pub acknowledgeable_online: bool,
+    pub changed_sections: Vec<String>,
+    pub required_permissions: Vec<String>,
+    /// `live` or `restart`; `null` when the plan changes nothing.
+    pub activation: Option<String>,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+    pub acknowledgement: Option<AcknowledgementRecord>,
+}
+
+/// An acknowledgement of a plan's risk codes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AcknowledgementRecord {
+    pub risk_codes: Vec<String>,
+    pub expires_at_ms: u64,
+}
+
+impl PlanRecord {
+    /// Fails only if the diff had no JSON form.
+    pub fn of(plan: &Plan) -> serde_json::Result<Self> {
+        let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        Ok(Self {
+            id: plan.id.as_str().to_owned(),
+            operation: plan.operation.as_str().to_owned(),
+            rollback_of: match &plan.operation {
+                Operation::Rollback { target } => Some(target.as_str().to_owned()),
+                Operation::Seed | Operation::Apply => None,
+            },
+            base: plan.base.as_str().to_owned(),
+            base_etag: plan.base_etag.clone(),
+            source_digest: plan.source_digest.clone(),
+            semantic_digest: plan.semantic_digest.clone(),
+            diff: serde_json::to_value(&plan.diff)?,
+            risk_codes: plan.risk_codes.clone(),
+            acknowledgeable_online: plan.acknowledgeable_online(),
+            changed_sections: owned(&plan.changed_sections),
+            required_permissions: owned(&plan.required_permissions),
+            activation: plan.activation.map(|class| class.as_str().to_owned()),
+            created_at_ms: epoch_ms(plan.created_at),
+            expires_at_ms: epoch_ms(plan.expires_at),
+            acknowledgement: plan.acknowledgement.as_ref().map(|acknowledgement| {
+                AcknowledgementRecord {
+                    risk_codes: acknowledgement.risk_codes.clone(),
+                    expires_at_ms: epoch_ms(acknowledgement.expires_at),
+                }
+            }),
+        })
+    }
+}
+
+/// Milliseconds since the Unix epoch, 0 for a time before it.
+fn epoch_ms(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+/// What a change recorded, and where the ledger's pointer is now.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppliedRecord {
+    pub revision: RevisionRecord,
+    /// The answer repeats an earlier request's; nothing new was recorded.
+    pub replayed: bool,
+    pub desired: bool,
+    pub active: bool,
+    pub restart_pending: bool,
+}
+
+impl AppliedRecord {
+    pub fn of(applied: &Applied) -> Self {
+        Self {
+            revision: RevisionRecord::of(&applied.revision),
+            replayed: applied.replayed,
+            desired: applied.desired,
+            active: applied.active,
+            restart_pending: applied.restart_pending,
+        }
+    }
+}

@@ -90,6 +90,9 @@ pub(crate) enum ResourceSource {
     Bundle {
         reference: FileReference,
         schema_version: &'static str,
+        /// Where the `schema_version` scalar starts, for an edit that
+        /// replaces the document with one of another version.
+        schema_version_position: Position,
     },
     /// The existing store is the writer.
     Server,
@@ -470,20 +473,22 @@ fn json_resource(
                 if version.is_none() {
                     checker.report(Code::UnsupportedSchemaVersion, pointer, node);
                 }
-                version
+                version.map(|version| (version, node.position))
             });
             let sha256 = member(members, "sha256").and_then(|node| {
                 digest(checker, node, &pointer.member("sha256"))
                     .map(|sha256| (sha256, node.position))
             });
             let (sha256, sha256_position) = sha256?;
+            let (schema_version, schema_version_position) = schema_version?;
             Some(ResourceSource::Bundle {
                 reference: FileReference {
                     file: file?,
                     sha256,
                     sha256_position,
                 },
-                schema_version: schema_version?,
+                schema_version,
+                schema_version_position,
             })
         }
         _ => {

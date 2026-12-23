@@ -224,7 +224,7 @@ impl AdminClient {
     /// An idempotent `GET` of a JSON document below the admin API base, with
     /// `query` form-encoded. `refusals` names the code for each status the
     /// route defines beyond those every admin route shares.
-    async fn get_json(
+    pub(crate) async fn get_json(
         &self,
         suffix: &str,
         query: &[(&str, &str)],
@@ -279,6 +279,9 @@ impl AdminClient {
                 .http
                 .request(method, url.clone())
                 .header(reqwest::header::ACCEPT, exchange.accept);
+            for (name, value) in exchange.request_headers {
+                request = request.header(*name, *value);
+            }
             if let Some(token) = &self.token {
                 request = request.bearer_auth(token.expose());
             }
@@ -349,6 +352,9 @@ pub(crate) struct Exchange<'a> {
     pub(crate) method: Method,
     /// The path below the admin API base, such as `/policy/validate`.
     pub(crate) path: &'a str,
+    /// Request headers beyond those every request has: a change's
+    /// precondition and idempotency key, each visible ASCII.
+    pub(crate) request_headers: &'a [(&'static str, &'a str)],
     /// A JSON body, sent as these exact bytes.
     pub(crate) body: Option<Vec<u8>>,
     /// The one media type a successful answer may have.
@@ -365,6 +371,7 @@ impl<'a> Exchange<'a> {
         Self {
             method: Method::Get,
             path,
+            request_headers: &[],
             body: None,
             accept: JSON_MEDIA_TYPE,
             headers: &[],

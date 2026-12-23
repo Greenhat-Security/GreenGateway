@@ -41,11 +41,9 @@ use std::{
 
 use gateway_config::{
     bundle::{self, ProductionBundle, ProductionValidators, ReadOptions},
-    ledger::{
-        LedgerActor, LedgerError, LedgerState, Operation, PlanId, RevisionId, RevisionLedger,
-        RevisionSummary,
-    },
+    ledger::{LedgerActor, LedgerError, PlanId, RevisionId, RevisionLedger},
     revisions::{
+        report::{LedgerRecord, RevisionRecord},
         OfflineRollback, Plan, PlanSubject, ProductionCompiler, RevisionError, RevisionService,
     },
     semantic_diff::SemanticDiff,
@@ -67,116 +65,35 @@ pub(crate) const ACTOR_LABEL: &str = "ggctl-ledger";
 
 const HINT_STATE_DIR: &str = "name the standalone state directory with --state-dir";
 
-/// A revision as a report shows it: its opaque ID, place in the chain,
-/// operation, actor kind and codes, and its bundle's identity. Never the
-/// actor's subject or issuer, and never document content.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RevisionRecord {
-    revision: String,
-    sequence: u64,
-    record_hash: String,
-    operation: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rollback_of: Option<String>,
-    actor_kind: &'static str,
-    activation: &'static str,
-    recorded_at_ms: u64,
-    /// The revision was applied online, under a request it records.
-    applied_online: bool,
-    changed_sections: Vec<String>,
-    risk_codes: Vec<String>,
-    bundle: RecordedBundleRecord,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RecordedBundleRecord {
-    api_version: &'static str,
-    name: String,
-    profile: &'static str,
-    source_digest: String,
-}
-
-impl RevisionRecord {
-    fn of(summary: &RevisionSummary) -> Self {
-        Self {
-            revision: summary.revision.as_str().to_owned(),
-            sequence: summary.sequence,
-            record_hash: summary.record_hash.clone(),
-            operation: summary.operation.as_str(),
-            rollback_of: match &summary.operation {
-                Operation::Rollback { target } => Some(target.as_str().to_owned()),
-                Operation::Seed | Operation::Apply => None,
-            },
-            actor_kind: summary.actor.kind().as_str(),
-            activation: summary.activation.as_str(),
-            recorded_at_ms: summary.recorded_at_ms,
-            applied_online: summary.request.is_some(),
-            changed_sections: summary.codes.changed_sections().to_vec(),
-            risk_codes: summary.codes.risk_codes().to_vec(),
-            bundle: RecordedBundleRecord {
-                api_version: summary.bundle.api_version.as_str(),
-                name: summary.bundle.name.clone(),
-                profile: summary.bundle.profile.as_str(),
-                source_digest: summary.bundle.source_digest.clone(),
-            },
-        }
+/// Writes a revision's line of a human report.
+fn write_revision(revision: &RevisionRecord, out: &mut dyn Write, label: &str) -> io::Result<()> {
+    write!(
+        out,
+        "  {label:<15}{} (sequence {}, {}",
+        revision.revision, revision.sequence, revision.operation
+    )?;
+    if let Some(target) = &revision.rollback_of {
+        write!(out, " of {target}")?;
     }
-
-    fn write(&self, out: &mut dyn Write, label: &str) -> io::Result<()> {
-        write!(
-            out,
-            "  {label:<15}{} (sequence {}, {}",
-            self.revision, self.sequence, self.operation
-        )?;
-        if let Some(target) = &self.rollback_of {
-            write!(out, " of {target}")?;
-        }
-        writeln!(out, ", bundle {})", self.bundle.name)
-    }
+    writeln!(out, ", bundle {})", revision.bundle.name)
 }
 
-/// The pointer as a report shows it.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PointerRecord {
-    /// How many revisions the ledger holds.
-    revisions: u64,
-    desired: RevisionRecord,
-    /// `null` until a gateway has activated a revision.
-    active: Option<String>,
-    /// The desired revision is not the active one: the next start activates
-    /// it.
-    restart_pending: bool,
-}
-
-impl PointerRecord {
-    fn of(state: &LedgerState) -> Self {
-        Self {
-            revisions: state.revisions,
-            desired: RevisionRecord::of(&state.desired),
-            active: state.active.as_ref().map(|id| id.as_str().to_owned()),
-            restart_pending: state.restart_pending(),
-        }
-    }
-
-    fn write(&self, out: &mut dyn Write) -> io::Result<()> {
-        self.desired.write(out, "desired")?;
+/// Writes a ledger's pointer as a human report shows it.
+fn write_ledger(ledger: &LedgerRecord, out: &mut dyn Write) -> io::Result<()> {
+    write_revision(&ledger.desired, out, "desired")?;
+    writeln!(
+        out,
+        "  {:<15}{}",
+        "active",
+        ledger.active.as_deref().unwrap_or("none")
+    )?;
+    if ledger.restart_pending {
         writeln!(
             out,
-            "  {:<15}{}",
-            "active",
-            self.active.as_deref().unwrap_or("none")
+            "  the desired revision is not active: a gateway starting from this ledger activates it"
         )?;
-        if self.restart_pending {
-            writeln!(
-                out,
-                "  the desired revision is not active: a gateway starting from this ledger activates it"
-            )?;
-        }
-        Ok(())
     }
+    Ok(())
 }
 
 /// The `ledger seed` result.
@@ -195,7 +112,7 @@ struct SeedResult {
     corruption: Option<&'static str>,
     /// The new ledger's pointer, once seeded.
     #[serde(skip_serializing_if = "Option::is_none")]
-    ledger: Option<PointerRecord>,
+    ledger: Option<LedgerRecord>,
 }
 
 /// The `ledger verify` result.
@@ -208,7 +125,7 @@ struct VerifyResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     corruption: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    ledger: Option<PointerRecord>,
+    ledger: Option<LedgerRecord>,
 }
 
 /// The `ledger rollback` result.
@@ -227,7 +144,7 @@ struct RollbackResult {
     revision: Option<RevisionRecord>,
     /// The ledger's pointer, once rolled back.
     #[serde(skip_serializing_if = "Option::is_none")]
-    ledger: Option<PointerRecord>,
+    ledger: Option<LedgerRecord>,
 }
 
 /// A rollback plan as a report shows it.
@@ -333,7 +250,7 @@ fn seed_ledger(
     match seeded {
         Ok(state) => {
             result.seeded = true;
-            result.ledger = Some(PointerRecord::of(&state));
+            result.ledger = Some(LedgerRecord::of(&state));
             vec![Diagnostic::new(Code::GatewayRecompilesAtStart).into()]
         }
         Err(error) => {
@@ -352,7 +269,7 @@ fn human_seed(result: &SeedResult, out: &mut dyn Write) -> io::Result<()> {
         (Some(ledger), Some(bundle)) if result.seeded => {
             writeln!(out, "{title}: seeded a new configuration ledger")?;
             bundle.write_details(out)?;
-            ledger.write(out)
+            write_ledger(ledger, out)
         }
         _ if result.valid => writeln!(out, "{title}: valid, no ledger was seeded"),
         _ => writeln!(out, "{title}: invalid, no ledger was seeded"),
@@ -377,7 +294,7 @@ pub(crate) fn verify(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
         Ok(held) => match RevisionLedger::inspect(&held) {
             Ok(state) => {
                 result.verified = true;
-                result.ledger = Some(PointerRecord::of(&state));
+                result.ledger = Some(LedgerRecord::of(&state));
                 vec![Diagnostic::new(Code::GatewayRecompilesAtStart).into()]
             }
             Err(error) => {
@@ -400,7 +317,7 @@ pub(crate) fn verify(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
                     ledger.revisions,
                     if ledger.revisions == 1 { "" } else { "s" }
                 )?;
-                ledger.write(out)
+                write_ledger(ledger, out)
             }
             None => match result.corruption {
                 Some(class) => writeln!(out, "configuration ledger corrupt ({class})"),
@@ -507,7 +424,7 @@ fn roll_back(
         Ok((applied, state)) => {
             result.rolled_back = true;
             result.revision = Some(RevisionRecord::of(&applied.revision));
-            result.ledger = Some(PointerRecord::of(&state));
+            result.ledger = Some(LedgerRecord::of(&state));
             diagnostics.push(Diagnostic::new(Code::GatewayRecompilesAtStart).into());
         }
         Err(error) => diagnostics.extend(revision_diagnostics(&error, revision_position, result)),
@@ -537,8 +454,8 @@ fn human_rollback(result: &RollbackResult, out: &mut dyn Write) -> io::Result<()
                 out,
                 "rolled back: a new forward revision restores that content"
             )?;
-            revision.write(out, "revision")?;
-            ledger.write(out)
+            write_revision(revision, out, "revision")?;
+            write_ledger(ledger, out)
         }
         _ if !plan.unacknowledged.is_empty() => writeln!(
             out,

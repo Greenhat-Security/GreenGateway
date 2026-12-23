@@ -2,6 +2,7 @@
 //! #242; ADR-0008, "Resource ownership"): the bundle's policy decides, its
 //! documents are readable, and no route can change them.
 use super::*;
+use gateway_config::revisions::ADMIN_CONFIG_WRITE;
 use gateway_config::{
     bundle::{
         read_bundle_files, sha256_pin, FileName, ProductionBundle, ProductionValidators,
@@ -19,7 +20,7 @@ const TOOLS: &str = r#"{"schema_version": "0.1.0", "tools": []}"#;
 
 /// Denies by default, so a request that reaches a handler shows the bundled
 /// policy is the one enforced.
-fn policy() -> String {
+pub(super) fn policy() -> String {
     json!({
         "schema_version": "0.1.0",
         "id": "bundled-policy",
@@ -27,6 +28,8 @@ fn policy() -> String {
         "roles": {
             "owner": {"permissions": [
                 ADMIN_CONFIG_READ_PERMISSION,
+                ADMIN_CONFIG_VALIDATE_PERMISSION,
+                ADMIN_CONFIG_WRITE,
                 ADMIN_STATUS_READ_PERMISSION,
                 ADMIN_POLICY_READ_PERMISSION,
                 ADMIN_POLICY_WRITE_PERMISSION,
@@ -34,6 +37,12 @@ fn policy() -> String {
                 ADMIN_SUGGESTIONS_WRITE_PERMISSION,
                 ADMIN_TOOLS_READ_PERMISSION,
                 ADMIN_TOOLS_WRITE_PERMISSION
+            ]},
+            "stager": {"permissions": [
+                ADMIN_CONFIG_READ_PERMISSION,
+                ADMIN_CONFIG_VALIDATE_PERMISSION,
+                ADMIN_CONFIG_WRITE,
+                ADMIN_STATUS_READ_PERMISSION
             ]},
             "viewer": {"permissions": [ADMIN_STATUS_READ_PERMISSION]}
         },
@@ -51,8 +60,11 @@ fn authority() -> Arc<config::bundle::BundleAuthority> {
 }
 
 /// A standalone bundle that brings its policy and tools.
-fn standalone() -> ProductionBundle {
-    let policy = policy();
+pub(super) fn standalone() -> ProductionBundle {
+    read(standalone_files(&policy()))
+}
+
+pub(super) fn standalone_files(policy: &str) -> BTreeMap<FileName, Vec<u8>> {
     let manifest = format!(
         concat!(
             "apiVersion: greengateway.dev/v1alpha1\n",
@@ -70,10 +82,10 @@ fn standalone() -> ProductionBundle {
         sha256_pin(policy.as_bytes()),
         sha256_pin(TOOLS.as_bytes()),
     );
-    read(&[
+    named(&[
         ("bundle.yaml", &manifest),
         ("deployment.yaml", DEPLOYMENT),
-        ("policy.json", &policy),
+        ("policy.json", policy),
         ("tools.json", TOOLS),
     ])
 }
@@ -95,18 +107,22 @@ pub(super) fn cluster_authority() -> Arc<config::bundle::BundleAuthority> {
         ),
         sha256_pin(deployment.as_bytes()),
     );
-    let bundle = read(&[("bundle.yaml", &manifest), ("deployment.yaml", &deployment)]);
+    let files = named(&[("bundle.yaml", &manifest), ("deployment.yaml", &deployment)]);
+    let bundle = read(files);
     config::bundle::BundleAuthority::new(bundle, None).expect("every document has a normal form")
 }
 
-fn read(files: &[(&str, &str)]) -> ProductionBundle {
-    let files: BTreeMap<_, _> = files
+fn named(files: &[(&str, &str)]) -> BTreeMap<FileName, Vec<u8>> {
+    files
         .iter()
         .map(|(name, text)| {
             let name = FileName::parse(name).expect("a valid name");
             (name, text.as_bytes().to_vec())
         })
-        .collect();
+        .collect()
+}
+
+fn read(files: BTreeMap<FileName, Vec<u8>>) -> ProductionBundle {
     let report = read_bundle_files(files, ReadOptions::default(), &ProductionValidators);
     report
         .bundle
@@ -173,10 +189,9 @@ async fn every_write_to_a_bundled_resource_is_refused_after_authorization() {
     }
 }
 
-/// Ledger mode serves the same documents and refuses the same writes, with
-/// its own reason and source mode.
-#[tokio::test]
-async fn a_ledger_revisions_documents_are_read_only() {
+/// The configuration of a gateway serving the first revision of a new
+/// ledger, and the state directory to remove afterwards.
+pub(super) fn ledger_config() -> (config::Config, std::path::PathBuf) {
     let root =
         std::env::temp_dir().join(format!("gg-ledger-mode-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir(&root).expect("the directory should be created");
@@ -191,37 +206,16 @@ async fn a_ledger_revisions_documents_are_read_only() {
     .expect("a seed");
     let mut config = test_config(Vec::new());
     config.auth_enabled = false;
-    config.bundle = config::bundle::BundleAuthority::from_ledger(
+    let authority = config::bundle::BundleAuthority::from_ledger(
         standalone(),
         directory,
         ledger,
         seed.revision,
-    );
-    assert!(config.bundle.is_some());
-    let router = status_router(config, Instant::now());
-    for uri in ["/v1/admin/policy", "/v1/admin/tools"] {
-        let (status, _) = call(&router, Method::GET, uri, "owner").await;
-        assert_eq!(status, StatusCode::OK, "{uri}");
-    }
-    for (method, uri) in [
-        (Method::PUT, "/v1/admin/policy"),
-        (Method::POST, "/v1/admin/tools/openapi/register"),
-    ] {
-        let (status, body) = call(&router, method, uri, "owner").await;
-        assert_eq!(status, StatusCode::CONFLICT, "{uri}: {body}");
-        assert_eq!(body["reason"], "config_source_read_only", "{uri}");
-    }
-    let (status, body) = call(
-        &router,
-        Method::GET,
-        CONFIG_CAPABILITIES_ADMIN_ROUTE,
-        "owner",
     )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["sourceMode"], "ledger");
-    drop(router);
-    std::fs::remove_dir_all(root).expect("the directory should be removed");
+    .expect("every document has a normal form");
+    authority.record_activation().expect("the seed activates");
+    config.bundle = Some(authority);
+    (config, root)
 }
 
 #[tokio::test]
@@ -246,7 +240,7 @@ async fn bundled_documents_are_served_and_the_source_is_reported() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         capabilities::read(body.to_string().as_bytes()),
-        Ok(GatewayCapabilities::read_only(
+        Ok(GatewayCapabilities::serving(
             env!("CARGO_PKG_VERSION"),
             SourceMode::Bundle
         ))

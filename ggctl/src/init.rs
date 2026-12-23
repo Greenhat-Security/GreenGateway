@@ -1,5 +1,6 @@
 //! `ggctl init --profile PROFILE --output DIR [--answers FILE]
-//! [--format human|json]` (issue #242 PR 6; ADR-0008, "Initialization
+//! [--format human|json]`, and with `--web` in place of `--answers` the
+//! first-run wizard (issue #242 PR 6; ADR-0008, "Initialization
 //! profiles" and "Bootstrap model").
 //!
 //! The bundle comes from `gateway_config::bundle::init`, the generator
@@ -12,11 +13,15 @@
 //! account can change on Unix), because it decides which issuer the operator
 //! role trusts. Nothing written holds a secret, nothing is started or
 //! deployed, and no network request is made. The browser wizard
-//! (`init --web`) is a later #242 slice.
+//! (`init --web`, [`web`]) only takes the answers another way: it listens on
+//! loopback and makes no request either.
+
+mod web;
 
 use std::{
     io::{self, Write},
     path::Path,
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use gateway_config::bundle::{
@@ -34,13 +39,18 @@ use crate::{
     validate::{self, BundleRecord},
 };
 
+const HINT_PROFILE: &str = "give --profile production, migration or development, or --web";
+const HINT_CODE_FILE: &str = "--code-file is for the setup code of --web";
+
 /// The `init` result.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct InitResult {
     /// The bundle is at the `--output` directory.
     created: bool,
-    profile: &'static str,
+    /// Absent when the wizard ended before a profile was chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile: Option<&'static str>,
     /// Present once the answers were read.
     #[serde(skip_serializing_if = "Option::is_none")]
     topology: Option<&'static str>,
@@ -53,46 +63,56 @@ struct InitResult {
 }
 
 pub(crate) fn run(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
-    let (Some((_, profile)), Some((output_position, output))) =
-        (invocation.text("--profile"), invocation.value("--output"))
-    else {
+    let Some((output_position, output)) = invocation.value("--output") else {
         return report::error(io, Diagnostic::new(Code::MissingArgument));
     };
     // The parser accepted only a profile name.
-    let Some(profile) = Profile::ALL
-        .iter()
-        .copied()
-        .find(|candidate| candidate.as_str() == profile)
-    else {
-        return report::error(io, Diagnostic::new(Code::InvalidValue));
-    };
-    let mut diagnostics = Vec::new();
-    let answers = match invocation.value("--answers") {
-        None => Some(Answers::default()),
-        Some((position, path)) => read_answers(Path::new(path), position, &mut diagnostics),
-    };
-    let mut result = InitResult {
-        created: false,
-        profile: profile.as_str(),
-        topology: answers.as_ref().map(|answers| answers.topology().as_str()),
-        operator: answers.as_ref().map(|answers| answers.operator().is_some()),
-        bundle: None,
-    };
-    if let Some(answers) = &answers {
-        let files = init::scaffold(profile, answers);
-        match output::write_new_bundle(Path::new(output), &files) {
-            Ok(read) => {
-                result.created = true;
-                result.bundle = BundleRecord::of(&read);
-            }
-            Err(error) => {
-                if let WriteError::Invalid(read) = &error {
-                    diagnostics.extend(validate::diagnostics(read));
-                }
-                diagnostics.push(Diagnostic::at(error.code(), output_position).into());
-            }
+    let profile = invocation.text("--profile").and_then(|(_, given)| {
+        Profile::ALL
+            .iter()
+            .copied()
+            .find(|candidate| candidate.as_str() == given)
+    });
+    let (result, diagnostics) = if invocation.flag("--web").is_some() {
+        if let Some((position, _)) = invocation.value("--answers") {
+            return report::error(io, Diagnostic::at(Code::ConflictingOptions, position));
         }
-    }
+        let code_file = invocation
+            .value("--code-file")
+            .map(|(position, path)| (position, Path::new(path)));
+        match wizard(profile, Path::new(output), output_position, code_file, io) {
+            Ok(created) => created,
+            Err(diagnostic) => (InitResult::default(), vec![diagnostic.into()]),
+        }
+    } else {
+        if let Some((position, _)) = invocation.value("--code-file") {
+            return report::error(
+                io,
+                Diagnostic::at(Code::ConflictingOptions, position).with_hint(HINT_CODE_FILE),
+            );
+        }
+        let Some(profile) = profile else {
+            return report::error(
+                io,
+                Diagnostic::new(Code::MissingArgument).with_hint(HINT_PROFILE),
+            );
+        };
+        let mut diagnostics = Vec::new();
+        let answers = match invocation.value("--answers") {
+            None => Some(Answers::default()),
+            Some((position, path)) => read_answers(Path::new(path), position, &mut diagnostics),
+        };
+        match answers {
+            Some(answers) => create(profile, &answers, Path::new(output), output_position),
+            None => (
+                InitResult {
+                    profile: Some(profile.as_str()),
+                    ..InitResult::default()
+                },
+                diagnostics,
+            ),
+        }
+    };
     report::finish_report(
         io,
         Format::of(invocation),
@@ -101,6 +121,70 @@ pub(crate) fn run(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
         &diagnostics,
         human,
     )
+}
+
+/// Writes the bundle for `profile` and `answers`.
+fn create(
+    profile: Profile,
+    answers: &Answers,
+    output: &Path,
+    output_position: usize,
+) -> (InitResult, Vec<ReportDiagnostic>) {
+    let mut result = InitResult {
+        created: false,
+        profile: Some(profile.as_str()),
+        topology: Some(answers.topology().as_str()),
+        operator: Some(answers.operator().is_some()),
+        bundle: None,
+    };
+    let mut diagnostics = Vec::new();
+    match output::write_new_bundle(output, &init::scaffold(profile, answers)) {
+        Ok(read) => {
+            result.created = true;
+            result.bundle = BundleRecord::of(&read);
+        }
+        Err(error) => {
+            if let WriteError::Invalid(read) = &error {
+                diagnostics.extend(validate::diagnostics(read));
+            }
+            diagnostics.push(Diagnostic::at(error.code(), output_position).into());
+        }
+    }
+    (result, diagnostics)
+}
+
+/// Runs the wizard until it wrote the bundle or ended without one.
+fn wizard(
+    profile: Option<Profile>,
+    output: &Path,
+    output_position: usize,
+    code_file: Option<(usize, &Path)>,
+    io: &mut Io<'_>,
+) -> Result<(InitResult, Vec<ReportDiagnostic>), Diagnostic> {
+    // Found out now, not after the form was filled in.
+    output::check_destination(output)
+        .map_err(|error| Diagnostic::at(error.code(), output_position))?;
+    let created = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&created);
+    let destination = output.to_owned();
+    let write = Box::new(move |profile, answers: &Answers| {
+        let made = create(profile, answers, &destination, output_position);
+        let written = made.0.created;
+        *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(made);
+        written
+    });
+    let end = web::run(profile.unwrap_or(Profile::Production), code_file, write, io)?;
+    let made = created
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    match (end, made) {
+        (_, Some(made)) => Ok(made),
+        (web::End::Refused(code), None) => Err(Diagnostic::new(code)),
+        (web::End::Finished | web::End::NotWritten, None) => {
+            Err(Diagnostic::new(Code::WizardUnavailable))
+        }
+    }
 }
 
 fn human(result: &InitResult, out: &mut dyn Write) -> io::Result<()> {
