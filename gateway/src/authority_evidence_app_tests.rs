@@ -2590,6 +2590,36 @@ pub(super) async fn abandon_once_committed(
     }
 }
 
+/// The answer to `request` once a cluster replica admits it: its status,
+/// headers and JSON body.
+///
+/// A change moves the security revision, and the next request waits for the
+/// replica to install it, at most the revision gate's 250 ms. A loaded host
+/// can take longer, and the gate then refuses with `503 policy state
+/// unavailable` before any handler runs, so nothing was changed, reserved or
+/// recorded and the same request is sent again. Every other answer is
+/// returned as it is, and so is that refusal once it has lasted 30 seconds.
+#[cfg(feature = "postgres")]
+async fn admitted(
+    router: &Router,
+    request: impl Fn() -> Request<Body>,
+) -> (StatusCode, HeaderMap, Value) {
+    const PATIENCE: Duration = Duration::from_secs(30);
+    let started = Instant::now();
+    loop {
+        let response = router.clone().oneshot(request()).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = json_body(response).await;
+        let refused_by_the_gate = status == StatusCode::SERVICE_UNAVAILABLE
+            && body == json!({"error": "policy state unavailable"});
+        if !refused_by_the_gate || started.elapsed() > PATIENCE {
+            return (status, headers, body);
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// The status, ETag and body of `GET` on `route` once `settled` accepts
 /// them, or the last answer after five seconds.
 async fn settled_get(
@@ -3057,20 +3087,21 @@ mod cluster_connection_keys {
         if_match: Option<&str>,
         key: Option<&str>,
     ) -> (StatusCode, HeaderMap, Value) {
-        let mut request = connection_admin_request(method, uri, None, body, if_match, false);
-        request.headers_mut().insert(
-            header::AUTHORIZATION,
-            format!("Bearer {token}").parse().unwrap(),
-        );
-        if let Some(key) = key {
+        admitted(router, || {
+            let mut request =
+                connection_admin_request(method.clone(), uri, None, body.clone(), if_match, false);
+            request.headers_mut().insert(
+                header::AUTHORIZATION,
+                format!("Bearer {token}").parse().unwrap(),
+            );
+            if let Some(key) = key {
+                request
+                    .headers_mut()
+                    .insert("idempotency-key", key.parse().unwrap());
+            }
             request
-                .headers_mut()
-                .insert("idempotency-key", key.parse().unwrap());
-        }
-        let response = router.clone().oneshot(request).await.unwrap();
-        let status = response.status();
-        let headers = response.headers().clone();
-        (status, headers, json_body(response).await)
+        })
+        .await
     }
 
     fn disabled_connection(display_name: &str) -> String {
@@ -4932,24 +4963,26 @@ mod cluster_token_keys {
         body: Option<String>,
         key: Option<&str>,
     ) -> (StatusCode, Option<String>, Value) {
-        let mut request = connection_admin_request(method, uri, None, body, None, false);
-        request.headers_mut().insert(
-            header::AUTHORIZATION,
-            format!("Bearer {token}").parse().unwrap(),
-        );
-        if let Some(key) = key {
+        let (status, headers, body) = admitted(router, || {
+            let mut request =
+                connection_admin_request(method.clone(), uri, None, body.clone(), None, false);
+            request.headers_mut().insert(
+                header::AUTHORIZATION,
+                format!("Bearer {token}").parse().unwrap(),
+            );
+            if let Some(key) = key {
+                request
+                    .headers_mut()
+                    .insert("idempotency-key", key.parse().unwrap());
+            }
             request
-                .headers_mut()
-                .insert("idempotency-key", key.parse().unwrap());
-        }
-        let response = router.clone().oneshot(request).await.unwrap();
-        let status = response.status();
-        let cache_control = response
-            .headers()
+        })
+        .await;
+        let cache_control = headers
             .get(header::CACHE_CONTROL)
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        (status, cache_control, json_body(response).await)
+        (status, cache_control, body)
     }
 
     async fn token_reservations(pool: &deadpool_postgres::Pool) -> Vec<(String, String)> {
