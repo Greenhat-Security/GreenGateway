@@ -8,9 +8,13 @@ import {
   CONTAINER_PORT,
   type GreenGatewayWorkerEnv,
 } from "./config";
+import { containerInstances, InstancePicker } from "./instances";
+
+const READINESS_TIMEOUT_MS = 2_000;
 
 export interface Env extends GreenGatewayWorkerEnv {
   GREENGATEWAY_CONTAINER: DurableObjectNamespace<GreenGatewayContainer>;
+  GATEWAY_CONTAINER_INSTANCES?: string;
 }
 
 export class GreenGatewayContainer extends Container<Env> {
@@ -18,10 +22,47 @@ export class GreenGatewayContainer extends Container<Env> {
   sleepAfter = "10m";
   pingEndpoint = CONTAINER_PING_ENDPOINT;
 
+  private readonly alwaysOn: boolean;
+  private starting: Promise<void> | undefined;
+
   constructor(ctx: DurableObjectState<{}>, env: Env) {
     super(ctx, env, {
       envVars: buildGreenGatewayContainerEnv(env),
     });
+    this.alwaysOn = containerInstances(env) > 1;
+  }
+
+  /// Whether this container's gateway accepts work now, by its own `/readyz`.
+  /// A container that is not up is started in the background, so the caller
+  /// can use another one meanwhile.
+  async ready(): Promise<boolean> {
+    const { status } = await this.getState();
+    if (this.ctx.container?.running !== true || status !== "healthy") {
+      this.starting ??= this.startAndWaitForPorts()
+        .catch((error: unknown) => {
+          console.error("GreenGateway container did not start", error);
+        })
+        .finally(() => {
+          this.starting = undefined;
+        });
+      this.ctx.waitUntil(this.starting);
+      return false;
+    }
+    const response = await this.containerFetch("http://localhost/readyz", {
+      signal: AbortSignal.timeout(READINESS_TIMEOUT_MS),
+    });
+    await response.body?.cancel();
+    return response.ok;
+  }
+
+  /// One container sleeps when idle, as it always has. Several are there to
+  /// cover for each other, so they stay up.
+  override async onActivityExpired(): Promise<void> {
+    if (this.alwaysOn) {
+      this.renewActivityTimeout();
+      return;
+    }
+    await super.onActivityExpired();
   }
 
   override onStart(): void {
@@ -38,10 +79,21 @@ export class GreenGatewayContainer extends Container<Env> {
   }
 }
 
+const picker = new InstancePicker();
+
+async function gatewayContainer(env: Env) {
+  const instances = containerInstances(env);
+  if (instances === 1) {
+    return getContainer(env.GREENGATEWAY_CONTAINER);
+  }
+  const instance = (index: number) =>
+    getContainer(env.GREENGATEWAY_CONTAINER, `instance-${index}`);
+  return instance(await picker.pick(instances, (index) => instance(index).ready()));
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    return getContainer(env.GREENGATEWAY_CONTAINER).fetch(
-      withForwardedClientIdentity(request),
-    );
+    const container = await gatewayContainer(env);
+    return container.fetch(withForwardedClientIdentity(request));
   },
 } satisfies ExportedHandler<Env>;

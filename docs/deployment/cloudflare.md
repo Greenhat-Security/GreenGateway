@@ -103,7 +103,22 @@ Keyring settings can then name files in that directory through `CONNECTION_SECRE
 
    Admin login needs `ADMIN_LOGIN_KEYRING` in the same form. If the database's certificate comes from a private authority, add its PEM as another file and name it in `DATABASE_TLS_CA_FILE`.
 
-This Worker sends every request to one container, so cluster mode here adds durable state, not more capacity or a standby. It has not been qualified on Cloudflare yet; treat it as evaluation until [a qualification run](qualification.md) says otherwise.
+Cluster mode has not been qualified on Cloudflare yet; treat it as evaluation until [a qualification run](qualification.md) says otherwise.
+
+### Several containers
+
+The Worker sends every request to one container, which sleeps after ten idle minutes. In cluster mode you can run more, for capacity and so that one can stop without an outage:
+
+```json
+"GATEWAY_CONTAINER_INSTANCES": "2"
+```
+
+The value is a whole number from 1 to 20, at or below `max_instances` in `wrangler.jsonc`. The Worker reads it itself and does not forward it. Above 1 it refuses to serve unless `STATE_BACKEND` is `postgres`, because standalone containers would each keep their own policy, sessions, rate limits and audit record.
+
+- Each request goes to a randomly chosen container whose `/readyz` answers `200`. The Worker reuses an answer for two seconds, so a container that has just failed can still be chosen for that long, and it does not send a failed request again. When none is ready, the request goes to the first choice and gets that container's own answer.
+- The containers stay up instead of sleeping, so you pay for them continuously. Each starts when the Worker first tries it, and one that stops starts again when the Worker next tries it.
+- Every container opens its own connection pool. Size `DATABASE_POOL_MAX` for the whole set, as [pool sizing](pool-sizing.md) describes.
+- There is no automatic scaling, and Cloudflare chooses where each container runs. Changing the count is a deploy.
 
 These values are passed to the container when it starts. If you change a Worker variable after the container is already running, redeploy or restart the container before relying on the new value.
 
