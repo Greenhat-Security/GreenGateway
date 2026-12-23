@@ -230,7 +230,7 @@ async fn ledger_mode_reports_the_pointer_and_pages_through_the_history() {
 async fn other_modes_have_no_revisions() {
     let mut bundle = test_config(Vec::new());
     bundle.auth_enabled = false;
-    bundle.bundle = config::bundle::BundleAuthority::new(standalone(), None);
+    bundle.bundle = config::bundle::BundleAuthority::new(standalone(), None, None);
     let file = TempPolicyFile::new(&policy());
     let mut environment = test_config(Vec::new());
     environment.auth_enabled = false;

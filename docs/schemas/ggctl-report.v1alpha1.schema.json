@@ -995,6 +995,7 @@
           "required": [
             "sourceMode",
             "bundle",
+            "drift",
             "ledger"
           ],
           "properties": {
@@ -1032,6 +1033,10 @@
                   "type": "null"
                 }
               ]
+            },
+            "drift": {
+              "description": "How the gateway's mounted bundle compares with the one it serves; null outside bundle mode, or when the gateway does not report it.",
+              "enum": ["none", "changed", "unreadable", null]
             },
             "ledger": {
               "description": "The ledger's pointer; null outside ledger mode.",

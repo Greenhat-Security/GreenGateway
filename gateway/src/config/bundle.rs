@@ -23,15 +23,19 @@
 
 use std::{
     fmt,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc, Mutex, MutexGuard, PoisonError,
+    },
     time::SystemTime,
 };
 
 use arc_swap::ArcSwap;
 use gateway_config::{
     bundle::{
-        read_bundle_files, BundledResource, FileRole, ProductionBundle, ProductionValidators,
-        ReadOptions, SourceFile,
+        compare_mounted, read_bundle_files, BundledResource, FileRole, MountState,
+        ProductionBundle, ProductionValidators, ReadOptions, SourceFile,
     },
     capabilities::SourceMode,
     ledger::{LedgerActor, RevisionId, RevisionLedger, RevisionSummary},
@@ -52,6 +56,45 @@ pub struct BundleAuthority {
     state_directory: Option<StateDirectory>,
     owns_resources: bool,
     ledger: Option<Mutex<ConfigRevisions>>,
+    mount: Option<Mount>,
+}
+
+/// The directory a bundle was read from, and how it compared with the served
+/// bundle when it was last read.
+struct Mount {
+    directory: PathBuf,
+    drift: AtomicU8,
+}
+
+/// Whether the mounted bundle still is the one this process serves. A
+/// difference is reported and changes nothing: the next start serves, or
+/// refuses, what is mounted then.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub(crate) enum MountDrift {
+    None = 0,
+    Changed = 1,
+    Unreadable = 2,
+}
+
+impl MountDrift {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Changed => "changed",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+impl Mount {
+    fn drift(&self) -> MountDrift {
+        match self.drift.load(Ordering::Relaxed) {
+            0 => MountDrift::None,
+            1 => MountDrift::Changed,
+            _ => MountDrift::Unreadable,
+        }
+    }
 }
 
 /// One generation of the bundle, as this process serves it.
@@ -79,12 +122,14 @@ pub struct BundledTools {
 impl BundleAuthority {
     /// Takes over the resources of a bundle the reader accepted. `None` when
     /// a document it validated has no normal form, which no accepted
-    /// document should lack; the gateway does not start then.
+    /// document should lack; the gateway does not start then. `mount` is the
+    /// directory the bundle was read from.
     pub(crate) fn new(
         bundle: ProductionBundle,
         state_directory: Option<StateDirectory>,
+        mount: Option<PathBuf>,
     ) -> Option<Arc<Self>> {
-        Self::build(bundle, state_directory, None)
+        Self::build(bundle, state_directory, None, mount)
     }
 
     /// The authority of a gateway serving `revision`, whose stored content
@@ -96,13 +141,19 @@ impl BundleAuthority {
         revision: RevisionId,
     ) -> Option<Arc<Self>> {
         let ledger = RevisionService::new(ledger, ProductionCompiler);
-        Self::build(bundle, Some(state_directory), Some((ledger, revision)))
+        Self::build(
+            bundle,
+            Some(state_directory),
+            Some((ledger, revision)),
+            None,
+        )
     }
 
     fn build(
         bundle: ProductionBundle,
         state_directory: Option<StateDirectory>,
         ledger: Option<(ConfigRevisions, RevisionId)>,
+        mount: Option<PathBuf>,
     ) -> Option<Arc<Self>> {
         let semantic_digest = bundle_semantic_digest(&bundle)?;
         let (ledger, revision) = ledger.unzip();
@@ -111,7 +162,33 @@ impl BundleAuthority {
             state_directory,
             owns_resources: !bundle.deployment.cluster,
             ledger: ledger.map(Mutex::new),
+            mount: mount.map(|directory| Mount {
+                directory,
+                drift: AtomicU8::new(MountDrift::None as u8),
+            }),
         }))
+    }
+
+    /// How the mounted bundle compared with the served one when it was last
+    /// read; `None` in ledger mode, which mounts none.
+    pub(crate) fn drift(&self) -> Option<MountDrift> {
+        self.mount.as_ref().map(Mount::drift)
+    }
+
+    /// Reads the mounted bundle again, and answers with what
+    /// [`Self::drift`] reports from now on and whether that is news. It
+    /// changes nothing this process serves.
+    ///
+    /// Blocking: it reads the bundle's files.
+    pub(crate) fn check_mount(&self) -> Option<(MountDrift, bool)> {
+        let mount = self.mount.as_ref()?;
+        let drift = match compare_mounted(&mount.directory, &self.served().files) {
+            MountState::Unchanged => MountDrift::None,
+            MountState::Changed => MountDrift::Changed,
+            MountState::Unreadable => MountDrift::Unreadable,
+        };
+        let before = mount.drift.swap(drift as u8, Ordering::Relaxed);
+        Some((drift, before != drift as u8))
     }
 
     /// What this process serves now. Read once for one answer: an edit may

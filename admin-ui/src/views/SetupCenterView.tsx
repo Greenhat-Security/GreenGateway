@@ -106,13 +106,19 @@ const CHECKS: Record<string, { label: string; fix: string }> = {
   },
   configuration_active: {
     label: 'The newest configuration is active',
-    fix: 'Restart the gateway to activate the newest recorded revision.',
+    fix: 'Restart the gateway to serve the newest configuration.',
   },
+};
+
+// Where one check fails in ways with different fixes.
+const FIXES: Record<string, string> = {
+  mounted_bundle_unreadable:
+    'The mounted bundle cannot be read, so the gateway would not start again. Mount a complete bundle.',
 };
 
 const SKIPPED: Record<string, string> = {
   connections_not_checked: 'This gateway can take its upstreams from connections, which are not counted here.',
-  not_ledger_mode: 'Applies only to a gateway in ledger mode.',
+  environment_mode: 'A gateway configured by its environment cannot tell whether its settings have changed.',
 };
 
 const UNRESOLVED: Record<string, string> = {
@@ -583,7 +589,7 @@ export function SetupCenterView() {
 }
 
 function SourceFacts({ state }: { state: ConfigState }) {
-  const { bundle, ledger } = state;
+  const { bundle, drift, ledger } = state;
   return (
     <>
       <dl className="mcp-clients-facts">
@@ -608,6 +614,14 @@ function SourceFacts({ state }: { state: ConfigState }) {
           </Fact>
         ) : null}
       </dl>
+      {drift === 'changed' ? (
+        <div className="alert warning" role="status">
+          <p>
+            The mounted bundle has changed since this gateway started, and it still serves the earlier one. Restart
+            it to serve the new bundle.
+          </p>
+        </div>
+      ) : null}
       {ledger?.restartPending ? (
         <div className="alert warning" role="status">
           <RestartNeeded />
@@ -656,7 +670,7 @@ function Readiness({ checks }: { checks: SetupCheck[] }) {
             </span>
             <div>
               <strong>{CHECKS[check.id]?.label ?? check.id}</strong>
-              {check.status === 'warning' ? <p>{CHECKS[check.id]?.fix ?? check.reason}</p> : null}
+              {check.status === 'warning' ? <p>{FIXES[check.reason] ?? CHECKS[check.id]?.fix ?? check.reason}</p> : null}
               {check.status === 'skipped' ? <p>{SKIPPED[check.reason] ?? check.reason}</p> : null}
             </div>
           </li>

@@ -16,6 +16,9 @@ pub const SQLITE_STORAGE_CHECKS_TOTAL: &str = "greengateway_sqlite_storage_check
 /// Last security-store check succeeded and is no more than 45 seconds old.
 pub const SQLITE_STORAGE_HEALTHY: &str = "greengateway_sqlite_storage_healthy";
 pub const SQLITE_STORAGE_CHECK_AGE_SECONDS: &str = "greengateway_sqlite_storage_check_age_seconds";
+/// In bundle mode, 1 while the mounted bundle differs from the served one, by
+/// reason (`changed` or `unreadable`), and 0 otherwise.
+pub const CONFIG_BUNDLE_DRIFT: &str = "greengateway_config_bundle_drift";
 /// Last SQLite audit flush succeeded. A later success recovers this gauge;
 /// dropped-event counters retain the history of loss.
 pub const AUDIT_SQLITE_HEALTHY: &str = "greengateway_audit_sqlite_healthy";

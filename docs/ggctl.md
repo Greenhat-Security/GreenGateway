@@ -436,7 +436,7 @@ Exit codes: `0` planned or recorded, `2` for a malformed plan ID, ETag or revisi
 
 ### `status` and `history`
 
-`status` reports the gateway's source mode, the digests of the bundle it serves and, in ledger mode, the desired and active revisions and whether a restart is pending. `history` lists the ledger's revisions, newest first: 20, or `--limit N` up to 1000. It lists nothing outside ledger mode. Both only read, need `admin:config:read`, and exit `0` when they could.
+`status` reports the gateway's source mode, the digests of the bundle it serves, in bundle mode whether the mounted bundle [has changed since](configuration.md#configuration-drift), and, in ledger mode, the desired and active revisions and whether a restart is pending. `history` lists the ledger's revisions, newest first: 20, or `--limit N` up to 1000. It lists nothing outside ledger mode. Both only read, need `admin:config:read`, and exit `0` when they could.
 
 ### `export`
 

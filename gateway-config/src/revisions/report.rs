@@ -113,6 +113,11 @@ pub struct StateRecord {
     /// The bundle the process compiled and serves; `null` when the process
     /// environment is the configuration.
     pub bundle: Option<ServedBundleRecord>,
+    /// How the mounted bundle compares with the served one: `none`,
+    /// `changed` or `unreadable`. `null` outside bundle mode, and absent from
+    /// a gateway that does not report it.
+    #[serde(default)]
+    pub drift: Option<String>,
     /// The ledger's pointer; `null` outside ledger mode.
     pub ledger: Option<LedgerRecord>,
 }

@@ -36,7 +36,7 @@ describe('SetupCenterView', () => {
   it('shows the checklist and offers no change the gateway does not offer', async () => {
     const gateway = fakeGateway({
       status: setupStatus('environment', {}),
-      state: { sourceMode: 'environment', bundle: null, ledger: null },
+      state: { sourceMode: 'environment', bundle: null, drift: null, ledger: null },
       revisions: [],
     });
     renderView(gateway);
@@ -51,6 +51,26 @@ describe('SetupCenterView', () => {
     expect(screen.queryByLabelText(/Bundle files/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Export' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Revisions' })).toBeNull();
+  });
+
+  it('says when the mounted bundle is no longer the served one', async () => {
+    const status = setupStatus('bundle', { validate: true, export: true });
+    const gateway = fakeGateway({
+      status: {
+        ...status,
+        checks: [{ id: 'configuration_active', status: 'warning', reason: 'mounted_bundle_unreadable' }],
+      },
+      state: {
+        sourceMode: 'bundle',
+        bundle: { apiVersion: 'greengateway.dev/v1alpha1', sourceDigest: DIGEST, semanticDigest: DIGEST },
+        drift: 'changed',
+        ledger: null,
+      },
+      revisions: [],
+    });
+    renderView(gateway);
+    expect(await screen.findByText(/The mounted bundle has changed since this gateway started/)).toBeTruthy();
+    expect(screen.getByText(/The mounted bundle cannot be read/)).toBeTruthy();
   });
 
   it('asks for the permission before it reads anything', async () => {
@@ -225,7 +245,7 @@ function setupStatus(sourceMode: SetupStatus['sourceMode'], actions: Partial<Set
     checks: [
       { id: 'authentication', status: 'pass', reason: 'passed' },
       { id: 'csrf', status: 'warning', reason: 'csrf_disabled' },
-      { id: 'configuration_active', status: 'skipped', reason: 'not_ledger_mode' },
+      { id: 'configuration_active', status: 'skipped', reason: 'environment_mode' },
       { id: 'new_check', status: 'warning', reason: 'new_reason' },
     ],
     actions: { validate: false, export: false, plan: false, stage: false, rollback: false, ...actions },
@@ -307,6 +327,7 @@ function fakeGateway({
   state = {
     sourceMode: 'ledger',
     bundle: { apiVersion: 'greengateway.dev/v1alpha1', sourceDigest: DIGEST, semanticDigest: DIGEST },
+    drift: null,
     ledger: { revisions: 2, desired: revision(2), active: 'rev-2', restartPending: false },
   },
   revisions = [revision(2), revision(1)],

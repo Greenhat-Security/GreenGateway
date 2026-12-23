@@ -530,7 +530,7 @@ async fn a_bundle_is_compared_with_the_configured_one() {
     let (ledger, _events, root) = ledger_router();
     let mut mounted = test_config(Vec::new());
     mounted.auth_enabled = false;
-    mounted.bundle = config::bundle::BundleAuthority::new(standalone(), None);
+    mounted.bundle = config::bundle::BundleAuthority::new(standalone(), None, None);
     let mounted = status_router(mounted, Instant::now());
     let mut opened: Value = serde_json::from_str(&policy()).expect("JSON");
     opened["roles"]["viewer"]["permissions"] =
@@ -581,7 +581,7 @@ async fn a_bundle_is_compared_with_the_configured_one() {
 async fn other_modes_validate_and_change_nothing() {
     let mut bundle = test_config(Vec::new());
     bundle.auth_enabled = false;
-    bundle.bundle = config::bundle::BundleAuthority::new(standalone(), None);
+    bundle.bundle = config::bundle::BundleAuthority::new(standalone(), None, None);
     let file = TempPolicyFile::new(&policy());
     let mut environment = test_config(Vec::new());
     environment.auth_enabled = false;

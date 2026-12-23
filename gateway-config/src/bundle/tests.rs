@@ -7,6 +7,7 @@ use serde_json::{json, Value as JsonValue};
 use sha2::{Digest, Sha256};
 
 use super::{
+    compare_mounted,
     diagnostic::{BundleDiagnostic, Code, Position, Severity},
     document::{
         self, ApiVersion, Profile, ResourceSource, POLICY_SCHEMA_VERSIONS, TOOLS_SCHEMA_VERSIONS,
@@ -21,7 +22,7 @@ use super::{
         MAX_DEPTH, MAX_KEY_BYTES, MAX_OBJECT_MEMBERS, MAX_STRING_BYTES, RESOURCE_LIMITS,
     },
     value::{Decimal, SecretReference, Unresolved, UnresolvedReason},
-    yaml, BundleReport, BundledResource, FileRole, PublishedSchemasOnly, ReadOptions,
+    yaml, BundleReport, BundledResource, FileRole, MountState, PublishedSchemasOnly, ReadOptions,
     ResourceValidators, MANIFEST_MEDIA_TYPE, MAX_DEPLOYMENT_BYTES, MAX_MANIFEST_BYTES,
 };
 use crate::canonical_json;
@@ -1935,6 +1936,37 @@ fn problems_across_files_are_aggregated() {
     );
     assert_eq!(report.diagnostics[0].pointer.to_string(), "/spec/profile");
     assert_eq!(report.diagnostics[0].position, Some(at(4, 12)));
+}
+
+#[test]
+fn a_mounted_bundle_is_compared_byte_for_byte_with_the_one_read() {
+    let bundle = TempBundle::complete("mounted");
+    let served = bundle.read().bundle.expect("the bundle reads");
+    let compare = || compare_mounted(&bundle.root, served.source_files());
+    assert_eq!(compare(), MountState::Unchanged);
+    // An entry the manifest does not reference is not the bundle's.
+    bundle.write("notes.txt", b"x");
+    assert_eq!(compare(), MountState::Unchanged);
+
+    for file in served.source_files() {
+        let name = file.name.as_str();
+        let mut same_length = file.bytes.clone();
+        same_length[0] ^= 1;
+        let longer = [&file.bytes[..], b"\n"].concat();
+        for changed in [&same_length[..], &longer, b""] {
+            bundle.write(name, changed);
+            assert_eq!(compare(), MountState::Changed, "{name}");
+        }
+        fs::remove_file(bundle.root.join(name)).expect("the file is removed");
+        assert_eq!(compare(), MountState::Unreadable, "{name}");
+        bundle.write(name, &file.bytes);
+        assert_eq!(compare(), MountState::Unchanged, "{name}");
+    }
+    let missing = bundle.root.join("missing");
+    assert_eq!(
+        compare_mounted(&missing, served.source_files()),
+        MountState::Unreadable
+    );
 }
 
 #[test]

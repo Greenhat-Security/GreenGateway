@@ -880,6 +880,17 @@ fn write_status(result: &StatusResult, out: &mut dyn Write) -> io::Result<()> {
         writeln!(out, "  source digest    {}", bundle.source_digest)?;
         writeln!(out, "  semantic digest  {}", bundle.semantic_digest)?;
     }
+    match state.drift.as_deref() {
+        Some("changed") => writeln!(
+            out,
+            "the mounted bundle has changed; the gateway reads it when it restarts"
+        )?,
+        Some("unreadable") => writeln!(
+            out,
+            "the mounted bundle cannot be read; the gateway would not start with it"
+        )?,
+        _ => {}
+    }
     let Some(ledger) = &state.ledger else {
         return Ok(());
     };

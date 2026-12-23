@@ -7,6 +7,7 @@
 //! advice: a gateway that serves already passed its compiler. The answer holds
 //! fixed identifiers only, never a setting's value, a name or a path.
 use super::*;
+use crate::config::bundle::MountDrift;
 use gateway_config::capabilities::{
     self, OPERATION_EXPORT, OPERATION_PLAN, OPERATION_ROLLBACK, OPERATION_STAGE, OPERATION_VALIDATE,
 };
@@ -160,15 +161,27 @@ fn checks(
             },
             false => check("upstream", false, "upstream_not_configured"),
         },
-        match restart_pending {
-            None => SetupCheck {
-                id: "configuration_active",
-                status: "skipped",
-                reason: "not_ledger_mode",
-            },
-            Some(pending) => check("configuration_active", !pending, "restart_pending"),
-        },
+        configuration_active(
+            restart_pending,
+            config.bundle.as_ref().and_then(|bundle| bundle.drift()),
+        ),
     ]
+}
+
+/// Whether a restart would serve anything else: a staged revision in ledger
+/// mode, or another mounted bundle in bundle mode.
+fn configuration_active(restart_pending: Option<bool>, drift: Option<MountDrift>) -> SetupCheck {
+    let id = "configuration_active";
+    match (restart_pending, drift) {
+        (Some(pending), _) => check(id, !pending, "restart_pending"),
+        (None, Some(MountDrift::Unreadable)) => check(id, false, "mounted_bundle_unreadable"),
+        (None, Some(drift)) => check(id, drift == MountDrift::None, "mounted_bundle_changed"),
+        (None, None) => SetupCheck {
+            id,
+            status: "skipped",
+            reason: "environment_mode",
+        },
+    }
 }
 
 fn check(id: &'static str, passed: bool, otherwise: &'static str) -> SetupCheck {
@@ -225,9 +238,27 @@ mod tests {
         );
         assert_eq!(failing(&config, &strict, Some(false)), [""; 0]);
         assert_eq!(failing(&config, &strict, Some(true)), ["restart_pending"]);
-        assert_eq!(failing(&config, &strict, None), ["not_ledger_mode"]);
+        assert_eq!(failing(&config, &strict, None), ["environment_mode"]);
         let shown = serde_json::to_string(&checks(&config, &strict, None)).expect("JSON");
         assert!(!shown.contains("zqcanary") && !shown.contains("example.test"));
+    }
+
+    #[test]
+    fn a_configuration_a_restart_would_replace_is_named() {
+        for (pending, drift, reason) in [
+            (Some(false), None, "passed"),
+            (Some(true), None, "restart_pending"),
+            (None, Some(MountDrift::None), "passed"),
+            (None, Some(MountDrift::Changed), "mounted_bundle_changed"),
+            (
+                None,
+                Some(MountDrift::Unreadable),
+                "mounted_bundle_unreadable",
+            ),
+            (None, None, "environment_mode"),
+        ] {
+            assert_eq!(configuration_active(pending, drift).reason, reason);
+        }
     }
 
     #[test]
@@ -265,7 +296,7 @@ mod tests {
                 "audit_best_effort",
                 "audit_not_stored",
                 "upstream_not_configured",
-                "not_ledger_mode",
+                "environment_mode",
             ]
         );
     }

@@ -1246,6 +1246,10 @@ pub(super) fn register_metrics(cluster: bool) {
         "Exact-pinned egress client cache evictions by bounded reason"
     );
     ::metrics::describe_gauge!(
+        metrics::CONFIG_BUNDLE_DRIFT,
+        "Whether the mounted configuration bundle differs from the served one, by bounded reason"
+    );
+    ::metrics::describe_gauge!(
         metrics::EGRESS_CLIENT_CACHE_ENTRIES,
         "Exact-pinned egress clients currently retained across process caches"
     );

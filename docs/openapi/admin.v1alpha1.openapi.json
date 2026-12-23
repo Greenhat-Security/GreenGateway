@@ -361,6 +361,7 @@
                     "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
                     "semanticDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
                   },
+                  "drift": null,
                   "ledger": {
                     "revisions": 1,
                     "desired": {
@@ -14200,6 +14201,7 @@
         "required": [
           "sourceMode",
           "bundle",
+          "drift",
           "ledger"
         ],
         "properties": {
@@ -14221,6 +14223,15 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "drift": {
+            "description": "How the mounted bundle compared with the served one when it was last read, at most about a minute ago; null outside bundle mode. Drift changes nothing this gateway serves.",
+            "enum": [
+              "none",
+              "changed",
+              "unreadable",
+              null
             ]
           },
           "ledger": {

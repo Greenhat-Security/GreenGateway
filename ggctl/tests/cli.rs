@@ -3018,6 +3018,40 @@ fn status_and_history_only_read() {
     assert!(shown.contains("source mode: ledger\n"), "{shown}");
     assert!(shown.contains("once it restarts\n"), "{shown}");
 
+    // Bundle mode has no ledger, and says when its mount has moved on.
+    for (drift, line) in [
+        (json!("none"), None),
+        (json!("changed"), Some("the mounted bundle has changed")),
+        (
+            json!("unreadable"),
+            Some("the mounted bundle cannot be read"),
+        ),
+    ] {
+        let answer = json_response(
+            "200 OK",
+            "",
+            &json!({
+                "sourceMode": "bundle",
+                "bundle": {"apiVersion": "greengateway.dev/v1alpha1",
+                           "sourceDigest": digest, "semanticDigest": digest},
+                "drift": drift,
+                "ledger": null
+            }),
+        );
+        let gateway = ScriptedGateway::start(vec![answer]);
+        let (exit, reported) = remote_report(&gateway, &["status"]);
+        assert_eq!(exit, 0, "{reported:#}");
+        assert_eq!(reported["result"]["state"]["drift"], drift);
+        let output = ggctl(&["status", "--server", &gateway.base()], None);
+        let shown = text(&output.stdout);
+        assert_eq!(
+            shown.contains("the mounted bundle"),
+            line.is_some(),
+            "{shown}"
+        );
+        assert!(line.is_none_or(|line| shown.contains(line)), "{shown}");
+    }
+
     let page = |revisions: Vec<Value>, next: Value| {
         json_response(
             "200 OK",
