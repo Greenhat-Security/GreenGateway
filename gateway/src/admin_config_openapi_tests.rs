@@ -200,7 +200,8 @@ async fn ledger_mode_reports_the_pointer_and_pages_through_the_history() {
             .is_some_and(|reason| reason.starts_with("ledger.")),
         "{body}"
     );
-    drop((router, authority));
+    // Windows deletes no file that is still open.
+    drop((router, authority, other));
     std::fs::remove_dir_all(root).expect("the directory should be removed");
 }
 
