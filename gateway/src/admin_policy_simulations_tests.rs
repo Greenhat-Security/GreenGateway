@@ -543,6 +543,7 @@ async fn a_simulation_derives_a_request_s_routing_from_this_gateway() {
         json!([
             request("path-route", "/orders/7", None),
             request("host-route", "/orders/7", Some("api.example.test")),
+            request("host-route-case", "/orders/7", Some("API.Example.Test")),
             request("unrouted", "/elsewhere", None),
             request(
                 "gateway-owned",
@@ -566,6 +567,8 @@ async fn a_simulation_derives_a_request_s_routing_from_this_gateway() {
     let host_route = &cases["host-route"]["routing"];
     assert_eq!(host_route["route_host"], json!("api.example.test"));
     assert_ne!(host_route["route_id"], path_route["route_id"]);
+    // As a live request's, a case's host selects a route whatever its case.
+    assert_eq!(&cases["host-route-case"]["routing"], host_route);
     for id in ["unrouted", "gateway-owned"] {
         assert_eq!(
             cases[id]["routing"],

@@ -769,8 +769,10 @@ fn derive_gateway_routing(
                 canonical_path: canonical_path.to_owned(),
             }
         } else {
+            // A live request's host reaches route matching in lower case.
+            let host = request.host.as_deref().map(str::to_ascii_lowercase);
             routing
-                .observation_context(&request.path, request.host.as_deref())
+                .observation_context(&request.path, host.as_deref())
                 .map_or(SyntheticTarget::Contextless, |facts| {
                     SyntheticTarget::ProxyDispatch(policy_eval::DispatchFacts {
                         route_id: facts.route_id,
