@@ -533,6 +533,9 @@ async fn tools_openapi_register(state: ToolAdminState, request: AxumRequest) -> 
     {
         return tool_admin_authz_error_response(error);
     }
+    if state.bundle.is_some() {
+        return resource_managed_by_bundle();
+    }
     let authority = match tools_authority(&state) {
         Ok(authority) => authority,
         Err(response) => return *response,
@@ -580,6 +583,8 @@ async fn tools_openapi_register(state: ToolAdminState, request: AxumRequest) -> 
     // cluster mode serializes at the authority's compare-and-swap and holds
     // no process-local lock across its awaits.
     match &authority {
+        // Refused above, before the request body was read.
+        ToolsAuthority::Bundle(_) => resource_managed_by_bundle(),
         ToolsAuthority::File(tools_file) => {
             // Standalone: the write guard spans the local read-modify-write
             // (there is no authority to serialize it). Validate, write the
@@ -986,6 +991,9 @@ pub(super) fn tools_authority(state: &ToolAdminState) -> Result<ToolsAuthority<'
     if let Some(tools_file) = state.tools_file.as_deref() {
         return Ok(ToolsAuthority::File(tools_file));
     }
+    if let Some(tools) = state.bundle.as_ref().and_then(|bundle| bundle.tools()) {
+        return Ok(ToolsAuthority::Bundle(tools));
+    }
     #[cfg(feature = "postgres")]
     if let Some(control_plane) = state.tool_control_plane.as_ref() {
         return Ok(ToolsAuthority::Postgres(control_plane));
@@ -1001,6 +1009,15 @@ pub(super) async fn current_tools_document(
     authority: &ToolsAuthority<'_>,
 ) -> Result<(Value, ToolsFileAdminDocument, String), Box<Response>> {
     match authority {
+        ToolsAuthority::Bundle(tools) => {
+            let unreadable = |error: serde_json::Error| {
+                tracing::error!(error = %error, "failed to present the bundle's tools document");
+                Box::new(internal_server_error("tools document read failed"))
+            };
+            let document = serde_json::from_value(tools.document.clone()).map_err(unreadable)?;
+            let etag = tools_file_etag(&tools.document).map_err(unreadable)?;
+            Ok((tools.document.clone(), document, etag))
+        }
         ToolsAuthority::File(tools_file) => {
             let (current_value, current_document) = match read_tools_file_document(tools_file) {
                 Ok(document) => document,

@@ -38,13 +38,14 @@ use crate::{
     inbound_tls::TlsMinVersion,
 };
 
+pub(crate) mod bundle;
 #[cfg(test)]
 mod env_file_tests;
 #[cfg(test)]
 mod environment_reads;
 #[cfg(test)]
 mod fingerprint_tests;
-mod restore;
+pub(crate) mod restore;
 #[cfg(test)]
 mod revisions;
 
@@ -283,6 +284,11 @@ pub struct Config {
     /// construction and never enters this structure, so the derived `Debug` of
     /// `Config` cannot render a DSN, database user, host, or name.
     pub database: DatabaseSettings,
+    /// The mounted bundle this configuration came from, and the policy and
+    /// tools documents only it may change (issue #242). `None` in environment
+    /// mode. Not part of the static-configuration fingerprint: how a setting
+    /// is delivered is not what it is.
+    pub bundle: Option<std::sync::Arc<bundle::BundleAuthority>>,
 }
 
 impl Config {
@@ -743,6 +749,7 @@ pub(crate) fn into_config(plan: ConfigPlan) -> Config {
         state_backend,
         deployment_id,
         database: database.into_settings(),
+        bundle: None,
     }
 }
 

@@ -14,7 +14,7 @@ rollback service over it ([Plans and conditional apply](#plans-and-conditional-a
 ([below](#the-state-directory-lock)), and the offline `ggctl ledger seed`,
 `verify` and `rollback` commands that create, check and recover one
 ([Offline commands](#offline-commands)). No gateway reads a ledger yet: there
-is no ledger startup mode, no `GATEWAY_STATE_DIR`, no `ggctl plan`/`apply`
+is no ledger startup mode, no `ggctl plan`/`apply`
 command and no admin route. Environment configuration and startup are
 unchanged.
 

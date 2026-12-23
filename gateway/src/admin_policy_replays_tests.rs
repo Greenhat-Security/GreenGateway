@@ -775,6 +775,7 @@ fn replay_admin_state(
     let rbac_state = middleware::rbac::RbacState::new(policy, Vec::new(), false, test_audit_log());
     PolicyAdminState {
         policy_file: None,
+        bundle: None,
         rbac_state: Some(rbac_state),
         history_store: None,
         draft_store: None,
@@ -1701,6 +1702,7 @@ async fn a_cluster_job_is_admitted_on_one_replica_run_on_another_and_served_by_a
             middleware::rbac::RbacState::new(policy.clone(), Vec::new(), false, test_audit_log());
         let state = PolicyAdminState {
             policy_file: None,
+            bundle: None,
             rbac_state: Some(rbac_state),
             history_store: None,
             draft_store: None,

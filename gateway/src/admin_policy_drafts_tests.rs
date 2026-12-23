@@ -1471,6 +1471,7 @@ fn direct_draft_router(
         middleware::rbac::RbacState::new(live_policy, Vec::new(), false, audit_log.clone());
     let policy_state = PolicyAdminState {
         policy_file: Some(policy_file),
+        bundle: None,
         rbac_state: Some(rbac_state),
         history_store,
         draft_store: Some(store),

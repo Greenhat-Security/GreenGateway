@@ -19,7 +19,7 @@
 //!   the one operation and document version it is about to use are listed.
 //!   Anything not listed is refused.
 //!
-//! The gateway reports environment mode, accepts no configuration documents
+//! The gateway reports environment or bundle mode, accepts no configuration documents
 //! and enables no configuration operations today; the #242 slices that add
 //! them extend these lists.
 
@@ -41,20 +41,25 @@ const MAX_NAME_BYTES: usize = 64;
 
 /// Where a gateway's deployment configuration comes from.
 ///
-/// Only environment mode exists; bundle and ledger modes (ADR-0008) are
-/// later #242 slices, and a reader that does not know a mode cannot reason
+/// Environment and bundle modes exist; ledger mode (ADR-0008) is a later
+/// #242 slice. A reader that does not know a mode cannot reason
 /// about it, so a new mode is a new variant every reader must learn.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceMode {
     /// The process environment, exactly as today.
     Environment,
+    /// A read-only bundle directory, read once at process start.
+    Bundle,
 }
 
 impl SourceMode {
+    pub const ALL: &'static [Self] = &[Self::Environment, Self::Bundle];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Environment => "environment",
+            Self::Bundle => "bundle",
         }
     }
 }
@@ -88,11 +93,17 @@ impl GatewayCapabilities {
     /// document is accepted and no configuration operation is enabled over
     /// the admin API.
     pub fn environment(gateway_version: &str) -> Self {
+        Self::read_only(gateway_version, SourceMode::Environment)
+    }
+
+    /// A gateway whose configuration nothing in the admin API can change:
+    /// its environment or its mounted bundle is the one writer.
+    pub fn read_only(gateway_version: &str, source_mode: SourceMode) -> Self {
         Self {
             api_version: API_VERSION_V1ALPHA1.to_owned(),
             kind: CAPABILITIES_KIND.to_owned(),
             gateway_version: gateway_version.to_owned(),
-            source_mode: SourceMode::Environment,
+            source_mode,
             documents: Vec::new(),
             operations: Vec::new(),
         }
@@ -376,7 +387,7 @@ mod tests {
             cases.push(missing);
         }
         for (member, value) in [
-            ("sourceMode", json!("bundle")),
+            ("sourceMode", json!("ledger")),
             ("sourceMode", json!("Environment")),
             ("gatewayVersion", json!("1.0")),
             ("gatewayVersion", json!("v1.0.1")),

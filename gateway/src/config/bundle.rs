@@ -1,0 +1,136 @@
+//! What a mounted configuration bundle supplies to the gateway it starts
+//! (issue #242; ADR-0008, "Source modes" and "Resource ownership").
+//!
+//! A gateway in bundle mode reads one pinned generation of its bundle, at
+//! process start. The deployment document becomes the [`Config`] every other
+//! module already reads. The policy and tools documents have no file and no
+//! store the gateway could write, so they travel here, beside it, and the
+//! admin API refuses every change to them
+//! (`admin_responses::resource_managed_by_bundle`): the bundle is their only
+//! writer, and a change written anywhere else would be discarded by the next
+//! rollout.
+//!
+//! [`BundleAuthority`] also owns the locked state directory the deployment's
+//! standalone stores live in, so the lock is held for as long as anything
+//! that serves the bundle is.
+//!
+//! [`Config`]: super::Config
+
+use std::{fmt, sync::Arc};
+
+use gateway_config::{
+    bundle::{BundledResource, FileRole, ProductionBundle},
+    revisions::bundle_semantic_digest,
+    state_dir::StateDirectory,
+};
+use serde_json::{json, Value};
+
+use crate::{audit, rbac::Policy, tools::definitions::ToolDefinition};
+
+/// The bundle a gateway serves, and the resources it owns.
+pub struct BundleAuthority {
+    api_version: &'static str,
+    source_digest: String,
+    semantic_digest: String,
+    policy: Option<Policy>,
+    tools: Option<BundledTools>,
+    state_directory: Option<StateDirectory>,
+}
+
+/// The bundle's tools document as written, and as its validator built it.
+pub struct BundledTools {
+    pub document: Value,
+    pub definitions: Vec<ToolDefinition>,
+}
+
+impl BundleAuthority {
+    /// Takes over the resources of a bundle the reader accepted. `None` when
+    /// a document it validated has no normal form, which no accepted
+    /// document should lack; the gateway does not start then.
+    pub(crate) fn new(
+        bundle: ProductionBundle,
+        state_directory: Option<StateDirectory>,
+    ) -> Option<Arc<Self>> {
+        let semantic_digest = bundle_semantic_digest(&bundle)?;
+        let tools_document = bundle
+            .source_files()
+            .iter()
+            .find(|file| file.role == FileRole::Tools)
+            .map(|file| serde_json::from_slice(&file.bytes))
+            .transpose()
+            .ok()?;
+        let policy = match bundle.policy {
+            Some(BundledResource::Bundle { document, .. }) => Some(document),
+            Some(BundledResource::Server) | None => None,
+        };
+        let tools = match (bundle.tools, tools_document) {
+            (
+                Some(BundledResource::Bundle {
+                    document: definitions,
+                    ..
+                }),
+                Some(document),
+            ) => Some(BundledTools {
+                document,
+                definitions,
+            }),
+            _ => None,
+        };
+        Some(Arc::new(Self {
+            api_version: bundle.api_version.as_str(),
+            source_digest: bundle.source_digest,
+            semantic_digest,
+            policy,
+            tools,
+            state_directory,
+        }))
+    }
+
+    pub(crate) fn policy(&self) -> Option<&Policy> {
+        self.policy.as_ref()
+    }
+
+    pub(crate) fn tools(&self) -> Option<&BundledTools> {
+        self.tools.as_ref()
+    }
+
+    pub(crate) fn state_directory(&self) -> Option<&StateDirectory> {
+        self.state_directory.as_ref()
+    }
+
+    /// `config.activated`: this process compiled the bundle and is about to
+    /// serve it. Digests and versions only, never a value or a path.
+    pub(crate) fn activated_event(&self) -> audit::AuditEvent {
+        audit::AuditEvent::new(
+            audit::event::CONFIG_ACTIVATED,
+            "startup",
+            "internal",
+            None::<audit::Actor>,
+            json!({
+                "source_mode": "bundle",
+                "api_version": self.api_version,
+                "source_digest": self.source_digest,
+                "semantic_digest": self.semantic_digest,
+            }),
+        )
+    }
+}
+
+/// The digests only: a policy or tools document holds the deployment's
+/// values, and a state directory is a host path.
+impl fmt::Debug for BundleAuthority {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("BundleAuthority")
+            .field("source_digest", &self.source_digest)
+            .field("semantic_digest", &self.semantic_digest)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Two authorities are the same when they came from the same bundle bytes.
+impl PartialEq for BundleAuthority {
+    fn eq(&self, other: &Self) -> bool {
+        self.source_digest == other.source_digest
+    }
+}

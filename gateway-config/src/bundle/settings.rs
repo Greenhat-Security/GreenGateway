@@ -63,6 +63,7 @@ use crate::{
     state_dir::StateFile,
 };
 
+pub(super) use plan::host_bootstrap;
 pub use render::{render_deployment_reference, render_deployment_schema};
 
 use super::{
@@ -580,6 +581,14 @@ impl Settings {
             .map(|setting| &setting.value)
     }
 
+    /// Whether the deployment's state lives in PostgreSQL.
+    pub(super) fn selects_postgres(&self) -> bool {
+        self.values.iter().any(|setting| {
+            setting.field.environment == compiler::STATE_BACKEND
+                && setting.value == SettingValue::Word("postgres")
+        })
+    }
+
     /// The validated standalone declarations in canonical order. A cluster
     /// has only its PostgreSQL authority.
     pub(super) fn standalone_stores(
@@ -601,12 +610,7 @@ impl Settings {
         let SettingValue::Words(words) = value else {
             return Err(refused());
         };
-        if !words.is_empty()
-            && self.values.iter().any(|setting| {
-                setting.field.environment == compiler::STATE_BACKEND
-                    && setting.value == SettingValue::Word("postgres")
-            })
-        {
+        if !words.is_empty() && self.selects_postgres() {
             return Err(refused());
         }
         words

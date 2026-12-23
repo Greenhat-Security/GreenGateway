@@ -82,6 +82,22 @@ pub(super) fn policy_not_configured() -> Response {
         .into_response()
 }
 
+/// The stable reason of [`resource_managed_by_bundle`] (ADR-0008).
+pub(super) const RESOURCE_MANAGED_BY_BUNDLE_REASON: &str = "resource_managed_by_bundle";
+
+/// A change to a policy or tools document the mounted bundle owns: `409`,
+/// and nothing changed. The remedy is a new bundle and a restart.
+pub(super) fn resource_managed_by_bundle() -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({
+            "error": "this resource is managed by the configuration bundle; change the bundle and restart the gateway. Nothing was changed",
+            "reason": RESOURCE_MANAGED_BY_BUNDLE_REASON,
+        })),
+    )
+        .into_response()
+}
+
 pub(super) fn policy_history_not_configured() -> Response {
     (
         StatusCode::NOT_FOUND,

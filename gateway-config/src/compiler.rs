@@ -1554,6 +1554,21 @@ fn parse_material_file_list(
 }
 
 impl ConfigError {
+    /// An error that quotes no value: its problems are the diagnostics'
+    /// own messages, each with the rule that refused the setting.
+    pub(crate) fn from_diagnostics(
+        diagnostics: impl IntoIterator<Item = diagnostic::ConfigDiagnostic>,
+    ) -> Self {
+        let diagnostics: Vec<_> = diagnostics.into_iter().collect();
+        Self {
+            problems: diagnostics
+                .iter()
+                .map(|issue| format!("{} (rule {})", issue.message, issue.rule.as_str()))
+                .collect(),
+            diagnostics,
+        }
+    }
+
     /// The individual validation problems, one per invalid setting.
     ///
     /// `Display` is the operator-facing form and quotes the offending

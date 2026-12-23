@@ -10,7 +10,7 @@ In environment mode the gateway compiles these settings once, before it opens a 
 
 ### GATEWAY_CONFIG_SOURCE
 
-Selects `environment`, `bundle` or `ledger`. The native gateway checks source conflicts before reading a mounted bundle, verifies its pinned documents and checks its state-directory declaration. Bundle and ledger serving remain unavailable. See [source diagnostics](ggctl.md#source-diagnostics).
+Selects `environment`, `bundle` or `ledger`. In bundle mode the gateway [starts from the mounted bundle](configuration-bundles.md#starting-from-a-bundle), and refuses every environment setting the bundle replaces. A bundle that holds a secret reference or selects PostgreSQL, and ledger mode, are not available yet and are refused at startup. See [source diagnostics](ggctl.md#source-diagnostics).
 
 Default: `environment` when unset. An empty value is invalid.
 
@@ -40,7 +40,7 @@ Default: unset.
 
 ### GATEWAY_STATE_DIR
 
-Standalone state directory. Ledger mode requires it. Native bundle startup requires an existing directory when the deployment enables standalone stores and refuses the locator otherwise. Preflight locks the directory while binding the fixed store filenames. Environment mode refuses any assignment. A supplied path must be non-empty.
+Standalone state directory. Ledger mode requires it. Native bundle startup requires an existing directory when the deployment enables standalone stores and refuses the locator otherwise. The gateway locks the directory until it exits. Environment mode refuses any assignment. A supplied path must be non-empty.
 
 Default: unset.
 
@@ -1204,7 +1204,7 @@ Neither route ever returns a DSN, a database host, user or name, an IP address, 
 
 Both routes, with their permission, statuses and every response field, are described in the alpha admin API document ([OpenAPI](openapi/admin.v1alpha1.openapi.json)).
 
-<a id="configuration-capabilities"></a>The configuration capability document (issue #242, ADR-0008) is gated on `admin:config:read`. `GET /v1{ADMIN_PREFIX}/config/capabilities` returns the `GatewayCapabilities` document that `ggctl` reads before any configuration operation ([schema](schemas/gateway-capabilities.v1alpha1.schema.json), [`ggctl` version handshake](ggctl.md#version-handshake)): `apiVersion` and `kind`, `gatewayVersion` (this binary's release version), `sourceMode`, `documents` (the configuration document versions the server accepts) and `operations` (the configuration operations it has enabled), with `Cache-Control: no-store`. This build always answers `"sourceMode": "environment"` with empty `documents` and `operations`: the gateway is configured from its environment exactly as before, and nothing in the admin API accepts configuration yet. The route is read-only, honors a custom `ADMIN_PREFIX` and the split admin listener, and like the status route returns `401 Unauthorized` with no authenticated principal, `404 Not Found` with `{"error":"configuration API requires POLICY_FILE to be configured"}` when RBAC is not configured, and `403 Forbidden` when the principal lacks `admin:config:read`. Under a default-deny policy, route it explicitly, for example `{"methods":["GET"],"path_prefix":"/v1/admin/config","permission":"admin:config:read"}`. The permission grants nothing else today; the later #242 slices that add configuration reads extend it, and it never grants a write.
+<a id="configuration-capabilities"></a>The configuration capability document (issue #242, ADR-0008) is gated on `admin:config:read`. `GET /v1{ADMIN_PREFIX}/config/capabilities` returns the `GatewayCapabilities` document that `ggctl` reads before any configuration operation ([schema](schemas/gateway-capabilities.v1alpha1.schema.json), [`ggctl` version handshake](ggctl.md#version-handshake)): `apiVersion` and `kind`, `gatewayVersion` (this binary's release version), `sourceMode`, `documents` (the configuration document versions the server accepts) and `operations` (the configuration operations it has enabled), with `Cache-Control: no-store`. `sourceMode` is `environment`, or `bundle` when the gateway [started from a mounted bundle](configuration-bundles.md#starting-from-a-bundle). `documents` and `operations` are always empty in this build: nothing in the admin API accepts configuration yet. The route is read-only, honors a custom `ADMIN_PREFIX` and the split admin listener, and like the status route returns `401 Unauthorized` with no authenticated principal, `404 Not Found` with `{"error":"configuration API requires POLICY_FILE to be configured"}` when RBAC is not configured, and `403 Forbidden` when the principal lacks `admin:config:read`. Under a default-deny policy, route it explicitly, for example `{"methods":["GET"],"path_prefix":"/v1/admin/config","permission":"admin:config:read"}`. The permission grants nothing else today; the later #242 slices that add configuration reads extend it, and it never grants a write.
 
 `GET /v1{ADMIN_PREFIX}/config/capabilities` and `GET /v1{ADMIN_PREFIX}/capabilities`, with their permissions and statuses, are described in the same alpha admin API document ([OpenAPI](openapi/admin.v1alpha1.openapi.json)); the first's body is the published schema above.
 

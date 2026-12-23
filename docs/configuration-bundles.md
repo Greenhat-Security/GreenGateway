@@ -7,21 +7,59 @@ versioned configuration bundle format and the reader that validates it (issue
 `ggctl` checks a bundle offline today. [`ggctl init`](ggctl.md#init) creates a
 new bundle for a deployment profile ([generated bundles](#generated-bundles)) and
 [`ggctl convert`](ggctl.md#convert) converts one between document versions.
-Gateway startup currently uses [environment configuration](configuration.md).
-When native startup selects bundle mode, it checks for competing environment
-settings before reading the mount. It verifies the bundle's pins and documents
-with the same reader as `ggctl validate`. It then requires `GATEWAY_STATE_DIR`
-exactly when the deployment enables standalone stores. With those stores
-enabled, it locks the existing state directory and compiles their fixed
-filenames. This may create its empty lock file. Bundle and ledger activation
-remain unavailable, so native startup releases the lock before exiting and
-opens no database or listener. [Keeping a configuration bundle in Git](gitops.md)
+A gateway uses [environment configuration](configuration.md) unless
+`GATEWAY_CONFIG_SOURCE=bundle` selects a mounted bundle; see [starting from a
+bundle](#starting-from-a-bundle). [Keeping a configuration bundle in Git](gitops.md)
 shows how to keep a bundle in a repository and check each change offline in CI.
 
 The design this follows is
 [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md) (setup, operator
 CLI, and configuration bundles), which is still **Proposed**: where this page
 and the ADR differ, this page describes what the reader does today.
+
+## Starting from a bundle
+
+```sh
+GATEWAY_CONFIG_SOURCE=bundle \
+GATEWAY_CONFIG_BUNDLE=/etc/greengateway/bundle \
+GATEWAY_STATE_DIR=/var/lib/greengateway \
+gateway
+```
+
+The gateway reads the bundle once, when the process starts. A changed bundle
+takes effect at the next start. Startup:
+
+1. refuses any environment setting the bundle replaces
+   (`source.conflicting_environment`), before it reads the mount;
+2. reads the bundle with the same reader and the same checks as `ggctl
+   validate`, and refuses it whole for any error;
+3. requires `GATEWAY_STATE_DIR` exactly when the deployment enables standalone
+   stores, and locks that existing directory until the process ends;
+4. compiles the deployment with the host's
+   [bootstrap inputs](adr/0008-setup-cli-and-configuration-bundles.md#bootstrap-inputs),
+   such as `TLS_CERT_FILE`, and refuses one the deployment never reads;
+5. starts and serves as it does from the environment, and records
+   `config.activated` in the audit trail before `gateway.ready`. The event
+   carries the source mode, the `apiVersion` and the bundle's source and
+   semantic digests, and no value from the bundle.
+
+A refusal names a file, a location and a stable code, never a value, and opens
+no database or listener.
+
+**This build does not start every valid bundle.** One whose deployment holds a
+[secret reference](#secret-references) or selects PostgreSQL
+(`spec.state.backend: postgres`) is refused with `source.mode_unavailable`, as
+is ledger mode. Those are later #242 slices. `ggctl` still checks such a bundle
+offline.
+
+**The bundle is the only writer of its policy and tools.** The admin API reads
+both, and policy validation, simulation and analysis still work. Every change
+to them is refused with `409` and the reason `resource_managed_by_bundle`,
+once the caller is authorized: policy replacement, rule changes and rollback,
+draft creation, editing, deletion and publication, accepting a suggestion or
+opening it in a draft, and OpenAPI tool registration. To change one, change the
+bundle and restart the gateway. Connections, service tokens and the other
+stores stay writable through the admin API.
 
 ## What a bundle is
 
@@ -54,7 +92,10 @@ spec:
       schema_version: "0.1.0"
       sha256: "<64 lowercase hex digits>"
     tools:
-      source: server
+      source: bundle
+      path: tools.json
+      schema_version: "0.1.0"
+      sha256: "<64 lowercase hex digits>"
     connections:
       source: server
 ```
@@ -121,9 +162,9 @@ never written.
   - `policy` and `tools` take `source: bundle` with `path` (a `.json` file),
     `schema_version`, and `sha256`, or `source: server` with nothing else. With
     `source: bundle` the bundle is the resource's only writer; with
-    `source: server` the gateway's existing store is. What each choice means in
-    each deployment mode is decided by the configuration compiler, not by the
-    reader.
+    `source: server` the gateway's PostgreSQL control plane is. A standalone
+    deployment has no such store, so it refuses `source: server` for either
+    (`reference.source_unsupported`).
   - `connections` accepts only `source: server`; Connections are never bundle
     content in `v1alpha1` (`reference.source_unsupported`).
 - No two references may name the same file (`reference.duplicate_path`), and no
@@ -893,8 +934,11 @@ once it has passed its schema:
 
 An absent `default_action` is `deny` and an absent `enforcement_mode` is
 `enforce`, as in environment mode. Role names are policy values, so a wildcard
-role is reported at `/roles` and the line of its `*`, never by name. A policy left
-to the server's store (`source: server`) is not checked by the reader. The
+role is reported at `/roles` and the line of its `*`, never by name. A cluster
+policy left to the server's store (`source: server`) is not checked by the
+reader. A standalone production or migration bundle that names no policy at all
+is reported as `profile.policy_default_allow` at `/spec/resources`, because
+nothing would deny a request. The
 development profile also requires every enabled listener to bind a loopback
 IP address. Its public listener defaults to `127.0.0.1:8080`, including for
 older bundles with no explicit public address.
@@ -929,8 +973,8 @@ These fields require HTTPS in production and migration. Development can use
 HTTP on a loopback host. Endpoints with embedded credentials or a fragment
 are refused. An ordinary JWT issuer used only as a claim may be opaque.
 The gateway checks the endpoints it learns from secure OIDC discovery before
-publishing the login configuration. Host secret resolution and bundle
-activation are tracked in #242.
+publishing the login configuration. Host secret resolution is tracked in
+#242.
 
 ## Generated bundles
 
@@ -1180,11 +1224,10 @@ this limit before it builds the typed settings.
 
 ## The state directory
 
-In native bundle preflight the operator supplies an existing
-`GATEWAY_STATE_DIR` for the declared standalone stores. The gateway takes its
-exclusive lock and compiles the fixed filenames below using the verified
-deployment bytes. The compiled plan owns the lock. Any refusal or outstanding
-host binding releases it. Offline bundle validation has no state-directory
+In bundle mode the operator supplies an existing `GATEWAY_STATE_DIR` for the
+declared standalone stores. The gateway takes its exclusive lock, compiles the
+fixed filenames below using the verified deployment bytes, and holds the lock
+until the process ends. A refused start releases it. Offline bundle validation has no state-directory
 input and opens no lock. Environment mode uses each store's configured path.
 The revision ledger and the [standalone backup commands](standalone-backup.md)
 use the same admission and locking rules.

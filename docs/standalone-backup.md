@@ -4,10 +4,10 @@
 backup restore` (issue #242,
 [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md)) back up, check and
 restore the stores beneath a standalone [state directory](configuration-bundles.md#the-state-directory).
-No gateway reads `GATEWAY_STATE_DIR` yet: the bundle and ledger startup modes
-are later #242 slices, so these commands apply to a state directory a later
-release will start from, and the `config.restore_detected` event a restored
-directory produces is recorded by those modes' startup once they land. The
+A gateway [started from a configuration bundle](configuration-bundles.md#starting-from-a-bundle)
+keeps its stores there, and records the `config.restore_detected` event on its
+first start from a restored directory. Ledger mode, which will use the same
+directory, is a later #242 slice. The
 [standalone disaster-recovery runbook](deployment/standalone-disaster-recovery.md)
 puts the commands in order. PostgreSQL and cluster state is never backed up
 or restored this way: that is #241's
@@ -258,9 +258,8 @@ for the next one. A marker that is a link, not a regular file, writable by
 group or other, larger than 16 KiB or not exactly that document fails the start
 too (`restore.marker_unsafe`, `restore.marker_invalid`): something other than a
 restore changed the state directory, and nothing is served from it until an
-operator looks. The gateway side is in place for the bundle and ledger startup
-modes, which are later #242 slices; until they land no gateway starts from a
-state directory, so no gateway records the event yet.
+operator looks. Bundle mode does this today; ledger mode is a later
+#242 slice.
 
 ## The manifest
 

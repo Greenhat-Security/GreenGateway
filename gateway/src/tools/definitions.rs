@@ -151,6 +151,12 @@ impl ToolRegistry {
         config: &Config,
         audit: AuditLog,
     ) -> Result<Self, ToolRegistryError> {
+        if let Some(tools) = config.bundle.as_ref().and_then(|bundle| bundle.tools()) {
+            return Ok(Self::from_definitions_with_audit(
+                tools.definitions.clone(),
+                Some(audit),
+            ));
+        }
         match config.tools_file.as_deref() {
             Some(path) => Self::from_file_with_audit(path, audit),
             None => Ok(Self::from_definitions_with_audit(Vec::new(), Some(audit))),
@@ -4142,6 +4148,7 @@ mod tests {
             openapi_spec_path: None,
             policy_file: None,
             tools_file,
+            bundle: None,
             policy_history_sqlite_path: None,
             policy_tests_required: false,
             cors_allow_origins: Vec::new(),
