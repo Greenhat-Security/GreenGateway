@@ -907,6 +907,11 @@ jobs:
         working-directory: admin-ui
         run: npx --no-install playwright install --with-deps chromium
 
+      # The live fixtures listen on fixed ports inside the range Linux takes
+      # outgoing connections' ports from, so a connection could hold one first.
+      - name: Keep outgoing connections off the live fixtures' ports
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=43201-43299
+
       - name: Test live Connection admin UI
         id: live-ui
         working-directory: admin-ui
@@ -1139,8 +1144,8 @@ jobs:
 
   # The files `ggctl deploy render --target kubernetes` writes, in a real
   # throwaway cluster (issue #242): deploy, change, a refused bundle, roll back
-  # and stop. kind, kubectl and the node image are the pins of
-  # qualification-reference.yml.
+  # and stop. kind, kubectl and the node image are pinned to the versions the
+  # production qualification uses.
   rendered-kubernetes:
     name: rendered-kubernetes
     needs: gateway-image

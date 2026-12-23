@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
-import { readdirSync } from 'node:fs';
+import { expect, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
+import { spawn } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 // The Setup Center against a real gateway in ledger mode
@@ -14,7 +15,12 @@ const GATEWAY = 'http://127.0.0.1:43242';
 const FIXTURE = 'http://127.0.0.1:43241/__fixture';
 
 type Bundle = 'live' | 'restart' | 'lockout' | 'unpinned';
-type Run = { bundles: Record<Bundle, string>; tokens: { operator: string; reader: string } };
+type Run = {
+  bundles: Record<Bundle, string>;
+  tokens: { operator: string; reader: string };
+  ggctl: string;
+  scratch: string;
+};
 
 let run: Run;
 
@@ -114,6 +120,68 @@ test.describe.serial('Setup Center against a real ledger-mode gateway (#242)', (
     });
   });
 });
+
+test('ggctl init --web is accessible on every page and works from the keyboard (#242)', async ({ page, request }) => {
+  const { ggctl, scratch } = (await (await request.get(`${FIXTURE}/run`)).json()) as Run;
+  const output = path.join(scratch, 'from-the-wizard');
+  const codeFile = path.join(scratch, 'setup-code');
+  const wizard = spawn(ggctl, ['init', '--web', '--output', output, '--code-file', codeFile]);
+  const ended = new Promise<number | null>((resolve) => wizard.once('exit', resolve));
+  try {
+    let said = '';
+    wizard.stderr.on('data', (chunk) => (said += String(chunk)));
+    await expect.poll(() => said).toMatch(/http:\/\/127\.0\.0\.1:\d+\//);
+    await expect.poll(() => existsSync(codeFile) && readFileSync(codeFile, 'utf8').trim()).toBeTruthy();
+    await page.goto(said.match(/http:\/\/127\.0\.0\.1:\d+\//)![0]);
+
+    const enter = async (label: string, value: string) => {
+      await expect(page.getByLabel(label, { exact: true })).toBeFocused();
+      await page.keyboard.type(value);
+      await page.keyboard.press('Enter');
+    };
+    await expectAccessible(page);
+    await enter('Setup code', 'not-the-code');
+    await expect(page.getByLabel('Setup code', { exact: true })).toHaveAttribute('aria-invalid', 'true');
+    await expectAccessible(page);
+    await enter('Setup code', readFileSync(codeFile, 'utf8').trim());
+
+    const name = page.getByLabel('Bundle name', { exact: true });
+    await tabTo(page, name);
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('Not A Name');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('alert')).toBeFocused();
+    await expectAccessible(page);
+    await tabTo(page, name);
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('from-the-wizard');
+    await expectAccessible(page);
+    await page.keyboard.press('Enter');
+
+    const create = page.getByRole('button', { name: 'Create the bundle' });
+    await expect(create).toBeVisible();
+    await expectAccessible(page);
+    await tabTo(page, create);
+    await page.keyboard.press('Enter');
+    await expect(create).toHaveCount(0);
+    await expectAccessible(page);
+    expect(await ended).toBe(0);
+    expect(readdirSync(output)).toContain('bundle.yaml');
+    expect(existsSync(codeFile)).toBe(false);
+  } finally {
+    wizard.kill();
+  }
+});
+
+/** Moves to `target` with the Tab key alone. */
+async function tabTo(page: Page, target: Locator) {
+  await expect(target).toBeVisible();
+  for (let presses = 0; presses < 40; presses += 1) {
+    if (await target.evaluate((element) => element === document.activeElement)) return;
+    await page.keyboard.press('Tab');
+  }
+  await expect(target).toBeFocused();
+}
 
 async function setupCenter(browser: Browser, token: string, use: (page: Page) => Promise<void>) {
   const context = await browser.newContext();
