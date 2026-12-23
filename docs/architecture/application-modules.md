@@ -29,6 +29,7 @@ each part has its own module under `bootstrap/`:
 | Module | Startup concern |
 |---|---|
 | `bootstrap/commands.rs` | The one-shot operator commands (`healthcheck`, `migrate`, `revoke-jwt`, `jwt-revocations-cleanup`, `rate-limit-buckets-cleanup`, `cluster-members`, `maintenance-run`, `import-standalone`, `connection-secrets`), dispatched before anything serving needs is initialized |
+| `bootstrap/secret_files.rs` | Secret files handed over in `GATEWAY_SECRET_FILES`: written owner-only before any configuration is read, then the process starts again without the variable ([ADR-0010](../adr/0010-secret-files-from-the-environment.md)) |
 | `bootstrap/stages.rs` | `start_serving` and the `StartupStages` it runs (the configuration compiler, then preflight, activation and serving), and the gateway process's implementation of them |
 | `bootstrap/cluster_preflight.rs` | Cluster mode's preflight: the boot seeds read and checked from the authority, and this boot's membership row (`postgres` builds only) |
 | `bootstrap/gateway_app.rs` | Activation's gateway build: every store, client, background task and admin state, and the routers, in the order startup has always built them |
