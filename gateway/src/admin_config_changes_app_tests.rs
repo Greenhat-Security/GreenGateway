@@ -769,7 +769,8 @@ async fn policy_and_tools_edits_become_active_revisions() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    drop(router);
+    // Windows removes no directory with an open file, and both hold the ledger.
+    drop((router, authority));
     std::fs::remove_dir_all(root).expect("the directory should be removed");
 }
 
@@ -854,6 +855,7 @@ async fn an_edit_the_ledger_cannot_activate_is_refused() {
     let (_, _, state) = Call::get(CONFIG_ADMIN_ROUTE, "").send(&router).await;
     assert_eq!(state["ledger"]["revisions"], 2);
 
-    drop(router);
+    // Windows removes no directory with an open file, and both hold the ledger.
+    drop((router, authority));
     std::fs::remove_dir_all(root).expect("the directory should be removed");
 }
