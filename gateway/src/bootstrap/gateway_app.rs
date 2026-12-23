@@ -422,14 +422,15 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
     // across the cluster (issue #241, PR 10).
     #[cfg(feature = "postgres")]
     let rate_limit_state = match build_overrides.pg_limits.as_ref() {
-        Some(seed) => {
-            rate_limit_state.with_shared_store(Arc::new(storage::PostgresRateLimitStore::new(
+        Some(seed) => rate_limit_state.with_shared_store(Arc::new(
+            storage::PostgresRateLimitStore::new(
                 seed.pool.clone(),
                 &seed.deployment_id,
                 seed.keyring.clone(),
                 config.rate_limit_max_buckets,
-            )))
-        }
+            )
+            .with_outage(Arc::clone(&seed.outage)),
+        )),
         None => rate_limit_state,
     };
     let mut egress_config = match loaded_policy.as_ref() {
@@ -573,13 +574,13 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
     #[cfg(feature = "postgres")]
     let jwt_revocation_factory = build_overrides.pg_service_tokens.as_ref().map(|seed| {
         let pool = seed.pool.clone();
+        let outage = Arc::clone(&seed.outage);
         let deployment_id = seed.deployment_id.clone();
         move |issuer: &str| {
-            Arc::new(storage::PostgresJwtRevocationStore::new(
-                pool.clone(),
-                &deployment_id,
-                issuer,
-            )) as Arc<dyn auth::RevocationStore>
+            Arc::new(
+                storage::PostgresJwtRevocationStore::new(pool.clone(), &deployment_id, issuer)
+                    .with_outage(Arc::clone(&outage)),
+            ) as Arc<dyn auth::RevocationStore>
         }
     });
     #[cfg(feature = "postgres")]
@@ -758,6 +759,9 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
                 seed.store.revision_source(),
                 policy_resource,
             );
+            if let Some(limits) = build_overrides.pg_limits.as_ref() {
+                runtime.wait_out(Arc::clone(&limits.outage));
+            }
             policy_control_plane = Some(seed.store.clone());
             cluster_security_runtime = Some(runtime.clone());
             Some(

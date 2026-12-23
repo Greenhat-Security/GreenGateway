@@ -105,7 +105,10 @@ use tokio::{runtime::Handle, sync::Notify};
 use crate::{
     audit::{record_flush_outcome, AuditEvent, AuditSink, DurableAck, AUDIT_EVENTS_DROPPED_TOTAL},
     metrics::LOCK_POISON_RECOVERIES_TOTAL,
-    storage::postgres_audit::PostgresAuditEventStore,
+    storage::{
+        postgres_audit::PostgresAuditEventStore, postgres_outage::DatabaseOutage,
+        RepositoryErrorKind,
+    },
 };
 
 #[cfg(doc)]
@@ -156,6 +159,10 @@ pub struct PostgresSinkConfig {
     /// The store, built against the foundation's pool with the replica's
     /// ingest identity.
     pub store: Arc<PostgresAuditEventStore>,
+    /// What the flusher waits on when the database is briefly gone, so the
+    /// records of that time are stored once it is back rather than dropped.
+    /// `None` leaves only the retry budget.
+    pub outage: Option<Arc<DatabaseOutage>>,
     /// How long a flush may take to land what the buffer holds when nobody
     /// hands it a deadline of their own: `Drop`, and a bare `flush`. The
     /// shutdown drain hands the writer its deadline and the writer passes
@@ -210,6 +217,7 @@ impl PostgresSink {
     pub fn new(config: PostgresSinkConfig) -> Result<Self, PostgresSinkError> {
         Self::new_with_settings(
             config.store,
+            config.outage,
             PostgresSinkSettings {
                 batch_size: POSTGRES_BATCH_SIZE,
                 flush_interval: POSTGRES_FLUSH_INTERVAL,
@@ -225,11 +233,13 @@ impl PostgresSink {
 
     fn new_with_settings(
         store: Arc<PostgresAuditEventStore>,
+        outage: Option<Arc<DatabaseOutage>>,
         settings: PostgresSinkSettings,
     ) -> Result<Self, PostgresSinkError> {
         let handle = Handle::try_current().map_err(|_| PostgresSinkError::NoRuntime)?;
         let shared = Arc::new(PostgresSinkShared {
             store,
+            outage,
             settings,
             buffer: Mutex::new(VecDeque::with_capacity(settings.batch_size)),
             wake: Notify::new(),
@@ -412,6 +422,7 @@ enum Push {
 
 struct PostgresSinkShared {
     store: Arc<PostgresAuditEventStore>,
+    outage: Option<Arc<DatabaseOutage>>,
     settings: PostgresSinkSettings,
     /// Each event with the instant it arrived and, for a required record,
     /// the acknowledgement its waiter is listening on.
@@ -545,6 +556,7 @@ impl PostgresSinkShared {
     async fn write_next_batch(&self) {
         let mut batch: Option<Vec<AuditEvent>> = None;
         let mut attempt = 0_u32;
+        let mut waited_out = false;
         loop {
             attempt += 1;
             let remaining = self.remaining_budget();
@@ -574,6 +586,10 @@ impl PostgresSinkShared {
                 // came: there is no batch to account for.
                 return;
             }
+            let unavailable = matches!(
+                &attempt_result,
+                Ok(Err(error)) if error.kind() == RepositoryErrorKind::Unavailable
+            );
             let failure = match attempt_result {
                 Ok(Ok(())) => {
                     record_flush_outcome(true);
@@ -589,6 +605,16 @@ impl PostgresSinkShared {
                 Ok(Err(error)) => error.to_string(),
                 Err(_) => format!("store call exceeded {budget:?}"),
             };
+            // A restart of the database outlasts the retry budget. Its end is
+            // worth waiting for; a batch that still fails after it spends the
+            // budget as any other would.
+            if unavailable && !waited_out {
+                waited_out = self.wait_out_outage().await;
+                if waited_out {
+                    attempt = 0;
+                    continue;
+                }
+            }
             if attempt >= self.settings.batch_attempts {
                 self.drop_batch(count, &failure);
                 return;
@@ -607,6 +633,24 @@ impl PostgresSinkShared {
                 "PostgreSQL audit batch refused; retrying"
             );
             tokio::time::sleep(backoff).await;
+        }
+    }
+
+    /// Whether the database came back within the outage's window. A drain that
+    /// begins meanwhile ends the wait, so shutdown keeps its own deadline.
+    async fn wait_out_outage(&self) -> bool {
+        let Some(outage) = &self.outage else {
+            return false;
+        };
+        tokio::select! {
+            answered = outage.wait() => answered,
+            () = self.shutdown_began() => false,
+        }
+    }
+
+    async fn shutdown_began(&self) {
+        while !self.shutdown.load(Ordering::Acquire) {
+            tokio::time::sleep(POSTGRES_RETRY_BACKOFF).await;
         }
     }
 
@@ -1048,6 +1092,7 @@ mod tests {
         let capacity = 8;
         let sink = PostgresSink::new_with_settings(
             store,
+            None,
             test_settings(
                 4,
                 Duration::from_secs(3_600),
@@ -1113,6 +1158,7 @@ mod tests {
         let capacity = 4;
         let sink = PostgresSink::new_with_settings(
             store,
+            None,
             test_settings(
                 100,
                 Duration::from_secs(3_600),
@@ -1145,6 +1191,7 @@ mod tests {
         let sink = Arc::new(
             PostgresSink::new_with_settings(
                 store,
+                None,
                 test_settings(
                     1_000,
                     Duration::from_secs(3_600),
@@ -1181,6 +1228,7 @@ mod tests {
         let store = Arc::new(PostgresAuditEventStore::new(pool, Some(identity())));
         let error = PostgresSink::new(PostgresSinkConfig {
             store,
+            outage: None,
             flush_deadline: Duration::from_secs(1),
         })
         .err()
@@ -1295,6 +1343,7 @@ mod tests {
         let sink = Arc::new(
             PostgresSink::new_with_settings(
                 store,
+                None,
                 test_settings(
                     200,
                     Duration::from_millis(50),
@@ -1359,6 +1408,7 @@ mod tests {
         let sink = Arc::new(
             PostgresSink::new_with_settings(
                 store,
+                None,
                 test_settings(
                     200,
                     Duration::from_millis(20),
@@ -1427,6 +1477,7 @@ mod tests {
         let sink = Arc::new(
             PostgresSink::new_with_settings(
                 store,
+                None,
                 test_settings(
                     100,
                     Duration::from_millis(20),
@@ -1503,6 +1554,7 @@ mod tests {
         let sink = Arc::new(
             PostgresSink::new_with_settings(
                 store,
+                None,
                 test_settings(
                     1_000,
                     Duration::from_secs(3_600),
@@ -1566,6 +1618,7 @@ mod tests {
         let sink = Arc::new(
             PostgresSink::new_with_settings(
                 store,
+                None,
                 test_settings(
                     1_000,
                     Duration::from_secs(3_600),
@@ -1656,8 +1709,9 @@ mod tests {
         );
         // The window is then the last store call's duration, uncapped.
         settings.group_commit_max_wait = Duration::from_secs(5);
-        let sink =
-            Arc::new(PostgresSink::new_with_settings(store, settings).expect("sink should build"));
+        let sink = Arc::new(
+            PostgresSink::new_with_settings(store, None, settings).expect("sink should build"),
+        );
 
         // Evidence of a burst: two records that queue behind the pool and
         // land together, in a store call that took at least the hold.
@@ -1723,6 +1777,7 @@ mod tests {
         let sink = Arc::new(
             PostgresSink::new_with_settings(
                 store,
+                None,
                 test_settings(
                     1_000,
                     Duration::from_secs(3_600),
@@ -1804,6 +1859,7 @@ mod tests {
         let sink = Arc::new(
             PostgresSink::new_with_settings(
                 store,
+                None,
                 test_settings(
                     1_000,
                     Duration::from_secs(3_600),
@@ -1849,6 +1905,7 @@ mod tests {
         let sink = Arc::new(
             PostgresSink::new_with_settings(
                 store,
+                None,
                 test_settings(1_000, Duration::from_secs(3_600), 64, deadline),
             )
             .expect("sink should build"),
@@ -1889,6 +1946,7 @@ mod tests {
         let store = Arc::new(PostgresAuditEventStore::new(pool, Some(identity())));
         let sink = PostgresSink::new_with_settings(
             store,
+            None,
             test_settings(
                 1_000,
                 Duration::from_secs(3_600),
@@ -1939,7 +1997,9 @@ mod tests {
         );
         settings.retry_backoff = Duration::from_secs(60);
         let sink = runtime.block_on(async {
-            Arc::new(PostgresSink::new_with_settings(store, settings).expect("sink should build"))
+            Arc::new(
+                PostgresSink::new_with_settings(store, None, settings).expect("sink should build"),
+            )
         });
         // This regression needs one in-flight batch. Seed it atomically so
         // the flusher cannot take a partial batch while the producer is
@@ -2004,6 +2064,7 @@ mod tests {
             Arc::new(
                 PostgresSink::new_with_settings(
                     store,
+                    None,
                     test_settings(
                         1_000,
                         Duration::from_secs(3_600),
@@ -2068,6 +2129,7 @@ mod tests {
         let sink = Arc::new(
             PostgresSink::new_with_settings(
                 store,
+                None,
                 test_settings(
                     1_000,
                     Duration::from_secs(3_600),

@@ -246,6 +246,15 @@ pub const DATABASE_POOL_WAITING: &str = "greengateway_database_pool_waiting";
 #[cfg(feature = "postgres")]
 pub const DATABASE_POOL_TIMEOUTS_TOTAL: &str = "greengateway_database_pool_timeouts_total";
 
+/// Requests that found the database gone and waited for it, by how the wait
+/// ended: `answered` when it came back in time, `refused` when the outage
+/// outlasted `DATABASE_OUTAGE_WAIT_MS` or too many requests already waited.
+///
+/// Counted at [`crate::storage::postgres_outage`]. One request can wait more
+/// than once.
+#[cfg(feature = "postgres")]
+pub const DATABASE_OUTAGE_WAITS_TOTAL: &str = "greengateway_database_outage_waits_total";
+
 /// How long an authority store waited to check a connection out of the
 /// pool, by operation class and classified outcome (issue #439).
 ///

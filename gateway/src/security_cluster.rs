@@ -50,8 +50,9 @@ use crate::{
     lifecycle::GatewayLifecycle,
     middleware::rbac::{RbacState, SecurityRevisionCheckError, SecurityRevisionGate},
     storage::{
-        PolicyControlPlane as _, PostgresPolicyStore, PostgresServiceTokenStore, PostgresToolStore,
-        SecurityRevisionSource, ToolControlPlane as _,
+        postgres_outage::DatabaseOutage, PolicyControlPlane as _, PostgresPolicyStore,
+        PostgresServiceTokenStore, PostgresToolStore, SecurityRevisionSource,
+        ToolControlPlane as _,
     },
 };
 
@@ -61,6 +62,9 @@ use crate::{
 /// before its replica has the current revision waits at most this long and
 /// then fails closed with `503`.
 pub(crate) const RECONCILE_DEADLINE: Duration = Duration::from_millis(250);
+
+/// How often one request is admitted again after an outage it waited out.
+const MAX_OUTAGE_WAITS: u8 = 4;
 
 /// How often the background reconciler looks for a new revision. A lost
 /// poll costs at most one interval of freshness; the per-request gate is
@@ -204,6 +208,9 @@ pub(crate) struct ClusterSecurityRuntime {
     admission_failing_since: std::sync::Mutex<Option<Instant>>,
     /// The policy lane, from the resource the runtime is built with.
     policy_lane: Arc<ArcSwap<crate::middleware::rbac::RbacPolicyState>>,
+    /// What a request waits on when the database is briefly gone; set once at
+    /// wiring. Unset, the gate refuses at once.
+    outage: std::sync::OnceLock<Arc<DatabaseOutage>>,
     /// The lanes bundles are captured from; set once at wiring, after
     /// every resource is registered and before the first pass.
     sources: std::sync::Mutex<Option<BundleSources>>,
@@ -236,6 +243,7 @@ impl ClusterSecurityRuntime {
         Arc::new(Self {
             revisions,
             policy_lane,
+            outage: std::sync::OnceLock::new(),
             resources: RwLock::new(vec![policy as Arc<dyn ReconciledResource>]),
             compiled_revision: AtomicI64::new(0),
             observed_revision: AtomicI64::new(0),
@@ -250,6 +258,39 @@ impl ClusterSecurityRuntime {
             #[cfg(test)]
             admit_passes: std::sync::atomic::AtomicU64::new(0),
         })
+    }
+
+    /// Hold requests through a short outage of the database rather than refuse
+    /// them. The first call wins.
+    pub(crate) fn wait_out(&self, outage: Arc<DatabaseOutage>) {
+        let _ = self.outage.set(outage);
+    }
+
+    /// The request's gate: [`Self::admit_within`] its deadline, and again if
+    /// the database was gone and came back while the request waited. The
+    /// deadline bounds each attempt, not the wait between them, and the
+    /// revision is read afresh after it, so waiting never admits a request
+    /// under anything older than the database holds once it is back.
+    async fn admit_request(
+        &self,
+    ) -> Result<crate::middleware::rbac::Admission, SecurityRevisionCheckError> {
+        let mut waits = 0_u8;
+        loop {
+            let admission = self.admit_within(RECONCILE_DEADLINE).await;
+            let Some(outage) = self.outage.get() else {
+                return admission;
+            };
+            let met_outage = match &admission {
+                Err(SecurityRevisionCheckError::Unavailable) => true,
+                // Out of time while others already know the database is gone.
+                Err(SecurityRevisionCheckError::ReconcileDeadlineExceeded) => outage.is_out(),
+                _ => false,
+            };
+            if !met_outage || waits == MAX_OUTAGE_WAITS || !outage.wait_for_request().await {
+                return admission;
+            }
+            waits += 1;
+        }
     }
 
     /// How many passes `admit_within` has taken since this runtime was
@@ -1178,14 +1219,15 @@ impl ReconciledResource for ServiceTokensResource {
 #[async_trait]
 impl SecurityRevisionGate for ClusterSecurityRuntime {
     async fn ensure_current_revision(&self) -> Result<i64, SecurityRevisionCheckError> {
-        self.ensure_current_revision_within(RECONCILE_DEADLINE)
+        self.admit_request()
             .await
+            .map(|admission| admission.revision)
     }
 
     async fn admit(
         &self,
     ) -> Result<crate::middleware::rbac::Admission, SecurityRevisionCheckError> {
-        self.admit_within(RECONCILE_DEADLINE).await
+        self.admit_request().await
     }
 }
 

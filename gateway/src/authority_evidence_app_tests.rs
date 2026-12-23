@@ -4926,6 +4926,10 @@ mod cluster_token_keys {
                     store: service_tokens,
                     revision: service_token_revision,
                     pool: pool.clone(),
+                    outage: storage::postgres_outage::DatabaseOutage::new(
+                        pool.clone(),
+                        std::time::Duration::ZERO,
+                    ),
                     deployment_id: DEPLOYMENT.to_owned(),
                 }),
                 pg_membership: Some(membership),

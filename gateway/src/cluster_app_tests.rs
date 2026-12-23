@@ -748,6 +748,7 @@ fn expected_ha_metric_names() -> Vec<&'static str> {
         metrics::DATABASE_POOL_AVAILABLE,
         metrics::DATABASE_POOL_WAITING,
         metrics::DATABASE_POOL_TIMEOUTS_TOTAL,
+        metrics::DATABASE_OUTAGE_WAITS_TOTAL,
         metrics::DATABASE_POOL_ACQUIRE_SECONDS,
         metrics::DATABASE_OPERATION_SECONDS,
         metrics::SECURITY_REVISION_COMPILED,
@@ -833,6 +834,11 @@ fn ha_label_vocabularies() -> Vec<(&'static str, &'static str, Vec<&'static str>
             metrics::AUDIT_STREAM_CONNECTIONS_TOTAL,
             "outcome",
             AUDIT_STREAM_OUTCOMES.to_vec(),
+        ),
+        (
+            metrics::DATABASE_OUTAGE_WAITS_TOTAL,
+            "outcome",
+            storage::postgres_outage::OUTAGE_WAIT_OUTCOMES.to_vec(),
         ),
         (
             metrics::CLUSTER_MAINTENANCE_JOB_RUNS_TOTAL,
@@ -1092,6 +1098,10 @@ async fn synthetic_ha_run() {
         discovery::projector::record_projector_progress(1_204, 1_311);
         for kind in discovery::projector::PROJECTOR_ERROR_KINDS {
             discovery::projector::record_projector_error(kind);
+        }
+
+        for outcome in storage::postgres_outage::OUTAGE_WAIT_OUTCOMES {
+            storage::postgres_outage::record_wait_outcome(outcome);
         }
 
         for outcome in AUDIT_STREAM_OUTCOMES {

@@ -1033,6 +1033,7 @@ static DATABASE_STATEMENT_TIMEOUT_MS: Field =
 static DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS: Field =
     limit("DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS", Section::Storage);
 static DATABASE_LOCK_TIMEOUT_MS: Field = limit("DATABASE_LOCK_TIMEOUT_MS", Section::Storage);
+static DATABASE_OUTAGE_WAIT_MS: Field = limit("DATABASE_OUTAGE_WAIT_MS", Section::Storage);
 static DATABASE_STARTUP_RETRY_LIMIT: Field =
     neutral("DATABASE_STARTUP_RETRY_LIMIT", Section::Storage);
 static DATABASE_AUTO_MIGRATE: Field = setting(
@@ -1206,6 +1207,7 @@ pub static SETTINGS: &[&Field] = &[
     &DATABASE_STATEMENT_TIMEOUT_MS,
     &DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS,
     &DATABASE_LOCK_TIMEOUT_MS,
+    &DATABASE_OUTAGE_WAIT_MS,
     &DATABASE_STARTUP_RETRY_LIMIT,
     &DATABASE_AUTO_MIGRATE,
     &DATABASE_MIGRATION_STATEMENT_TIMEOUT_MS,
@@ -2203,6 +2205,7 @@ fn compare_database(c: &mut Comparison, base: &DatabasePlan, candidate: &Databas
         statement_timeout_ms,
         idle_in_transaction_timeout_ms,
         lock_timeout_ms,
+        outage_wait_ms,
         startup_retry_limit,
         auto_migrate,
         migration_statement_timeout_ms,
@@ -2240,6 +2243,11 @@ fn compare_database(c: &mut Comparison, base: &DatabasePlan, candidate: &Databas
             &DATABASE_LOCK_TIMEOUT_MS,
             *lock_timeout_ms,
             candidate.lock_timeout_ms,
+        ),
+        (
+            &DATABASE_OUTAGE_WAIT_MS,
+            *outage_wait_ms,
+            candidate.outage_wait_ms,
         ),
         (
             &DATABASE_STARTUP_RETRY_LIMIT,

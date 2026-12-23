@@ -48,6 +48,8 @@
 //! SQL, no values, no token material. The plaintext token exists in one
 //! `CreatedToken`; it is never logged, never formatted, never stored.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use tokio_postgres::types::{FromSql, ToSql};
 
@@ -65,6 +67,7 @@ use crate::authority_events::caller_operation::{
 use super::{
     log_classified,
     postgres::{checkout, timed_operation, CheckoutClass},
+    postgres_outage::{DatabaseOutage, OutageRetry},
     postgres_policy::SecurityRevisionSource,
     RepositoryError, RepositoryErrorKind, ServiceTokenStore,
 };
@@ -113,17 +116,28 @@ fn select_columns() -> String {
 
 pub struct PostgresServiceTokenStore {
     pool: deadpool_postgres::Pool,
+    outage: Option<Arc<DatabaseOutage>>,
 }
 
 impl PostgresServiceTokenStore {
     pub fn new(pool: deadpool_postgres::Pool) -> Self {
-        Self { pool }
+        Self { pool, outage: None }
+    }
+
+    /// Wait out a short outage of the database instead of failing at once.
+    pub(crate) fn with_outage(mut self, outage: Arc<DatabaseOutage>) -> Self {
+        self.outage = Some(outage);
+        self
     }
 
     /// The shared revision-counter view over this store's pool: the
     /// validator's per-request authority check.
     pub fn revision_source(&self) -> SecurityRevisionSource {
-        SecurityRevisionSource::new(self.pool.clone())
+        let source = SecurityRevisionSource::new(self.pool.clone());
+        match &self.outage {
+            Some(outage) => source.with_outage(Arc::clone(outage)),
+            None => source,
+        }
     }
 
     /// The security revision at which a service token last changed: this
@@ -167,6 +181,72 @@ impl PostgresServiceTokenStore {
             .await
             .map_err(|error| classify_query(error, operation))?;
         row.map(|row| RawRow::from_row(&row, operation)).transpose()
+    }
+
+    async fn verify_hash(&self, token_hash: &str) -> Result<TokenVerification, RepositoryError> {
+        let client = checkout(&self.pool, CheckoutClass::CredentialCheck).await?;
+        timed_operation(OPERATION_VERIFY, async {
+            // One statement decides validity and records use. The guard is
+            // in the WHERE, so a revoke that committed first leaves nothing
+            // for this to touch: the revoked row can never be "resurrected"
+            // by a trailing last_used_at write, and expiry is judged by the
+            // database clock.
+            let sql = format!(
+                r#"
+                UPDATE greengateway.service_tokens
+                SET last_used_at = now()
+                WHERE token_hash = $1
+                  AND revoked_at IS NULL
+                  AND (expires_at IS NULL OR expires_at > now())
+                RETURNING {},
+                  CASE WHEN expires_at IS NULL THEN NULL
+                       ELSE GREATEST(EXTRACT(EPOCH FROM (expires_at - now())), 0)::double precision
+                  END
+                "#,
+                select_columns()
+            );
+            let verify = client
+                .prepare_cached(&sql)
+                .await
+                .map_err(|error| classify_query(error, OPERATION_VERIFY))?;
+            let touched = client
+                .query_opt(&verify, &[&token_hash])
+                .await
+                .map_err(|error| classify_query(error, OPERATION_VERIFY))?;
+            if let Some(row) = touched {
+                let raw = RawRow::from_row(&row, OPERATION_VERIFY)?;
+                return Ok(TokenVerification::Valid(VerifiedToken {
+                    id: raw.record.id,
+                    token_prefix: raw.record.token_prefix,
+                    scopes: raw.record.scopes,
+                    expires_at: raw.record.expires_at,
+                    last_used_at: raw.record.last_used_at,
+                    remaining_lifetime: remaining_lifetime_from_row(&row)?,
+                }));
+            }
+            // Not live: say why, without touching anything.
+            let sql = format!(
+                "SELECT {} FROM greengateway.service_tokens WHERE token_hash = $1",
+                select_columns()
+            );
+            let row = client
+                .query_opt(sql.as_str(), &[&token_hash])
+                .await
+                .map_err(|error| classify_query(error, OPERATION_VERIFY))?;
+            let failure = match row {
+                None => TokenVerificationFailure::NotFound,
+                Some(row) => {
+                    let raw = RawRow::from_row(&row, OPERATION_VERIFY)?;
+                    if raw.record.revoked_at.is_some() {
+                        TokenVerificationFailure::Revoked
+                    } else {
+                        TokenVerificationFailure::Expired
+                    }
+                }
+            };
+            Ok(TokenVerification::Invalid(failure))
+        })
+        .await
     }
 }
 
@@ -584,69 +664,13 @@ impl ServiceTokenStore for PostgresServiceTokenStore {
 
     async fn verify(&self, plaintext_token: &str) -> Result<TokenVerification, RepositoryError> {
         let token_hash = hash_token(plaintext_token);
-        let client = checkout(&self.pool, CheckoutClass::CredentialCheck).await?;
-        timed_operation(OPERATION_VERIFY, async {
-            // One statement decides validity and records use. The guard is
-            // in the WHERE, so a revoke that committed first leaves nothing
-            // for this to touch: the revoked row can never be "resurrected"
-            // by a trailing last_used_at write, and expiry is judged by the
-            // database clock.
-            let sql = format!(
-                r#"
-                UPDATE greengateway.service_tokens
-                SET last_used_at = now()
-                WHERE token_hash = $1
-                  AND revoked_at IS NULL
-                  AND (expires_at IS NULL OR expires_at > now())
-                RETURNING {},
-                  CASE WHEN expires_at IS NULL THEN NULL
-                       ELSE GREATEST(EXTRACT(EPOCH FROM (expires_at - now())), 0)::double precision
-                  END
-                "#,
-                select_columns()
-            );
-            let verify = client
-                .prepare_cached(&sql)
-                .await
-                .map_err(|error| classify_query(error, OPERATION_VERIFY))?;
-            let touched = client
-                .query_opt(&verify, &[&token_hash])
-                .await
-                .map_err(|error| classify_query(error, OPERATION_VERIFY))?;
-            if let Some(row) = touched {
-                let raw = RawRow::from_row(&row, OPERATION_VERIFY)?;
-                return Ok(TokenVerification::Valid(VerifiedToken {
-                    id: raw.record.id,
-                    token_prefix: raw.record.token_prefix,
-                    scopes: raw.record.scopes,
-                    expires_at: raw.record.expires_at,
-                    last_used_at: raw.record.last_used_at,
-                    remaining_lifetime: remaining_lifetime_from_row(&row)?,
-                }));
+        let mut retry = OutageRetry::new(self.outage.as_ref());
+        loop {
+            let verification = self.verify_hash(&token_hash).await;
+            if !retry.again(&verification).await {
+                return verification;
             }
-            // Not live: say why, without touching anything.
-            let sql = format!(
-                "SELECT {} FROM greengateway.service_tokens WHERE token_hash = $1",
-                select_columns()
-            );
-            let row = client
-                .query_opt(sql.as_str(), &[&token_hash])
-                .await
-                .map_err(|error| classify_query(error, OPERATION_VERIFY))?;
-            let failure = match row {
-                None => TokenVerificationFailure::NotFound,
-                Some(row) => {
-                    let raw = RawRow::from_row(&row, OPERATION_VERIFY)?;
-                    if raw.record.revoked_at.is_some() {
-                        TokenVerificationFailure::Revoked
-                    } else {
-                        TokenVerificationFailure::Expired
-                    }
-                }
-            };
-            Ok(TokenVerification::Invalid(failure))
-        })
-        .await
+        }
     }
 
     async fn touch_last_used(&self, id: &str) -> Result<Option<TokenRecord>, RepositoryError> {
