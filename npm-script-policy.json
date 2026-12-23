@@ -36,15 +36,15 @@
         "reason": "Optional Darwin watcher; published tarball has no install lifecycle hook or binding.gyp despite lock metadata."
       },
       "node_modules/workerd": {
-        "version": "1.20261201.1",
-        "resolved": "https://registry.npmjs.org/workerd/-/workerd-1.20261201.1.tgz",
-        "integrity": "sha512-HbaelaaUD7TvytkuIadqsHyHIV95bIdP9GCFKhcPFc1hsvBXNOAhC97cpgl9YLlWuql2AGBFzchyjxmjQv5Biw==",
+        "version": "1.20261216.1",
+        "resolved": "https://registry.npmjs.org/workerd/-/workerd-1.20261216.1.tgz",
+        "integrity": "sha512-8BS6jUt+QqE/Qo0ilwHvwLNoUxjGrStQ8lg7hkXxnVqsLsg+f0muZZtF1WtapjWyH4w5fQW0JXu6SIKW3+w+yw==",
         "allow": false,
         "scripts": {
           "postinstall": "node install.js"
         },
         "source_sha256": {
-          "package/install.js": "75058c85e1c36bc48729af48a4818415434f422cfb6017b8536618e0e1e12c6e"
+          "package/install.js": "9f55ed2c769cf50b1d5c4cb17e1a231a6ca62db5b973b54a5b2c77130b71a9b6"
         },
         "reason": "Native binary is supplied by the locked platform optional dependency; installer fallback downloads and binary rewrites are unnecessary for supported builds."
       }
