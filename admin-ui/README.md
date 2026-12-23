@@ -61,7 +61,7 @@ After an intended change, update the baselines on Linux and review them with the
 npm run screenshots -- policy-studio-visual --update-snapshots=changed
 ```
 
-The spec replaces the app's system font stack with Liberation, which `playwright install --with-deps` provides on Linux, and is skipped elsewhere. The other `*.screenshot.spec.ts` files capture images for review and compare none of them.
+The spec replaces the app's system font stack with Liberation and FreeFont, which `playwright install --with-deps` provides on Linux, and `tests/fixtures/fonts.conf` fixes how the browser draws them; the spec is skipped elsewhere. The other `*.screenshot.spec.ts` files capture images for review and compare none of them.
 
 ## Connections, Inventory, and Playground
 
