@@ -358,7 +358,7 @@ mod tests {
                     {"apiVersion": "greengateway.dev/v1alpha1", "kind": "GatewayBundle"},
                     {"apiVersion": "greengateway.dev/v1alpha1", "kind": "GatewayDeployment"}
                 ],
-                "operations": ["validate", "export"]
+                "operations": ["validate", "export", "diagnose"]
             })
         );
         assert!(schema_validator().is_valid(&serialized));

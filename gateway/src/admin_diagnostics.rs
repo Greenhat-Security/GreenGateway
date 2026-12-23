@@ -94,7 +94,7 @@ struct Target {
 }
 
 enum Probe {
-    KeySet(config::AuthProviderConfig),
+    KeySet(Box<config::AuthProviderConfig>),
     Destination(Arc<egress::EgressClient>, String),
     McpServer(config::McpUpstreamServerConfig),
 }
@@ -177,9 +177,10 @@ fn targets(state: &StatusAdminState) -> Vec<Target> {
     let mut targets = Vec::new();
     for provider in &state.config.auth_providers {
         let (check, probe) = match (&provider.provider_type, &provider.introspection_url) {
-            (config::AuthProviderType::Jwt, _) => {
-                (CheckId::IdentityKeySet, Probe::KeySet(provider.clone()))
-            }
+            (config::AuthProviderType::Jwt, _) => (
+                CheckId::IdentityKeySet,
+                Probe::KeySet(Box::new(provider.clone())),
+            ),
             (config::AuthProviderType::CookieSession, Some(url)) => (
                 CheckId::IdentityIntrospection,
                 Probe::Destination(Arc::clone(&state.diagnostics.egress), url.clone()),
