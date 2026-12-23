@@ -422,7 +422,7 @@ async fn an_unreadable_document_is_an_incompatible_server_not_a_partial_read() {
     newer["apiVersion"] = "greengateway.dev/v1beta1".into();
     newer["gatewayVersion"] = "2.0.0".into();
     let mut invalid: serde_json::Value = serde_json::from_str(&capabilities_body()).expect("JSON");
-    invalid["sourceMode"] = "ledger".into();
+    invalid["sourceMode"] = "unknown".into();
     for (body, expected) in [
         (
             newer.to_string(),

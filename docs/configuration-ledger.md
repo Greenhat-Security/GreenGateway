@@ -1,22 +1,52 @@
 # Standalone configuration revision ledger
 
-Status: alpha, not yet selectable (issue #242, PRs 10 and 11 and the offline `ggctl ledger` commands; [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md#ledger-mode-standalone)).
+Status: alpha (issue #242; [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md#ledger-mode-standalone)).
 
-The revision ledger is how a standalone deployment will record every
-configuration bundle it applies: an append-only, hash-chained history of
-immutable revisions in one SQLite database beneath the state directory. It
-lives in the shared `gateway-config` library (`gateway_config::ledger`) so the
-gateway and `ggctl` use the same code.
+The revision ledger records every configuration bundle a standalone deployment
+applies: an append-only, hash-chained history of immutable revisions in one
+SQLite database beneath the state directory. It lives in the shared
+`gateway-config` library (`gateway_config::ledger`) so the gateway and `ggctl`
+use the same code.
 
-What exists today is the ledger, the conditional plan, apply, history and
-rollback service over it ([Plans and conditional apply](#plans-and-conditional-apply),
-`gateway_config::revisions`), the state-directory lock it opens under
-([below](#the-state-directory-lock)), and the offline `ggctl ledger seed`,
-`verify` and `rollback` commands that create, check and recover one
-([Offline commands](#offline-commands)). No gateway reads a ledger yet: there
-is no ledger startup mode, no `ggctl plan`/`apply`
-command and no admin route. Environment configuration and startup are
-unchanged.
+What exists today is [starting a gateway from the ledger](#starting-from-the-ledger),
+the offline `ggctl ledger seed`, `verify` and `rollback` commands that create,
+check and recover one ([Offline commands](#offline-commands)), and the
+conditional plan, apply, history and rollback service over it
+([Plans and conditional apply](#plans-and-conditional-apply),
+`gateway_config::revisions`), which no admin route or `ggctl plan`/`apply`
+command serves yet. Environment and bundle modes read no ledger.
+
+## Starting from the ledger
+
+```sh
+ggctl ledger seed ./bundle --state-dir /var/lib/greengateway
+GATEWAY_CONFIG_SOURCE=ledger GATEWAY_STATE_DIR=/var/lib/greengateway gateway
+```
+
+The gateway locks the state directory until it exits, [verifies](#verification)
+the whole ledger, and compiles the content of the **desired** revision again
+with the current validators, the host's bootstrap inputs and the secrets the
+deployment references, by the same rules as [a mounted
+bundle](configuration-bundles.md#starting-from-a-bundle). It then records that
+revision as **active** in the ledger, and `config.activated` with its revision
+ID in the audit trail, before it serves.
+
+It refuses to start, and moves no pointer, when:
+
+- there is no ledger (`ledger.missing`) or it fails verification;
+- the desired revision does not compile, or a secret it references is missing.
+  The gateway never falls back to the revision that was active, because the
+  desired one may be a tightening. Recover with [`ggctl ledger
+  rollback`](#offline-rollback);
+- the revision selects PostgreSQL (`source.mode_unavailable`): ledger mode is
+  standalone only;
+- `GATEWAY_CONFIG_BUNDLE`, or any setting the revision replaces, is set.
+
+The ledger is the only writer of its policy and tools. In this build the admin
+API reads both and refuses every change to them with `409` and the reason
+`config_source_read_only`. To change one, stop the gateway and roll back to an
+earlier revision, or start from a mounted bundle; applying a new revision to a
+running gateway is a later slice.
 
 ## Layout
 
@@ -358,11 +388,7 @@ it does not compile.
 
 ## Not yet
 
-Selecting ledger mode at startup (and refusing to start on an empty, unreadable
-or unverifiable ledger, and holding the state-directory lock for the life of
-the process), publishing a live revision's runtime snapshot, the admin routes
-and `ggctl plan`, `apply`, `history` and `rollback` that will serve the
-service above, online activation of a staged revision, delivery of the
-revisions' evidence to the audit pipeline, protected status, and pruning are
-later #242 slices. Until then the ledger and its service are a library with
-tests, and nothing in a running gateway depends on them.
+Publishing a live revision's runtime snapshot, the admin routes and `ggctl
+plan`, `apply`, `history` and `rollback` that will serve the service above,
+online activation of a staged revision, delivery of the revisions' own evidence
+to the audit pipeline, protected status, and pruning are later #242 slices.

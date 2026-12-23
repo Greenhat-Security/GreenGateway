@@ -1641,8 +1641,12 @@ pub(super) struct MergedToolsCandidate {
 /// standalone TOOLS_FILE, the mounted bundle, or (cluster mode) the PostgreSQL control plane.
 pub(super) enum ToolsAuthority<'a> {
     File(&'a FsPath),
-    /// The mounted bundle's document (issue #242), which nothing here writes.
-    Bundle(&'a config::bundle::BundledTools),
+    /// The document of the bundle or ledger revision this gateway serves
+    /// (issue #242), which nothing here writes, with its owner.
+    Bundle(
+        &'a config::bundle::BundleAuthority,
+        &'a config::bundle::BundledTools,
+    ),
     #[cfg(feature = "postgres")]
     Postgres(&'a Arc<dyn storage::ToolControlPlane>),
 }
@@ -1651,7 +1655,7 @@ impl ToolsAuthority<'_> {
     pub(super) fn audit_source_label(&self) -> String {
         match self {
             Self::File(path) => path.display().to_string(),
-            Self::Bundle(_) => "configuration-bundle".to_owned(),
+            Self::Bundle(owner, _) => format!("configuration-{}", owner.source_mode().as_str()),
             #[cfg(feature = "postgres")]
             Self::Postgres(_) => "postgres-authority".to_owned(),
         }

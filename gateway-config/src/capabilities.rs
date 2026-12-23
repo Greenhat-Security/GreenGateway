@@ -41,9 +41,8 @@ const MAX_NAME_BYTES: usize = 64;
 
 /// Where a gateway's deployment configuration comes from.
 ///
-/// Environment and bundle modes exist; ledger mode (ADR-0008) is a later
-/// #242 slice. A reader that does not know a mode cannot reason
-/// about it, so a new mode is a new variant every reader must learn.
+/// A reader that does not know a mode cannot reason about it, so a new mode
+/// is a new variant every reader must learn.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceMode {
@@ -51,15 +50,18 @@ pub enum SourceMode {
     Environment,
     /// A read-only bundle directory, read once at process start.
     Bundle,
+    /// The standalone revision ledger in the state directory.
+    Ledger,
 }
 
 impl SourceMode {
-    pub const ALL: &'static [Self] = &[Self::Environment, Self::Bundle];
+    pub const ALL: &'static [Self] = &[Self::Environment, Self::Bundle, Self::Ledger];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Environment => "environment",
             Self::Bundle => "bundle",
+            Self::Ledger => "ledger",
         }
     }
 }
@@ -96,8 +98,7 @@ impl GatewayCapabilities {
         Self::read_only(gateway_version, SourceMode::Environment)
     }
 
-    /// A gateway whose configuration nothing in the admin API can change:
-    /// its environment or its mounted bundle is the one writer.
+    /// A gateway whose configuration nothing in the admin API can change.
     pub fn read_only(gateway_version: &str, source_mode: SourceMode) -> Self {
         Self {
             api_version: API_VERSION_V1ALPHA1.to_owned(),
@@ -387,7 +388,7 @@ mod tests {
             cases.push(missing);
         }
         for (member, value) in [
-            ("sourceMode", json!("ledger")),
+            ("sourceMode", json!("unknown")),
             ("sourceMode", json!("Environment")),
             ("gatewayVersion", json!("1.0")),
             ("gatewayVersion", json!("v1.0.1")),
