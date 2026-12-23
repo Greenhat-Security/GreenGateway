@@ -9,6 +9,11 @@ notes aligned.
 GreenGateway uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Release git tags must use the form `vMAJOR.MINOR.PATCH`, such as `v0.1.0`.
 
+A release candidate uses `vMAJOR.MINOR.PATCH-rc.N`, such as `v2.0.0-rc.1`, with
+`N` counting from 1. It goes through the same checks and publishes an image under
+its own version only. No other pre-release form can publish an image. If a
+candidate needs a fix, release the next one; never move its tag.
+
 Patch bumps are reserved for backward-compatible fixes, minor bumps add
 backward-compatible functionality, and breaking changes require a major bump.
 Call out every operator-visible compatibility change clearly in `CHANGELOG.md`
@@ -67,7 +72,10 @@ real mixed-binary coverage before a later commit can be published.
 2. Update `CHANGELOG.md` by moving accumulated `[Unreleased]` entries into a new
    `## [X.Y.Z] - YYYY-MM-DD` section, then add a fresh `[Unreleased]` section at
    the top.
-3. Commit the changelog update and land it on `main`.
+3. Set `version` in `gateway/Cargo.toml` and `Cargo.lock`, and the
+   `gateway@<version>` records in `cargo-policy-exceptions.json` and
+   `transport-ownership.json`, to the release's version. Commit it with the
+   changelog update and land it on `main`.
 4. Create and push the release tag from the release commit:
 
    ```sh
@@ -85,7 +93,8 @@ real mixed-binary coverage before a later commit can be published.
    gh release create vX.Y.Z --generate-notes
    ```
 
-   Review the generated notes and align the final release description with
+   Mark a release candidate as a pre-release, so it does not become the latest
+   release. Review the generated notes and align the final release description with
    `CHANGELOG.md`.
 
 
@@ -149,7 +158,8 @@ python scripts/image_evidence.py verify --repository Greenhat-Security/GreenGate
   --output /absolute/path/to/verification --gh /absolute/path/to/gh
 ```
 
-For a version release use the exact `refs/tags/vMAJOR.MINOR.PATCH` source ref.
+For a version release use the exact `refs/tags/vMAJOR.MINOR.PATCH` source ref, or
+`refs/tags/vMAJOR.MINOR.PATCH-rc.N` for a release candidate.
 Use an authenticated GitHub CLI and GHCR read login where required. The verifier
 fetches image attestations from GHCR and the file attestation from GitHub, checks
 signature/trust, hosted-runner identity, exact repository/reusable workflow,

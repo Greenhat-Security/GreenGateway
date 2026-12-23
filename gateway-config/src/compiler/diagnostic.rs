@@ -122,6 +122,9 @@ pub enum ConfigRule {
     /// `ADMIN_SESSION_IDLE_TIMEOUT_SECS` is not between 1 and the session's
     /// absolute lifetime, `ADMIN_SESSION_TTL_SECS`.
     AdminSessionIdleTimeoutBounds,
+    /// `JWT_JWKS_URL` configures the legacy JWT provider without
+    /// `JWT_AUDIENCE`, the audience its tokens must name.
+    JwtAudienceRequired,
     /// `ADMIN_LOGIN_PROVIDER` names a provider that cannot serve the admin
     /// login.
     AdminLoginProviderUnusable,
@@ -193,7 +196,7 @@ pub enum ConfigRule {
 
 impl ConfigRule {
     /// Every rule, in declaration order.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::Value,
         Self::AdminListenerCollision,
         Self::GrpcListenerCollision,
@@ -203,6 +206,7 @@ impl ConfigRule {
         Self::ClientCertIdentitySourceUnused,
         Self::AdminSessionSettingsWithoutMode,
         Self::AdminSessionIdleTimeoutBounds,
+        Self::JwtAudienceRequired,
         Self::AdminLoginProviderUnusable,
         Self::AdminSessionRequirements,
         Self::AdminSessionCsrfExemption,
@@ -243,6 +247,7 @@ impl ConfigRule {
             Self::ClientCertIdentitySourceUnused => "client_cert_identity_source_unused",
             Self::AdminSessionSettingsWithoutMode => "admin_session_settings_without_mode",
             Self::AdminSessionIdleTimeoutBounds => "admin_session_idle_timeout_bounds",
+            Self::JwtAudienceRequired => "jwt_audience_required",
             Self::AdminLoginProviderUnusable => "admin_login_provider_unusable",
             Self::AdminSessionRequirements => "admin_session_requirements",
             Self::AdminSessionCsrfExemption => "admin_session_csrf_exemption",

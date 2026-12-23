@@ -62,13 +62,6 @@ pub(crate) fn auth_validator_from_config(
                     }
                 };
                 let jwt_config = auth::JwtAuthConfig::from_provider_config(provider, jwks_url);
-                if jwt_config.audience.is_none() {
-                    tracing::warn!(
-                        provider = %provider.name,
-                        "this JWT provider has no audience, so a token its issuer made for any \
-                         other application is accepted here; set the provider's audience"
-                    );
-                }
                 let validator = match jwt_revocation {
                     Some(factory) => {
                         // The denylist is keyed by exactly the issuer the

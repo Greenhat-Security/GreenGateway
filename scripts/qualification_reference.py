@@ -476,7 +476,8 @@ SAFE_TEXT = re.compile(r"[A-Za-z0-9 ._:/+-]{1,200}")
 CONTEXT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,252}")
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
 SOURCE_SHA = re.compile(r"[0-9a-f]{40}")
-SOURCE_REF = re.compile(r"refs/heads/main|refs/tags/v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
+SOURCE_REF = re.compile(r"refs/heads/main|refs/tags/v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+                        r"(?:-rc\.[1-9][0-9]*)?")
 KIT_REF = re.compile(r"refs/(?:heads|tags)/[A-Za-z0-9._/-]{1,200}")
 IDENTITY_DEFAULTS = ("GITHUB_SHA", "GITHUB_REF", "CANDIDATE_DIGEST", "GITHUB_REPOSITORY")
 
@@ -5746,7 +5747,7 @@ def build_parser():
         command.add_argument("--source-sha", required=required,
                              type=pattern_argument(SOURCE_SHA, "expected 40 lowercase hex characters"))
         command.add_argument("--source-ref", required=required,
-                             type=pattern_argument(SOURCE_REF, "expected refs/heads/main or refs/tags/vX.Y.Z"))
+                             type=pattern_argument(SOURCE_REF, "expected refs/heads/main or refs/tags/vX.Y.Z[-rc.N]"))
         command.add_argument("--evidence-dir", required=required,
                              help="the promote run's image evidence (sbom.spdx.json, image-index.oci.json)")
         command.add_argument("--trusted-root", help="verify offline with this Sigstore trusted root (needs --gh)")
@@ -5766,7 +5767,7 @@ def build_parser():
         command.add_argument("--upgrade-from-sha", type=pattern_argument(SOURCE_SHA, "expected 40 lowercase hex "
                              "characters"), help="the commit main's CI built and promoted the predecessor from")
         command.add_argument("--upgrade-from-ref", type=pattern_argument(SOURCE_REF, "expected refs/heads/main or "
-                             "refs/tags/vX.Y.Z"), help="the source ref of the predecessor's build")
+                             "refs/tags/vX.Y.Z[-rc.N]"), help="the source ref of the predecessor's build")
         command.add_argument("--upgrade-from-evidence-dir",
                              help="the predecessor's promote run's image evidence (sbom.spdx.json, "
                              "image-index.oci.json)")

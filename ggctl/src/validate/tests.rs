@@ -787,7 +787,7 @@ fn credential_bearing_provider_endpoints_are_validated_offline_with_safe_locatio
         }
     }
     let mut spec = json!({"authentication":{"providers":[
-        {"name":CANARY,"type":"jwt","issuer":"http://issuer.example.test","jwks_url":"http://keys.example.test/keys"}
+        {"name":CANARY,"type":"jwt","audience":"greengateway","issuer":"http://issuer.example.test","jwks_url":"http://keys.example.test/keys"}
     ]}});
     write("production", spec.clone());
     assert_eq!(run(&["validate", fixture.path()]).0, Exit::Success);
@@ -817,7 +817,8 @@ fn credential_bearing_provider_endpoints_are_validated_offline_with_safe_locatio
 fn validate_and_doctor_check_bundle_providers_and_admin_login_offline() {
     let fixture = Fixture::valid();
     let issuer = format!("https://{CANARY}.example");
-    let provider = json!({"name": CANARY, "type": "jwt", "issuer": issuer});
+    let provider =
+        json!({"name": CANARY, "type": "jwt", "audience": "greengateway", "issuer": issuer});
     let mut client = json!({
         "provider": CANARY,
         "client_id": CANARY,
@@ -845,7 +846,7 @@ fn validate_and_doctor_check_bundle_providers_and_admin_login_offline() {
             json!({"client_secret": {"secret": CANARY}}),
         ),
         (
-            json!([{"name": CANARY, "type": "jwt", "jwks_url": issuer}]),
+            json!([{"name": CANARY, "type": "jwt", "audience": "greengateway", "jwks_url": issuer}]),
             client.clone(),
         ),
     ] {

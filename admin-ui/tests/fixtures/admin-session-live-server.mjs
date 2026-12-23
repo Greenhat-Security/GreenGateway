@@ -373,6 +373,7 @@ function exchangeCode(body, response) {
     : now + ACCESS_TOKEN_TTL_SECONDS;
   const accessToken = signedToken({
     iss: ISSUER,
+    aud: 'greengateway',
     sub: OPERATOR_SUBJECT,
     email: 'admin-session-operator@example.test',
     roles: [OPERATOR_ROLE, DELEGATED_ROLE],
@@ -663,6 +664,7 @@ function gatewayEnvironment(gateway, files) {
       {
         name: PROVIDER_NAME,
         type: 'jwt',
+        audience: 'greengateway',
         issuer: ISSUER,
         roles_claim: 'roles',
         require_jti: false,

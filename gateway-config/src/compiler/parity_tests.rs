@@ -113,7 +113,7 @@ fn expected_diagnostic(
 /// An identity provider the admin login accepts, under the `/operations`
 /// admin prefix.
 fn admin_login_provider_document() -> &'static str {
-    r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#
+    r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/operations/auth/callback"}]"#
 }
 
 /// A Google Cloud secret provider whose one alias is `billing`.
@@ -484,7 +484,7 @@ fn auth_providers_take_precedence_over_the_legacy_jwt_settings() {
     let mut both = legacy.to_vec();
     both.push((
         "AUTH_PROVIDERS",
-        r#"[{"name":"corp","type":"jwt","issuer":"https://corp.example.test/"}]"#,
+        r#"[{"name":"corp","type":"jwt","audience":"greengateway","issuer":"https://corp.example.test/"}]"#,
     ));
     let config = accepted(&both);
     assert_eq!(config.identity.auth_providers.len(), 1);
@@ -1870,4 +1870,52 @@ fn no_diagnostic_carries_a_secret_or_locator_from_a_structured_input() {
             .any(|problem| problem.contains(CANARY_MARKER)),
         "{error}"
     );
+}
+
+/// Every JWT provider names the audience its tokens must carry, whichever
+/// setting configures it: an issuer signs tokens for other applications too.
+#[test]
+fn a_jwt_provider_without_an_audience_is_refused() {
+    let with_audience = |audience: &str| {
+        format!(
+            r#"[{{"name":"corp","type":"jwt","issuer":"https://corp.example.test"{audience}}}]"#
+        )
+    };
+    for absent in ["", r#","audience":null"#, r#","audience":"  ""#] {
+        let document = with_audience(absent);
+        let error = refused(&[("AUTH_PROVIDERS", &document)]);
+        assert_eq!(
+            error.problems,
+            ["AUTH_PROVIDERS[0] must set audience for jwt providers"],
+            "{absent}"
+        );
+    }
+    let document = with_audience(r#","audience":" gateway ""#);
+    let config = accepted(&[("AUTH_PROVIDERS", &document)]);
+    assert_eq!(
+        config.identity.auth_providers[0].audience.as_deref(),
+        Some("gateway")
+    );
+
+    // A cookie-session provider has no token to check one in.
+    accepted(&[(
+        "AUTH_PROVIDERS",
+        r#"[{"name":"app","type":"cookie_session","introspection_url":"https://app.example.test/session","user_id_claim":"sub"}]"#,
+    )]);
+
+    let jwks = (
+        "JWT_JWKS_URL",
+        "https://issuer.example.test/.well-known/jwks.json",
+    );
+    for audience in [None, Some(("JWT_AUDIENCE", "  "))] {
+        let fixture: Vec<_> = [Some(jwks), audience].into_iter().flatten().collect();
+        assert_eq!(
+            refused(&fixture).problems,
+            ["JWT_AUDIENCE must be set when JWT_JWKS_URL is set"]
+        );
+    }
+    accepted(&[jwks, ("JWT_AUDIENCE", "gateway")]);
+
+    // AUTH_PROVIDERS replaces the legacy provider, so its audience is unused.
+    accepted(&[jwks, ("AUTH_PROVIDERS", &document)]);
 }

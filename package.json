@@ -41,7 +41,7 @@
         "description": "Optional expected JWT issuer for the legacy single-provider JWT validator."
       },
       "JWT_AUDIENCE": {
-        "description": "Optional expected JWT audience for the legacy single-provider JWT validator."
+        "description": "Expected JWT audience for the legacy single-provider JWT validator. Required when JWT_JWKS_URL is set and AUTH_PROVIDERS is not."
       }
     }
   },

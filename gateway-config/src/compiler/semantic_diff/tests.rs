@@ -550,13 +550,13 @@ fn no_value_secret_or_locator_reaches_the_report() {
 const ADMIN_PATH: &str = "risk.admin_access_path_removed";
 
 /// Two providers, each able to sign administrators in.
-const PROVIDERS: &str = r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"},{"name":"partner","type":"jwt","issuer":"https://partner.example.test","client_id":"partner-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"}]"#;
+const PROVIDERS: &str = r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"},{"name":"partner","type":"jwt","audience":"greengateway","issuer":"https://partner.example.test","client_id":"partner-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"}]"#;
 /// `PROVIDERS` without `partner`.
-const PRIMARY_ONLY: &str = r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"}]"#;
-/// `PROVIDERS` with `partner` checking an audience.
-const PARTNER_AUDIENCE: &str = r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"},{"name":"partner","type":"jwt","issuer":"https://partner.example.test","audience":"greengateway","client_id":"partner-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"}]"#;
+const PRIMARY_ONLY: &str = r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"}]"#;
+/// `PROVIDERS` with `partner` checking another audience.
+const PARTNER_AUDIENCE: &str = r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"},{"name":"partner","type":"jwt","issuer":"https://partner.example.test","audience":"partner-only","client_id":"partner-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"}]"#;
 /// `PROVIDERS` and a third provider.
-const THREE_PROVIDERS: &str = r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"},{"name":"partner","type":"jwt","issuer":"https://partner.example.test","client_id":"partner-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"},{"name":"contractors","type":"jwt","issuer":"https://contractors.example.test"}]"#;
+const THREE_PROVIDERS: &str = r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"},{"name":"partner","type":"jwt","audience":"greengateway","issuer":"https://partner.example.test","client_id":"partner-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"},{"name":"contractors","type":"jwt","audience":"greengateway","issuer":"https://contractors.example.test"}]"#;
 
 /// The strict base, with administrators signing in through `primary`.
 fn signed_in() -> Fixture {
@@ -686,6 +686,7 @@ fn the_legacy_jwt_settings_are_an_auth_provider_only_while_auth_providers_is_uns
         &[
             ("JWT_JWKS_URL", Some("https://issuer.example.test/jwks")),
             ("JWT_ISSUER", Some("https://issuer.example.test")),
+            ("JWT_AUDIENCE", Some("greengateway")),
         ],
     );
     let reissued = with(
@@ -746,8 +747,8 @@ fn changes_to_nothing_administrators_sign_in_with_raise_no_admin_access_code() {
 
 #[test]
 fn no_admin_path_value_reaches_the_report() {
-    const NAMED: &str = r#"[{"name":"zqcanary-login","type":"jwt","issuer":"https://zqcanary.example.test","client_id":"zqcanary-client","client_secret":"zqcanary","redirect_uri":"https://zqcanary.example.test/v1/admin/auth/callback"}]"#;
-    const RENAMED: &str = r#"[{"name":"zqcanary-other","type":"jwt","issuer":"https://zqcanary-other.example.test","client_id":"zqcanary-client-2","client_secret":"zqcanary-2","redirect_uri":"https://zqcanary.example.test/v1/admin/auth/callback"}]"#;
+    const NAMED: &str = r#"[{"name":"zqcanary-login","type":"jwt","audience":"greengateway","issuer":"https://zqcanary.example.test","client_id":"zqcanary-client","client_secret":"zqcanary","redirect_uri":"https://zqcanary.example.test/v1/admin/auth/callback"}]"#;
+    const RENAMED: &str = r#"[{"name":"zqcanary-other","type":"jwt","audience":"greengateway","issuer":"https://zqcanary-other.example.test","client_id":"zqcanary-client-2","client_secret":"zqcanary-2","redirect_uri":"https://zqcanary.example.test/v1/admin/auth/callback"}]"#;
     let before = with(
         base(),
         &[

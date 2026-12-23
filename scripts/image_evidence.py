@@ -29,7 +29,7 @@ def run_utf8(command, **kwargs):
 def identity(repository, digest, sha, ref):
     if not REPOSITORY.fullmatch(repository) or not DIGEST.fullmatch(digest) or not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("invalid evidence identity")
-    if ref != "refs/heads/main" and not re.fullmatch(r"refs/tags/v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", ref):
+    if ref != "refs/heads/main" and not re.fullmatch(r"refs/tags/v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-rc\.[1-9][0-9]*)?", ref):
         raise ValueError("evidence requires a supported source ref")
     return "ghcr.io/" + repository.lower()
 
