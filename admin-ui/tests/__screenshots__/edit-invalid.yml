@@ -1,0 +1,251 @@
+- main:
+  - region "Policy Studio":
+    - paragraph: Policy
+    - heading "Policy Studio" [level=2]
+    - text: Unsaved edits
+    - navigation "Rules workspace":
+      - link "Rulebase":
+        - /url: /admin/rules
+      - link "Builder":
+        - /url: /admin/policy/rules/editor
+      - link "Studio":
+        - /url: /admin/policy/studio
+      - link "Shadow review":
+        - /url: /admin/policy/shadow-review
+      - link "History":
+        - /url: /admin/policy/history
+    - status
+    - region "Your drafts":
+      - paragraph: Workspace
+      - heading "Your drafts" [level=3]
+      - text: 1 of 8
+      - paragraph: Drafts are kept on the gateway, visible only to you, and expire 24 hours after their last save. Editing one changes nothing live; only publishing does.
+      - list "Your policy drafts":
+        - listitem:
+          - code: pd_cccccccccccccccccccccccccccccccc
+          - text: Open Revision 3, saved
+          - time: 2026-10-28T09:30:00Z
+          - text: ", expires"
+          - time: 2026-10-29T09:30:00Z
+          - button "Open draft pd_cccccccccccccccccccccccccccccccc" [disabled]: Open now
+      - button "New draft from live policy" [disabled]
+      - paragraph: Save or discard the edits in the open draft first.
+    - tablist "Policy Studio views":
+      - tab "Edit" [selected]
+      - tab "Suggestions"
+      - tab "Simulate"
+      - tab "Test"
+      - tab "Impact"
+      - tab "Optimize"
+      - tab "Evidence"
+    - tabpanel "Edit":
+      - term: Draft
+      - definition:
+        - code: pd_cccccccccccccccccccccccccccccccc
+      - term: Revision
+      - definition: 3 Open Unsaved edits
+      - term: Live policy
+      - definition:
+        - code: "\"sha256:screenshot-live\""
+      - term: Pinned base
+      - definition:
+        - code: "\"sha256:screenshot-live\""
+        - text: Current
+      - term: Saved candidate
+      - definition:
+        - code: "\"sha256:screenshot-candidate\""
+      - term: Semantic digest
+      - definition:
+        - code: sha256:screenshot-semantic
+      - term: Resource snapshot
+      - definition:
+        - code: "000000000000"
+      - term: Expires
+      - definition:
+        - time: 2026-10-29T09:30:00Z
+      - button "Save draft"
+      - button "Discard edits"
+      - button "Rebase onto live policy" [disabled]
+      - button "Publish draft" [disabled]
+      - button "Delete draft"
+      - paragraph: "Publishing is unavailable:"
+      - list:
+        - listitem: "Save your edits first: only the saved draft is published."
+      - tablist "Policy sections":
+        - tab "Overview"
+        - tab "Roles"
+        - tab "Identity mappings"
+        - tab "Routes"
+        - tab "HTTP and MCP rules, 1 problem" [selected]: HTTP and MCP rules
+        - tab "Tools"
+        - tab "Rate limits"
+        - tab "Egress"
+        - tab "Source"
+      - tabpanel "HTTP and MCP rules, 1 problem":
+        - paragraph: HTTP path rules and MCP tool-name rules are each evaluated top to bottom; the first match of its kind wins. A disabled rule is skipped as if it were absent.
+        - article "#1 allow-billing-read":
+          - heading "#1 allow-billing-read" [level=4]
+          - text: Enabled 1 error
+          - button "Move rule allow-billing-read up" [disabled]: Up
+          - button "Move rule allow-billing-read down": Down
+          - button "Remove rule allow-billing-read": Remove
+          - text: Id
+          - textbox "Id":
+            - /placeholder: allow-billing-read
+            - text: allow-billing-read
+          - checkbox "Enabled" [checked]
+          - text: Enabled
+          - group "Rule target":
+            - text: Rule target
+            - radio "HTTP path Inbound requests and rendered tool HTTP operations." [checked]
+            - text: HTTP path Inbound requests and rendered tool HTTP operations.
+            - radio "MCP tool MCP tool calls with this exact name."
+            - text: MCP tool MCP tool calls with this exact name.
+          - text: Methods
+          - combobox "Methods"
+          - button "Add to Methods" [disabled]: Add
+          - text: GET
+          - button "Remove GET from Methods": x
+          - text: Path pattern
+          - textbox "Path pattern" [invalid]:
+            - /placeholder: "/api/users/{id}"
+            - text: "billing/{id}"
+          - paragraph: "Segment-based and anchored: * is one segment, ** zero or more, {name} one named segment."
+          - list:
+            - listitem: "Error The rule path is not an absolute path pattern. Start the path with / and use *, ** or {name} segments."
+          - group "Principal constraints":
+            - text: Principal constraints
+            - paragraph: Leave a list empty to match any value.
+            - text: Roles
+            - combobox "Roles"
+            - button "Add to Roles" [disabled]: Add
+            - text: support
+            - button "Remove support from Roles": x
+            - text: Issuers
+            - textbox "Issuers":
+              - /placeholder: https://idp.example/
+            - button "Add to Issuers" [disabled]: Add
+            - text: Any issuer
+            - group "Auth methods":
+              - text: Auth methods
+              - checkbox "Bearer token"
+              - text: Bearer token
+              - checkbox "Session cookie"
+              - text: Session cookie
+              - checkbox "Service token"
+              - text: Service token
+              - checkbox "Client certificate"
+              - text: Client certificate
+              - paragraph: Leave every method unchecked for any auth method.
+            - text: Principal ids
+            - textbox "Principal ids":
+              - /placeholder: user-123
+            - button "Add to Principal ids" [disabled]: Add
+            - text: Any principal id
+          - group "Additional policy condition":
+            - text: Additional policy condition
+            - paragraph: This rule has no additional condition.
+            - button "Add source network condition"
+            - button "Add time window condition"
+          - group "Action":
+            - text: Action
+            - radio "Allow Forward matching requests." [checked]
+            - text: Allow Forward matching requests.
+            - radio "Deny Reject matching requests."
+            - text: Deny Reject matching requests.
+            - radio "Shadow Forward, and record a would-deny decision."
+            - text: Shadow Forward, and record a would-deny decision.
+          - group: Name, owner and tags
+        - article "#2 deny-exports":
+          - heading "#2 deny-exports" [level=4]
+          - text: Enabled
+          - button "Move rule deny-exports up": Up
+          - button "Move rule deny-exports down" [disabled]: Down
+          - button "Remove rule deny-exports": Remove
+          - text: Id
+          - textbox "Id":
+            - /placeholder: allow-billing-read
+            - text: deny-exports
+          - checkbox "Enabled" [checked]
+          - text: Enabled
+          - group "Rule target":
+            - text: Rule target
+            - radio "HTTP path Inbound requests and rendered tool HTTP operations."
+            - text: HTTP path Inbound requests and rendered tool HTTP operations.
+            - radio "MCP tool MCP tool calls with this exact name." [checked]
+            - text: MCP tool MCP tool calls with this exact name.
+          - text: Tool name
+          - textbox "Tool name":
+            - /placeholder: reports.export
+            - text: reports.export
+          - paragraph: Matches one exact MCP tool name.
+          - group "Principal constraints":
+            - text: Principal constraints
+            - paragraph: Leave a list empty to match any value.
+            - text: Roles
+            - combobox "Roles"
+            - button "Add to Roles" [disabled]: Add
+            - text: Any role Issuers
+            - textbox "Issuers":
+              - /placeholder: https://idp.example/
+            - button "Add to Issuers" [disabled]: Add
+            - text: Any issuer
+            - group "Auth methods":
+              - text: Auth methods
+              - checkbox "Bearer token"
+              - text: Bearer token
+              - checkbox "Session cookie"
+              - text: Session cookie
+              - checkbox "Service token"
+              - text: Service token
+              - checkbox "Client certificate"
+              - text: Client certificate
+              - paragraph: Leave every method unchecked for any auth method.
+            - text: Principal ids
+            - textbox "Principal ids":
+              - /placeholder: user-123
+            - button "Add to Principal ids" [disabled]: Add
+            - text: Any principal id
+          - group "Additional policy condition":
+            - text: Additional policy condition
+            - paragraph: This rule has no additional condition.
+            - button "Add source network condition"
+            - button "Add time window condition"
+          - group "Action":
+            - text: Action
+            - radio "Allow Forward matching requests."
+            - text: Allow Forward matching requests.
+            - radio "Deny Reject matching requests." [checked]
+            - text: Deny Reject matching requests.
+            - radio "Shadow Forward, and record a would-deny decision."
+            - text: Shadow Forward, and record a would-deny decision.
+          - group: Name, owner and tags
+        - button "Add rule"
+      - complementary "Validation and changes":
+        - region "Diagnostics":
+          - paragraph: Validation
+          - heading "Diagnostics" [level=3]
+          - status: "Invalid: 1 error."
+          - list "Policy diagnostics":
+            - listitem:
+              - text: Error
+              - code: rule_path_invalid
+              - paragraph: The rule path is not an absolute path pattern.
+              - paragraph: "Start the path with / and use *, ** or {name} segments."
+              - paragraph:
+                - text: At
+                - code: /rules/0/path
+                - text: in
+                - code: allow-billing-read
+                - text: . Blocks publication, simulation, tests, evidence.
+              - 'button "Show in editor: /rules/0/path"': Show in editor
+          - paragraph:
+            - text: Source digest
+            - code: sha256:screenshot-source
+          - button "Validate again"
+        - region "Changes":
+          - paragraph: Compared with live
+          - heading "Changes" [level=3]
+          - paragraph: "Publishing replaces live revision \"sha256:screenshot-live\"; these sections differ from it:"
+          - list "Changed sections":
+            - listitem: rules

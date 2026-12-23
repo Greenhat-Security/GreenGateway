@@ -7,6 +7,10 @@ export default defineConfig({
   expect: {
     timeout: 5_000,
   },
+  // One baseline per name, on every machine: the baseline specs fix the fonts.
+  snapshotPathTemplate: '{testDir}/tests/__screenshots__/{arg}{ext}',
+  // A missing baseline fails instead of being written and passing next time.
+  updateSnapshots: 'none',
   use: {
     baseURL: 'http://127.0.0.1:43173',
     trace: 'retain-on-failure',
