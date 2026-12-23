@@ -9,7 +9,7 @@
       ],
       "owner": "GreenGateway maintainers",
       "expires": "2027-02-22",
-      "reason": "hyper-util 0.1.21, jsonwebtoken 12.0.0, metrics-exporter-prometheus 0.19.0, reqwest 0.13.5, pem 4 (via rcgen 0.14.10), rmcp 3.12.1 and the gateway workspace pin use base64 0.23 while axum and postgres-protocol still require 0.22.",
+      "reason": "hyper-util 0.1.22, jsonwebtoken 12.0.0, metrics-exporter-prometheus 0.19.0, reqwest 0.13.5, pem 4 (via rcgen 0.14.12), rmcp 3.12.1 and the gateway workspace pin use base64 0.23 while axum and postgres-protocol still require 0.22.",
       "remediation": "Re-evaluate when the listed 0.22 parent dependencies update; remove the exception once their version requirements converge on 0.23.",
       "parents": {
         "0.22.1": [
@@ -18,7 +18,7 @@
         ],
         "0.23.1": [
           "gateway@1.0.1",
-          "hyper-util@0.1.21",
+          "hyper-util@0.1.22",
           "jsonwebtoken@12.0.0",
           "metrics-exporter-prometheus@0.19.0",
           "pem@4.0.0",
@@ -128,7 +128,7 @@
           "chacha20@0.10.2",
           "poly1305@0.9.1",
           "sha1@0.11.0",
-          "sha2@0.11.1"
+          "sha2@0.11.3"
         ]
       }
     },
@@ -172,7 +172,7 @@
           "hmac@0.13.0",
           "md-5@0.11.0",
           "sha1@0.11.0",
-          "sha2@0.11.1"
+          "sha2@0.11.3"
         ]
       }
     },
@@ -193,7 +193,7 @@
           "tokio-postgres@0.7.18"
         ],
         "0.3.0": [
-          "rusqlite@0.43.0"
+          "rusqlite@0.44.0"
         ]
       }
     },
@@ -513,7 +513,7 @@
           "errno@0.3.14",
           "gateway@1.0.1",
           "mio@1.2.3",
-          "notify@8.2.2",
+          "notify@9.0.0",
           "nu-ansi-term@0.50.3",
           "quinn-udp@0.5.16",
           "rustix@1.1.6",
@@ -529,7 +529,7 @@
   ],
   "licenses": [
     {
-      "crate": "notify@8.2.2",
+      "crate": "notify@9.0.0",
       "allow": [
         "CC0-1.0"
       ],
@@ -554,6 +554,16 @@
         "Apache-2.0 WITH LLVM-exception"
       ],
       "reason": "Existing Windows capability filesystem binding. Retain its Apache license and LLVM exception text.",
+      "owner": "GreenGateway maintainers",
+      "expires": "2027-02-22",
+      "remediation": "Review the license text and distribution obligations again before updating this exact crate version."
+    },
+    {
+      "crate": "xxhash-rust@0.8.21",
+      "allow": [
+        "BSL-1.0"
+      ],
+      "reason": "Hash function that notify 9 uses in its watchers. The Boost license is permissive and was accepted by the maintainer for this crate on 2026-12-23; this exact exception does not approve other BSL-1.0 dependencies.",
       "owner": "GreenGateway maintainers",
       "expires": "2027-02-22",
       "remediation": "Review the license text and distribution obligations again before updating this exact crate version."
