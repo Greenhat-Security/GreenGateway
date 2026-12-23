@@ -16,7 +16,7 @@ import { AdminCapabilitiesNotice } from '../lib/AdminCapabilitiesNotice';
 import { subscribeAdminSession } from '../lib/adminSession';
 import { fetchPolicy, type PolicyDocument } from '../lib/policy';
 import { POLICY_ANALYZE_PERMISSION } from '../lib/policyAnalyses';
-import { POLICY_EVIDENCE_READ } from '../lib/policyEvidence';
+import { POLICY_EVIDENCE_EXPORT, POLICY_EVIDENCE_READ } from '../lib/policyEvidence';
 import {
   POLICY_TESTS_REQUIRED_FAILED_REASON,
   POLICY_TESTS_UNAVAILABLE_REASON,
@@ -224,10 +224,11 @@ export function PolicyStudioView() {
   const canReplay = canSimulate && hasAdminPermission(capabilities, AUDIT_READ_PERMISSION);
   const canAnalyze = canRead && hasAdminPermission(capabilities, POLICY_ANALYZE_PERMISSION);
   const canReadEvidence = canRead && hasAdminPermission(capabilities, POLICY_EVIDENCE_READ);
+  const canSignEvidence = canReadEvidence && hasAdminPermission(capabilities, POLICY_EVIDENCE_EXPORT);
   // A stored-evidence 403 reloads the capabilities, which remounts the
   // Evidence panel; this keeps the refusal so the remount does not repeat
   // the request. Like writeRejected, it lives as long as the view.
-  const [evidenceRejected, setEvidenceRejected] = useState<'list' | 'fetch' | null>(null);
+  const [evidenceRejected, setEvidenceRejected] = useState<'list' | 'fetch' | 'sign' | null>(null);
   const canReadSuggestions = hasAdminPermission(capabilities, SUGGESTIONS_READ_PERMISSION);
   const [suggestionWriteRejected, setSuggestionWriteRejected] = useState(false);
   const canWriteSuggestions =
@@ -2532,6 +2533,7 @@ export function PolicyStudioView() {
                   canSimulate={canSimulate}
                   canAnalyze={canAnalyze}
                   canReplay={canReplay}
+                  canSign={canSignEvidence}
                   evidenceRejected={evidenceRejected}
                   onEvidenceRejected={setEvidenceRejected}
                 />

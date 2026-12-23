@@ -422,7 +422,8 @@ export async function adminFetchResponse<T>(
 // Whether a successful write to this path can have changed the live policy.
 // Previews, validation, conversion, simulations, analyses and test runs read
 // only their request, and a replay job only reads retained records; a
-// suppression only labels an analyzer finding; storing the policy test suite
+// suppression only labels an analyzer finding; generating or signing an
+// evidence package only describes a policy; storing the policy test suite
 // changes no enforcement (it gates later publications, not the live policy);
 // saving, editing or deleting a draft changes no enforcement, and only a
 // draft's publication does.
@@ -439,7 +440,6 @@ function changesLivePolicy(path: string): boolean {
     path.endsWith('/convert') ||
     path === adminApiUrl('/policy/simulations') ||
     path === adminApiUrl('/policy/analyses') ||
-    path === adminApiUrl('/policy/evidence') ||
     path === adminApiUrl('/policy/tests') ||
     path === adminApiUrl('/policy/tests/runs')
   ) {
@@ -447,6 +447,10 @@ function changesLivePolicy(path: string): boolean {
   }
   const analysesPath = adminApiUrl('/policy/analyses');
   if (path === analysesPath || path.startsWith(`${analysesPath}/`)) {
+    return false;
+  }
+  const evidencePath = adminApiUrl('/policy/evidence');
+  if (path === evidencePath || path.startsWith(`${evidencePath}/`)) {
     return false;
   }
   const replaysPath = adminApiUrl('/policy/replays');
