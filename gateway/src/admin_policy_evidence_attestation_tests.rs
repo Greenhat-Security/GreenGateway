@@ -109,14 +109,14 @@ impl SecretResolver for ScriptedKey {
     }
 }
 
-struct Signing {
-    runs: RunsHarness,
+pub(super) struct Signing {
+    pub(super) runs: RunsHarness,
     key: Arc<ScriptedKey>,
     store: Arc<storage::SqlitePolicyEvidenceRunStore>,
     db: TempDb,
 }
 
-async fn signing(name: &str) -> Signing {
+pub(super) async fn signing(name: &str) -> Signing {
     let capture = audit::sink::tests::CaptureSink::new();
     let audit_log = audit::AuditLog::new(Arc::new(capture.clone()) as Arc<dyn audit::AuditSink>);
     signing_with(name, audit_log, capture).await
@@ -142,7 +142,7 @@ async fn signing_with(
 }
 
 /// Store a package for `OWNER` and answer with its run id and bytes.
-async fn stored_package(router: &Router) -> (String, Vec<u8>) {
+pub(super) async fn stored_package(router: &Router) -> (String, Vec<u8>) {
     let response = post_evidence(router, OWNER).await;
     assert_eq!(response.status(), StatusCode::OK);
     let run_id = response.headers()[POLICY_EVIDENCE_RUN_ID_HEADER]
@@ -159,7 +159,11 @@ async fn body_bytes(response: Response) -> Vec<u8> {
         .to_vec()
 }
 
-async fn sign(router: &Router, principal: Option<auth::Principal>, run_id: &str) -> Response {
+pub(super) async fn sign(
+    router: &Router,
+    principal: Option<auth::Principal>,
+    run_id: &str,
+) -> Response {
     sign_with(router, principal, run_id, None).await
 }
 
@@ -182,7 +186,7 @@ async fn sign_with(
         .expect("request should complete")
 }
 
-fn exporter() -> Option<auth::Principal> {
+pub(super) fn exporter() -> Option<auth::Principal> {
     Some(caller_as(OWNER, &["exporter"]))
 }
 
