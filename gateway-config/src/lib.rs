@@ -36,6 +36,9 @@
 //!   gateway's policy and tools loaders run and which are the production
 //!   validators a bundle's documents are held to;
 //! - [`canonical_json`]: RFC 8785 canonical JSON and ADR-0004's digest frame;
+//! - [`evidence_signature`]: the signed attestation of a policy evidence
+//!   package (DSSE around an in-toto statement), which the gateway makes and
+//!   `ggctl evidence verify` checks against an out-of-band trust bundle;
 //! - [`opaque_id`] and [`permissions`]: the opaque ID grammar and the
 //!   projected-volume permission rule the reader shares with the gateway's
 //!   secret providers;
@@ -126,6 +129,7 @@ pub mod connections;
 pub mod discovery;
 pub mod documents;
 pub mod env_file;
+pub mod evidence_signature;
 pub mod inbound_tls;
 pub mod ledger;
 pub mod mcp_client_configs;

@@ -29,6 +29,19 @@ fn run_policy() -> Value {
             "policy-reader": {
                 "permissions": [ADMIN_POLICY_READ_PERMISSION]
             },
+            "exporter": {
+                "permissions": [
+                    ADMIN_POLICY_READ_PERMISSION,
+                    ADMIN_POLICY_EVIDENCE_READ_PERMISSION,
+                    ADMIN_POLICY_EVIDENCE_EXPORT_PERMISSION
+                ]
+            },
+            "export-only": {
+                "permissions": [
+                    ADMIN_POLICY_READ_PERMISSION,
+                    ADMIN_POLICY_EVIDENCE_EXPORT_PERMISSION
+                ]
+            },
             "evidence-reader": {
                 "permissions": [ADMIN_POLICY_EVIDENCE_READ_PERMISSION]
             },
@@ -59,7 +72,7 @@ fn caller(subject: &str) -> auth::Principal {
     caller_as(subject, &["admin"])
 }
 
-fn caller_as(subject: &str, roles: &[&str]) -> auth::Principal {
+pub(super) fn caller_as(subject: &str, roles: &[&str]) -> auth::Principal {
     let mut principal = test_principal(roles);
     principal.user_id = subject.to_owned();
     principal.email = None;
@@ -76,9 +89,9 @@ fn assert_no_run_released(response: &Response) {
     }
 }
 
-struct RunsHarness {
-    router: Router,
-    capture: audit::sink::tests::CaptureSink,
+pub(super) struct RunsHarness {
+    pub(super) router: Router,
+    pub(super) capture: audit::sink::tests::CaptureSink,
     _policy: TempPolicyFile,
     _history: TempDb,
 }
@@ -88,6 +101,16 @@ struct RunsHarness {
 async fn runs_harness(store: Option<Arc<dyn storage::PolicyEvidenceRunStore>>) -> RunsHarness {
     let capture = audit::sink::tests::CaptureSink::new();
     let audit_log = audit::AuditLog::new(Arc::new(capture.clone()) as Arc<dyn audit::AuditSink>);
+    runs_harness_with(store, None, audit_log, capture).await
+}
+
+/// [`runs_harness`] with a signer and an audit log of the test's own.
+pub(super) async fn runs_harness_with(
+    store: Option<Arc<dyn storage::PolicyEvidenceRunStore>>,
+    evidence_signer: Option<Arc<PolicyEvidenceSigner>>,
+    audit_log: audit::AuditLog,
+    capture: audit::sink::tests::CaptureSink,
+) -> RunsHarness {
     let source = run_policy().to_string();
     let policy = TempPolicyFile::new(&source);
     let live_policy = parse_policy_body(source.as_bytes()).expect("policy should parse");
@@ -111,6 +134,7 @@ async fn runs_harness(store: Option<Arc<dyn storage::PolicyEvidenceRunStore>>) -
         history_store: Some(Arc::new(history) as Arc<dyn storage::PolicyHistory>),
         draft_store: None,
         evidence_run_store: store,
+        evidence_signer,
         test_suite_store: None,
         analysis_suppression_store: None,
         policy_tests_required: false,
@@ -143,6 +167,10 @@ async fn runs_harness(store: Option<Arc<dyn storage::PolicyEvidenceRunStore>>) -
             POLICY_EVIDENCE_RUN_ADMIN_ROUTE,
             get(policy_evidence_run_get_endpoint),
         )
+        .route(
+            POLICY_EVIDENCE_ATTESTATION_ADMIN_ROUTE,
+            post(policy_evidence_attestation_endpoint),
+        )
         .with_state(policy_state);
     RunsHarness {
         router,
@@ -152,7 +180,7 @@ async fn runs_harness(store: Option<Arc<dyn storage::PolicyEvidenceRunStore>>) -
     }
 }
 
-async fn post_evidence(router: &Router, subject: &str) -> Response {
+pub(super) async fn post_evidence(router: &Router, subject: &str) -> Response {
     router
         .clone()
         .oneshot(policy_admin_request(
@@ -210,7 +238,7 @@ async fn wait_for_exports(
     .expect("the export records should be delivered")
 }
 
-fn owner_of(subject: &str) -> PolicyEvidenceRunOwner {
+pub(super) fn owner_of(subject: &str) -> PolicyEvidenceRunOwner {
     policy_evidence_run_owner(&caller(subject))
 }
 
@@ -597,7 +625,7 @@ async fn store_run(
 }
 
 /// Store a small run for `owner` holding `sections`; its id.
-async fn store_run_with(
+pub(super) async fn store_run_with(
     store: &dyn storage::PolicyEvidenceRunStore,
     owner: &PolicyEvidenceRunOwner,
     sections: EvidenceRunSections,

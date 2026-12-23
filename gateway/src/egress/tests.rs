@@ -3224,6 +3224,7 @@ fn test_config() -> Config {
         bundle: None,
         policy_history_sqlite_path: None,
         policy_tests_required: false,
+        policy_evidence_signing_key_alias: None,
         cors_allow_origins: Vec::new(),
         max_body_size: 1_048_576,
         max_request_path_bytes: crate::config::DEFAULT_MAX_REQUEST_PATH_BYTES,

@@ -5995,6 +5995,7 @@ mod cluster_policy_tests {
             history_store: Some(store.clone() as Arc<dyn storage::PolicyHistory>),
             draft_store: Some(draft_store),
             evidence_run_store: None,
+            evidence_signer: None,
             test_suite_store: Some(
                 Arc::new(store.test_suite_store()) as Arc<dyn storage::PolicyTestSuiteStore>
             ),

@@ -964,6 +964,7 @@ const fn purpose_code(purpose: SecretPurpose) -> u8 {
         SecretPurpose::AssertionSigningKey => 7,
         SecretPurpose::TokenExchangeClientSecret => 8,
         SecretPurpose::AuthorityPseudonymKey => 9,
+        SecretPurpose::PolicyEvidenceSigningKey => 10,
     }
 }
 

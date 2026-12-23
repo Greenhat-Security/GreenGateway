@@ -1693,6 +1693,7 @@ fn purpose_as_str(purpose: SecretPurpose) -> &'static str {
         SecretPurpose::AssertionSigningKey => "assertion_signing_key",
         SecretPurpose::TokenExchangeClientSecret => "token_exchange_client_secret",
         SecretPurpose::AuthorityPseudonymKey => "authority_pseudonym_key",
+        SecretPurpose::PolicyEvidenceSigningKey => "policy_evidence_signing_key",
     }
 }
 

@@ -986,6 +986,8 @@ static POLICY_TESTS_REQUIRED: Field = setting(
     RiskCode::PolicyTestsNotRequired,
     Rule::LooserWhen(false),
 );
+static POLICY_EVIDENCE_SIGNING_KEY_ALIAS: Field =
+    credential("POLICY_EVIDENCE_SIGNING_KEY_ALIAS", Section::Policy);
 static TOOL_LEASE_TTL_MS: Field = neutral("TOOL_LEASE_TTL_MS", Section::Cluster);
 static CLUSTER_HEARTBEAT_MS: Field = neutral("CLUSTER_HEARTBEAT_MS", Section::Cluster);
 static CLUSTER_MEMBER_STALE_MS: Field = neutral("CLUSTER_MEMBER_STALE_MS", Section::Cluster);
@@ -1134,6 +1136,7 @@ pub static SETTINGS: &[&Field] = &[
     &TOOLS_FILE,
     &POLICY_HISTORY_SQLITE_PATH,
     &POLICY_TESTS_REQUIRED,
+    &POLICY_EVIDENCE_SIGNING_KEY_ALIAS,
     &CORS_ALLOW_ORIGINS,
     &MAX_BODY_SIZE,
     &MAX_REQUEST_PATH_BYTES,
@@ -2010,6 +2013,7 @@ fn compare_storage(c: &mut Comparison, base: &StoragePlan, candidate: &StoragePl
         tools_file,
         policy_history_sqlite_path,
         policy_tests_required,
+        policy_evidence_signing_key_alias,
         tool_lease_ttl_ms,
         cluster_heartbeat_ms,
         cluster_member_stale_ms,
@@ -2159,6 +2163,11 @@ fn compare_storage(c: &mut Comparison, base: &StoragePlan, candidate: &StoragePl
         &POLICY_TESTS_REQUIRED,
         *policy_tests_required,
         candidate.policy_tests_required,
+    );
+    c.secret(
+        &POLICY_EVIDENCE_SIGNING_KEY_ALIAS,
+        policy_evidence_signing_key_alias.as_ref(),
+        candidate.policy_evidence_signing_key_alias.as_ref(),
     );
     c.flag(
         &CLUSTER_STATUS_EXPOSE_HOSTNAMES,

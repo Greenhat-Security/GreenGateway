@@ -213,6 +213,8 @@ Evidence is reproducible only in the bounded sense that the same pinned inputs h
 
 A valid signature proves that a holder of a verifier-trusted key produced unchanged package bytes, and only when the verifier receives that trust root out of band. It does not prove source completeness, policy safety, source-database integrity, signer identity beyond the trusted-key mapping, or compliance with any framework.
 
+The signing slice of #243 fixed the choices this ADR left open. An attestation is a detached DSSE envelope around an in-toto Statement v1, and Ed25519 is the only allowed algorithm; adding one needs a new predicate version and a review of every verifier. The key is a secret alias resolved for each signature. A verifier takes its keys, and their rotation and revocation state, from an operator-supplied trust bundle and nowhere else. See [Policy evidence packages](../policy-evidence.md#signed-attestations).
+
 ## Threat model
 
 ### Assets

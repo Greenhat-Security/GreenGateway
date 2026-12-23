@@ -115,7 +115,7 @@ ggctl policy test SUITE --server URL [REMOTE] [--candidate FILE | --draft ID --d
 ggctl policy explain CASES --server URL [REMOTE] [--format human|json]
 ggctl policy replay --server URL [REMOTE] (--base-etag ETAG --window FROM[/TO] [--candidate FILE | --draft ID --draft-etag ETAG] [--enforce-all-shadow] [--max-records N] [--idempotency-key KEY] | --job ID) [--wait] [--format human|json]
 ggctl policy replay --server URL [REMOTE] --cancel ID [--format human|json]
-ggctl evidence verify PACKAGE [--format human|json]
+ggctl evidence verify PACKAGE [--attestation FILE --trust FILE] [--format human|json]
 ggctl mcp-config --server URL --client generic|claude-desktop|cursor|vscode [--auth oauth|token] [--name NAME] [--ca-file PATH] [--token-stdin | --token-file PATH] [--timeout SECONDS]
 ggctl completion bash|zsh|fish|powershell
 ggctl help [COMMAND [SUBCOMMAND]] [--man]
@@ -527,7 +527,7 @@ Exit codes: `0` when the job was started, read or cancelled, or, once finished, 
 
 ### `evidence verify`
 
-Checks a [policy evidence package](policy-evidence.md) offline: `PACKAGE` is read once, at most 4 MiB, and nothing else is read, no network request is made and no environment variable is read. The package is held to the form a gateway serves it in, with the digest code the gateway computed its manifest with:
+Checks a [policy evidence package](policy-evidence.md) offline, and its signed attestation when you have one: `PACKAGE` is read once, at most 4 MiB, and nothing is read but the files you name, no network request is made and no environment variable is read. The package is held to the form a gateway serves it in, with the digest code the gateway computed its manifest with:
 
 - the file is UTF-8 JSON without a byte-order mark and exactly its own RFC 8785 bytes; a re-encoded or pretty-printed file, a repeated member name or another spelling of a number is refused (`evidence.not_canonical`) even when every digest still matches, since it is not the file that was served;
 - the envelope is a `policy-evidence.v1` object of `schema_version`, `generated_at`, `manifest` and the artifacts its manifest names, and nothing else (`evidence.unlisted_member`): an extra member such as an unverified signature is refused, not ignored;
@@ -535,15 +535,24 @@ Checks a [policy evidence package](policy-evidence.md) offline: `PACKAGE` is rea
 - every artifact the manifest names is present (`evidence.missing_artifact`), and its ADR-0004 digest and size are the ones its entry states (`evidence.digest_mismatch`, `evidence.size_mismatch`): for a JSON artifact the semantic digest over its RFC 8785 bytes, whose own `schema_version` must be its entry's, and for the Markdown rendering the source digest over its UTF-8 bytes;
 - the report's own record of the analysis entry (`analysis.artifact`) is the manifest's (`evidence.binding_mismatch`), so the report digest binds the analysis too, and the report says it is unsigned.
 
-Packages are unsigned: signing them, and verifying a signature against an out-of-band trust root, is a later #243 slice. So a package that passes is reported as `integrity_valid` and `unsigned`, with the information diagnostic `evidence.unsigned`: it is unchanged since its manifest was computed, and nothing shows who computed it. `ggctl` never reports a package as trusted, and a report that claims a signature is refused (`evidence.signature_unsupported`). Integrity says nothing about whether the policy is safe or the gateway's history and audit sources were complete; the report's own `completeness` and `limitations` are repeated as the report states them.
+On its own, a package that passes is reported as `integrity_valid` and `unsigned`, with the information diagnostic `evidence.unsigned`: it is unchanged since its manifest was computed, and nothing shows who computed it. The package file itself never carries a signature, and a report that claims one is refused (`evidence.signature_unsupported`). Integrity says nothing about whether the policy is safe or the gateway's history and audit sources were complete; the report's own `completeness` and `limitations` are repeated as the report states them.
+
+`--attestation FILE` and `--trust FILE`, given together, also check the [signature](policy-evidence.md#signed-attestations) the gateway made over the package. `FILE` for `--attestation` is the attestation the gateway served, at most 64 KiB. `FILE` for `--trust` is a [trust bundle](policy-evidence.md#the-trust-bundle), at most 256 KiB, which you must have obtained apart from the package and the attestation: the public key inside an attestation never makes it trusted. After the package itself passed:
+
+- the attestation is exactly the RFC 8785 bytes of a DSSE envelope with one signature and no other member (`evidence.attestation_malformed`), around an in-toto statement of this predicate type (`evidence.attestation_unsupported`) that claims `ed25519` (`evidence.algorithm_unsupported`), the one algorithm `ggctl` runs whatever an attestation says;
+- the signature verifies under the key it names (`evidence.signature_invalid`), which the trust bundle holds (`evidence.key_untrusted`) and does not revoke (`evidence.key_revoked`);
+- the statement is member for member the one this package yields (`evidence.attestation_mismatch`), dated no later than its key was retired (`evidence.key_retired`), no older than the bundle allows and not in the future (`evidence.attestation_expired`).
+
+A package that passes all of it is `trusted`, with the information diagnostic `evidence.signature_valid`. The signature proves that the evidence package was produced by the holder of the trusted signing key and was not changed afterward. It does not prove that the mutable SQLite/PostgreSQL audit source was complete or untampered before export. The attestation of a package that did not pass is not judged. Neither file is ever unpacked: an archive is refused as malformed.
 
 - The human result gives the verdict, the envelope (version, `generated_at`, size and the ADR-0004 source digest of the file), each artifact's digest, size and whether it verified, and the report's completeness.
-- `--format json` writes one `GgctlReport` whose `result` holds `verdict` (`integrity_valid`, `integrity_invalid`, or `not_verified` for a version, artifact or signature claim this `ggctl` does not verify), `signature` (always `unsigned`), `trusted` (always `false`), `package` (`schemaVersion`, `generatedAt`, `size`, `sourceDigest`), `artifacts` and, for a verified package, `report` (`completeness`, `limitations`).
+- `--format json` writes one `GgctlReport` whose `result` holds `verdict` (`integrity_valid`, `integrity_invalid`, or `not_verified` for a version, artifact or signature claim this `ggctl` does not verify), `signature` (`unsigned` without `--attestation`; otherwise `valid`, `valid_untrusted`, `invalid` or `not_verified`), `trusted` (`true` only for `integrity_valid` with a `valid` signature), `attestation` (`keyId`, `signedAt`) when trusted, `package` (`schemaVersion`, `generatedAt`, `size`, `sourceDigest`), `artifacts` and, for a verified package, `report` (`completeness`, `limitations`).
 
-Exit codes: `0` integrity valid, `7` integrity failure (or a package over 4 MiB), `3` for a package or artifact version this `ggctl` does not verify or a signature claim, `2` for a `PACKAGE` that is not a regular file, `1` when it could not be read.
+Exit codes: `0` when everything asked for passed, `7` when the package or its signature failed (or a file is over its bound), `3` for a package, artifact, attestation or algorithm this `ggctl` does not verify, a signature claim in a report or an inconsistent trust bundle, `2` for a file that is not a regular file or one of `--attestation` and `--trust` without the other, `1` when a file could not be read. Gate on `.result.trusted`, or on the exit code of a command that names both files: without them `0` means integrity only.
 
 ```sh
 ggctl evidence verify policy-evidence.json --format json | jq -e '.result.verdict == "integrity_valid"'
+ggctl evidence verify policy-evidence.json --attestation policy-evidence.attestation.json --trust evidence-trust.json
 ```
 
 ### `mcp-config`
@@ -765,7 +774,18 @@ Each code below is stable. The exit column is the exit code the diagnostic produ
 | `evidence.size_mismatch` | 7 | An artifact's size is not the one its manifest entry states. |
 | `evidence.digest_mismatch` | 7 | An artifact's ADR-0004 digest is not the one its manifest entry states: the artifact changed after the manifest was computed. |
 | `evidence.binding_mismatch` | 7 | The report's own record of an artifact (the analysis) differs from the manifest's entry for it, or names one the package does not carry. |
-| `evidence.signature_unsupported` | 3 | The report claims a signature, which this `ggctl` cannot verify. |
+| `evidence.signature_unsupported` | 3 | The report claims a signature. A package never carries one: it comes as a separate attestation, for `--attestation`. |
+| `evidence.signature_valid` | 0 | Information: the attestation was signed by a key the trust bundle trusts, over exactly this package. It does not show that the gateway's history or audit sources were complete or untampered. |
+| `evidence.attestation_malformed` | 7 | The attestation is not exactly the RFC 8785 bytes of one DSSE envelope with one signature and no other member, its payload is not one canonical JSON object, or the file is larger than 64 KiB. |
+| `evidence.attestation_unsupported` | 3 | The payload type, statement type, predicate type or predicate version is not one this `ggctl` verifies. |
+| `evidence.algorithm_unsupported` | 3 | The attestation claims an algorithm other than `ed25519`. |
+| `evidence.signature_invalid` | 7 | The signature is not the named key's over this attestation: the attestation, the signature or the key ID was changed. |
+| `evidence.attestation_mismatch` | 7 | A trusted key signed the attestation, but it is not the statement this package yields: it is about another package. |
+| `evidence.key_untrusted` | 7 | The signature verifies under the key the attestation carries, which the trust bundle does not hold. Whoever has any key can produce this. |
+| `evidence.key_retired` | 7 | The attestation is dated after the trust bundle retired its key. |
+| `evidence.key_revoked` | 7 | The trust bundle revokes the key, so nothing it signed is trusted, whenever it is dated. |
+| `evidence.attestation_expired` | 7 | The attestation is older than the trust bundle's `max_attestation_age_days`, or dated more than five minutes ahead of this machine's clock. |
+| `evidence.trust_bundle_invalid` | 3 | The trust bundle is not a consistent `policy-evidence-trust.v1` document of at most 256 KiB: an unknown or repeated member, an algorithm other than `ed25519`, a key ID that is not its key's, a repeated key, or a `retired_at` that does not go with the status. |
 
 ### Compat diagnostics
 

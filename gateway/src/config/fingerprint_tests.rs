@@ -263,6 +263,7 @@ fn sample(setting: &catalog::Field) -> Option<(Vec<(&'static str, &'static str)>
         "EGRESS_ALLOWED_HOSTS" => named(&[], "api.example.test"),
         "EGRESS_NAT64_PREFIXES" => named(&[], "64:ff9b:1::/96"),
         "DEPLOYMENT_ID" => named(&[], "deploy-other"),
+        "POLICY_EVIDENCE_SIGNING_KEY_ALIAS" => named(&[], "evidence-signer"),
         "DATABASE_URL_FILE" => named(&[], "/run/secrets/greengateway/other-database-url"),
         "DATABASE_TLS_CA_FILE" => named(&[], "/run/tls/database-ca.crt"),
         "AUTHORITY_EVIDENCE_DURABILITY" => named(&[AUTHORITY], "required"),

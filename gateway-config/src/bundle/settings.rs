@@ -318,6 +318,10 @@ pub const SECTIONS: &[Section] = &[
         description: "The stored policy test suite as a gate on policy changes.",
     },
     Section {
+        path: "/spec/policy_evidence",
+        description: "Signing policy evidence packages.",
+    },
+    Section {
         path: "/spec/cors",
         description: "Cross-origin resource sharing.",
     },

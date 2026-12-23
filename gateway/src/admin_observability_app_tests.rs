@@ -4615,6 +4615,7 @@ async fn suggestions_admin_without_engine_answers_not_configured() {
                 history_store: None,
                 draft_store: None,
                 evidence_run_store: None,
+                evidence_signer: None,
                 test_suite_store: None,
                 analysis_suppression_store: None,
                 policy_tests_required: false,
@@ -9240,6 +9241,7 @@ mod cluster_discovery_tests {
                         Arc::new(policy_store.draft_store()) as Arc<dyn storage::PolicyDraftStore>
                     ),
                     evidence_run_store: None,
+                    evidence_signer: None,
                     analysis_suppression_store: None,
                     test_suite_store: policy_tests_required.then(|| {
                         Arc::new(policy_store.test_suite_store())

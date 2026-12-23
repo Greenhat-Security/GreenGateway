@@ -1,9 +1,10 @@
-//! `ggctl evidence verify PACKAGE [--format human|json]` (issue #243 with
-//! #242; ADR-0004, `docs/policy-evidence.md`): offline integrity verification
-//! of a policy evidence package.
+//! `ggctl evidence verify PACKAGE [--attestation FILE --trust FILE]
+//! [--format human|json]` (issue #243 with #242; ADR-0004,
+//! `docs/policy-evidence.md`): offline verification of a policy evidence
+//! package, and of the signed attestation of one.
 //!
-//! The command reads one file and nothing else: no network request, no
-//! environment variable, no other file. It holds the package to the form a
+//! The command reads the files it is given and nothing else: no network
+//! request, no environment variable, no other file. It holds the package to the form a
 //! gateway serves, with the digest code the gateway computes the manifest
 //! with (`gateway_config::canonical_json`), so a verifier cannot accept a
 //! digest the producer would not have written:
@@ -23,17 +24,28 @@
 //! - where the report repeats an artifact's manifest entry (the analysis),
 //!   the two agree, so the report digest binds that artifact too.
 //!
-//! A package is unsigned (signing is a later slice), so a package that
-//! passes is `integrity_valid` and `unsigned`: unchanged since its manifest
-//! was computed, with nothing to show who computed it. `ggctl` never reports
-//! a package as trusted, and refuses one whose report claims a signature.
+//! A package carries no signature, so one that passes on its own is
+//! `integrity_valid` and `unsigned`: unchanged since its manifest was
+//! computed, with nothing to show who computed it. A signature is a separate
+//! attestation file. It is judged only against a trust bundle the operator
+//! supplies, by the code the gateway signs with
+//! (`gateway_config::evidence_signature`), and only a package that passes
+//! with an attestation by a key that bundle trusts is `trusted`. A report
+//! that claims a signature itself is refused.
 
 use std::{
+    ffi::OsStr,
     io::{self, Write},
     path::Path,
+    time::SystemTime,
 };
 
-use gateway_config::canonical_json;
+use gateway_config::{
+    canonical_json,
+    evidence_signature::{
+        self, AttestationRefusal, TrustBundle, MAX_ATTESTATION_BYTES, MAX_TRUST_BYTES,
+    },
+};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -115,16 +127,27 @@ const INTEGRITY_VALID: &str = "integrity_valid";
 const INTEGRITY_INVALID: &str = "integrity_invalid";
 const NOT_VERIFIED: &str = "not_verified";
 
+/// What is known of a signature, in [`VerifyResult::signature`].
+const UNSIGNED: &str = "unsigned";
+const SIGNATURE_VALID: &str = "valid";
+const SIGNATURE_UNTRUSTED: &str = "valid_untrusted";
+const SIGNATURE_INVALID: &str = "invalid";
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct VerifyResult {
     /// `integrity_valid`, `integrity_invalid`, or `not_verified` for a
     /// version, artifact or signature claim this `ggctl` does not verify.
     pub(crate) verdict: &'static str,
-    /// Always `unsigned`: no signature is verified.
+    /// `unsigned` without `--attestation`. With one: `valid` by a trusted
+    /// key over this package, `valid_untrusted` by a key that is not, or no
+    /// longer, trusted, `invalid`, or `not_verified`.
     pub(crate) signature: &'static str,
-    /// Always `false`.
+    /// Whether the package passed and its attestation is `valid`.
     pub(crate) trusted: bool,
+    /// Who signed the package and when, once that is trusted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) attestation: Option<AttestationRecord>,
     /// The envelope, once it was read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) package: Option<PackageRecord>,
@@ -134,6 +157,13 @@ pub(crate) struct VerifyResult {
     /// What the report says of its own completeness, once it verified.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) report: Option<ReportSummary>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AttestationRecord {
+    pub(crate) key_id: String,
+    pub(crate) signed_at: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -167,10 +197,25 @@ pub(crate) struct ReportSummary {
     pub(crate) limitations: Vec<String>,
 }
 
-/// `ggctl evidence verify PACKAGE`.
+/// `ggctl evidence verify PACKAGE [--attestation FILE --trust FILE]`.
 pub(crate) fn verify(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
     let Some((position, package)) = invocation.positional(0) else {
         return report::error(io, Diagnostic::new(Code::MissingArgument));
+    };
+    let attestation = invocation.value("--attestation");
+    let trust = invocation.value("--trust");
+    // Neither means anything alone, and an attestation without a trust
+    // bundle could only vouch for itself.
+    let signed = match (attestation, trust) {
+        (Some(attestation), Some(trust)) => Some((attestation, trust)),
+        (None, None) => None,
+        (Some((position, _)), None) | (None, Some((position, _))) => {
+            return report::error(
+                io,
+                Diagnostic::at(Code::MissingOption, position)
+                    .with_hint("--attestation and --trust are given together"),
+            );
+        }
     };
     let (result, diagnostics) = match input::read(
         Path::new(package),
@@ -178,7 +223,13 @@ pub(crate) fn verify(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
         MAX_PACKAGE_BYTES,
         Code::EvidencePackageTooLarge,
     ) {
-        Ok(bytes) => verify_bytes(&bytes),
+        Ok(bytes) => {
+            let (mut result, mut diagnostics) = verify_bytes(&bytes);
+            if let Some((attestation, trust)) = signed {
+                verify_signature(&mut result, &mut diagnostics, &bytes, attestation, trust);
+            }
+            (result, diagnostics)
+        }
         // A package larger than any gateway serves is not one; a file that
         // could not be read was not verified at all.
         Err(diagnostic) if diagnostic.code == Code::EvidencePackageTooLarge => {
@@ -199,12 +250,100 @@ pub(crate) fn verify(invocation: &Invocation, io: &mut Io<'_>) -> Exit {
 fn unverified(verdict: &'static str) -> VerifyResult {
     VerifyResult {
         verdict,
-        signature: "unsigned",
+        signature: UNSIGNED,
         trusted: false,
+        attestation: None,
         package: None,
         artifacts: Vec::new(),
         report: None,
     }
+}
+
+/// Reads the attestation and trust bundle, each an option's position and
+/// path, and judges the attestation of `package`.
+fn verify_signature(
+    result: &mut VerifyResult,
+    diagnostics: &mut Vec<Diagnostic>,
+    package: &[u8],
+    attestation: (usize, &OsStr),
+    trust: (usize, &OsStr),
+) {
+    result.signature = NOT_VERIFIED;
+    let read = |(position, path): (usize, &OsStr), maximum, too_large| {
+        input::read(Path::new(path), position, maximum, too_large)
+    };
+    let files = read(
+        attestation,
+        MAX_ATTESTATION_BYTES,
+        Code::EvidenceAttestationMalformed,
+    )
+    .and_then(|attestation| {
+        let trust = read(trust, MAX_TRUST_BYTES, Code::EvidenceTrustInvalid)?;
+        Ok((attestation, trust))
+    });
+    match files {
+        Ok((attestation, trust)) => verify_attestation(
+            result,
+            diagnostics,
+            package,
+            &attestation,
+            &trust,
+            SystemTime::now(),
+        ),
+        Err(diagnostic) => diagnostics.push(diagnostic),
+    }
+}
+
+/// Judges an attestation of `package`, whose own verification `result` holds,
+/// against a trust bundle. A package that did not pass is never trusted, so
+/// its attestation is not judged.
+pub(crate) fn verify_attestation(
+    result: &mut VerifyResult,
+    diagnostics: &mut Vec<Diagnostic>,
+    package: &[u8],
+    attestation: &[u8],
+    trust: &[u8],
+    now: SystemTime,
+) {
+    result.signature = NOT_VERIFIED;
+    if result.verdict != INTEGRITY_VALID {
+        return;
+    }
+    diagnostics.retain(|diagnostic| diagnostic.code != Code::EvidenceUnsigned);
+    let Ok(trust) = TrustBundle::parse(trust) else {
+        diagnostics.push(Diagnostic::new(Code::EvidenceTrustInvalid));
+        return;
+    };
+    let refusal = match evidence_signature::verify(attestation, package, &trust, now) {
+        Ok(verified) => {
+            result.signature = SIGNATURE_VALID;
+            result.trusted = true;
+            result.attestation = Some(AttestationRecord {
+                key_id: verified.key_id,
+                signed_at: verified.signed_at,
+            });
+            diagnostics.push(Diagnostic::new(Code::EvidenceSignatureValid));
+            return;
+        }
+        Err(refusal) => refusal,
+    };
+    let (signature, code) = match refusal {
+        AttestationRefusal::Malformed => (NOT_VERIFIED, Code::EvidenceAttestationMalformed),
+        AttestationRefusal::UnsupportedType => (NOT_VERIFIED, Code::EvidenceAttestationUnsupported),
+        AttestationRefusal::UnsupportedAlgorithm => {
+            (NOT_VERIFIED, Code::EvidenceAlgorithmUnsupported)
+        }
+        AttestationRefusal::SignatureInvalid => (SIGNATURE_INVALID, Code::EvidenceSignatureInvalid),
+        AttestationRefusal::PackageMismatch => {
+            (SIGNATURE_INVALID, Code::EvidenceAttestationMismatch)
+        }
+        AttestationRefusal::KeyUntrusted => (SIGNATURE_UNTRUSTED, Code::EvidenceKeyUntrusted),
+        AttestationRefusal::KeyRetired => (SIGNATURE_UNTRUSTED, Code::EvidenceKeyRetired),
+        AttestationRefusal::KeyRevoked => (SIGNATURE_UNTRUSTED, Code::EvidenceKeyRevoked),
+        AttestationRefusal::Expired => (SIGNATURE_UNTRUSTED, Code::EvidenceAttestationExpired),
+    };
+    result.signature = signature;
+    diagnostics.push(Diagnostic::new(code));
 }
 
 /// Verifies a package's bytes: the result and every problem found.
@@ -483,9 +622,22 @@ fn report_summary(report: &Map<String, Value>) -> Option<ReportSummary> {
 fn write_human(result: &VerifyResult, out: &mut dyn Write) -> io::Result<()> {
     writeln!(
         out,
-        "evidence package: {}, {} (not trusted)",
-        result.verdict, result.signature
+        "evidence package: {}, {} ({})",
+        result.verdict,
+        result.signature,
+        if result.trusted {
+            "trusted"
+        } else {
+            "not trusted"
+        }
     )?;
+    if let Some(attestation) = &result.attestation {
+        writeln!(
+            out,
+            "  signed        {} by {}",
+            attestation.signed_at, attestation.key_id
+        )?;
+    }
     if let Some(package) = &result.package {
         writeln!(
             out,
@@ -518,7 +670,9 @@ fn write_human(result: &VerifyResult, out: &mut dyn Write) -> io::Result<()> {
             )?;
         }
     }
-    if result.verdict == INTEGRITY_VALID {
+    if result.trusted {
+        writeln!(out, "{}", evidence_signature::LIMITATION)?;
+    } else if result.verdict == INTEGRITY_VALID && result.signature == UNSIGNED {
         writeln!(
             out,
             "The digests show that the artifacts are the ones the manifest names. Without a \

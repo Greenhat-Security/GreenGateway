@@ -299,6 +299,10 @@ required-suite refusal, the suite's status, version, ETag and summary counts)
   caller's own unexpired runs as metadata and is not audited; a fetch that
   serves a package records `policy.evidence_retrieved`. Every package and list
   answer is `Cache-Control: no-store`.
+- An attestation (`POST .../policy/evidence/{id}/attestation`) repeats the
+  package's digests, manifest, ETag and completeness and adds the public signing
+  key and the signing time. It is not stored; `policy.evidence_attested` records
+  the run, its digests and the public key's ID, never the key's alias.
 
 **Excluded**
 - Policy content, fixture values, audit records, replay samples, actor

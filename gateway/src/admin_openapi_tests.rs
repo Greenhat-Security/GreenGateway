@@ -118,6 +118,10 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
         "/v1{ADMIN_PREFIX}/policy/evidence/{id}",
         Pending("policy (D11)"),
     ),
+    (
+        "/v1{ADMIN_PREFIX}/policy/evidence/{id}/attestation",
+        Pending("policy (D11)"),
+    ),
     ("/v1{ADMIN_PREFIX}/policy/rules", Pending("policy (D11)")),
     (
         "/v1{ADMIN_PREFIX}/policy/rules/{id}",
@@ -324,6 +328,7 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         policy_replay_route,
         policy_evidence_route,
         policy_evidence_run_route,
+        policy_evidence_attestation_route,
         policy_rules_route,
         policy_rule_route,
         policy_rules_order_route,
@@ -414,6 +419,10 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         ("policy_replay_route", policy_replay_route),
         ("policy_evidence_route", policy_evidence_route),
         ("policy_evidence_run_route", policy_evidence_run_route),
+        (
+            "policy_evidence_attestation_route",
+            policy_evidence_attestation_route,
+        ),
         ("policy_rules_route", policy_rules_route),
         ("policy_rule_route", policy_rule_route),
         ("policy_rules_order_route", policy_rules_order_route),
