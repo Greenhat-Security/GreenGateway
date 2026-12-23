@@ -33,6 +33,14 @@ export function containerInstances(env: object): number {
   return instances;
 }
 
+/// Whether an idle container stays up. `instance` is the number the Worker
+/// last asked it under. The one container of a single-container deployment is
+/// never asked and has none, and a container numbered past the configured
+/// count gets no more requests, so both go to sleep.
+export function staysUp(instances: number, instance: number | undefined): boolean {
+  return instances > 1 && instance !== undefined && instance < instances;
+}
+
 type Answer = { ready: boolean; until: number };
 
 export class InstancePicker {

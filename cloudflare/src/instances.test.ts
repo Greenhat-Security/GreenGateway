@@ -5,6 +5,7 @@ import {
   InstancePicker,
   MAX_INSTANCES,
   READINESS_TTL_MS,
+  staysUp,
 } from "./instances";
 
 describe("containerInstances", () => {
@@ -33,6 +34,22 @@ describe("containerInstances", () => {
       ).toThrow(new Error("instances.invalid_count: GATEWAY_CONTAINER_INSTANCES"));
     },
   );
+});
+
+describe("staysUp", () => {
+  it("keeps every container of the configured set up", () => {
+    expect([0, 1, 2].map((instance) => staysUp(3, instance))).toEqual([true, true, true]);
+  });
+
+  it("lets a container go once the count no longer reaches it", () => {
+    expect(staysUp(2, 2)).toBe(false);
+    expect(staysUp(1, 0)).toBe(false);
+  });
+
+  it("lets the container of a single-container deployment sleep, also after scaling up", () => {
+    expect(staysUp(1, undefined)).toBe(false);
+    expect(staysUp(3, undefined)).toBe(false);
+  });
 });
 
 describe("InstancePicker", () => {
