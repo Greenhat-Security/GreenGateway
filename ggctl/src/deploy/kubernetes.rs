@@ -324,9 +324,13 @@ fn mounts(release: &Release<'_>, secrets: bool) -> String {
 }
 
 /// `secrets` maps each key of the Secret `secret_name` to its file.
+///
+/// The bundle is a `projected` volume because the kubelet makes the root of a
+/// plain `configMap` volume world-writable without the sticky bit, which the
+/// bundle reader refuses. A projected volume is a tmpfs, whose root has it.
 fn volumes(release: &Release<'_>, secret_name: &str, secrets: &[(String, String)]) -> String {
     let mut text = format!(
-        "      volumes:\n        - name: bundle\n          configMap:\n            name: {}\n        - name: tmp\n          emptyDir:\n            sizeLimit: 16Mi\n",
+        "      volumes:\n        - name: bundle\n          projected:\n            sources:\n              - configMap:\n                  name: {}\n        - name: tmp\n          emptyDir:\n            sizeLimit: 16Mi\n",
         quoted(&config_map_name(release))
     );
     if !secrets.is_empty() {

@@ -29,6 +29,35 @@ fn env_example_matches_gateway_env_reads() {
     );
 }
 
+/// A gateway that starts from a bundle or a ledger refuses to start beside any
+/// catalogued setting, and nobody can unset one its image brings.
+#[test]
+fn the_image_sets_no_gateway_setting() {
+    let dockerfile = Path::new(env!("CARGO_MANIFEST_DIR")).join("../Dockerfile");
+    let dockerfile = fs::read_to_string(&dockerfile).expect("the Dockerfile should read");
+    let runtime = dockerfile
+        .rsplit_once("\nFROM ")
+        .expect("a runtime stage")
+        .1;
+    let set: Vec<_> = runtime
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("ENV "))
+        .flat_map(|line| line.split_whitespace())
+        .filter_map(|word| word.split_once('='))
+        .map(|(name, _)| name)
+        .collect();
+    assert!(set.contains(&"HOME"), "the scan found {set:?}");
+    let settings: Vec<_> = set
+        .into_iter()
+        .filter(|name| {
+            catalog::FIELDS
+                .iter()
+                .any(|field| field.environment == *name)
+        })
+        .collect();
+    assert!(settings.is_empty(), "the image sets {settings:?}");
+}
+
 #[test]
 fn env_example_exempt_paths_are_not_hardcoded() {
     let gateway_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

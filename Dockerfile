@@ -77,7 +77,8 @@ COPY --from=builder /app/target/release/gateway /usr/local/bin/gateway
 COPY --from=builder /tmp/runtime-passwd /etc/passwd
 COPY --from=builder /tmp/runtime-group /etc/group
 
-ENV LISTEN_ADDR=0.0.0.0:8080
+# No gateway setting may be set here: a gateway that starts from a bundle or a
+# ledger refuses every one of them. It listens on 0.0.0.0:8080 by default.
 ENV HOME=/nonexistent
 WORKDIR /
 

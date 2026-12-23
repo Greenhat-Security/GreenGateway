@@ -97,4 +97,4 @@ In bundle mode the gateway also notices when the mounted files change under it. 
 
 ## What is tested, and what is not
 
-CI renders both targets and checks the results with `docker compose config` and with `kubectl` offline, and the gateway image is started as its non-root account from the repository's Compose file. No test runs the rendered Kubernetes files in a cluster: a rollout, a refused bundle, a drain and a rollback there are yours to rehearse before you rely on them.
+CI renders both targets and checks the results with `docker compose config` and with `kubectl` offline. It also runs the rendered Kubernetes files of a standalone bundle in a throwaway single-node cluster: a first deploy, a changed bundle, a bundle the gateway refuses, the way back and an orderly stop. That bundle names no secrets. No test in a cluster covers a rendered cluster deployment, secrets, your storage class or your ingress, and no test starts the rendered Compose project, so rehearse those before you rely on them.

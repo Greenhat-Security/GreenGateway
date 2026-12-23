@@ -17,8 +17,10 @@ The [Dockerfile](../../Dockerfile)'s runtime stage starts from the distroless
 `base-nossl-debian13:nonroot` image, pinned by SHA-256 digest. It runs as
 `USER 10001:10001`, the `greengateway` account of its `/etc/passwd`, with
 home `/nonexistent` and shell `/sbin/nologin`. The entrypoint is
-`/usr/local/bin/gateway`, the working directory is `/`, `LISTEN_ADDR` is
-`0.0.0.0:8080`, `HOME` is `/nonexistent`, and port `8080` is exposed.
+`/usr/local/bin/gateway`, the working directory is `/`, `HOME` is
+`/nonexistent`, and port `8080` is exposed. The image sets no gateway
+setting, because a gateway that starts from a bundle or a ledger refuses any
+it finds in its environment. `LISTEN_ADDR` defaults to `0.0.0.0:8080`.
 
 The image's `HEALTHCHECK` runs
 `gateway healthcheck http://127.0.0.1:8080/livez` every 30 seconds, with a
