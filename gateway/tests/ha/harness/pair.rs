@@ -67,8 +67,8 @@ pub struct UpgradePair {
     pub prepared: PairBinary,
     pub successor: PairBinary,
     /// The operation the successor registers and the capability it needs,
-    /// when it registers one. A pair that crosses a schema step may add no
-    /// operation.
+    /// when it registers one. A pair that crosses a schema step, or whose
+    /// pin states the `same_contract`, may add no operation.
     pub operation: Option<String>,
     pub capability: Option<String>,
     /// The schema point the prepared release migrates the deployment to, as
@@ -136,6 +136,12 @@ fn schema_step(pin: &Value, schema_version: i64) -> Option<SchemaStep> {
         migration: text(step, "/migration", "the pair pin's schema_step").to_owned(),
         checksum,
     })
+}
+
+/// The commit the pin names as the prepared release.
+pub fn pinned_prepared_commit() -> String {
+    let pin: Value = serde_json::from_str(PIN).expect("the pair pin is JSON");
+    text(&pin, "/prepared/commit", "the pair pin").to_owned()
 }
 
 impl UpgradePair {
@@ -224,9 +230,18 @@ impl UpgradePair {
             .as_i64()
             .expect("the pair pin states the schema version");
         let schema_step = schema_step(&pin, schema_version);
-        assert!(
-            operation.is_some() || schema_step.is_some(),
-            "the successor must differ from the prepared release by an operation or a migration"
+        // A pair that adds neither says so, so that a pin which merely lost
+        // its operation or its step is refused rather than read as one.
+        let same_contract = match pin.get("same_contract") {
+            None => false,
+            Some(Value::Bool(true)) => true,
+            Some(other) => panic!("the pair pin's same_contract is true or absent, not {other}"),
+        };
+        assert_eq!(
+            same_contract,
+            operation.is_none() && schema_step.is_none(),
+            "the pair pin states an operation, a migration, or that its two builds have the \
+             same_contract"
         );
         Self {
             prepared,
