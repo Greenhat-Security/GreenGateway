@@ -1471,6 +1471,7 @@ fn direct_draft_router(
         middleware::rbac::RbacState::new(live_policy, Vec::new(), false, audit_log.clone());
     let policy_state = PolicyAdminState {
         policy_file: Some(policy_file),
+        bundle: None,
         rbac_state: Some(rbac_state),
         history_store,
         draft_store: Some(store),
@@ -2339,4 +2340,208 @@ async fn a_draft_publication_that_dies_after_its_draft_is_marked_is_complete_at_
 
     assert_no_policy_body(&first_capture, &sentinel);
     assert_no_policy_body(&capture, &sentinel);
+}
+
+fn risky_document(id: &str) -> Value {
+    let mut document = policy_document(id, "test:new");
+    document["default_action"] = json!("allow");
+    document["enforcement_mode"] = json!("shadow");
+    document
+}
+
+/// What validating `document` tells `principal` to send back when it
+/// publishes it.
+async fn risk_acknowledgement(
+    router: &Router,
+    principal: Option<auth::Principal>,
+    document: &Value,
+) -> Value {
+    let response = send(
+        router,
+        draft_request(
+            Method::POST,
+            POLICY_VALIDATE_ADMIN_ROUTE,
+            principal,
+            Some(document.clone()),
+            &[],
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    json_body(response).await["risk_acknowledgement"].clone()
+}
+
+async fn publish_acknowledging(
+    router: &Router,
+    (draft_id, draft_etag, base_etag): (&str, &str, &str),
+    acknowledgement: &Value,
+) -> Response {
+    send(
+        router,
+        draft_request(
+            Method::POST,
+            &draft_publish_uri(draft_id),
+            admin(),
+            Some(json!({ "risk_acknowledgement": acknowledgement })),
+            &[
+                (POLICY_DRAFT_ETAG_HEADER, draft_etag),
+                ("if-match", base_etag),
+            ],
+        ),
+    )
+    .await
+}
+
+/// Issue #243, item 9: a draft that carries risks is published only by a
+/// request that acknowledges exactly those risks, of exactly that candidate,
+/// over exactly that policy and those resources, as exactly that publisher,
+/// and recently. Anything else writes nothing.
+#[tokio::test]
+async fn a_draft_with_risks_is_published_only_with_an_exact_recent_acknowledgement() {
+    let policy = TempPolicyFile::new(&policy_document_string("base-policy", "test:old"));
+    let (router, capture) = captured_router(&policy);
+    let (base_etag, _) = current_policy(&router).await;
+    let document = risky_document("risky-draft");
+    let (draft_id, draft_etag, draft) =
+        create_draft(&router, &base_etag, Some(document.clone())).await;
+    let target = (draft_id.as_str(), draft_etag.as_str(), base_etag.as_str());
+
+    // Without one: refused, naming the risks, and nothing to send back, so a
+    // publisher has to validate and read them.
+    let (status, body) = refusal(publish(&router, &draft_id, &draft_etag, &base_etag).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["reason"], "policy_risks_unacknowledged");
+    let risks = body["risks"].clone();
+    let codes: Vec<&str> = risks
+        .as_array()
+        .expect("the refusal names the risks")
+        .iter()
+        .filter_map(|risk| risk["code"].as_str())
+        .collect();
+    assert!(codes.contains(&"default_action_allow"), "{body}");
+    assert!(codes.contains(&"enforcement_mode_shadow"), "{body}");
+    assert!(body.get("stale").is_none() && body.get("risk_acknowledgement").is_none());
+
+    let valid = risk_acknowledgement(&router, admin(), &document).await;
+    assert_eq!(valid["risks"], risks);
+    assert_eq!(valid["base_etag"], json!(base_etag));
+    assert_eq!(valid["candidate_etag"], draft["candidate_etag"]);
+    assert_eq!(
+        valid["resource_snapshot_digest"],
+        draft["resource_snapshot_digest"]
+    );
+    assert!(
+        !valid.to_string().contains("user-123"),
+        "the publisher is named by a digest only"
+    );
+
+    // Each binding refuses alone.
+    let with = |member: &str, value: Value| {
+        let mut acknowledgement = valid.clone();
+        acknowledgement[member] = value;
+        acknowledgement
+    };
+    let at = |offset: time::Duration| {
+        json!((OffsetDateTime::now_utc() + offset)
+            .format(&Rfc3339)
+            .expect("a time formats"))
+    };
+    let mut one_risk = risks.clone();
+    one_risk.as_array_mut().expect("risks").pop();
+    let others = risk_acknowledgement(&router, other_admin("someone-else", None), &document).await;
+    for (member, acknowledgement) in [
+        ("candidate_etag", with("candidate_etag", json!(base_etag))),
+        (
+            "base_etag",
+            with("base_etag", draft["candidate_etag"].clone()),
+        ),
+        (
+            "resource_snapshot_digest",
+            with("resource_snapshot_digest", Value::Null),
+        ),
+        ("risks", with("risks", one_risk)),
+        ("publisher", with("publisher", others["publisher"].clone())),
+        (
+            "issued_at",
+            with(
+                "issued_at",
+                at(-RISK_ACKNOWLEDGEMENT_TTL - time::Duration::minutes(1)),
+            ),
+        ),
+        (
+            "issued_at",
+            with("issued_at", at(time::Duration::minutes(5))),
+        ),
+        ("issued_at", with("issued_at", json!("yesterday"))),
+    ] {
+        let (status, body) =
+            refusal(publish_acknowledging(&router, target, &acknowledgement).await).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{member}: {body}");
+        assert_eq!(body["reason"], "policy_risk_acknowledgement_stale");
+        assert_eq!(body["stale"], json!([member]));
+        assert_eq!(body["risks"], risks);
+    }
+    // There is no blanket form.
+    for blanket in [json!(true), json!({ "force": true })] {
+        assert_eq!(
+            publish_acknowledging(&router, target, &blanket)
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(current_policy(&router).await.0, base_etag);
+    assert!(events_of(&capture, audit::event::POLICY_CHANGED).is_empty());
+    assert_eventually(Duration::from_secs(1), || {
+        events_of(&capture, audit::event::POLICY_PUBLICATION_REFUSED).len() == 9
+    });
+    let refused = events_of(&capture, audit::event::POLICY_PUBLICATION_REFUSED);
+    assert_eq!(refused[0]["codes"], json!(["policy_risks_unacknowledged"]));
+    assert_eq!(
+        refused[1]["codes"],
+        json!(["policy_risk_acknowledgement_stale"])
+    );
+    assert_eventually(Duration::from_secs(1), || {
+        events_of(&capture, audit::event::POLICY_DRAFT_PUBLISH_REFUSED).len() == 9
+    });
+
+    // The exact one publishes, and the change says the risks were
+    // acknowledged.
+    let published = publish_acknowledging(&router, target, &valid).await;
+    assert_eq!(published.status(), StatusCode::OK);
+    assert_eventually(Duration::from_secs(1), || {
+        !events_of(&capture, audit::event::POLICY_CHANGED).is_empty()
+    });
+    let changed = &events_of(&capture, audit::event::POLICY_CHANGED)[0];
+    assert_eq!(changed["risks_acknowledged"], json!(true));
+    assert!(changed["risks"]
+        .as_array()
+        .expect("risks")
+        .contains(&json!("default_action_allow")));
+}
+
+/// A candidate without risks needs no acknowledgement, and one sent for it
+/// is of another candidate.
+#[tokio::test]
+async fn a_draft_without_risks_needs_no_acknowledgement() {
+    let policy = TempPolicyFile::new(&policy_document_string("base-policy", "test:old"));
+    let (router, _) = captured_router(&policy);
+    let (base_etag, _) = current_policy(&router).await;
+    let document = policy_document("plain-draft", "test:new");
+    assert_eq!(
+        risk_acknowledgement(&router, admin(), &document).await,
+        Value::Null
+    );
+    let risky = risk_acknowledgement(&router, admin(), &risky_document("plain-draft")).await;
+    let (draft_id, draft_etag, _) = create_draft(&router, &base_etag, Some(document)).await;
+    let target = (draft_id.as_str(), draft_etag.as_str(), base_etag.as_str());
+    let (status, body) = refusal(publish_acknowledging(&router, target, &risky).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["reason"], "policy_risk_acknowledgement_stale");
+    assert_eq!(
+        publish(&router, &draft_id, &draft_etag, &base_etag)
+            .await
+            .status(),
+        StatusCode::OK
+    );
 }

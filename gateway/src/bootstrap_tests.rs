@@ -285,7 +285,8 @@ fn mounted_bundles_are_checked_before_any_startup_stage() {
     for file in &files {
         std::fs::write(root.join(file.name.as_str()), &file.bytes).unwrap();
     }
-    let boot_with = |with_state, host_inputs: &[(&str, &str)]| {
+    let started = std::cell::Cell::new(0);
+    let start_with = |with_state, host_inputs: &[(&str, &str)], at_preflight| {
         let mut settings = vec![
             ("GATEWAY_CONFIG_SOURCE", "bundle"),
             ("GATEWAY_CONFIG_BUNDLE", root.to_str().unwrap()),
@@ -294,7 +295,25 @@ fn mounted_bundles_are_checked_before_any_startup_stage() {
             settings.push(("GATEWAY_STATE_DIR", unused_state.to_str().unwrap()));
         }
         settings.extend_from_slice(host_inputs);
-        let (result, stages) = start(&settings, None, nothing_to_check());
+        start(&settings, None, at_preflight)
+    };
+    // A bundle that starts: every stage runs, on the bundle's configuration.
+    let serves = |with_state, host_inputs: &[(&str, &str)], at_preflight| {
+        let (result, stages) = start_with(with_state, host_inputs, at_preflight);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(
+            stage_calls(&stages),
+            [Call::Preflight, Call::Activate, Call::Serve]
+        );
+        let config = stages.activated.expect("activation gets the configuration");
+        let bundle = config.bundle.clone().expect("the bundle supplied it");
+        assert_eq!(bundle.state_directory().is_some(), with_state);
+        assert!(bundle.policy().is_some() && bundle.tools().is_some());
+        started.set(started.get() + 1);
+        config
+    };
+    let boot_with = |with_state, host_inputs: &[(&str, &str)]| {
+        let (result, stages) = start_with(with_state, host_inputs, nothing_to_check());
         assert!(stage_calls(&stages).is_empty());
         let error = result.unwrap_err();
         assert!(!format!("{error:?}").contains("state-canary"));
@@ -328,7 +347,8 @@ fn mounted_bundles_are_checked_before_any_startup_stage() {
         }
     };
     write("", true);
-    source_reason(false, "source.mode_unavailable");
+    let config = serves(false, &[], nothing_to_check());
+    assert_eq!(config.policy_file, None);
     source_reason(true, "GATEWAY_STATE_DIR: source.selector_without_mode");
     assert!(!unused_state.exists());
 
@@ -352,10 +372,8 @@ fn mounted_bundles_are_checked_before_any_startup_stage() {
     refused_tls(&[]);
     refused_tls(&tls_paths[..1]);
     assert!(!certificate.exists() && !private_key.exists());
-    let StartupFailure::Configuration(error) = boot_with(false, &tls_paths) else {
-        panic!("declared TLS paths must reach the activation gate without opening the files");
-    };
-    assert!(error.to_string().contains("source.mode_unavailable"));
+    // The declared TLS paths reach activation without the files being opened.
+    serves(false, &tls_paths, nothing_to_check());
 
     write("  state:\n    stores: [\"audit\"]\n", true);
     source_reason(false, "GATEWAY_STATE_DIR: source.missing_selector");
@@ -375,12 +393,21 @@ fn mounted_bundles_are_checked_before_any_startup_stage() {
         StartupFailure::StateDirectory(gateway_config::state_dir::StateDirError::Locked)
     ));
     drop(holder);
-    source_reason(true, "source.mode_unavailable");
+    // Serving holds the lock until it ends, then gives it up.
+    let locked = unused_state.clone();
+    let still_locked = move || {
+        assert!(matches!(
+            gateway_config::state_dir::StateDirectory::acquire(&locked),
+            Err(gateway_config::state_dir::StateDirError::Locked)
+        ));
+    };
+    drop(serves(true, &[], Box::new(still_locked)));
     drop(gateway_config::state_dir::StateDirectory::acquire(&unused_state).unwrap());
     assert_eq!(std::fs::read_dir(&unused_state).unwrap().count(), 1);
 
     write("  state:\n    backend: postgres\n", true);
     source_reason(true, "GATEWAY_STATE_DIR: source.selector_without_mode");
+    source_reason(false, "source.mode_unavailable");
     write(
         "  state:\n    backend: postgres\n    stores: [\"audit\"]\n",
         true,
@@ -400,6 +427,7 @@ fn mounted_bundles_are_checked_before_any_startup_stage() {
         .iter()
         .any(|issue| issue.code.as_str() == "bundle.digest_mismatch"));
     assert!(!format!("{issues:?}").contains("document-canary"));
+    assert_eq!(started.get(), 3);
     std::fs::remove_dir_all(&root).unwrap();
     std::fs::remove_dir_all(&unused_state).unwrap();
 }

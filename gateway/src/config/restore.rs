@@ -21,11 +21,8 @@
 //!   nothing is served from a state directory whose marker something other
 //!   than a restore wrote until an operator looks.
 //!
-//! Nothing starts from a state directory yet: the bundle and ledger startup
-//! modes (`GATEWAY_CONFIG_SOURCE`) are later #242 slices, which call this
-//! from their startup. Until then only the tests do, against state
-//! directories the shared library restored exactly as `ggctl` restores them.
-#![cfg_attr(not(test), expect(dead_code))]
+//! Bundle mode calls this from activation (`bootstrap::stages`); ledger mode
+//! is a later #242 slice, which will too.
 
 use std::fmt;
 
@@ -38,8 +35,7 @@ use serde_json::{json, Value};
 use crate::audit::{self, AuditLog};
 
 /// The audit event of the first start from a state directory `ggctl backup
-/// restore` produced (ADR-0008, "Audit, status, and metrics"). It lives here
-/// rather than with the other event types until a startup mode records it.
+/// restore` produced (ADR-0008, "Audit, status, and metrics").
 pub(crate) const CONFIG_RESTORE_DETECTED: &str = "config.restore_detected";
 
 /// Why a start refused a restored state directory. Value-free.

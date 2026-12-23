@@ -290,7 +290,7 @@
           "Status"
         ],
         "summary": "Get the gateway's configuration capabilities",
-        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. A gateway in environment mode lists no documents and no operations. Read-only and not cacheable. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. A gateway in environment or bundle mode lists no documents and no operations. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
         "x-greengateway-permission": "admin:config:read",
         "responses": {
           "200": {

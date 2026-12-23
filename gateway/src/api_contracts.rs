@@ -381,6 +381,10 @@ pub(super) struct PolicyInspectionResponse<'a> {
     /// parsed (issue #243, slice 8).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) resource_snapshot: Option<&'a rbac::policy_resources::PolicyResourceSnapshot>,
+    /// For a document that carries risks: what publishing it from a draft
+    /// sends back to acknowledge them (issue #243, item 9).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) risk_acknowledgement: Option<RiskAcknowledgement>,
 }
 
 /// A policy write the cross-resource checks refused (issue #243, slice 8):
@@ -1634,9 +1638,11 @@ pub(super) struct MergedToolsCandidate {
 }
 
 /// Which authority owns the tools document for this deployment: the
-/// standalone TOOLS_FILE, or (cluster mode) the PostgreSQL control plane.
+/// standalone TOOLS_FILE, the mounted bundle, or (cluster mode) the PostgreSQL control plane.
 pub(super) enum ToolsAuthority<'a> {
     File(&'a FsPath),
+    /// The mounted bundle's document (issue #242), which nothing here writes.
+    Bundle(&'a config::bundle::BundledTools),
     #[cfg(feature = "postgres")]
     Postgres(&'a Arc<dyn storage::ToolControlPlane>),
 }
@@ -1645,6 +1651,7 @@ impl ToolsAuthority<'_> {
     pub(super) fn audit_source_label(&self) -> String {
         match self {
             Self::File(path) => path.display().to_string(),
+            Self::Bundle(_) => "configuration-bundle".to_owned(),
             #[cfg(feature = "postgres")]
             Self::Postgres(_) => "postgres-authority".to_owned(),
         }

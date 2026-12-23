@@ -19,7 +19,9 @@ pub(super) async fn policy_get_endpoint(
         Err(error) => return policy_admin_authz_error_response(error),
     };
 
-    let can_write = rbac_state.principal_has_permission(principal, ADMIN_POLICY_WRITE_PERMISSION);
+    // A mounted bundle is its policy's only writer, whatever the caller holds.
+    let can_write = state.bundle.is_none()
+        && rbac_state.principal_has_permission(principal, ADMIN_POLICY_WRITE_PERMISSION);
 
     // Cluster mode serves the authoritative active document (ETag already
     // verified against the document body by `active()`), not the local
@@ -93,8 +95,8 @@ async fn policy_put(state: PolicyAdminState, request: AxumRequest) -> Response {
             Ok(rbac_state) => rbac_state,
             Err(error) => return policy_admin_authz_error_response(error),
         };
-    if !policy_authority_configured(&state) {
-        return policy_not_configured();
+    if let Err(response) = require_writable_policy(&state) {
+        return *response;
     }
 
     let body = match read_request_body(body, state.max_body_size).await {
@@ -235,8 +237,8 @@ async fn policy_rollback(
             Ok(rbac_state) => rbac_state,
             Err(error) => return policy_admin_authz_error_response(error),
         };
-    if !policy_authority_configured(&state) {
-        return policy_not_configured();
+    if let Err(response) = require_writable_policy(&state) {
+        return *response;
     }
     let Some(history_store) = state.history_store.as_ref() else {
         return policy_history_not_configured();
@@ -409,15 +411,28 @@ pub(super) async fn policy_validate_endpoint(
     // lockout and risk checks a publication runs, as the replacement of
     // the policy the authority holds now, for this caller.
     let mut resource_snapshot = None;
+    let mut risk_acknowledgement = None;
     if inspection.policy().is_some() {
         let live = match authoritative_policy(&state, rbac_state).await {
             Ok(live) => live,
             Err(response) => return *response,
         };
         let review = inspection.policy().map(|candidate| {
-            review_policy_resources(rbac_state, &parts, principal, &live, candidate)
+            let review = review_policy_resources(rbac_state, &parts, principal, &live, candidate);
+            let live_etag = policy_etag(&live).map_err(|error| {
+                tracing::error!(error = %error, "failed to compute the live policy ETag");
+                Box::new(internal_server_error("policy ETag computation failed"))
+            })?;
+            let now = OffsetDateTime::now_utc();
+            RiskAcknowledgement::of(&review, principal, &live_etag, candidate, now)
+                .map(|acknowledgement| (review, acknowledgement))
         });
         if let Some(review) = review {
+            let (review, acknowledgement) = match review {
+                Ok(review) => review,
+                Err(response) => return *response,
+            };
+            risk_acknowledgement = acknowledgement;
             let (findings, snapshot) = review.into_parts();
             for finding in findings {
                 inspection.record_finding(finding.diagnostic, finding.detail);
@@ -441,6 +456,7 @@ pub(super) async fn policy_validate_endpoint(
             source_digest: inspection.source_digest(),
             semantic_digest: inspection.semantic_digest(),
             resource_snapshot: resource_snapshot.as_ref(),
+            risk_acknowledgement: risk_acknowledgement.filter(|_| inspection.is_valid()),
         }),
     )
         .into_response()
@@ -1543,18 +1559,30 @@ pub(super) fn split_authorized_policy_mutation_request(
         Ok(rbac_state) => rbac_state,
         Err(error) => return Err(Box::new(policy_admin_authz_error_response(error))),
     };
-    if !policy_authority_configured(state) {
-        return Err(Box::new(policy_not_configured()));
-    }
+    require_writable_policy(state)?;
 
     Ok((parts, body, principal, rbac_state))
 }
 
-/// Whether any policy authority is wired: the standalone file, or cluster
-/// mode's PostgreSQL control plane. One of the two must exist for the
+/// Refuses a policy change this deployment has no writer for: `404` when no
+/// policy is configured, `409` when the mounted bundle is its only writer.
+/// Every handler asks after authorization, so an unauthorized caller learns
+/// neither.
+pub(super) fn require_writable_policy(state: &PolicyAdminState) -> ResponseResult<()> {
+    if state.bundle.is_some() {
+        return Err(Box::new(resource_managed_by_bundle()));
+    }
+    if !policy_authority_configured(state) {
+        return Err(Box::new(policy_not_configured()));
+    }
+    Ok(())
+}
+
+/// Whether any policy authority is wired: the standalone file, the mounted
+/// bundle, or cluster mode's PostgreSQL control plane. One of them must exist for the
 /// mutation endpoints to have anything to commit to.
 pub(super) fn policy_authority_configured(state: &PolicyAdminState) -> bool {
-    if state.policy_file.is_some() {
+    if state.policy_file.is_some() || state.bundle.is_some() {
         return true;
     }
     #[cfg(feature = "postgres")]
@@ -2458,6 +2486,9 @@ pub(super) struct PublicationRequest<'a> {
 pub(super) struct PublicationReview {
     pub(super) resource_snapshot_digest: Option<String>,
     pub(super) risks: Vec<&'static str>,
+    /// Whether the publisher acknowledged exactly those risks
+    /// ([`RiskGate`]).
+    pub(super) risks_acknowledged: bool,
     pub(super) required_tests: Option<RequiredTestsPassed>,
 }
 
@@ -2526,9 +2557,21 @@ pub(super) fn admit_policy_resources(
         }
     }
     if !review.blocks_publication() {
+        let mut risks_acknowledged = false;
+        if let Some(gate) = request.parts.extensions.get::<RiskGate>() {
+            let now = OffsetDateTime::now_utc();
+            let current =
+                RiskAcknowledgement::of(&review, request.principal, live_etag, candidate, now)?;
+            if let Err(refusal) = gate.admit(current.as_ref(), now) {
+                refuse(&[refusal.code]);
+                return Err(refusal.response);
+            }
+            risks_acknowledged = current.is_some();
+        }
         return Ok(PublicationReview {
             resource_snapshot_digest: review.snapshot().digest().map(str::to_owned),
             risks: review.risk_codes(),
+            risks_acknowledged,
             required_tests: None,
         });
     }
@@ -3115,7 +3158,10 @@ pub(super) async fn commit_policy_mutation(
     let Some(policy_file) = context.state.policy_file.as_deref() else {
         return Err(PolicyMutationFailure::refused(
             PolicyCommitRefusal::Failed,
-            policy_not_configured(),
+            match require_writable_policy(context.state) {
+                Err(response) => *response,
+                Ok(()) => policy_not_configured(),
+            },
         ));
     };
 

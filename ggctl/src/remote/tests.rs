@@ -422,7 +422,7 @@ async fn an_unreadable_document_is_an_incompatible_server_not_a_partial_read() {
     newer["apiVersion"] = "greengateway.dev/v1beta1".into();
     newer["gatewayVersion"] = "2.0.0".into();
     let mut invalid: serde_json::Value = serde_json::from_str(&capabilities_body()).expect("JSON");
-    invalid["sourceMode"] = "bundle".into();
+    invalid["sourceMode"] = "ledger".into();
     for (body, expected) in [
         (
             newer.to_string(),
@@ -1213,7 +1213,10 @@ fn the_capabilities_handshake_matches_the_admin_openapi_document() {
     );
     assert_eq!(
         schema["properties"]["sourceMode"]["enum"],
-        serde_json::json!([SourceMode::Environment.as_str()])
+        serde_json::json!(SourceMode::ALL
+            .iter()
+            .map(|mode| mode.as_str())
+            .collect::<Vec<_>>())
     );
     assert_eq!(schema["properties"]["documents"]["maxItems"], MAX_DOCUMENTS);
     assert_eq!(

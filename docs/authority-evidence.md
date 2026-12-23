@@ -2186,9 +2186,8 @@ Enforcement:
   and the inventory checker holds the `configuration_activation` row at
   `refused_at_startup` until then. Offline commands do not ask this startup
   check: `revoke-jwt` still runs and records its own evidence, and the offline
-  import asks its own question (below). Bundle mode stops before this point with
-  `source.mode_unavailable`; bundle serving must pass the same check when it
-  ships. `ggctl validate` and `ggctl doctor` accept a configuration the gateway
+  import asks its own question (below). A gateway that starts from a mounted bundle passes the same
+  check at the same point. `ggctl validate` and `ggctl doctor` accept a configuration the gateway
   then refuses to serve, and the Cloudflare Worker refuses the setting before
   it starts a container (`authority_evidence.activation_unevidenced`).
 - **Admin API.** Each endpoint of a `refused` row asks the gate once the

@@ -58,6 +58,9 @@ impl PolicyFile for Policy {
     }
 
     fn from_config(config: &Config) -> Result<Option<Self>, PolicyError> {
+        if let Some(bundle) = config.bundle.as_ref() {
+            return Ok(bundle.policy().cloned());
+        }
         match config.policy_file.as_deref() {
             Some(path) => Self::from_file(path).map(Some),
             None => Ok(None),
@@ -2565,6 +2568,7 @@ mod tests {
             openapi_spec_path: None,
             policy_file,
             tools_file: None,
+            bundle: None,
             policy_history_sqlite_path: None,
             policy_tests_required: false,
             cors_allow_origins: Vec::new(),

@@ -430,7 +430,10 @@ fn authorized_draft_store<'a>(
 )> {
     let rbac_state = authorized_policy_state(state, principal, permission)
         .map_err(|error| Box::new(policy_admin_authz_error_response(error)))?;
-    if !policy_authority_configured(state) {
+    // A draft exists to be published, which a bundle-owned policy never is.
+    if permission == ADMIN_POLICY_WRITE_PERMISSION {
+        require_writable_policy(state)?;
+    } else if !policy_authority_configured(state) {
         return Err(Box::new(policy_not_configured()));
     }
     let Some(store) = state.draft_store.as_ref() else {
@@ -1004,6 +1007,10 @@ pub(super) async fn policy_draft_delete_endpoint(
 struct PolicyDraftPublishRequest {
     #[serde(default)]
     suggestion: Option<PublishedSuggestionBinding>,
+    /// What a validation of the candidate returned, sent back by a publisher
+    /// who reviewed its risks. Required when the candidate carries any.
+    #[serde(default)]
+    risk_acknowledgement: Option<RiskAcknowledgement>,
 }
 
 /// The suggestion a publication accepts, and the revision it was read at.
@@ -1166,7 +1173,7 @@ async fn policy_draft_publish(
     record_request(POLICY_DRAFT_PUBLISH_ADMIN_ROUTE);
 
     let state = &suggestions.policy;
-    let (parts, body) = request.into_parts();
+    let (mut parts, body) = request.into_parts();
     let Some(principal) = parts.extensions.get::<auth::Principal>().cloned() else {
         return unauthorized();
     };
@@ -1207,6 +1214,11 @@ async fn policy_draft_publish(
             }
         }
     };
+    // Whichever commit path the publication takes, it reaches the
+    // cross-resource checks with this request, and they ask for it there.
+    parts
+        .extensions
+        .insert(RiskGate(request.risk_acknowledgement));
     let bound = match request.suggestion {
         None => None,
         Some(binding) => {

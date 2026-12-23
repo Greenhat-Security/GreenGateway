@@ -606,6 +606,7 @@ fn limited_router(
         )
         .with_state(PolicyAdminState {
             policy_file: Some(harness.policy.path.clone()),
+            bundle: None,
             rbac_state: Some(rbac_state),
             history_store: None,
             draft_store: None,

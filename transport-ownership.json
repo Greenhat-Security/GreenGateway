@@ -6045,6 +6045,13 @@
             "file": "gateway/tests/audit_durability_startup.rs"
           },
           {
+            "name": "bundle_startup",
+            "kind": [
+              "test"
+            ],
+            "file": "gateway/tests/bundle_startup.rs"
+          },
+          {
             "name": "connection_admin_contract",
             "kind": [
               "test"
@@ -7601,6 +7608,26 @@
       "sha256": "5d9f812e6d6973f484fcf6f9205e773ecbb4503112229f85e702d7904367395b",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/admin_policy_risks.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::admin_policy_risks::use super :: *#1",
+      "sha256": "5d9f812e6d6973f484fcf6f9205e773ecbb4503112229f85e702d7904367395b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Policy risk acknowledgement helpers use the crate-root application prelude, like the other admin policy modules; the glob grants no new transport or process capability."
+    },
+    {
+      "file": "gateway/src/main.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::use admin_policy_risks :: *#1",
+      "sha256": "dd99fd93d5ec649fc9e6078fec93d5cb5fd361c81f9784c89858f85cc62781cf",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Crate root re-exports the policy risk acknowledgement and its gate for validation and draft publication; no transport or process capability."
     },
     {
       "file": "gateway/src/admin_policy_test_gate.rs",
@@ -11416,7 +11443,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::lifecycle::serve_gateway_with_signals#1",
-      "sha256": "63aa04a180f9efb6420ee7ae16f0e004b8c6f4491bada2b2d2a16039aae5d63e",
+      "sha256": "ca617b4c547ba9a5c0e735c238f06ed95745910fe0223e31dcf764532d48d06c",
       "owner": "GreenGateway maintainers",
       "purpose": "Inbound listener binding, TLS wrapping, admission or lifecycle management under operator configuration."
     },
@@ -17218,16 +17245,6 @@
       "sha256": "2f61a3ef4e1fd26c84368c0da60683b9e21fb3e22ea1678e6bd7f533392b130e",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/config/restore.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::config::restore::file_attributes#1",
-      "sha256": "8e22caf29fe6590ed0d9fa20b0a1d6a587b5935f30836b2073e7f477913fdb56",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Narrow cfg_attr(not(test), expect(dead_code)) for the gateway's restore-marker start step, which the bundle and ledger startup modes (later #242 slices) will call: it reads the marker through the shared library, records config.restore_detected through the existing audit log and removes the marker, and has no transport or process capability."
     },
     {
       "file": "gateway-config/src/backup/marker.rs",

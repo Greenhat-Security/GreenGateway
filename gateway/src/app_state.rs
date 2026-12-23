@@ -599,6 +599,9 @@ pub(super) struct ClusterAdminState {
 #[derive(Clone)]
 pub(super) struct PolicyAdminState {
     pub(super) policy_file: Option<PathBuf>,
+    /// The mounted bundle that is the policy's only writer (issue #242):
+    /// every policy change is refused while it is present.
+    pub(super) bundle: Option<Arc<config::bundle::BundleAuthority>>,
     pub(super) rbac_state: Option<middleware::rbac::RbacState>,
     pub(super) history_store: Option<Arc<dyn storage::PolicyHistory>>,
     /// Server-side policy drafts (issue #243, slice 9): the SQLite table in
@@ -697,6 +700,8 @@ pub(super) struct ConnectionAdminState {
 pub(super) struct ToolAdminState {
     pub(super) connections: connections::control_plane::ConnectionControlPlane,
     pub(super) tools_file: Option<PathBuf>,
+    /// The mounted bundle that is the tools document's only writer.
+    pub(super) bundle: Option<Arc<config::bundle::BundleAuthority>>,
     pub(super) registry: tools::definitions::ToolRegistry,
     pub(super) inventory: tools::inventory::CapabilityInventory,
     pub(super) executor: tools::executor::ToolExecutor,

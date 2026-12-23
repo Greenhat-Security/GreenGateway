@@ -1247,6 +1247,7 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
     );
     let policy_admin_state = PolicyAdminState {
         policy_file: config.policy_file.as_ref().map(PathBuf::from),
+        bundle: config.bundle.clone(),
         rbac_state: rbac_state.clone(),
         history_store: policy_history_store,
         draft_store: policy_draft_store,
@@ -1306,6 +1307,7 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
     let tool_admin_state = ToolAdminState {
         connections: connection_control_plane.clone(),
         tools_file: config.tools_file.as_ref().map(PathBuf::from),
+        bundle: config.bundle.clone(),
         registry: tool_registry.clone(),
         inventory: capability_inventory,
         executor: tool_executor,

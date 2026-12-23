@@ -21,8 +21,8 @@
       "pattern": "^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}([-+][0-9A-Za-z]+([.+-][0-9A-Za-z]+)*)?$"
     },
     "sourceMode": {
-      "description": "Where the gateway's deployment configuration comes from. Only environment mode exists in this version.",
-      "enum": ["environment"]
+      "description": "Where the gateway's deployment configuration comes from. `environment` is the process environment; `bundle` is a read-only bundle directory, read once at process start.",
+      "enum": ["environment", "bundle"]
     },
     "documents": {
       "description": "The configuration document versions the server accepts in configuration requests.",
