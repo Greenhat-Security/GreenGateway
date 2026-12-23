@@ -46,6 +46,15 @@
 //!   `BucketTurns` lines a bucket's decisions up in the process instead,
 //!   holding nothing, so at most one connection per bucket per replica
 //!   waits on the row. Each request is still decided by its own statement.
+//! - **A decision does not wait for the disk.** The row stays locked until
+//!   its transaction commits, so with an ordinary commit one bucket could
+//!   decide no faster than the server flushes its log, one flush per request.
+//!   The statement turns `synchronous_commit` off for its own transaction:
+//!   other sessions see the decision exactly as before, and only a crash of
+//!   the database server, never of a gateway, can forget the last decisions
+//!   (at most three times `wal_writer_delay`, 0.6 s by default). A caller may
+//!   then be granted those requests again. The bucket and the cardinality
+//!   count move in one transaction, so they are forgotten together.
 //! - **Cardinality is bounded exactly.** `rate_limit_cardinality` counts
 //!   live buckets per deployment and moves in the same statement that
 //!   inserts or deletes rows, so it cannot drift; when a new key pushes
@@ -244,7 +253,8 @@ impl PostgresRateLimitStore {
                          RETURNING c.live AS live
                      )
                      SELECT upsert.allowed, upsert.inserted,
-                            (SELECT live FROM counted) AS live
+                            (SELECT live FROM counted) AS live,
+                            pg_catalog.set_config('synchronous_commit', 'off', true)
                      FROM upsert",
                     &[
                         &self.deployment_id,

@@ -144,9 +144,12 @@ pub(crate) const AUDIT_APPEND_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Sets [`AUDIT_APPEND_IDLE_TIMEOUT`] (`$1`, in milliseconds) for the rest of
 /// the current transaction only (`set_config(..., true)` is `SET LOCAL`),
 /// unless the session's own value is already lower: the server-side form of
-/// the policy replay's `tighter()`. A session value of 0 means unset, and
-/// `pg_settings.setting` for this setting is in milliseconds.
-pub(crate) const BOUND_APPEND_IDLE_SQL: &str = "SELECT pg_catalog.set_config('idle_in_transaction_session_timeout', (CASE WHEN s.setting::bigint = 0 OR s.setting::bigint > $1::bigint THEN $1::bigint ELSE s.setting::bigint END)::text, true) FROM pg_catalog.pg_settings s WHERE s.name = 'idle_in_transaction_session_timeout'";
+/// the policy replay's `tighter()`. A session value of 0 means unset.
+/// `current_setting` answers with a unit (`30s`), which `interval` reads.
+/// `pg_settings` would answer in plain milliseconds, but it builds every
+/// setting's row to find one, and each append paid for that while it held the
+/// stream lock.
+pub(crate) const BOUND_APPEND_IDLE_SQL: &str = "SELECT pg_catalog.set_config('idle_in_transaction_session_timeout', (CASE WHEN own.ms = 0 OR own.ms > $1::bigint THEN $1::bigint ELSE own.ms END)::text, true) FROM (SELECT (EXTRACT(epoch FROM pg_catalog.current_setting('idle_in_transaction_session_timeout')::interval) * 1000)::bigint AS ms) own";
 
 const APPEND_STREAM_SQL: &str = r#"
 WITH pending AS (

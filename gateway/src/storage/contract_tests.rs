@@ -6423,6 +6423,70 @@ pub(crate) mod postgres_audit_tests {
         assert_eq!(replica_a.live_buckets().await.expect("count"), 4);
     }
 
+    /// A decision commits without waiting for the server to flush its log,
+    /// so a bucket is not held to one flush per request, and the setting
+    /// ends with the decision: the connection's next borrower may be the
+    /// audit sink, whose commits must reach the disk. A deferred trigger
+    /// runs as part of the commit, so it sees what the commit runs under.
+    #[tokio::test]
+    async fn a_decision_does_not_wait_for_the_log_and_leaves_the_session_as_it_was() {
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let _guard = DATABASE.lock().await;
+        let database = create_test_database(&admin_dsn).await;
+        let pool = migrated_limits_pool_sized(&database, 1).await;
+        let store =
+            PostgresRateLimitStore::new(pool.clone(), "deploy-limits", limits_keyring(), 1_000);
+        let limit = SharedLimit {
+            requests_per_second: 1.0,
+            burst: 3,
+        };
+        pool.get()
+            .await
+            .expect("checkout")
+            .batch_execute(
+                "CREATE TABLE public.seen_at_commit (setting text NOT NULL);
+                 CREATE FUNCTION public.note_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+                 BEGIN
+                     INSERT INTO public.seen_at_commit
+                     VALUES (current_setting('synchronous_commit'));
+                     RETURN NULL;
+                 END $$;
+                 CREATE CONSTRAINT TRIGGER note_commit
+                     AFTER INSERT OR UPDATE ON greengateway.rate_limit_buckets
+                     DEFERRABLE INITIALLY DEFERRED
+                     FOR EACH ROW EXECUTE FUNCTION public.note_commit()",
+            )
+            .await
+            .expect("the observing trigger installs");
+
+        // The first decision inserts the bucket, the second updates it.
+        for _ in 0..2 {
+            assert_eq!(
+                decide(&store, SharedLane::Read, "ip:203.0.113.7", limit).await,
+                SharedDecision::Allowed
+            );
+        }
+
+        let client = pool.get().await.expect("the same connection again");
+        let seen: Vec<String> = client
+            .query("SELECT setting FROM public.seen_at_commit", &[])
+            .await
+            .expect("the observations read")
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert_eq!(seen, ["off", "off"]);
+        let after: String = client
+            .query_one("SHOW synchronous_commit", &[])
+            .await
+            .expect("the session setting reads")
+            .get(0);
+        assert_eq!(after, "on");
+    }
+
     /// The row lock, not the statement start, orders the decisions. A
     /// decision whose statement started first can still reach the bucket
     /// row second -- planning or scheduling jitter, an `ON CONFLICT` waiter
