@@ -1067,7 +1067,7 @@ fn sqlite_rejects_rows_the_checks_forbid() {
         // A CHECK refuses each row, not a type or syntax error.
         match connection.execute(&sql, []) {
             Err(rusqlite::Error::SqliteFailure(error, _)) => assert_eq!(
-                error.extended_code,
+                error.extended_code.get(),
                 rusqlite::ffi::SQLITE_CONSTRAINT_CHECK,
                 "{case} must be refused by a CHECK: {error}"
             ),

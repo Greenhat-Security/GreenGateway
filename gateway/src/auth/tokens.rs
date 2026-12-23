@@ -1467,7 +1467,7 @@ fn store_failure(path: &Path, source: rusqlite::Error) -> TokenStoreError {
     // reads them.
     let lock_failure = match &source {
         rusqlite::Error::SqliteFailure(failure, _) => {
-            let primary = failure.extended_code & 0xff;
+            let primary = failure.extended_code.get() & 0xff;
             primary == 5 || primary == 6
         }
         _ => false,

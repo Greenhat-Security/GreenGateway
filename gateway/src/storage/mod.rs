@@ -399,7 +399,7 @@ fn sqlite_error_kind(error: &rusqlite::Error) -> RepositoryErrorKind {
             // Primary SQLite result codes: 5 BUSY, 6 LOCKED, 7 NOMEM,
             // 8 READONLY, 10 IOERR, 11 CORRUPT, 13 FULL, 14 CANTOPEN,
             // 19 CONSTRAINT, 26 NOTADB. Extended codes share the low byte.
-            match ffi_error.extended_code & 0xff {
+            match ffi_error.extended_code.get() & 0xff {
                 5 | 6 => RepositoryErrorKind::Timeout,
                 19 => RepositoryErrorKind::Conflict,
                 7 | 8 | 10 | 11 | 13 | 14 | 26 => RepositoryErrorKind::Unavailable,
