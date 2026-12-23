@@ -51,7 +51,8 @@ use crate::{
     audit::AuditEventSender,
     discovery::{
         aggregator::{emit_signal_opened_events, AggregatorState, ObservedRequest},
-        signals::SignalDetectorConfig,
+        path_template::longest_template_bytes,
+        signals::{principal_identity_endpoint_target_key, SignalDetectorConfig},
     },
     lifecycle::GatewayLifecycle,
     storage::{
@@ -139,6 +140,14 @@ const MAX_ROUTE_PATH_PREFIX_BYTES: usize = 2048;
 const MAX_UPSTREAM_ORIGIN_BYTES: usize = 2048;
 const MAX_TIMESTAMP_BYTES: usize = 64;
 
+/// The bound on the values an observation adds to any one index entry,
+/// together. The columns' own bounds do not imply it: PostgreSQL refuses a
+/// B-tree entry over 2,704 bytes, and most of these tables are keyed by
+/// several of the columns. The rest is for the entry's own overhead.
+pub(crate) const MAX_INDEX_KEY_BYTES: usize = 2_500;
+/// Longest signal type and target kind, which precede a signal's target key.
+const SIGNAL_KEY_PREFIX_BYTES: usize = 64 + 18;
+
 /// How the projector runs: the aggregation settings the SQLite sink takes,
 /// plus the stream cadence.
 #[derive(Clone, Debug)]
@@ -175,6 +184,33 @@ pub(crate) fn observation_within_bounds(observation: &ObservedRequest) -> bool {
         && optional_within(&observation.route_host, MAX_ROUTE_HOST_BYTES)
         && optional_within(&observation.route_path_prefix, MAX_ROUTE_PATH_PREFIX_BYTES)
         && optional_within(&observation.upstream_origin, MAX_UPSTREAM_ORIGIN_BYTES)
+        && largest_index_key_bytes(observation) <= MAX_INDEX_KEY_BYTES
+}
+
+/// The longest index entry an observation can lead to: the principal of a
+/// routing context, or a signal about a principal, whose key holds the
+/// identity as JSON.
+fn largest_index_key_bytes(observation: &ObservedRequest) -> usize {
+    let length = |value: &Option<String>| value.as_deref().map_or(0, str::len);
+    let endpoint = observation.method.len()
+        + longest_template_bytes(&observation.path).max(length(&observation.endpoint_template));
+    let routing = length(&observation.route_host)
+        + length(&observation.route_path_prefix)
+        + length(&observation.upstream_origin);
+    let (columns, signal) = observation.principal.as_ref().map_or((0, 0), |principal| {
+        (
+            principal.user_id.len() + principal.issuer.len() + principal.auth_method.len(),
+            principal_identity_endpoint_target_key(
+                "",
+                "",
+                &principal.user_id,
+                Some(&principal.issuer),
+                &principal.auth_method,
+            )
+            .len(),
+        )
+    });
+    endpoint + (routing + columns).max(SIGNAL_KEY_PREFIX_BYTES + signal)
 }
 
 /// What one `project_batch` call did.
@@ -737,6 +773,22 @@ mod tests {
             &long_user,
             "https://issuer.example/"
         )));
+    }
+
+    /// Each value is within its own column's bound here; together they are
+    /// more than an index entry holds.
+    #[test]
+    fn observations_past_the_combined_index_bound_are_refused() {
+        let issuer = "https://issuer.example/";
+        let fits =
+            |path: &str, user: &str| observation_within_bounds(&observation(path, user, issuer));
+        assert!(fits(&format!("/{}", "a".repeat(1_800)), &"u".repeat(400)));
+        assert!(!fits(&format!("/{}", "a".repeat(2_040)), &"u".repeat(500)));
+        // A segment can be templated to a longer placeholder later.
+        assert!(fits(&"/1".repeat(200), "alice"));
+        assert!(!fits(&"/1".repeat(400), "alice"));
+        // A signal's key holds the identity as JSON, which escapes this.
+        assert!(!fits("/orders/1", &"\u{1}".repeat(450)));
     }
 
     #[test]

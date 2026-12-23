@@ -189,7 +189,7 @@ a `policy_decision_facts` member, in the `policy-decision.v1` format, on
   "schema_version": "policy-decision.v1",
   "lane": "tool",
   "policy_etag": "\"sha256:...\"",
-  "semantics_version": "gg-tool-policy-v1",
+  "semantics_version": "gg-tool-policy-v2",
   "context_version": 1,
   "facts_available": 36,
   "reason": "matched_rule",
@@ -203,7 +203,7 @@ a `policy_decision_facts` member, in the `policy-decision.v1` format, on
 | `lane` | `http` or `tool` |
 | `policy_etag` | The ETag the admin API reports for the installed policy that decided: the one `GET .../policy` sends and a replay's `base_etag` names |
 | `policy_semantic_digest` | That policy's ADR-0004 semantic digest, the one `POST .../policy/validate` reports. Absent for a 0.x policy, which has no normative normalization and so no semantic digest |
-| `semantics_version`, `context_version` | The evaluator's semantics version (`gg-http-alias-v1` for the HTTP lane, `gg-tool-policy-v1` for the tool lane) and the version of the evaluation context it was given |
+| `semantics_version`, `context_version` | The evaluator's semantics version (`gg-http-alias-v1` for the HTTP lane, `gg-tool-policy-v2` for the tool lane) and the version of the evaluation context it was given |
 | `facts_available` | Which of the evaluator's inputs it had, as the bits below |
 | `routing` | HTTP only: `unclassified`, `contextless`, `mcp_alias` (an MCP route alias, decided under the canonical `/mcp` identity as well) or `proxy_dispatch` |
 | `reason` | The verdict's stable reason code: the observation's `policy_reason`, or the invocation's |
@@ -361,8 +361,9 @@ An operational probe whose observation was suppressed
 - **Egress.** Never recorded. No record names the destination a request
   connected to or what it resolved to.
 - **Tool callers.** A tool-rule decision record names the actor the tool
-  runtime projected, which for a client certificate is none: the record names
-  no actor, and replay judges that caller anonymous, as the lane did.
+  runtime projected. Up to 2.0.0-rc.1 that was none for a client certificate:
+  such a record names no actor, and replay judges that caller anonymous, as
+  the lane did then.
 
 ## Replaying a context
 
@@ -422,9 +423,10 @@ reconstructed.
 
 **Tool lane.** A tool invocation's principal is projected the way the live
 tool runtime projects an invocation's actor, through the runtime's own
-function: `bearer_token`, `session_cookie` and `service_token` callers carry
-their identity, and a `client_certificate` caller is judged anonymous there,
-so it is here.
+function: `bearer_token`, `session_cookie`, `service_token` and
+`client_certificate` callers carry their identity. Releases up to 2.0.0-rc.1
+judged a `client_certificate` caller anonymous, so an invocation one of them
+recorded can replay differently now.
 
 **Egress.** A recorded destination is decided with no resolution facts. A
 destination the static checks refuse is refused; one they admit is

@@ -804,8 +804,8 @@ async fn replayed_tool_admissions_are_the_live_runtime_decisions() {
 }
 
 /// A tool-rule decision record's actor is the runtime's projection of the
-/// invocation's actor: a client certificate projects to none, so the record
-/// names no actor, and replay judges it anonymous exactly as the lane did.
+/// invocation's actor. A record that names none, as one for an anonymous caller
+/// does, is replayed as anonymous exactly as the lane judged it.
 #[test]
 fn a_tool_rule_record_carries_the_runtime_projection_of_its_actor() {
     let event = AuditEvent::new(

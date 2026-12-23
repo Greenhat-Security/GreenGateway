@@ -79,6 +79,7 @@ const PATH_SEGMENT_ARGUMENT_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b'#')
     .add(b'%')
     .add(b'.')
+    .add(b';')
     .add(b'<')
     .add(b'>')
     .add(b'?')
@@ -4396,6 +4397,9 @@ fn render_path_template(tool: &ToolDefinition, args: &Value) -> Result<String, T
 
     let mut rendered = String::with_capacity(template.len());
     let mut rest = template;
+    // The arguments rendered so far, each with the byte it begins at, so a dot
+    // segment can be attributed to an argument of the segment it appears in.
+    let mut rendered_arguments: Vec<(usize, &str)> = Vec::new();
     loop {
         if let Some(close) = rest.find('}') {
             match rest.find('{') {
@@ -4433,12 +4437,44 @@ fn render_path_template(tool: &ToolDefinition, args: &Value) -> Result<String, T
                 arg_name: arg_name.to_owned(),
             });
         }
+        rendered_arguments.push((rendered.len(), arg_name));
         rendered.push_str(&encode_path_segment_argument(&value));
 
         rest = &after_open[close + 1..];
     }
 
+    // An argument that is a dot segment by itself is refused above. Empty
+    // arguments beside literal dots, as in `{major}.{minor}.{patch}`, spell one
+    // too, and URL parsing collapses it before the rendered path is judged.
+    if let Some(arg_name) = argument_in_dot_segment(&rendered, &rendered_arguments) {
+        return Err(ToolExecutorError::PathSegmentIsDotSegment {
+            tool_name: tool.name.clone(),
+            arg_name: arg_name.to_owned(),
+        });
+    }
+
     Ok(rendered)
+}
+
+/// The last argument of the first segment of `path` that holds one and that URL
+/// parsing would read as `.` or `..`. Parsing reads `%2e` as a dot there, in
+/// either case and beside literal dots, and `\` as a separator.
+fn argument_in_dot_segment<'a>(path: &str, arguments: &[(usize, &'a str)]) -> Option<&'a str> {
+    let mut start = 0;
+    for segment in path.split(['/', '\\']) {
+        let end = start + segment.len();
+        if is_dot_segment(&segment.replace("%2e", ".").replace("%2E", ".")) {
+            let argument = arguments
+                .iter()
+                .rev()
+                .find(|(offset, _)| (start..=end).contains(offset));
+            if let Some((_, arg_name)) = argument {
+                return Some(arg_name);
+            }
+        }
+        start = end + 1;
+    }
+    None
 }
 
 fn validate_placeholder_name(

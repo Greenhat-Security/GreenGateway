@@ -119,8 +119,8 @@ and byte rather than character lengths.
 
 - **`http`** asks the HTTP lane (direct rules, MCP alias identities, routes,
   host binding, defaults and shadow enforcement). `request` has `method`,
-  `path` (an already-separated request path: no query, fragment, dot segments
-  or `%`), an optional `host` without a port (absent means a request with no
+  `path` (an already-separated request path: no query, fragment, dot segments,
+  `%` or `;`), an optional `host` without a port (absent means a request with no
   `Host` header), and an optional `target`:
   - `{"kind": "contextless"}` (the default): a request the gateway serves
     itself, with no proxy dispatch.
@@ -502,7 +502,7 @@ Diagnostic codes: `invalid_type`, `missing_field`, `unknown_field`,
   "evaluator": {
     "http_semantics_version": "gg-http-alias-v1",
     "http_context_version": 3,
-    "tool_semantics_version": "gg-tool-policy-v1",
+    "tool_semantics_version": "gg-tool-policy-v2",
     "tool_context_version": 1,
     "egress_semantics_version": "gg-static-egress-v1",
     "egress_context_version": 1

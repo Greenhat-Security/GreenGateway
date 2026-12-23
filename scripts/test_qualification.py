@@ -152,6 +152,14 @@ class DeployTests(unittest.TestCase):
     def test_the_shipped_base_example_passes_with_its_pinned_digest(self):
         results = check_objects(objects(BASE))
         self.assertEqual(failed(results), [])
+        self.assertEqual(statuses(results)["seccomp_profile_set"], "pass")
+
+    def test_a_missing_seccomp_profile_is_advisory(self):
+        named = objects(BASE)
+        container = named["Deployment"]["greengateway"]["spec"]["template"]["spec"]["containers"][0]
+        del container["securityContext"]["seccompProfile"]
+        results = check_objects(named)
+        self.assertEqual(failed(results), [])
         self.assertEqual(statuses(results)["seccomp_profile_set"], "advisory")
 
     def test_the_management_overlay_passes_only_as_cluster_exposure(self):

@@ -9,14 +9,14 @@ pub(super) async fn token_create_endpoint(
     token_change_to_completion(pins, Box::pin(token_create(state, request))).await
 }
 
-/// Runs a service-token issue or rotation on a task of its own, so it
-/// finishes whether or not anyone is still waiting for the response (issue
-/// #425), as `admin_connections` runs a Connection change. axum drops a
+/// Runs a service-token issue, rotation or revocation on a task of its own,
+/// so it finishes whether or not anyone is still waiting for the response
+/// (issue #425), as `admin_connections` runs a Connection change. axum drops a
 /// handler's future when the client disconnects, while a store call already
 /// under way still commits: the SQLite transaction runs on the blocking pool,
-/// and a PostgreSQL `COMMIT` already sent completes. Dropped there, an issue
-/// or rotation would be committed but never audited, and a rotation would
-/// never drop the replaced plaintext from this process's validator cache --
+/// and a PostgreSQL `COMMIT` already sent completes. Dropped there, the
+/// change would be committed but never audited, and a rotation or revocation
+/// would never drop the old plaintext from this process's validator cache --
 /// while a keyed retry is answered from the receipt of the committed change
 /// and repeats no audit event. The request's pinned snapshots are re-entered
 /// on the task and its span carried over. A panic is resumed here, as if the
@@ -236,6 +236,11 @@ pub(super) async fn token_revoke_endpoint(
     Path(token_id): Path<String>,
     request: AxumRequest,
 ) -> Response {
+    let pins = request.extensions().clone();
+    token_change_to_completion(pins, Box::pin(token_revoke(state, token_id, request))).await
+}
+
+async fn token_revoke(state: TokenAdminState, token_id: String, request: AxumRequest) -> Response {
     let keyed = request.method() == Method::POST;
     record_request(if keyed {
         TOKEN_KEYED_REVOKE_ADMIN_ROUTE

@@ -334,7 +334,7 @@ fn rendered_http_accepts_valid_segment_escapes_and_rejects_malformed_escapes() {
 }
 
 #[tokio::test]
-async fn runtime_actor_projection_and_inventory_identity_are_distinct_inputs() {
+async fn a_client_certificate_caller_is_the_same_principal_to_the_runtime_and_inventory() {
     let mut value = base();
     value["tools"]["reports.export"]["auth_methods"] = json!(["client_certificate"]);
     let policy = Policy::validate_json_value(value).unwrap();
@@ -347,24 +347,20 @@ async fn runtime_actor_projection_and_inventory_identity_are_distinct_inputs() {
         actor: Some(actor_from_principal(&identity)),
         ..ToolInvocationContext::default()
     };
-    // This pins current behavior, not a recommendation for the later adapter:
-    // ToolRuntime's actor projection does not recognize client certificates.
     let invocation = compiled
-        .evaluate_tool(&input(compiled, ToolOperation::Invocation, None))
+        .evaluate_tool(&input(compiled, ToolOperation::Invocation, Some(&identity)))
         .unwrap();
-    assert_eq!(invocation.reason(), ToolReason::RoleNotAllowed);
-    assert!(matches!(
-        runtime
-            .execute_with_context(
-                "reports.export",
-                context.clone(),
-                CancellationToken::new(),
-                || async {}
-            )
-            .await,
-        Err(ToolRuntimeError::RoleDenied { .. })
-    ));
-    assert!(!runtime.tool_visible_to_context("reports.export", &context));
+    assert_eq!(invocation.reason(), ToolReason::Allowed);
+    runtime
+        .execute_with_context(
+            "reports.export",
+            context.clone(),
+            CancellationToken::new(),
+            || async {},
+        )
+        .await
+        .expect("a tool entry naming client certificates admits one");
+    assert!(runtime.tool_visible_to_context("reports.export", &context));
     let inventory = compiled
         .evaluate_tool(&input(
             compiled,
@@ -379,6 +375,41 @@ async fn runtime_actor_projection_and_inventory_identity_are_distinct_inputs() {
             .eligible
     );
     assert_audit(audit, capture, vec![]).await;
+}
+
+/// A deny rule aimed at client-certificate callers used to miss them: the
+/// runtime judged such a caller anonymous, so an otherwise open tool ran.
+#[tokio::test]
+async fn a_deny_rule_naming_a_client_certificate_caller_blocks_it() {
+    let mut identity = principal();
+    identity.auth_method = AuthMethod::ClientCertificate;
+    for matcher in [
+        json!({ "auth_methods": ["client_certificate"] }),
+        json!({ "principal_ids": [identity.user_id.clone()] }),
+        json!({ "issuers": [identity.issuer.clone().unwrap()] }),
+        json!({ "roles": [identity.roles[0].clone()] }),
+    ] {
+        let mut value = base();
+        value["rules"] = json!([
+            { "id": "deny-caller", "tool_name": "reports.export", "principal": matcher, "action": "deny" }
+        ]);
+        let policy = Policy::validate_json_value(value).unwrap();
+        let (_state, runtime, _audit, _capture) = live(&policy);
+        let context = ToolInvocationContext {
+            actor: Some(actor_from_principal(&identity)),
+            ..ToolInvocationContext::default()
+        };
+        let result = runtime
+            .execute_with_context(
+                "reports.export",
+                context.clone(),
+                CancellationToken::new(),
+                || async { panic!("a denied call must not run") },
+            )
+            .await;
+        assert!(result.is_err(), "{matcher}");
+        assert!(!runtime.tool_visible_to_context("reports.export", &context));
+    }
 }
 
 #[tokio::test]
@@ -835,9 +866,7 @@ const SOURCE_REQUESTS: [&str; 5] = [
     "/",
 ];
 
-/// Each identity varies one fact a tool entry or rule can constrain. A client
-/// certificate is projected away by the runtime's Actor projection and kept by
-/// inventory, on both sides alike.
+/// Each identity varies one fact a tool entry or rule can constrain.
 fn differential_identities() -> Vec<Option<Principal>> {
     let mut writer = principal();
     writer.roles = vec!["writer".into(), "role-7".into()];

@@ -881,16 +881,16 @@ pub(crate) fn elapsed_ms(started: Instant) -> u64 {
 
 /// SHA-256 over a canonical JSON export, as `sha256:<hex>`.
 ///
-/// The value is canonicalized with the same `sort_json_value` the ETags
+/// The value is canonicalized with the same `canonical_json_value` the ETags
 /// use, so the digest depends on the document's content and not on the
-/// key order a serializer happened to produce. Both sides of the
+/// key order or number spelling a serializer happened to produce. Both sides of the
 /// validation step (issue #241 §9 step 8) can therefore compute the same
 /// number from their own reads.
 pub(crate) fn canonical_digest(value: &Value) -> String {
     use sha2::{Digest, Sha256};
 
     let mut value = value.clone();
-    crate::sort_json_value(&mut value);
+    crate::canonical_json_value(&mut value);
     let bytes = serde_json::to_vec(&value).unwrap_or_default();
     format!("sha256:{}", hex::encode(Sha256::digest(&bytes)))
 }
@@ -923,7 +923,7 @@ impl CanonicalDigestStream {
         use sha2::Digest;
 
         let mut value = value.clone();
-        crate::sort_json_value(&mut value);
+        crate::canonical_json_value(&mut value);
         let bytes = serde_json::to_vec(&value).unwrap_or_default();
         self.hasher
             .update((bytes.len() as u64).to_be_bytes().as_slice());

@@ -11845,6 +11845,99 @@ pub(crate) mod postgres_audit_tests {
         }
     }
 
+    /// Text PostgreSQL cannot compress, so that an index entry is as long as
+    /// the text: a repeated letter would fit whatever its length.
+    fn incompressible(length: usize) -> String {
+        use sha2::{Digest, Sha256};
+        const LETTERS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        (0..)
+            .flat_map(|block: u32| Sha256::digest(block.to_be_bytes()))
+            .map(|byte| char::from(LETTERS[usize::from(byte) % LETTERS.len()]))
+            .take(length)
+            .collect()
+    }
+
+    /// Values a caller chooses, and PostgreSQL refuses, cost no record: a
+    /// batch is one statement, so each of them used to lose the whole batch,
+    /// other callers' records included. Every event is stored with its
+    /// complete payload, and the ordinary one stays findable by its path.
+    #[tokio::test]
+    async fn postgres_audit_stores_a_batch_whose_values_an_index_or_jsonb_would_refuse() {
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let _guard = DATABASE.lock().await;
+        let database = create_test_database(&admin_dsn).await;
+        let store = migrated_store(&database).await;
+
+        let long = incompressible(8_000);
+        let long_path = format!("/{long}");
+        let mut long_actor = contract_event("evt-actor", "audit.hostile", json!({}));
+        let actor = long_actor.actor.as_mut().expect("the event has an actor");
+        actor.user_id = incompressible(4_096);
+        actor.issuer = Some(format!("https://{}", incompressible(4_000)));
+        let mut nul_actor = contract_event("evt-nul-actor", "audit.hostile", json!({}));
+        nul_actor
+            .actor
+            .as_mut()
+            .expect("the event has an actor")
+            .user_id = "al\0ice".to_owned();
+        let number: Value =
+            serde_json::from_str(r#"{"arguments": {"n": 1e200000}}"#).expect("a JSON number");
+        let events = [
+            contract_event("evt-path", "audit.hostile", json!({"path": long_path})),
+            contract_event("evt-method", "audit.hostile", json!({"method": long})),
+            contract_event(
+                "evt-rule",
+                "audit.hostile",
+                json!({"matched_rule_id": long}),
+            ),
+            long_actor.clone(),
+            nul_actor,
+            contract_event(
+                "evt-nul",
+                "audit.hostile",
+                json!({"path": "/a\0b", "tool\0": ["x\0"]}),
+            ),
+            contract_event("evt-number", "audit.hostile", number),
+            contract_event("evt-ordinary", "audit.hostile", json!({"path": "/orders"})),
+        ];
+        store
+            .insert_events(&events)
+            .await
+            .expect("no value a caller chose may fail the batch");
+
+        let page = store
+            .query_events(&query_filters(None, 100))
+            .await
+            .expect("the events read back");
+        assert_eq!(page.events.len(), events.len());
+        let stored = |id: &str| {
+            page.events
+                .iter()
+                .find(|event| event.event_id == id)
+                .unwrap_or_else(|| panic!("{id} was stored"))
+        };
+        assert_eq!(stored("evt-path").payload["path"], json!(long_path));
+        assert_eq!(stored("evt-method").payload["method"], json!(long));
+        let kept = stored("evt-actor").actor.as_ref().expect("the actor");
+        let sent = long_actor.actor.as_ref().expect("the actor");
+        assert_eq!((&kept.user_id, &kept.issuer), (&sent.user_id, &sent.issuer));
+        let kept = stored("evt-nul-actor").actor.as_ref().expect("the actor");
+        assert_eq!(kept.user_id, "al\u{fffd}ice");
+        assert_eq!(
+            stored("evt-nul").payload,
+            json!({"path": "/a\u{fffd}b", "tool\u{fffd}": ["x\u{fffd}"]})
+        );
+        assert!(stored("evt-number").payload["arguments"]["n"].is_string());
+
+        let mut by_path = query_filters(None, 100);
+        by_path.path = Some("/orders".to_owned());
+        let found = store.query_events(&by_path).await.expect("the filter runs");
+        assert_eq!(event_ids(&found), ["evt-ordinary"]);
+    }
+
     /// A replica frozen while its audit append holds the stream lock must
     /// not hold it for longer than the append's idle bound: PostgreSQL ends
     /// the frozen session and the lock goes with it, so every other replica
@@ -12463,6 +12556,53 @@ pub(crate) mod postgres_audit_tests {
             .await
             .expect("count")
             .get(0)
+    }
+
+    /// One observation whose values together are too long for an index entry
+    /// is left out, and the projector goes on. It used to fail the flush,
+    /// which is retried for ever, so discovery stopped for the deployment.
+    #[tokio::test]
+    async fn an_observation_too_long_for_an_index_entry_does_not_stop_the_projector() {
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let _guard = DATABASE.lock().await;
+        let database = create_test_database(&admin_dsn).await;
+        let pool = migrated_limits_pool(&database).await;
+        let store = Arc::new(PostgresDiscoveryStore::new(pool.clone()));
+        let long_path = format!("/{}", incompressible(2_040));
+        let long_user = incompressible(510);
+        let mut too_long = projector_event(2, "GET", &long_path, 200, 5, Some(&long_user));
+        too_long
+            .actor
+            .as_mut()
+            .expect("the event has an actor")
+            .issuer = Some(format!("https://{}.example/", incompressible(200)));
+        ingest(
+            &pool,
+            &[
+                projector_event(1, "GET", "/before", 200, 5, Some("alice")),
+                too_long,
+                projector_event(3, "GET", "/after", 200, 5, Some("alice")),
+            ],
+        )
+        .await;
+
+        let mut term = begin_term(&pool, &store, projector_config(100, 100), 1, None).await;
+        let projected = term
+            .project_until_caught_up(&CancellationToken::new())
+            .await
+            .expect("the batch flushes");
+        assert_eq!(projected, Some(2));
+        let state = reloaded_state(&store).await;
+        let mut templates = state
+            .aggregates()
+            .keys()
+            .map(|key| key.endpoint_template.as_str())
+            .collect::<Vec<_>>();
+        templates.sort_unstable();
+        assert_eq!(templates, ["/after", "/before"]);
     }
 
     /// Contract test 1: N observed events ingested by two replicas project

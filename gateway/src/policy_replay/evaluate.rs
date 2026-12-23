@@ -122,8 +122,8 @@ fn http_principal_fact(principal: &PrincipalRecord) -> PrincipalFact {
 }
 
 /// The principal fact the tool lane reads: the recorded actor projected the
-/// way the tool runtime projects one. An actor the runtime does not project --
-/// a client certificate, today -- is judged anonymous there, so it is here.
+/// way the tool runtime projects one. An actor the runtime does not project is
+/// judged anonymous there, so it is here.
 fn tool_principal_fact(principal: &PrincipalRecord) -> PrincipalFact {
     match principal {
         PrincipalRecord::NotRecorded => PrincipalFact::Missing,

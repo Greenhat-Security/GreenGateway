@@ -29,6 +29,7 @@ use std::sync::Arc;
 use crate::{
     discovery::{
         lifecycle::{TransitionOutcome, TransitionPrecondition},
+        projector::MAX_INDEX_KEY_BYTES,
         query::{utc_timestamp_rfc3339, DiscoveryReadStore},
         signals::{Signal, SignalLifecycleState, SignalListFilters},
         suggestion_binding::SuggestionGenerationContext,
@@ -143,8 +144,23 @@ impl ClusterRuleSuggestionEngine {
     ) -> Result<RuleSuggestionRun, RuleSuggestionError> {
         let PlannedSuggestionRun {
             mut run,
-            suggestions,
+            mut suggestions,
         } = planned;
+        // One statement writes them all, so one whose identity is too long
+        // for its index would fail the whole run.
+        let planned_count = suggestions.len();
+        suggestions.retain(|suggestion| {
+            let (suggestion_type, method, path_pattern, principal_key) = suggestion.identity();
+            suggestion_type.len() + method.len() + path_pattern.len() + principal_key.len()
+                <= MAX_INDEX_KEY_BYTES
+        });
+        let skipped = planned_count - suggestions.len();
+        if skipped > 0 {
+            tracing::warn!(
+                skipped,
+                "rule suggestions whose path, roles and issuer are too long to store were left out"
+            );
+        }
         let persisted = self
             .suggestion_store
             .persist_suggestions(&suggestions)

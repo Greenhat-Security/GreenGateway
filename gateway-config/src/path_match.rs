@@ -51,6 +51,12 @@ pub fn path_prefix_matches(path: &str, path_prefix: &str) -> bool {
 pub fn is_unsafe_request_path(path: &str) -> bool {
     path.contains('%')
         || path.contains('\\')
+        // Servlet containers cut everything from a `;` out of each segment
+        // before they resolve the path, so `/public/..;/admin` and
+        // `/admin;x/secrets` both reach `/admin` there while neither matches
+        // that prefix here. Which upstream does this is not known here, so
+        // no path parameter is forwarded.
+        || path.contains(';')
         // An empty interior segment desynchronizes this gateway's matching
         // from the path the upstream resolves. `path_prefix_matches(
         // "//admin/x", "/admin")` is false, so a rule protecting `/admin`

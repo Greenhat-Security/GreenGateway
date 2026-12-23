@@ -921,5 +921,142 @@ async fn unattributable_or_mislabeled_changes_are_refused_and_principal_bounds_a
     );
 }
 
+/// Number spellings, and what the `jsonb` columns return for each.
+const NUMBER_SPELLINGS: [(&str, &str); 12] = [
+    ("7", "7"),
+    ("1.10", "1.10"),
+    ("1000", "1000"),
+    ("1e3", "1000"),
+    ("-1.50E+1", "-15.0"),
+    ("12.5e-3", "0.0125"),
+    ("1.25e1", "12.5"),
+    ("-0", "0"),
+    ("-0.0", "0.0"),
+    ("0e5", "0"),
+    ("0.0e-2", "0.000"),
+    ("18446744073709551616", "18446744073709551616"),
+];
+
+/// A policy and a tools document with the numbers of `values`. A policy
+/// takes no number past the range every JSON reader agrees on.
+fn numbered_documents(values: &[Value]) -> (Policy, Value) {
+    let policy_values: Vec<&Value> = values
+        .iter()
+        .filter(|value| value.to_string().len() < 17)
+        .collect();
+    let policy = Policy::validate_json_value(json!({
+        "schema_version": "1.0.0",
+        "id": "numbers",
+        "default_action": "deny",
+        "roles": { "reader": { "permissions": ["data:read"] } },
+        "rules": [{
+            "id": "by-count",
+            "tool_name": "numbered",
+            "action": "deny",
+            "conditions": { "tool_argument": { "pointer": "/count", "in": policy_values } }
+        }]
+    }))
+    .expect("the numbered policy validates");
+    let mut tools = tools_document(&["numbered"]);
+    tools["tools"][0]["input_json_schema"]["properties"]["count"] = json!({ "enum": values });
+    (policy, tools)
+}
+
+#[test]
+fn a_number_is_digested_as_the_database_returns_it() {
+    let wide = [
+        ("1e5000", format!("1{}", "0".repeat(5000))),
+        ("-2.50e2000", format!("-250{}", "0".repeat(1998))),
+        ("3e-2000", format!("0.{}3", "0".repeat(1999))),
+        ("0e-2000", format!("0.{}", "0".repeat(2000))),
+    ];
+    let spellings = NUMBER_SPELLINGS
+        .iter()
+        .map(|(authored, stored)| (*authored, (*stored).to_owned()))
+        .chain(wide);
+    for (authored, stored) in spellings {
+        let digest = |text: &str| {
+            let value: Value = serde_json::from_str(text).expect("a JSON number");
+            crate::tools_file_etag(&value).expect("a digest")
+        };
+        assert_eq!(digest(authored), digest(&stored), "{authored}");
+    }
+    // Different numbers, and the plain spelling, keep their own digests.
+    let etag = |text: &str| crate::tools_file_etag(&serde_json::from_str(text).unwrap()).unwrap();
+    assert_ne!(etag("1e3"), etag("1e4"));
+    assert_ne!(etag("1e5000"), etag("1e5001"));
+    assert_ne!(etag("-1e3"), etag("1e3"));
+    // An exponent no store holds stays as authored, and costs nothing.
+    assert_ne!(
+        etag("1e99999999999999999999"),
+        etag("1e99999999999999999998")
+    );
+    assert_ne!(etag("1e999999999999"), etag("1e999999999998"));
+}
+
+/// `jsonb` rewrites a number's spelling. A document whose ETag did not
+/// survive that would be refused by every read after its commit.
+#[tokio::test]
+async fn documents_with_any_number_spelling_are_readable_after_their_commit() {
+    let Some(admin_dsn) = locator() else {
+        eprintln!("skipping: no test database locator; CI runs this test");
+        return;
+    };
+    let _guard = DATABASE.lock().await;
+    let database = create_test_database(&admin_dsn).await;
+    let pool = migrated_pool(&database).await;
+    for (authored, stored) in NUMBER_SPELLINGS {
+        let row = pool
+            .get()
+            .await
+            .expect("a checkout")
+            .query_one("SELECT ($1::text::jsonb)::text", &[&authored])
+            .await
+            .expect("the spelling is JSON");
+        assert_eq!(row.get::<_, String>(0), stored, "{authored}");
+    }
+
+    let numbers = NUMBER_SPELLINGS.map(|(authored, _)| authored).join(", ");
+    let values: Vec<Value> = serde_json::from_str(&format!("[{numbers}]")).expect("JSON");
+    let (policy, tools_document) = numbered_documents(&values);
+
+    let policies = PostgresPolicyStore::new(pool.clone());
+    let published = PolicyControlPlane::commit(
+        &policies,
+        request(
+            PolicyCommitPrecondition::Initialize,
+            &policy,
+            DocumentChange::test_policy("operator"),
+        ),
+    )
+    .await
+    .expect("the policy commits");
+    let active = policies
+        .active()
+        .await
+        .expect("the committed policy reads back")
+        .expect("a policy is active");
+    assert_eq!(active.etag, published.etag);
+
+    let tools = PostgresToolStore::new(pool.clone());
+    tools.seed_empty_document().await.expect("the seed commits");
+    let seeded = tools.active_tools().await.expect("read").expect("seeded");
+    let published = tools
+        .commit_tools(
+            PolicyCommitPrecondition::Expected { etag: seeded.etag },
+            &tools_document,
+            DocumentChange::test_tools("operator"),
+            &DIFF,
+        )
+        .await
+        .expect("the tools commit");
+    let active = tools
+        .active_tools()
+        .await
+        .expect("the committed tools read back")
+        .expect("a document is active");
+    assert_eq!(active.etag, published.etag);
+}
+
 #[path = "postgres_documents_caller_tests.rs"]
 mod caller;

@@ -70,6 +70,8 @@ spec:
             failureThreshold: 2
           securityContext:
             allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
             capabilities:
               drop: ["ALL"]
             readOnlyRootFilesystem: true

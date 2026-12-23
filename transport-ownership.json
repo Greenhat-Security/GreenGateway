@@ -5333,6 +5333,7 @@
             "features": [
               "client",
               "server",
+              "http1",
               "http2"
             ],
             "source": "registry+https://github.com/rust-lang/crates.io-index"
@@ -7304,9 +7305,9 @@
         "capability-import-or-glob"
       ],
       "scope": "gateway::admin_tokens::token_change_to_completion#1",
-      "sha256": "af00846ffa19d78a50f6a4834338d7cc8e9e7bff9b1be1225c0aadfc787834cd",
+      "sha256": "b24a1354ee6d3b73904fde6bc4fa4a1aa4514579a384adaf78a69fef4c140002",
       "owner": "GreenGateway authority evidence maintainers",
-      "purpose": "Runs a service-token issue or rotation on its own Tokio task so a client disconnect cannot separate the store commit from its audit event and validator-cache invalidation (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, which holds back a successful answer from a request an abandoned-client test runs, so the test can drop it after its commit; release builds compile no such await."
+      "purpose": "Runs a service-token issue, rotation or revocation on its own Tokio task so a client disconnect cannot separate the store commit from its audit event and validator-cache invalidation (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, which holds back a successful answer from a request an abandoned-client test runs, so the test can drop it after its commit; release builds compile no such await."
     },
     {
       "file": "gateway/src/main.rs",
@@ -8344,7 +8345,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::auth::service_token_validator::impl  ServiceTokenVerificationCache::clear#1",
-      "sha256": "31dbba4accc4d9da8b8143e64badd3e0c71f26021636fbd726b7167f96f601b1",
+      "sha256": "fe0d8986df6ec0897585ecfbd47137757681550170b8d5ab76b987efb8b1fee3",
       "owner": "GreenGateway maintainers",
       "purpose": "Authentication state or protocol handling; network requests consume the checked EgressClient API."
     },
@@ -11391,7 +11392,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::inbound_tls::BoundListener#1",
-      "sha256": "1077049bf91c379b103ea85452f248756786565198134101880c0e24aee2552b",
+      "sha256": "d853864680de7359ea797b9c253f30159d2ebf5723176da4d52270b3343e28c9",
       "owner": "GreenGateway maintainers",
       "purpose": "Inbound listener binding, TLS wrapping, admission or lifecycle management under operator configuration."
     },
@@ -11452,7 +11453,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::inbound_tls::InboundTlsStream#1",
-      "sha256": "7ad33ac8d1dbde60b2b3d055dfc7db9248c02925255a58d536c12e15a3fec467",
+      "sha256": "7e2cda36866b6a7780616c48d907d4402512f92f308c98683449ddf0e925ae38",
       "owner": "GreenGateway maintainers",
       "purpose": "Inbound listener binding, TLS wrapping, admission or lifecycle management under operator configuration."
     },
@@ -11463,26 +11464,6 @@
       ],
       "scope": "gateway::inbound_tls::impl  InboundTlsStream::new#1",
       "sha256": "ccbef30a82570adbfc300ab870da5407b4bb25b8bb92a026566765e22b8d8245",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Inbound listener binding, TLS wrapping, admission or lifecycle management under operator configuration."
-    },
-    {
-      "file": "gateway/src/inbound_tls.rs",
-      "reasons": [
-        "network-or-process-reference"
-      ],
-      "scope": "gateway::inbound_tls::impl Connected < IncomingStream < '_ , TcpListener > > InboundConnectInfo::header#1",
-      "sha256": "8e4b5d5a22a82a81fa252c12ca4b9d5239289ce6c2c61ab79e60ac2edb35f34d",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Inbound listener binding, TLS wrapping, admission or lifecycle management under operator configuration."
-    },
-    {
-      "file": "gateway/src/inbound_tls.rs",
-      "reasons": [
-        "network-or-process-reference"
-      ],
-      "scope": "gateway::inbound_tls::impl Connected < IncomingStream < '_ , TcpListener > > InboundConnectInfo::connect_info#1",
-      "sha256": "82567bfdf298ced3488e634daa8754712ff1bd75c5a4741508a02508aedcf315",
       "owner": "GreenGateway maintainers",
       "purpose": "Inbound listener binding, TLS wrapping, admission or lifecycle management under operator configuration."
     },
@@ -11547,6 +11528,26 @@
       "purpose": "Inbound listener binding, TLS wrapping, admission or lifecycle management under operator configuration."
     },
     {
+      "file": "gateway/src/inbound_tls.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::inbound_tls::impl InboundIo TcpStream::connect_info#1",
+      "sha256": "4f7085fb146e9661fea5ba05b688a94bf7ccdfd2112fb4f59965669f0d34fe6f",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed for #44: sets TCP_NODELAY on an accepted plaintext connection and copies its peer address for the router. It opens no connection."
+    },
+    {
+      "file": "gateway/src/inbound_tls.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::inbound_tls::impl InboundIo TcpStream::header#1",
+      "sha256": "04df88478818ae25ad13cc58a780a8996ebdf04fbc1c86e059ce0f53f284056b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed for #44: the impl header that gives an accepted plaintext TCP connection its connect info. It opens no connection."
+    },
+    {
       "file": "gateway/src/lifecycle.rs",
       "reasons": [
         "capability-import-or-glob"
@@ -11585,6 +11586,46 @@
       "sha256": "314f7467c9f6b6cf574f899acfdc83b094c53bd27042bf9232763fca0ac2b7ce",
       "owner": "GreenGateway maintainers",
       "purpose": "Inbound listener binding, TLS wrapping, admission or lifecycle management under operator configuration."
+    },
+    {
+      "file": "gateway/src/lifecycle.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::lifecycle::serve_connection#1",
+      "sha256": "6a8b55fefc5a5ee0d141120ac3020ae4eb8f0392ee269c3758673df3ce58cdf6",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed for #44: serves HTTP/1.1 on one connection the data or admin listener accepted, with a request-head timeout. Inbound only; it opens no connection."
+    },
+    {
+      "file": "gateway/src/lifecycle.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::lifecycle::use hyper :: body :: Incoming#1",
+      "sha256": "cc6ecddbf2545e85c02cf886298d52d8e6264125dcd4793437f70597ab8e11e5",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed for #44: the request body type of an inbound connection served by the data and admin listeners."
+    },
+    {
+      "file": "gateway/src/lifecycle.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::lifecycle::use hyper_util :: { rt :: { TokioIo , TokioTimer } , service :: TowerToHyperService , }#1",
+      "sha256": "f8c06b1f20bece7458ae7c6490cd4d7d27197ce645aefad5dce6cb10a620466a",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed for #44: IO, timer and service adapters for serving inbound connections on the data and admin listeners."
+    },
+    {
+      "file": "gateway/src/lifecycle.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::lifecycle::use tower :: ServiceExt as _#1",
+      "sha256": "1a3ac4c416fea96c1d7edf3df8a2213fdd42d658e4e416a2bd875f809735cf2c",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed for #44: map_request, used to add the peer address to each inbound request."
     },
     {
       "file": "gateway/src/mcp.rs",
@@ -13792,7 +13833,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_audit::impl  PostgresAuditEventStore::insert_events_on#1",
-      "sha256": "58810b9d1c1f20e9ee9dca67236e20400e24c839e289c13bb3a17972b664342d",
+      "sha256": "d25c87e6bbb4883a3b94e92557108dc29dcbf4bcf38c92e65277a0d3bd76f263",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
@@ -16741,6 +16782,16 @@
       "sha256": "c06ecadbb833db7347943ae73a370e9de80a847c708b53052b36dcbda84fe791",
       "owner": "GreenGateway maintainers",
       "purpose": "Imports the Unix open-mode trait to create record files 0600; opens files only, no network or process."
+    },
+    {
+      "file": "gateway/src/owner_only.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::owner_only::create_directory#1",
+      "sha256": "b9072274ca729aab97f424b421d8396ff9010fc3dac6570f41d97725cb0ef0b0",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed for #44: imports DirBuilderExt to create the import snapshot directory with mode 0700 on Unix. Local filesystem only; it adds no network or process capability."
     },
     {
       "file": "gateway/src/authority_events/standalone.rs",

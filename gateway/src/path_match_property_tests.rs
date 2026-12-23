@@ -49,7 +49,7 @@ proptest! {
     ) {
         let boundary = position % (components.len() + 1);
         // Insert between segments rather than assuming a dot inside a filename is unsafe.
-        for marker in [".", "..", "%2e", "%2F", "%", "\\", ""] {
+        for marker in [".", "..", "%2e", "%2F", "%", "\\", "", ";", "..;", ";x=1"] {
             let mut altered = components.clone();
             altered.insert(boundary, marker.to_owned());
             let path = format!("/{}/tail", altered.join("/"));

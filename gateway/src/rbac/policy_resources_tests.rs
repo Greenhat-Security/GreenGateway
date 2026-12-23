@@ -917,7 +917,7 @@ fn a_sound_publication_finds_nothing_and_binds_a_complete_snapshot() {
         json!({
             "http": "gg-http-alias-v1",
             "http_context": 3,
-            "tools": "gg-tool-policy-v1",
+            "tools": "gg-tool-policy-v2",
             "tool_context": 1,
             "egress": "gg-static-egress-v1",
             "egress_context": 1

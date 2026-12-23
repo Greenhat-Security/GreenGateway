@@ -885,8 +885,8 @@ fn open_audit(path: &Path) -> Result<AuditQueryStore, ImportError> {
 /// asks SQLite for one consistent database file, so a source with a
 /// write-ahead log the standalone process is still appending to snapshots
 /// as a single committed state rather than as a torn pair of files. The
-/// directory is removed when the value is dropped, which is when the load
-/// returns.
+/// directory is readable by this account only, and is removed when the value is
+/// dropped, which is when the load returns.
 struct SourceSnapshot {
     directory: PathBuf,
 }
@@ -897,7 +897,9 @@ impl SourceSnapshot {
             "greengateway-import-source-{}",
             uuid::Uuid::new_v4()
         ));
-        fs::create_dir_all(&directory)
+        // The copies hold token hashes, sealed credentials and policy, and the
+        // temporary directory is usually shared with every account of the host.
+        crate::owner_only::create_directory(&directory)
             .map_err(|_| ImportError::SourceSnapshotFailed { setting: "TMPDIR" })?;
         Ok(Self { directory })
     }
@@ -951,4 +953,24 @@ impl Drop for SourceSnapshot {
 fn path_argument(path: &Path) -> Result<&str, ImportError> {
     path.to_str()
         .ok_or(ImportError::SourceSnapshotFailed { setting: "TMPDIR" })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    #[test]
+    fn the_snapshot_directory_is_owner_only_and_removed_when_dropped() {
+        let snapshot = SourceSnapshot::create().expect("snapshot directory should be created");
+        let directory = snapshot.directory.clone();
+        let mode = fs::metadata(&directory)
+            .expect("snapshot directory should exist")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+        drop(snapshot);
+        assert!(!directory.exists());
+    }
 }

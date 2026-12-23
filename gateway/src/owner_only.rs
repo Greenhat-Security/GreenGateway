@@ -26,6 +26,22 @@ pub(crate) fn options() -> OpenOptions {
     options
 }
 
+/// Creates `path`, and any missing parent, as a directory that is `0700` on
+/// Unix. What is written inside it is out of reach of the host's other
+/// accounts whatever its own mode. Only the import, which writes to
+/// PostgreSQL, needs one.
+#[cfg(any(feature = "postgres", test))]
+pub(crate) fn create_directory(path: &Path) -> io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
 /// Creates each SQLite store `config` names and does not find, empty and
 /// owner-only, before anything opens one. SQLite reads an empty file as a new
 /// database, and gives a database's `-wal` and `-shm` files its own mode.
@@ -79,6 +95,15 @@ mod tests {
             .permissions()
             .mode()
             & 0o777
+    }
+
+    #[test]
+    fn a_created_directory_is_owner_only() {
+        let directory =
+            std::env::temp_dir().join(format!("gateway-owner-only-{}", uuid::Uuid::new_v4()));
+        create_directory(&directory).expect("directory should be created");
+        assert_eq!(mode(&directory), 0o700);
+        std::fs::remove_dir(&directory).expect("directory should be removed");
     }
 
     #[test]
