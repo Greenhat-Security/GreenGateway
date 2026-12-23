@@ -191,12 +191,12 @@ impl BundleAuthority {
         Ok(Some(RecordedEdit { served, revision }))
     }
 
-    /// The bundle to export: the desired revision of a ledger, with its ID,
-    /// or the mounted bundle. `Ok(None)` when its content no longer passes
+    /// The configured bundle: the desired revision of a ledger, with its ID,
+    /// or the mounted bundle as it was read at the start. `Ok(None)` when its content no longer passes
     /// this build's validators.
     ///
     /// Blocking: it reads SQLite and compiles a bundle.
-    pub(crate) fn exported(
+    pub(crate) fn configured(
         &self,
     ) -> Result<Option<(ProductionBundle, Option<RevisionId>)>, RevisionError> {
         let (files, revision) = match self.revisions() {

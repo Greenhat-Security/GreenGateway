@@ -15,7 +15,7 @@ use gateway_config::{
 use std::{collections::BTreeSet, time::SystemTime};
 
 /// Every component schema this family adds.
-pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 33] = [
+pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 34] = [
     "ConfigState",
     "ConfigServedBundle",
     "ConfigLedger",
@@ -46,6 +46,7 @@ pub(super) const CONFIG_FAMILY_SCHEMAS: [&str; 33] = [
     "ConfigExportRequest",
     "ConfigExport",
     "ConfigUnresolvedValue",
+    "ConfigComparison",
     "SetupStatus",
     "SetupCheck",
     "SetupActions",

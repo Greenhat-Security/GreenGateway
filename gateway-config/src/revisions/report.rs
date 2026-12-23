@@ -126,6 +126,24 @@ pub struct ServedBundleRecord {
     pub semantic_digest: String,
 }
 
+/// `POST /config/comparisons`: how a submitted bundle differs from the one a
+/// gateway is configured with. Nothing is kept.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ComparisonRecord {
+    /// `bundle` or `ledger`.
+    pub source_mode: String,
+    /// The ledger revision compared with, the desired one; `null` for a
+    /// mounted bundle.
+    pub revision: Option<String>,
+    /// The configured bundle, which the change is from.
+    pub base: ServedBundleRecord,
+    /// The submitted bundle.
+    pub candidate: ServedBundleRecord,
+    /// The redacted semantic diff, in the form `ggctl diff` reports.
+    pub diff: serde_json::Value,
+}
+
 /// `POST /config/exports`: the desired configuration as a new bundle of
 /// references, and what it leaves out.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

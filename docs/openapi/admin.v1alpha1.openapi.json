@@ -296,7 +296,7 @@
           "Status"
         ],
         "summary": "Get the gateway's configuration capabilities",
-        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. It lists what this gateway's source mode allows: validate and export always, and plan, stage and rollback in ledger mode. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
+        "description": "Requires admin:config:read. Returns the gateway's configuration capabilities document, which ggctl reads before any configuration operation; its body is the published gateway-capabilities.v1alpha1 schema, referenced rather than restated here. It lists what this gateway's source mode allows: validate and export always, compare in bundle and ledger mode, and plan, stage and rollback in ledger mode. Read-only and not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first.",
         "x-greengateway-permission": "admin:config:read",
         "responses": {
           "200": {
@@ -923,6 +923,102 @@
           },
           "404": {
             "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigLedgerUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/config/comparisons": {
+      "post": {
+        "operationId": "compareConfig",
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Compare a bundle with the configuration",
+        "description": "Requires admin:config:validate. Also requires admin:config:read. Compares a submitted bundle with the ledger's desired revision or the mounted bundle, as the change from what is configured to what is submitted, and keeps nothing. A gateway configured by its environment has no bundle to compare with and answers 409 `config_source_not_comparable`. Not cacheable. Without a configured policy it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
+        "x-greengateway-permission": "admin:config:validate",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigValidateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The comparison.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigComparison"
+                },
+                "example": {
+                  "sourceMode": "bundle",
+                  "revision": null,
+                  "base": {
+                    "apiVersion": "greengateway.dev/v1alpha1",
+                    "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "semanticDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "candidate": {
+                    "apiVersion": "greengateway.dev/v1alpha1",
+                    "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "semanticDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "diff": {
+                    "changed": false,
+                    "severity": "none",
+                    "riskCodes": [],
+                    "sections": [],
+                    "changes": []
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ConfigBodyBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ConfigForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ConfigRbacNotConfigured"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConfigConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/ConfigPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ConfigUnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ConfigUnprocessable"
           },
           "503": {
             "$ref": "#/components/responses/ConfigLedgerUnavailable"
@@ -18005,6 +18101,44 @@
           "rollback": {
             "description": "Record an earlier revision's content again. The plan names any further permission the change needs.",
             "type": "boolean"
+          }
+        }
+      },
+      "ConfigComparison": {
+        "description": "How a submitted bundle differs from the configured one.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceMode",
+          "revision",
+          "base",
+          "candidate",
+          "diff"
+        ],
+        "properties": {
+          "sourceMode": {
+            "description": "Where the configured bundle comes from.",
+            "type": "string",
+            "enum": [
+              "bundle",
+              "ledger"
+            ]
+          },
+          "revision": {
+            "description": "The ledger revision compared with, the desired one; null for a mounted bundle.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base": {
+            "$ref": "#/components/schemas/ConfigServedBundle"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/ConfigServedBundle"
+          },
+          "diff": {
+            "$ref": "#/components/schemas/ConfigDiff"
           }
         }
       }

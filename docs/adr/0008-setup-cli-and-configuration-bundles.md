@@ -555,6 +555,7 @@ All routes live under `/v1{ADMIN_PREFIX}` on the admin listener, honoring a cust
 | `GET /config` | Effective redacted state, source mode, per-field provenance, active and desired revision, drift and restart-pending flags, strong ETag, and server-computed action booleans | `admin:config:read` |
 | `GET /config/capabilities` | Supported document versions, source mode, enabled operations, effective limits | `admin:config:read` |
 | `POST /config/validate` | Pure structured validation of a submitted bundle | `admin:config:validate` |
+| `POST /config/comparisons` | Compare a submitted bundle with the configured one and keep nothing (`ggctl diff --server`; bundle and ledger mode) | `admin:config:validate` and `admin:config:read` |
 | `POST /config/plans`, `GET /config/plans/{id}` | Create an owner-scoped plan from a submitted bundle or a rollback target, or read one | `admin:config:validate` and `admin:config:read` |
 | `POST /config/plans/{id}/acknowledgements` | Bind an acknowledgment of the exact risk set | `admin:config:write` |
 | `POST /config/revisions` | Stage a plan; `If-Match` and `Idempotency-Key` required | `admin:config:write` and the union of touched permissions |

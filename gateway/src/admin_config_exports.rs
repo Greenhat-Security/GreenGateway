@@ -57,7 +57,7 @@ fn exported(
 ) -> ResponseResult<ExportRecord> {
     let inputs = &config.host_inputs;
     let (export, revision) = match &config.bundle {
-        Some(owner) => match owner.exported() {
+        Some(owner) => match owner.configured() {
             Ok(Some((bundle, revision))) => {
                 (export::from_bundle(&bundle, inputs, template), revision)
             }

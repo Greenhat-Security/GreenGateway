@@ -3,6 +3,9 @@
 //!
 //! - `POST /config/validate` runs a submitted bundle through the production
 //!   validators and keeps nothing. It works in every source mode.
+//! - `POST /config/comparisons` compares a submitted bundle with the one this
+//!   gateway is configured with and keeps nothing. It works wherever there is
+//!   one.
 //! - `POST /config/plans` compares a submitted bundle, or an earlier
 //!   revision, with the desired revision and records an expiring plan only its
 //!   creator can read, acknowledge or stage.
@@ -20,15 +23,16 @@
 use super::*;
 use gateway_config::{
     bundle::{
-        read_bundle_files, BundleDiagnostic, FileName, ProductionValidators, ReadOptions,
-        MAX_BUNDLE_BYTES, MAX_DIRECTORY_ENTRIES,
+        read_bundle_files, BundleDiagnostic, FileName, ProductionBundle, ProductionValidators,
+        ReadOptions, MAX_BUNDLE_BYTES, MAX_DIRECTORY_ENTRIES,
     },
     ledger::{AuthMode, LedgerActor, LedgerError, Operation, PlanId, RevisionId},
     revisions::{
         bundle_semantic_digest,
-        report::{AppliedRecord, PlanRecord, ServedBundleRecord},
+        report::{AppliedRecord, ComparisonRecord, PlanRecord, ServedBundleRecord},
         revision_etag, Applied, ApplyRequest, PlanSubject, RevisionError, ADMIN_CONFIG_WRITE,
     },
+    semantic_diff::compare_production_bundles,
 };
 use std::{collections::BTreeMap, fmt, time::SystemTime};
 
@@ -162,13 +166,7 @@ pub(super) async fn config_validate_endpoint(
 
 fn validate(files: BTreeMap<FileName, Vec<u8>>) -> ValidationResult {
     let report = read_bundle_files(files, ReadOptions { strict: true }, &ProductionValidators);
-    let bundle = report.bundle.as_ref().and_then(|bundle| {
-        Some(ServedBundleRecord {
-            api_version: bundle.api_version.as_str().to_owned(),
-            source_digest: bundle.source_digest.clone(),
-            semantic_digest: bundle_semantic_digest(bundle)?,
-        })
-    });
+    let bundle = report.bundle.as_ref().and_then(identity);
     ValidationResult {
         valid: bundle.is_some(),
         bundle,
@@ -178,6 +176,72 @@ fn validate(files: BTreeMap<FileName, Vec<u8>>) -> ValidationResult {
             .map(DiagnosticRecord::of)
             .collect(),
     }
+}
+
+/// A bundle by its digests; `None` when it has no normal form.
+fn identity(bundle: &ProductionBundle) -> Option<ServedBundleRecord> {
+    Some(ServedBundleRecord {
+        api_version: bundle.api_version.as_str().to_owned(),
+        source_digest: bundle.source_digest.clone(),
+        semantic_digest: bundle_semantic_digest(bundle)?,
+    })
+}
+
+/// `POST /v1{ADMIN_PREFIX}/config/comparisons`: `admin:config:validate` and
+/// `admin:config:read`, as for a plan, whose diff it is.
+pub(super) async fn config_comparisons_endpoint(
+    State(state): State<StatusAdminState>,
+    principal: Option<Extension<auth::Principal>>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    record_request(CONFIG_COMPARISONS_ADMIN_ROUTE);
+    let compared = async {
+        let permissions = [
+            ADMIN_CONFIG_VALIDATE_PERMISSION,
+            ADMIN_CONFIG_READ_PERMISSION,
+        ];
+        authorize(&state, principal, &permissions)?;
+        let Some(owner) = state.config.bundle.clone() else {
+            return Err(Box::new(refused(
+                StatusCode::CONFLICT,
+                "this gateway's configuration comes from its environment, which a bundle cannot be compared with",
+                "config_source_not_comparable",
+            )));
+        };
+        let body: ValidateBody = json_body(&headers, body, bundle_body_limit(&state)).await?;
+        let record = tokio::task::spawn_blocking(move || compare(&owner, body.files.0))
+            .await
+            .map_err(|_| unfinished())??;
+        Ok(no_store(record))
+    };
+    settle(compared.await)
+}
+
+fn compare(
+    owner: &config::bundle::BundleAuthority,
+    files: BTreeMap<FileName, Vec<u8>>,
+) -> ResponseResult<ComparisonRecord> {
+    let read = read_bundle_files(files, ReadOptions { strict: true }, &ProductionValidators);
+    let candidate = read
+        .bundle
+        .ok_or_else(|| configuration_refusal(RevisionError::Invalid(read.diagnostics)))?;
+    let (base, revision) = owner
+        .configured()
+        .map_err(configuration_refusal)?
+        .ok_or_else(|| configuration_refusal(RevisionError::BaseInvalid))?;
+    let normal = |bundle| {
+        identity(bundle).ok_or_else(|| configuration_refusal(RevisionError::NotNormalizable))
+    };
+    let diff = serde_json::to_value(compare_production_bundles(&base, &candidate))
+        .map_err(|_| unfinished())?;
+    Ok(ComparisonRecord {
+        source_mode: owner.source_mode().as_str().to_owned(),
+        revision: revision.map(|revision| revision.as_str().to_owned()),
+        base: normal(&base)?,
+        candidate: normal(&candidate)?,
+        diff,
+    })
 }
 
 /// `POST /v1{ADMIN_PREFIX}/config/plans`: `admin:config:validate` and

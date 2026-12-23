@@ -190,7 +190,7 @@ fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Code> {
         .ok_or(Code::ChangeResponseInvalid)
 }
 
-fn answer<T: DeserializeOwned>(reply: &Reply) -> Result<T, Refused> {
+pub(crate) fn answer<T: DeserializeOwned>(reply: &Reply) -> Result<T, Refused> {
     Ok(read(reply.body.as_deref().unwrap_or_default())?)
 }
 
@@ -233,7 +233,7 @@ pub(crate) fn connect(remote: RemoteArguments, io: &mut Io<'_>) -> Result<AdminC
 
 /// The bundle's files as a request carries them: exactly the bytes read. The
 /// reader accepted them, so each is UTF-8.
-fn files(bundle: &ProductionBundle) -> Option<Value> {
+pub(crate) fn files(bundle: &ProductionBundle) -> Option<Value> {
     bundle
         .source_files()
         .iter()
@@ -782,7 +782,7 @@ fn write_plan(plan: &PlanRecord, out: &mut dyn Write) -> io::Result<()> {
 }
 
 /// One line per change of a served diff, in `ggctl diff`'s form.
-fn write_diff(diff: &Value, out: &mut dyn Write) -> io::Result<()> {
+pub(crate) fn write_diff(diff: &Value, out: &mut dyn Write) -> io::Result<()> {
     let text = |value: &Value| value.as_str().unwrap_or("?").to_owned();
     let changes = diff["changes"].as_array().map_or(&[][..], Vec::as_slice);
     if changes.is_empty() {

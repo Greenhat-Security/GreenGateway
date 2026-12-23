@@ -908,12 +908,16 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
              manifest, the deployment document and the policy and tools documents, member by \
              member. Each change is reported with its change class, whether it loosens or \
              tightens a control, and stable risk codes (docs/semantic-diff.md); no value is \
-             ever shown, and a secret only as a changed reference. It makes no network request, \
-             reads no environment variable and writes nothing.",
+             ever shown, and a secret only as a changed reference. Without --server it makes no \
+             network request; it reads no environment variable and writes nothing.",
             "With --env FILE and --against-env FILE instead, compiles both environment files with \
              the gateway's own configuration compiler and compares the two plans setting by \
              setting. An environment file and a bundle configure different things and are not \
              compared (diff.not_comparable).",
+            "With --server URL instead, a running gateway compares BUNDLE with the bundle it is \
+             configured with: its ledger's desired revision, or its mounted bundle. Needs \
+             admin:config:validate and admin:config:read. A gateway configured by its environment \
+             has no bundle to compare with, and --format sarif is not offered.",
             "Exits 0 when both were compared, 4 with --check when they differ, 3 when either is \
              invalid or they cannot be compared (they are then not compared), and 1 when one \
              could not be read. --format sarif reports each risk code of each change as a result.",
@@ -923,11 +927,16 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
             ENV,
             AGAINST,
             AGAINST_ENV,
+            SERVER,
             CHECK,
             STRICT_OR_ENV,
+            CA_FILE,
+            TOKEN_STDIN,
+            TOKEN_FILE,
+            TIMEOUT,
             VALIDATE_FORMAT,
         ],
-        run: crate::diff::run,
+        run: crate::compare::run,
     },
     CommandSpec {
         name: "plan",

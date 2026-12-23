@@ -12,9 +12,10 @@ const OWNER: &str = "owner";
 /// sections' own.
 const STAGER: &str = "stager";
 
-const ROUTES: [(&str, &str); 8] = [
+const ROUTES: [(&str, &str); 9] = [
     ("post", CONFIG_EXPORTS_ADMIN_ROUTE),
     ("post", CONFIG_VALIDATE_ADMIN_ROUTE),
+    ("post", CONFIG_COMPARISONS_ADMIN_ROUTE),
     ("post", CONFIG_PLANS_ADMIN_ROUTE),
     ("get", CONFIG_PLAN_ADMIN_ROUTE),
     ("post", CONFIG_ACKNOWLEDGEMENTS_ADMIN_ROUTE),
@@ -522,6 +523,58 @@ async fn an_invalid_bundle_or_body_is_refused_without_an_echo() {
     std::fs::remove_dir_all(root).expect("the directory should be removed");
 }
 
+/// A bundle is compared with the one a gateway is configured with, in the
+/// change's own direction, and nothing is kept.
+#[tokio::test]
+async fn a_bundle_is_compared_with_the_configured_one() {
+    let (ledger, _events, root) = ledger_router();
+    let mut mounted = test_config(Vec::new());
+    mounted.auth_enabled = false;
+    mounted.bundle = config::bundle::BundleAuthority::new(standalone(), None);
+    let mounted = status_router(mounted, Instant::now());
+    let mut opened: Value = serde_json::from_str(&policy()).expect("JSON");
+    opened["roles"]["viewer"]["permissions"] =
+        json!([ADMIN_STATUS_READ_PERMISSION, ADMIN_POLICY_WRITE_PERMISSION]);
+    for (router, mode) in [(&ledger, "ledger"), (&mounted, "bundle")] {
+        let (_, _, state) = Call::get(CONFIG_ADMIN_ROUTE, "").send(router).await;
+        let compare = |policy: String| {
+            Call::post(
+                CONFIG_COMPARISONS_ADMIN_ROUTE,
+                json!({"files": files(&policy)}),
+            )
+        };
+        let (status, _, same) = compare(policy()).send(router).await;
+        assert_eq!(status, StatusCode::OK, "{same}");
+        assert_eq!(same["sourceMode"], mode);
+        assert_eq!(same["base"], state["bundle"]);
+        assert_eq!(same["candidate"], state["bundle"]);
+        assert_eq!(same["diff"]["changed"], false);
+        assert_eq!(
+            same["revision"], state["ledger"]["desired"]["revision"],
+            "null outside ledger mode"
+        );
+
+        let (status, _, body) = compare(opened.to_string()).send(router).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["base"], state["bundle"]);
+        assert_ne!(body["candidate"], state["bundle"]);
+        assert_eq!(body["diff"]["changed"], true);
+        assert_ne!(body["diff"]["riskCodes"], json!([]), "{body}");
+
+        let mut broken = files(&policy());
+        broken["policy.json"] = json!("{\"private-marker\": 1}");
+        let (status, _, body) =
+            Call::post(CONFIG_COMPARISONS_ADMIN_ROUTE, json!({"files": broken}))
+                .send(router)
+                .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["reason"], "plan.candidate_invalid");
+        assert!(!body.to_string().contains("private-marker"));
+    }
+    drop((ledger, mounted));
+    std::fs::remove_dir_all(root).expect("the directory should be removed");
+}
+
 /// Outside ledger mode a bundle can still be validated, and nothing can be
 /// planned or changed.
 #[tokio::test]
@@ -575,9 +628,9 @@ async fn the_change_routes_need_their_permission() {
     let router = status_router(config, Instant::now());
     for (method, route) in ROUTES {
         let permission = match route {
-            CONFIG_VALIDATE_ADMIN_ROUTE | CONFIG_PLANS_ADMIN_ROUTE => {
-                ADMIN_CONFIG_VALIDATE_PERMISSION
-            }
+            CONFIG_VALIDATE_ADMIN_ROUTE
+            | CONFIG_COMPARISONS_ADMIN_ROUTE
+            | CONFIG_PLANS_ADMIN_ROUTE => ADMIN_CONFIG_VALIDATE_PERMISSION,
             CONFIG_PLAN_ADMIN_ROUTE | CONFIG_OPERATION_ADMIN_ROUTE => ADMIN_CONFIG_READ_PERMISSION,
             CONFIG_EXPORTS_ADMIN_ROUTE => ADMIN_CONFIG_EXPORT_PERMISSION,
             _ => ADMIN_CONFIG_WRITE,

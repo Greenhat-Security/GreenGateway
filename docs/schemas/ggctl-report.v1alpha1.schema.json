@@ -904,7 +904,21 @@
         "diff": {
           "description": "The changes from the base to the candidate, present when valid.",
           "$ref": "#/$defs/diffResult"
-        }
+        },
+        "server": {
+          "description": "With --server, what the gateway is configured with, the base.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sourceMode", "apiVersion", "sourceDigest", "semanticDigest"],
+          "properties": {
+            "sourceMode": {"enum": ["bundle", "ledger"]},
+            "revision": {"description": "The configuration ledger revision compared with: the desired one.", "$ref": "#/$defs/revisionId"},
+            "apiVersion": {"type": "string"},
+            "sourceDigest": {"$ref": "#/$defs/digest"},
+            "semanticDigest": {"$ref": "#/$defs/digest"}
+          }
+        },
+        "refusal": {"$ref": "#/$defs/changeRefusal"}
       }
     },
     "planResult": {

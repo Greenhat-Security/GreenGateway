@@ -39,6 +39,7 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     ("/v1{ADMIN_PREFIX}/config/revisions", Documented),
     ("/v1{ADMIN_PREFIX}/config/revisions/{id}", Documented),
     ("/v1{ADMIN_PREFIX}/config/validate", Documented),
+    ("/v1{ADMIN_PREFIX}/config/comparisons", Documented),
     ("/v1{ADMIN_PREFIX}/config/exports", Documented),
     ("/v1{ADMIN_PREFIX}/setup/status", Documented),
     ("/v1{ADMIN_PREFIX}/config/plans", Documented),
@@ -270,6 +271,7 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         config_validate_route,
         config_exports_route,
         setup_status_route,
+        config_comparisons_route,
         config_plans_route,
         config_plan_route,
         config_acknowledgements_route,
@@ -363,6 +365,7 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         ("config_validate_route", config_validate_route),
         ("config_exports_route", config_exports_route),
         ("setup_status_route", setup_status_route),
+        ("config_comparisons_route", config_comparisons_route),
         ("config_plans_route", config_plans_route),
         ("config_plan_route", config_plan_route),
         (

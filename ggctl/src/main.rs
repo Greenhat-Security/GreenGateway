@@ -24,6 +24,7 @@
 mod backup;
 mod change;
 mod cli;
+mod compare;
 mod completion;
 mod convert;
 mod credential;
@@ -253,7 +254,6 @@ mod tests {
         "pin",
         "convert",
         "doctor",
-        "diff",
         "ledger seed",
         "ledger verify",
         "ledger rollback",
@@ -275,10 +275,12 @@ mod tests {
     fn network_capability(source: &str) -> Option<&'static str> {
         [
             "crate::change",
+            "crate::compare",
             "crate::policy",
             "crate::version",
             "crate::credential",
             "super::change",
+            "super::compare",
             "super::policy",
             "super::version",
             "super::credential",
