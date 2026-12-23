@@ -14,6 +14,24 @@ Selects `environment`, `bundle` or `ledger`. In bundle mode the gateway [starts 
 
 Default: `environment` when unset. An empty value is invalid.
 
+### GATEWAY_SECRET_FILES
+
+Secret files for the gateway to write before it reads any configuration. It is for a platform that can give a container secrets only as environment variables, such as [Cloudflare Containers](deployment/cloudflare.md#secret-files). Where a file can be mounted, mount it and leave this unset. The value is itself a secret.
+
+Default: unset.
+
+Format and validation: a JSON object of 1 to 16 files by name. Each file is `{"text": "..."}` for text such as a database URL, or `{"base64": "..."}` (standard, padded) for binary material such as a 32-byte keyring key. A name is 1 to 64 letters, digits, dots, dashes or underscores and starts with a letter or digit. A file holds 1 byte to 64 KiB. A repeated name, an unknown member or any other shape is refused, and no refusal quotes the value.
+
+The gateway writes each file with mode `0400` beneath `GATEWAY_SECRET_FILES_DIR` and then replaces itself with the same command without either variable, so the process that serves does not have them in its environment. This applies to every command except `gateway healthcheck`. Settings then name the files as they would name mounted ones, for example `DATABASE_URL_FILE=/tmp/greengateway-secrets/database-url`, and every check on a mounted file still applies. The variable remains visible to whoever can read the container's own configuration on the platform. It needs a Unix host; on Windows the gateway refuses to start with it. See [ADR-0010](adr/0010-secret-files-from-the-environment.md).
+
+### GATEWAY_SECRET_FILES_DIR
+
+The directory `GATEWAY_SECRET_FILES` are written to. The two are set together: either one alone stops startup.
+
+Default: unset.
+
+Format and validation: an absolute path whose parent exists. The gateway creates the directory with mode `0700`, or uses one that exists if it is the gateway account's own, is not a symbolic link and grants group and other nothing. A file of the same name from an earlier start is replaced, and other files there are left alone.
+
 ### GATEWAY_CONFIG_BUNDLE
 
 Bundle directory. Required in bundle mode. Environment and ledger modes refuse any assignment, including an empty value.

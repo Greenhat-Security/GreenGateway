@@ -6,11 +6,13 @@
 //! the authority (`cluster_preflight.rs`), activation, which builds the
 //! gateway (`gateway_app.rs`) with its authentication and admin login
 //! (`identity.rs`) and its tool bindings (`tool_bindings.rs`), and
-//! serving. Each module's items keep the visibility they had here.
+//! serving. Before all of that, `secret_files.rs` turns secret files handed
+//! over in the environment into real ones. Each module's items keep the visibility they had here.
 use super::*;
 
 mod commands;
 pub(super) use commands::*;
+mod secret_files;
 mod stages;
 pub(super) use stages::*;
 #[cfg(feature = "postgres")]

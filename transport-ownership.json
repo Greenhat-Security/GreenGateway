@@ -208,7 +208,7 @@
           "http-body-util@0.1.5|registry+https://github.com/rust-lang/crates.io-index",
           "http-body@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
           "http@1.6.0|registry+https://github.com/rust-lang/crates.io-index",
-          "hyper-util@0.1.21|registry+https://github.com/rust-lang/crates.io-index",
+          "hyper-util@0.1.22|registry+https://github.com/rust-lang/crates.io-index",
           "hyper@1.13.0|registry+https://github.com/rust-lang/crates.io-index",
           "itoa@1.0.18|registry+https://github.com/rust-lang/crates.io-index",
           "matchit@0.8.4|registry+https://github.com/rust-lang/crates.io-index",
@@ -1120,11 +1120,11 @@
           "jsonschema@0.65.0|registry+https://github.com/rust-lang/crates.io-index",
           "percent-encoding@2.3.2|registry+https://github.com/rust-lang/crates.io-index",
           "proptest@1.12.0|registry+https://github.com/rust-lang/crates.io-index",
-          "rusqlite@0.43.0|registry+https://github.com/rust-lang/crates.io-index",
+          "rusqlite@0.44.0|registry+https://github.com/rust-lang/crates.io-index",
           "rustix@1.1.6|registry+https://github.com/rust-lang/crates.io-index",
           "serde@1.0.230|registry+https://github.com/rust-lang/crates.io-index",
           "serde_json@1.0.157|registry+https://github.com/rust-lang/crates.io-index",
-          "sha2@0.11.1|registry+https://github.com/rust-lang/crates.io-index",
+          "sha2@0.11.3|registry+https://github.com/rust-lang/crates.io-index",
           "time@0.3.55|registry+https://github.com/rust-lang/crates.io-index",
           "tracing@0.1.44|registry+https://github.com/rust-lang/crates.io-index",
           "url@2.5.9|registry+https://github.com/rust-lang/crates.io-index",
@@ -1155,7 +1155,7 @@
           "hex@0.4.3|registry+https://github.com/rust-lang/crates.io-index",
           "hmac@0.13.0|registry+https://github.com/rust-lang/crates.io-index",
           "http@1.6.0|registry+https://github.com/rust-lang/crates.io-index",
-          "hyper-util@0.1.21|registry+https://github.com/rust-lang/crates.io-index",
+          "hyper-util@0.1.22|registry+https://github.com/rust-lang/crates.io-index",
           "hyper@1.13.0|registry+https://github.com/rust-lang/crates.io-index",
           "ipnet@2.12.2|registry+https://github.com/rust-lang/crates.io-index",
           "jsonschema@0.65.0|registry+https://github.com/rust-lang/crates.io-index",
@@ -1163,24 +1163,24 @@
           "metrics-exporter-prometheus@0.19.0|registry+https://github.com/rust-lang/crates.io-index",
           "metrics@0.25.1|registry+https://github.com/rust-lang/crates.io-index",
           "mime_guess@2.0.5|registry+https://github.com/rust-lang/crates.io-index",
-          "notify@8.2.2|registry+https://github.com/rust-lang/crates.io-index",
+          "notify@9.0.0|registry+https://github.com/rust-lang/crates.io-index",
           "num-bigint@0.4.8|registry+https://github.com/rust-lang/crates.io-index",
           "percent-encoding@2.3.2|registry+https://github.com/rust-lang/crates.io-index",
           "proc-macro2@1.0.107|registry+https://github.com/rust-lang/crates.io-index",
           "proptest@1.12.0|registry+https://github.com/rust-lang/crates.io-index",
           "pulldown-cmark@0.13.6|registry+https://github.com/rust-lang/crates.io-index",
           "quote@1.0.47|registry+https://github.com/rust-lang/crates.io-index",
-          "rcgen@0.14.10|registry+https://github.com/rust-lang/crates.io-index",
+          "rcgen@0.14.12|registry+https://github.com/rust-lang/crates.io-index",
           "reqwest@0.13.5|registry+https://github.com/rust-lang/crates.io-index",
           "rmcp@3.12.1|registry+https://github.com/rust-lang/crates.io-index",
-          "rusqlite@0.43.0|registry+https://github.com/rust-lang/crates.io-index",
+          "rusqlite@0.44.0|registry+https://github.com/rust-lang/crates.io-index",
           "rust-embed@8.14.0|registry+https://github.com/rust-lang/crates.io-index",
           "rustix@1.1.6|registry+https://github.com/rust-lang/crates.io-index",
           "rustls-platform-verifier@0.7.1|registry+https://github.com/rust-lang/crates.io-index",
           "rustls-webpki@0.103.17|registry+https://github.com/rust-lang/crates.io-index",
           "serde@1.0.230|registry+https://github.com/rust-lang/crates.io-index",
           "serde_json@1.0.157|registry+https://github.com/rust-lang/crates.io-index",
-          "sha2@0.11.1|registry+https://github.com/rust-lang/crates.io-index",
+          "sha2@0.11.3|registry+https://github.com/rust-lang/crates.io-index",
           "sse-stream@0.2.6|registry+https://github.com/rust-lang/crates.io-index",
           "syn@3.0.10|registry+https://github.com/rust-lang/crates.io-index",
           "time@0.3.55|registry+https://github.com/rust-lang/crates.io-index",
@@ -1284,7 +1284,7 @@
           "gateway-config@0.1.0|workspace",
           "jsonschema@0.65.0|registry+https://github.com/rust-lang/crates.io-index",
           "libc@0.2.191|registry+https://github.com/rust-lang/crates.io-index",
-          "rcgen@0.14.10|registry+https://github.com/rust-lang/crates.io-index",
+          "rcgen@0.14.12|registry+https://github.com/rust-lang/crates.io-index",
           "reqwest@0.13.5|registry+https://github.com/rust-lang/crates.io-index",
           "rustix@1.1.6|registry+https://github.com/rust-lang/crates.io-index",
           "serde@1.0.230|registry+https://github.com/rust-lang/crates.io-index",
@@ -1436,7 +1436,7 @@
         ],
         "dependencies": [
           "http@1.6.0|registry+https://github.com/rust-lang/crates.io-index",
-          "hyper-util@0.1.21|registry+https://github.com/rust-lang/crates.io-index",
+          "hyper-util@0.1.22|registry+https://github.com/rust-lang/crates.io-index",
           "hyper@1.13.0|registry+https://github.com/rust-lang/crates.io-index",
           "rustls@0.23.46|registry+https://github.com/rust-lang/crates.io-index",
           "tokio-rustls@0.26.6|registry+https://github.com/rust-lang/crates.io-index",
@@ -1445,8 +1445,8 @@
         ]
       },
       {
-        "package": "hyper-util@0.1.21|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "ddc03d96684f9226b8a787cdb71488417b53ab5ea8fdb1dac946cb9431cc8bff",
+        "package": "hyper-util@0.1.22|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "94af64f0498600fb68aac31ebe9a148489f3f12b989fc22072be2b82368e268a",
         "features": [
           "client",
           "client-legacy",
@@ -1471,6 +1471,7 @@
           "percent-encoding@2.3.2|registry+https://github.com/rust-lang/crates.io-index",
           "pin-project-lite@0.2.19|registry+https://github.com/rust-lang/crates.io-index",
           "socket2@0.6.5|registry+https://github.com/rust-lang/crates.io-index",
+          "sync_wrapper@1.0.2|registry+https://github.com/rust-lang/crates.io-index",
           "tokio@1.54.1|registry+https://github.com/rust-lang/crates.io-index",
           "tower-service@0.3.3|registry+https://github.com/rust-lang/crates.io-index",
           "tracing@0.1.44|registry+https://github.com/rust-lang/crates.io-index"
@@ -1988,10 +1989,11 @@
         ]
       },
       {
-        "package": "libsqlite3-sys@0.40.0|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215",
+        "package": "libsqlite3-sys@0.41.0|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "7afda52a0fe64b054cb7027592478e1121f85e3a81cb767e9920eeb4578572aa",
         "features": [
           "bundled",
+          "bundled-wasm",
           "bundled_bindings",
           "cc",
           "default",
@@ -2002,6 +2004,7 @@
         "dependencies": [
           "cc@1.4.6|registry+https://github.com/rust-lang/crates.io-index",
           "pkg-config@0.3.34|registry+https://github.com/rust-lang/crates.io-index",
+          "sqlite-wasm-rs@0.7.1|registry+https://github.com/rust-lang/crates.io-index",
           "vcpkg@0.2.15|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
@@ -2230,19 +2233,18 @@
         ]
       },
       {
-        "package": "notify-types@2.1.0|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "42b8cfee0e339a0337359f3c88165702ac6e600dc01c0cc9579a92d62b08477a",
+        "package": "notify-types@2.3.1|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "cbd044e85df3d939d8e32a1c35a3b737c7d0a4eeb7acd737bd207644e00f4e5f",
         "features": [],
         "dependencies": [
           "bitflags@2.13.2|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
-        "package": "notify@8.2.2|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "c41a04a5f59df9322cc657286dd2d79f90816119b22c5f847607c850110205ab",
+        "package": "notify@9.0.0|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "5482d5bd11b91a337521980e5d52fe115bdccfb4c217099daaf0abd69159dc4e",
         "features": [
           "default",
-          "fsevent-sys",
           "macos_fsevent",
           "objc2-core-foundation",
           "objc2-core-services"
@@ -2254,11 +2256,12 @@
           "libc@0.2.191|registry+https://github.com/rust-lang/crates.io-index",
           "log@0.4.34|registry+https://github.com/rust-lang/crates.io-index",
           "mio@1.2.3|registry+https://github.com/rust-lang/crates.io-index",
-          "notify-types@2.1.0|registry+https://github.com/rust-lang/crates.io-index",
+          "notify-types@2.3.1|registry+https://github.com/rust-lang/crates.io-index",
           "objc2-core-foundation@0.3.2|registry+https://github.com/rust-lang/crates.io-index",
           "objc2-core-services@0.3.2|registry+https://github.com/rust-lang/crates.io-index",
           "walkdir@2.5.0|registry+https://github.com/rust-lang/crates.io-index",
-          "windows-sys@0.61.2|registry+https://github.com/rust-lang/crates.io-index"
+          "windows-sys@0.61.2|registry+https://github.com/rust-lang/crates.io-index",
+          "xxhash-rust@0.8.21|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
@@ -2582,7 +2585,7 @@
           "md-5@0.11.0|registry+https://github.com/rust-lang/crates.io-index",
           "memchr@2.8.3|registry+https://github.com/rust-lang/crates.io-index",
           "rand@0.10.2|registry+https://github.com/rust-lang/crates.io-index",
-          "sha2@0.11.1|registry+https://github.com/rust-lang/crates.io-index",
+          "sha2@0.11.3|registry+https://github.com/rust-lang/crates.io-index",
           "stringprep@0.1.5|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
@@ -2889,8 +2892,8 @@
         ]
       },
       {
-        "package": "rcgen@0.14.10|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "8774e05a7d0de114588e6a28fe7e71694b82614ed569d86d8b389dfbc98b8ad8",
+        "package": "rcgen@0.14.12|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e",
         "features": [
           "crypto",
           "default",
@@ -3056,7 +3059,7 @@
           "http-body@1.1.0|registry+https://github.com/rust-lang/crates.io-index",
           "http@1.6.0|registry+https://github.com/rust-lang/crates.io-index",
           "hyper-rustls@0.27.9|registry+https://github.com/rust-lang/crates.io-index",
-          "hyper-util@0.1.21|registry+https://github.com/rust-lang/crates.io-index",
+          "hyper-util@0.1.22|registry+https://github.com/rust-lang/crates.io-index",
           "hyper@1.13.0|registry+https://github.com/rust-lang/crates.io-index",
           "js-sys@0.3.105|registry+https://github.com/rust-lang/crates.io-index",
           "log@0.4.34|registry+https://github.com/rust-lang/crates.io-index",
@@ -3139,7 +3142,7 @@
           "schemars@1.2.2|registry+https://github.com/rust-lang/crates.io-index",
           "serde@1.0.230|registry+https://github.com/rust-lang/crates.io-index",
           "serde_json@1.0.157|registry+https://github.com/rust-lang/crates.io-index",
-          "sha2@0.11.1|registry+https://github.com/rust-lang/crates.io-index",
+          "sha2@0.11.3|registry+https://github.com/rust-lang/crates.io-index",
           "sse-stream@0.2.6|registry+https://github.com/rust-lang/crates.io-index",
           "thiserror@2.0.20|registry+https://github.com/rust-lang/crates.io-index",
           "tokio-stream@0.1.19|registry+https://github.com/rust-lang/crates.io-index",
@@ -3161,8 +3164,8 @@
         ]
       },
       {
-        "package": "rusqlite@0.43.0|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba",
+        "package": "rusqlite@0.44.0|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "18c59678a9392184cbb205d0b162dd5a96950101ed44679c7afbe676dd6e2cb9",
         "features": [
           "bundled",
           "cache",
@@ -3176,9 +3179,8 @@
           "fallible-iterator@0.3.0|registry+https://github.com/rust-lang/crates.io-index",
           "fallible-streaming-iterator@0.1.9|registry+https://github.com/rust-lang/crates.io-index",
           "hashlink@0.12.2|registry+https://github.com/rust-lang/crates.io-index",
-          "libsqlite3-sys@0.40.0|registry+https://github.com/rust-lang/crates.io-index",
-          "smallvec@1.16.1|registry+https://github.com/rust-lang/crates.io-index",
-          "sqlite-wasm-rs@0.6.3|registry+https://github.com/rust-lang/crates.io-index"
+          "libsqlite3-sys@0.41.0|registry+https://github.com/rust-lang/crates.io-index",
+          "smallvec@1.16.1|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
@@ -3199,7 +3201,7 @@
         "checksum": "915e33dccbe7deb2b8a342dc4c517503fe85e0230ddbae40a4fb0220493dad9b",
         "features": [],
         "dependencies": [
-          "sha2@0.11.1|registry+https://github.com/rust-lang/crates.io-index",
+          "sha2@0.11.3|registry+https://github.com/rust-lang/crates.io-index",
           "walkdir@2.5.0|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
@@ -3598,8 +3600,8 @@
         ]
       },
       {
-        "package": "sha2@0.11.1|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19",
+        "package": "sha2@0.11.3|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c",
         "features": [
           "alloc",
           "default",
@@ -3736,8 +3738,8 @@
         ]
       },
       {
-        "package": "sqlite-wasm-rs@0.6.3|registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867",
+        "package": "sqlite-wasm-rs@0.7.1|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "96a699020b511fe064f00451f05c8730f19da4d06a1c979e601737569e8ab468",
         "features": [],
         "dependencies": [
           "cc@1.4.6|registry+https://github.com/rust-lang/crates.io-index",
@@ -4016,7 +4018,7 @@
         "features": [],
         "dependencies": [
           "rustls@0.23.46|registry+https://github.com/rust-lang/crates.io-index",
-          "sha2@0.11.1|registry+https://github.com/rust-lang/crates.io-index",
+          "sha2@0.11.3|registry+https://github.com/rust-lang/crates.io-index",
           "tokio-postgres@0.7.18|registry+https://github.com/rust-lang/crates.io-index",
           "tokio-rustls@0.26.6|registry+https://github.com/rust-lang/crates.io-index",
           "tokio@1.54.1|registry+https://github.com/rust-lang/crates.io-index",
@@ -5046,6 +5048,14 @@
         ]
       },
       {
+        "package": "xxhash-rust@0.8.21|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5",
+        "features": [
+          "xxh3"
+        ],
+        "dependencies": []
+      },
+      {
         "package": "yaml_serde@0.10.7|registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "33b729a08a9a6be689bbad3e2bf8015926db54b6622cc89c3a5f7dc174b9e918",
         "features": [
@@ -5271,7 +5281,7 @@
             "rename": null,
             "kind": null,
             "target": null,
-            "req": "^0.43.0",
+            "req": "^0.44.0",
             "optional": false,
             "uses_default_features": true,
             "features": [
@@ -5786,7 +5796,7 @@
             "rename": null,
             "kind": null,
             "target": null,
-            "req": "^8.2.0",
+            "req": "^9.0.0",
             "optional": false,
             "uses_default_features": true,
             "features": [],
@@ -6119,6 +6129,13 @@
               "test"
             ],
             "file": "gateway/tests/release_gate_workflow.rs"
+          },
+          {
+            "name": "secret_files_process",
+            "kind": [
+              "test"
+            ],
+            "file": "gateway/tests/secret_files_process.rs"
           }
         ]
       },
@@ -6157,7 +6174,7 @@
             "rename": null,
             "kind": null,
             "target": null,
-            "req": "^0.43.0",
+            "req": "^0.44.0",
             "optional": false,
             "uses_default_features": true,
             "features": [
@@ -6537,6 +6554,56 @@
   ],
   "scopes": [
     {
+      "file": "gateway/src/bootstrap/secret_files.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::bootstrap::secret_files::platform::start_again#1",
+      "sha256": "5c044155a915c335ea3ed1168eea66d15e3a244d6e04966245abcc0ea9f8cf5f",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Replaces the gateway process with its own executable and arguments after removing GATEWAY_SECRET_FILES and GATEWAY_SECRET_FILES_DIR (ADR-0010); opens no network connection and runs no other program."
+    },
+    {
+      "file": "gateway/src/bootstrap/secret_files.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::bootstrap::secret_files::platform::use cap_std :: { ambient_authority , fs :: { Dir , OpenOptions , OpenOptionsExt } , }#1",
+      "sha256": "c284d02d42c5cd92d01dc2d539865a72885841b01f148db8db8f11f5c5743bf5",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/bootstrap/secret_files.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::bootstrap::secret_files::platform::use std :: { fs , io :: { ErrorKind , Write as _ } , os :: unix :: { fs :: { DirBuilderExt , MetadataExt } , process :: CommandExt , } , path :: Path , process :: Command , }#1",
+      "sha256": "ac756cc4ff49e4730d6d0b2256198aed41945fc07a75bed8b454b920e9efa8f6",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/bootstrap/secret_files.rs",
+      "reasons": [
+        "capability-in-macro-input"
+      ],
+      "scope": "gateway::bootstrap::secret_files::platform::write#1",
+      "sha256": "a0da1cfc5b140c4f2c573430a401fa87c389299dbdbb915c6907110b7c9095d9",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Writes the handed-over files beneath a checked owner-only directory (ADR-0010); opens no network connection and starts no process."
+    },
+    {
+      "file": "gateway/src/bootstrap/secret_files.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::bootstrap::secret_files::use base64 :: Engine as _#1",
+      "sha256": "0ec0fcd621234deae72cc8e26ec92c979612a11b70a23cad219f03df96f033fb",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
       "file": "gateway/src/main.rs",
       "reasons": [
         "unexpanded-attribute"
@@ -6732,7 +6799,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::bootstrap::commands::run_one_shot_command#1",
-      "sha256": "19db8574f6d5c2464e85e2795f9399b1cda8b636d27cd2e0bb2e23194a463a31",
+      "sha256": "a099b73674363c428a5170b2009a3a9e842827319ecd01d1f1096eaf9eb86a7c",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing application transport references or syntax in this exact item; new or changed authority requires explicit review."
     },
@@ -15390,7 +15457,7 @@
         "capability-import-or-glob"
       ],
       "scope": "gateway::storage::sqlite_error_kind#1",
-      "sha256": "89e1ac41573622083290aec4fb9381e12b429324465b907b4a1b28b42428a078",
+      "sha256": "06fbe5532aef0492144f1f25a9a7932a6cd83733545fd9fcd1c4f11dc9407711",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     },

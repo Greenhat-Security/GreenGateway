@@ -2154,7 +2154,9 @@ fn rate_limited_policy(burst: u32) -> String {
             },
             "methods": ["GET"],
             "path": RATE_LIMITED_PATH,
-            "requests_per_second": 0.5,
+            // One permit back in about 17 minutes: however slowly the burst
+            // lands, a refill cannot add to it.
+            "requests_per_second": 0.001,
             "burst": burst,
         }],
         "schema_version": "0.1.0",
@@ -2182,9 +2184,7 @@ async fn a_burst_across_both_replicas_permits_the_deployments_burst_in_total() {
     };
     let admin = admin_token(&cluster.oidc, "admin@ha.test");
 
-    // Twice the burst, alternating replicas, issued together so refill
-    // cannot quietly grant an extra permit mid-run (the rule refills at
-    // one request per second and the whole burst lands in well under one).
+    // Twice the burst, alternating replicas, issued together.
     let attempts = usize::try_from(BURST).expect("a small burst") * 2;
     let mut requests = Vec::with_capacity(attempts);
     for index in 0..attempts {
