@@ -18,14 +18,12 @@ pub const REFERENCE_DOCUMENT: &str = "docs/configuration-catalog.md";
 
 /// Every reason the Cloudflare wrapper may not forward a field, in
 /// declaration order.
-const EXCLUSIONS: [CloudflareExclusion; 7] = [
+const EXCLUSIONS: [CloudflareExclusion; 5] = [
     CloudflareExclusion::ContainerListener,
     CloudflareExclusion::SingleContainerPort,
     CloudflareExclusion::EdgeTerminatesTls,
     CloudflareExclusion::NoGrpc,
     CloudflareExclusion::NoClientCertificates,
-    CloudflareExclusion::ClusterMode,
-    CloudflareExclusion::NoClusterStatus,
 ];
 
 /// Every provenance source kind the compiler records, in declaration order.
@@ -254,14 +252,6 @@ fn why_excluded(reason: CloudflareExclusion) -> &'static str {
         CloudflareExclusion::NoClientCertificates => {
             "The edge terminates the client's TLS connection, so no client certificate \
              reaches the container, and requiring one would refuse every request."
-        }
-        CloudflareExclusion::ClusterMode => {
-            "Cluster mode takes its connection string only from a permission-checked file, \
-             and the deployment has no volume to mount one on; without cluster mode these \
-             settings are refused or unused."
-        }
-        CloudflareExclusion::NoClusterStatus => {
-            "The wrapper serves no cluster status endpoint for the setting to affect."
         }
     }
 }
