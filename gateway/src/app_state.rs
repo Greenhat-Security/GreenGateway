@@ -52,6 +52,9 @@ pub(super) const POLICY_EVIDENCE_ADMIN_ROUTE: &str = "/v1/admin/policy/evidence"
 /// Fetch one stored policy evidence run again by its id (issue #243,
 /// item 20).
 pub(super) const POLICY_EVIDENCE_RUN_ADMIN_ROUTE: &str = "/v1/admin/policy/evidence/{id}";
+/// Sign one stored policy evidence run (issue #243, item 21).
+pub(super) const POLICY_EVIDENCE_ATTESTATION_ADMIN_ROUTE: &str =
+    "/v1/admin/policy/evidence/{id}/attestation";
 /// Analyze the structure of the active policy or a candidate (issue #243,
 /// slice 15).
 pub(super) const POLICY_ANALYSES_ADMIN_ROUTE: &str = "/v1/admin/policy/analyses";
@@ -160,6 +163,10 @@ pub(super) const ADMIN_POLICY_SIMULATE_PERMISSION: &str = "admin:policy:simulate
 /// implies; a package section that runs synthetic cases or binds a replay
 /// job also needs the permissions of that section's own endpoint.
 pub(super) const ADMIN_POLICY_EVIDENCE_READ_PERMISSION: &str = "admin:policy:evidence:read";
+/// Have the gateway sign one of your stored evidence packages with its
+/// protected key. Always held together with what reading that package needs,
+/// none of which it implies.
+pub(super) const ADMIN_POLICY_EVIDENCE_EXPORT_PERMISSION: &str = "admin:policy:evidence:export";
 /// Run the structural policy analyzer. Always held together with
 /// `admin:policy:read`, which it never implies; it grants no write, and an
 /// analysis applies none of the patches it suggests.
@@ -193,7 +200,7 @@ pub(super) const ADMIN_PRINCIPALS_WRITE_PERMISSION: &str = "admin:principals:wri
 /// validation reports an `admin:` grant outside it that no route of the
 /// policy requires (`admin_permission_unknown`). A test scans the sources so
 /// that a permission declared anywhere else cannot be left out.
-pub(crate) const ADMIN_PERMISSIONS: [&str; 33] = [
+pub(crate) const ADMIN_PERMISSIONS: [&str; 34] = [
     ADMIN_AUDIT_READ_PERMISSION,
     ADMIN_AUDIT_STREAM_PERMISSION,
     ADMIN_STATUS_READ_PERMISSION,
@@ -206,6 +213,7 @@ pub(crate) const ADMIN_PERMISSIONS: [&str; 33] = [
     ADMIN_POLICY_WRITE_PERMISSION,
     ADMIN_POLICY_SIMULATE_PERMISSION,
     ADMIN_POLICY_EVIDENCE_READ_PERMISSION,
+    ADMIN_POLICY_EVIDENCE_EXPORT_PERMISSION,
     ADMIN_POLICY_ANALYZE_PERMISSION,
     ADMIN_TOKENS_READ_PERMISSION,
     ADMIN_TOKENS_WRITE_PERMISSION,
@@ -342,6 +350,7 @@ pub(super) struct AdminRoutes {
     pub(super) policy_replay_route: String,
     pub(super) policy_evidence_route: String,
     pub(super) policy_evidence_run_route: String,
+    pub(super) policy_evidence_attestation_route: String,
     pub(super) policy_rules_route: String,
     pub(super) policy_rule_route: String,
     pub(super) policy_rules_order_route: String,
@@ -472,6 +481,9 @@ impl AdminRoutes {
             policy_replay_route: format!("{api_prefix}/policy/replays/{{id}}"),
             policy_evidence_route: format!("{api_prefix}/policy/evidence"),
             policy_evidence_run_route: format!("{api_prefix}/policy/evidence/{{id}}"),
+            policy_evidence_attestation_route: format!(
+                "{api_prefix}/policy/evidence/{{id}}/attestation"
+            ),
             policy_rules_route: format!("{api_prefix}/policy/rules"),
             policy_rule_route: format!("{api_prefix}/policy/rules/{{id}}"),
             policy_rules_order_route: format!("{api_prefix}/policy/rules/order"),
@@ -613,6 +625,9 @@ pub(super) struct PolicyAdminState {
     /// cluster mode. `None` leaves `POST .../policy/evidence` answering
     /// `503`, because no package is released without its run.
     pub(super) evidence_run_store: Option<Arc<dyn storage::PolicyEvidenceRunStore>>,
+    /// The key stored evidence runs are signed with (issue #243, item 21).
+    /// `None` leaves every package unsigned.
+    pub(super) evidence_signer: Option<Arc<PolicyEvidenceSigner>>,
     /// The stored policy test suite (issue #243): a table in the policy
     /// history database standalone, migration 29's tables in cluster mode.
     /// `None` leaves the suite routes, and every run or evidence package

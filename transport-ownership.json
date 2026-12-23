@@ -1112,6 +1112,8 @@
         "checksum": null,
         "features": [],
         "dependencies": [
+          "aws-lc-rs@1.19.0|registry+https://github.com/rust-lang/crates.io-index",
+          "base64@0.23.1|registry+https://github.com/rust-lang/crates.io-index",
           "cap-fs-ext@4.0.3|registry+https://github.com/rust-lang/crates.io-index",
           "cap-std@4.0.3|registry+https://github.com/rust-lang/crates.io-index",
           "hex@0.4.3|registry+https://github.com/rust-lang/crates.io-index",
@@ -1128,7 +1130,8 @@
           "time@0.3.55|registry+https://github.com/rust-lang/crates.io-index",
           "tracing@0.1.44|registry+https://github.com/rust-lang/crates.io-index",
           "url@2.5.9|registry+https://github.com/rust-lang/crates.io-index",
-          "uuid@1.29.3|registry+https://github.com/rust-lang/crates.io-index"
+          "uuid@1.29.3|registry+https://github.com/rust-lang/crates.io-index",
+          "zeroize@1.9.2|registry+https://github.com/rust-lang/crates.io-index"
         ]
       },
       {
@@ -6247,6 +6250,28 @@
             "source": "registry+https://github.com/rust-lang/crates.io-index"
           },
           {
+            "name": "aws-lc-rs",
+            "rename": null,
+            "kind": null,
+            "target": null,
+            "req": "^1.18.1",
+            "optional": false,
+            "uses_default_features": true,
+            "features": [],
+            "source": "registry+https://github.com/rust-lang/crates.io-index"
+          },
+          {
+            "name": "base64",
+            "rename": null,
+            "kind": null,
+            "target": null,
+            "req": "^0.23.1",
+            "optional": false,
+            "uses_default_features": true,
+            "features": [],
+            "source": "registry+https://github.com/rust-lang/crates.io-index"
+          },
+          {
             "name": "cap-fs-ext",
             "rename": null,
             "kind": null,
@@ -6340,6 +6365,17 @@
             "kind": null,
             "target": null,
             "req": "^2.5.7",
+            "optional": false,
+            "uses_default_features": true,
+            "features": [],
+            "source": "registry+https://github.com/rust-lang/crates.io-index"
+          },
+          {
+            "name": "zeroize",
+            "rename": null,
+            "kind": null,
+            "target": null,
+            "req": "^1.8.2",
             "optional": false,
             "uses_default_features": true,
             "features": [],
@@ -6939,7 +6975,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::routing::add_admin_api_routes#1",
-      "sha256": "183e1fadfa98138e440e84ad309899e630cd0d64a946b2415224c0e7c283ce8f",
+      "sha256": "8e919b0fca9876b7939a2b7a9935c362309b11bfc911bc4c07bf0d1f44f208df",
       "owner": "GreenGateway maintainers",
       "purpose": "Registers authenticated approval, keyed preparation and token revocation routes alongside the owner-scoped policy replay registry."
     },
@@ -17249,6 +17285,56 @@
       "sha256": "fc1b302367c7376a3ce2327e04e7abc623a558e0ac4258679f52777cdffcb3d4",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed for #242 PR 15 (standalone backup restore): imports MetadataExt on Unix to compare the device numbers of the target state directory and the directory holding it, refusing a mount point that no rename within its parent can move. Read-only metadata; it adds no network or process capability."
+    },
+    {
+      "file": "gateway-config/src/evidence_signature.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway_config::evidence_signature::use base64 :: { engine :: general_purpose :: STANDARD , Engine as _ }#1",
+      "sha256": "dfb2245e5fe94bc87b05964e319a492450e6bf1469d4afae09ccbceff368600a",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Base64 of DSSE envelopes, public keys and the PEM signing key; pure encoding, no transport or process capability."
+    },
+    {
+      "file": "gateway-config/src/evidence_signature.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway_config::evidence_signature::verify#1",
+      "sha256": "2de2895093e0a857ab954bef80772088cc275c7c24eb7c2f067dbe78e5cddb71",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Offline verification of an evidence attestation over byte slices; its function-local refusal alias names an enum and grants no transport or process capability."
+    },
+    {
+      "file": "gateway/src/admin_policy_evidence_attestation.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::admin_policy_evidence_attestation::use super :: *#1",
+      "sha256": "5d9f812e6d6973f484fcf6f9205e773ecbb4503112229f85e702d7904367395b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "The evidence signing endpoint uses the crate-root application prelude, like the other admin policy modules; the glob grants no new transport or process capability."
+    },
+    {
+      "file": "gateway/src/admin_policy_evidence_attestation.rs",
+      "reasons": [
+        "unexpanded-macro"
+      ],
+      "scope": "gateway::admin_policy_evidence_attestation::record_attestation#1",
+      "sha256": "8951c7e7491cfdd354573c6c9de9e25f2689195bb5363e0fd87ad1811b6af3bf",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Counts evidence signing outcomes with the metrics counter macro over fixed labels; no transport or process capability."
+    },
+    {
+      "file": "gateway/src/main.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::use admin_policy_evidence_attestation :: *#1",
+      "sha256": "e40f6997cf33017a39229b599da8dca22a6916fc83339007e502a06bad26e0a5",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Crate root re-exports the evidence signing endpoint and its signer for routing and bootstrap; no transport or process capability."
     },
     {
       "file": "gateway/src/storage/policy_history.rs",

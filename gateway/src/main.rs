@@ -104,6 +104,8 @@ mod admin_policy_replays;
 use admin_policy_replays::*;
 mod admin_policy_evidence;
 use admin_policy_evidence::*;
+mod admin_policy_evidence_attestation;
+use admin_policy_evidence_attestation::*;
 mod admin_policy_evidence_runs;
 use admin_policy_evidence_runs::*;
 mod admin_policy_analyses;

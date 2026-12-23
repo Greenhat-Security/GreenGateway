@@ -526,6 +526,14 @@ The stored policy test suite as a gate on policy changes.
 | --- | --- | --- | --- |
 | `policy_tests.required` | `true` or `false` | `false` | [`POLICY_TESTS_REQUIRED`](configuration.md#policy_tests_required) |
 
+#### `spec.policy_evidence`
+
+Signing policy evidence packages.
+
+| Member | Value | Default | Environment mode |
+| --- | --- | --- | --- |
+| `policy_evidence.signing_key_alias` | string | unset | [`POLICY_EVIDENCE_SIGNING_KEY_ALIAS`](configuration.md#policy_evidence_signing_key_alias) |
+
 #### `spec.cors`
 
 Cross-origin resource sharing.

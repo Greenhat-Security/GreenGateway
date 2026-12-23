@@ -1476,6 +1476,7 @@ fn direct_draft_router(
         history_store,
         draft_store: Some(store),
         evidence_run_store: None,
+        evidence_signer: None,
         test_suite_store: None,
         analysis_suppression_store: None,
         policy_tests_required: false,

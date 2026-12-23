@@ -1370,12 +1370,26 @@
           "enum": ["integrity_valid", "integrity_invalid", "not_verified"]
         },
         "signature": {
-          "description": "No signature is verified: packages are unsigned.",
-          "const": "unsigned"
+          "description": "unsigned without --attestation. With one: valid by a key the trust bundle trusts, over exactly this package; valid_untrusted by a key it does not hold, retired before the signing time or revokes, or when the attestation is too old; invalid; or not_verified, also when the package itself did not pass.",
+          "enum": ["unsigned", "valid", "valid_untrusted", "invalid", "not_verified"]
         },
         "trusted": {
-          "description": "Integrity shows the package is unchanged since its manifest was computed, not who computed it.",
-          "const": false
+          "description": "True only when the verdict is integrity_valid and the signature is valid. It does not show that the gateway's history or audit sources were complete or untampered.",
+          "type": "boolean"
+        },
+        "attestation": {
+          "description": "Who signed the package and when, present only when trusted.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["keyId", "signedAt"],
+          "properties": {
+            "keyId": {
+              "description": "The SHA-256 of the key's DER SubjectPublicKeyInfo.",
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "signedAt": {"type": "string"}
+          }
         },
         "package": {
           "type": "object",

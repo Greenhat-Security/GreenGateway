@@ -1016,6 +1016,20 @@ pub const FIELDS: &[Field] = &[
         cloudflare: Cloudflare::Forwarded,
     },
     Field {
+        id: "policy_evidence_signing_key_alias",
+        environment: "POLICY_EVIDENCE_SIGNING_KEY_ALIAS",
+        domain: Domain::Storage,
+        field_type: FieldType::Text,
+        default: DefaultValue::Unset,
+        blank: Blank::Unset,
+        sensitivity: Sensitivity::Public,
+        state_backends: StateBackends::Both,
+        bundle: BundleMapping::Deployment {
+            path: Some("/spec/policy_evidence/signing_key_alias"),
+        },
+        cloudflare: Cloudflare::Forwarded,
+    },
+    Field {
         id: "cors_allow_origins",
         environment: "CORS_ALLOW_ORIGINS",
         domain: Domain::RuntimeSettings,

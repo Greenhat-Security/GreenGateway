@@ -738,6 +738,7 @@ impl ConnectionControlPlane {
         let reserved_secret_aliases: BTreeSet<String> = config
             .authority_events
             .pseudonym_key_aliases()
+            .chain(config.policy_evidence_signing_key_alias.as_deref())
             .map(str::to_owned)
             .collect();
         if let Some((id, field)) = managed_records.iter().find_map(|record| {
@@ -5642,7 +5643,8 @@ mod tests {
         .expect("managed candidate should deserialize")
     }
 
-    /// An authority pseudonym key's alias is reserved: no Connection may bind
+    /// The alias of an authority pseudonym key or of the evidence signing key
+    /// is reserved: no Connection may bind
     /// it under any field, on create or replace, and a stored Connection that
     /// already binds it refuses startup rather than keep the key one request
     /// away from an upstream (issue #425).
@@ -5698,10 +5700,11 @@ mod tests {
         config.authority_events.pseudonym_key_alias = Some("pseudonym-current".to_owned());
         config.authority_events.previous_pseudonym_key_alias =
             Some("pseudonym-previous".to_owned());
+        config.policy_evidence_signing_key_alias = Some("evidence-signer".to_owned());
         let control_plane =
             ConnectionControlPlane::from_config(&config).expect("control plane should build");
         let initial = control_plane.runtime_snapshot();
-        for alias in ["pseudonym-current", "pseudonym-previous"] {
+        for alias in ["pseudonym-current", "pseudonym-previous", "evidence-signer"] {
             assert!(matches!(
                 control_plane
                     .create_managed(
