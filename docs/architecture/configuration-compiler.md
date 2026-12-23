@@ -524,8 +524,10 @@ holding the string a reader returned, and `Source` has two variants,
   files. Native serving startup reads the selected mount, binds its standalone
   state directory and the host's bootstrap inputs, and serves the compiled
   plan. One-shot configuration and offline environment-file checks perform no
-  mounted reads. A bundle that holds a secret reference or selects PostgreSQL,
-  and ledger mode, are still unavailable.
+  mounted reads. It compiles a deployment with secret references
+  twice: with slots, which yields the aliases the host declares, then with the
+  resolved values, so every rule a slot skipped runs. A bundle that selects
+  PostgreSQL, and ledger mode, are still unavailable.
 
 The bundle reader in `gateway-config` (`bundle::read_bundle`) validates a
 bundle's files, digests, documents, and profile today. Its deployment document

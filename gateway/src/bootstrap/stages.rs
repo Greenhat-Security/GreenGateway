@@ -101,6 +101,44 @@ impl ServingFailure {
     }
 }
 
+/// Reads the secrets a bundle's deployment references, from the operator
+/// aliases its plan declares, with the resolver Connections use.
+///
+/// Every reference is an OAuth client secret or an upstream URL. Both are
+/// opaque text here under the client secret's bound (8 KiB, not empty, no
+/// NUL); the compiler then holds a URL to its own rules.
+fn resolve_references(
+    plan: &config::ConfigPlan,
+    aliases: &[&str],
+) -> Result<
+    Vec<Result<String, gateway_config::bundle::SecretRefusal>>,
+    crate::connections::secret::SecretProviderConfigError,
+> {
+    use crate::connections::secret::{
+        OperatorAliasResolver, SecretPurpose, SecretResolveErrorKind,
+    };
+    use gateway_config::bundle::SecretRefusal;
+
+    let resolver = OperatorAliasResolver::from_config(
+        &plan.connections.connection_secret_aliases,
+        plan.connections.connection_secrets_root.as_ref(),
+    )?;
+    Ok(aliases
+        .iter()
+        .map(|alias| {
+            let secret = resolver
+                .resolve_blocking(alias, SecretPurpose::OAuthClientSecret)
+                .map_err(|error| match error.kind() {
+                    SecretResolveErrorKind::InvalidMaterial => SecretRefusal::InvalidMaterial,
+                    _ => SecretRefusal::Unavailable,
+                })?;
+            std::str::from_utf8(secret.expose())
+                .map(str::to_owned)
+                .map_err(|_| SecretRefusal::InvalidMaterial)
+        })
+        .collect())
+}
+
 /// Serving startup: the configuration compiler, then the stages.
 ///
 /// Source selection checks for competing environment settings before any I/O.
@@ -156,11 +194,19 @@ pub(crate) async fn start_serving<S: StartupStages>(
                 .transpose()
                 .map_err(StartupFailure::StateDirectory)?;
             // A deployment whose plan needs what this build does not bind yet,
-            // a secret reference or PostgreSQL, is refused, never served
-            // without it.
+            // PostgreSQL, is refused, never served without it.
             let unavailable = || StartupFailure::Configuration(config::source::mode_unavailable());
-            let (plan, directory) = bundle
-                .bind_mounted(directory, get_var)
+            let mut provider = None;
+            let bound = bundle.bind_mounted(directory, get_var, &mut |plan, aliases| {
+                resolve_references(plan, aliases).unwrap_or_else(|error| {
+                    provider = Some(error);
+                    Vec::new()
+                })
+            });
+            if let Some(error) = provider {
+                return Err(StartupFailure::Stage(Box::new(error)));
+            }
+            let (plan, directory) = bound
                 .map_err(|refusal| match refusal {
                     BindRefusal::Bundle(diagnostics) => StartupFailure::Bundle(diagnostics),
                     BindRefusal::Bootstrap(error) => StartupFailure::Configuration(error),

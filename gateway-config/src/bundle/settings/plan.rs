@@ -5,7 +5,10 @@
 //! A secret reference reaches the compiler as a typed slot: an empty input
 //! and the slot's setting and pointer, never the alias or a value. The
 //! compile returns the bundle's references beside the plan, unchanged, and
-//! its callers retain no plan that holds one: only serving resolves them.
+//! its callers retain no plan that holds one. Only serving resolves them: it
+//! compiles once with slots, which gives the aliases the host declares, then
+//! again with each reference's material in its slot's place, so that every
+//! rule the slots skipped runs on the real value.
 //! The `spec.admin_login` client joins the `AUTH_PROVIDERS` entry the login
 //! names, found by its trimmed name and never by position.
 
@@ -20,8 +23,10 @@ use super::{
 };
 use crate::{
     bundle::{
-        syntax::Node, value::SecretReference, BindRefusal, BundleDiagnostic, Code, FileName,
-        Profile,
+        diagnostic::Position,
+        syntax::{Node, Value},
+        value::SecretReference,
+        BindRefusal, BundleDiagnostic, Code, FileName, Profile,
     },
     catalog::{self, BundleMapping, Field, Sensitivity},
     compiler::{self, plan::SecretSlots, ConfigPlan},
@@ -55,6 +60,29 @@ impl Compiled {
     pub(in crate::bundle) fn into_retained(self) -> Option<Box<ConfigPlan>> {
         self.references.is_empty().then_some(self.plan)
     }
+}
+
+const LOGIN_CLIENT_SECRET_PATH: &str = "/spec/admin_login/client_secret";
+
+/// Why the material behind a declared alias could not be used.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SecretRefusal {
+    /// The alias's variable or file is unset, missing or unreadable.
+    Unavailable,
+    /// The material is empty, too large or not text.
+    InvalidMaterial,
+}
+
+/// Reads the material behind each alias ID, which the plan declares, and
+/// answers in the order asked. It is the host's secret resolver: this crate
+/// opens nothing.
+pub type ResolveSecrets<'r> =
+    dyn FnMut(&ConfigPlan, &[&str]) -> Vec<Result<String, SecretRefusal>> + 'r;
+
+/// What serving supplies beside the bundle.
+pub(in crate::bundle) struct HostInputs<'r, 's> {
+    pub(in crate::bundle) bootstrap: BTreeMap<&'static str, String>,
+    pub(in crate::bundle) resolve: &'s mut ResolveSecrets<'r>,
 }
 
 /// Whether `name` is a bootstrap input no deployment setting asks for: every
@@ -101,84 +129,26 @@ impl Settings {
         document: &Node,
         file: &FileName,
         bound_stores: Option<(&StateDirectory, &[StandaloneStore])>,
-        host_bootstrap: Option<BTreeMap<&'static str, String>>,
+        host: Option<HostInputs<'_, '_>>,
     ) -> Result<Option<Compiled>, BindRefusal> {
-        let Some(CompilerInputs {
-            values: mut inputs,
-            slots,
-            references,
-            bootstrap,
-            development_listen_default,
-            login_placed,
-        }) = self.compiler_inputs(profile, document, file, bound_stores, host_bootstrap)?
+        let (host_bootstrap, resolve) = match host {
+            Some(host) => (Some(host.bootstrap), Some(host.resolve)),
+            None => (None, None),
+        };
+        let Some(mut inputs) =
+            self.compiler_inputs(profile, document, file, bound_stores, host_bootstrap)?
         else {
             return Ok(None);
         };
-        let compiled = compiler::plan::compile_source(
-            |name| inputs.remove(name).ok_or(VarError::NotPresent),
-            bundled_policy,
-            &slots,
-        );
-        let mut diagnostics = Vec::new();
-        let mut refuse = |field: Option<&'static Field>| {
-            let path =
-                if let Some(bound) = field.filter(|field| bootstrap.contains(field.environment)) {
-                    super::listeners::mount_path(bound.environment).unwrap_or(STORES_PATH)
-                } else {
-                    field.and_then(Field::document_path).unwrap_or("/spec")
-                };
-            let diagnostic = at_setting(
-                Code::InvalidDeploymentSetting,
-                file,
-                document,
-                path.split('/').skip(1),
-            );
-            if !diagnostics.contains(&diagnostic) {
-                diagnostics.push(diagnostic);
-            }
-        };
-        // A login client that joined no provider entry makes the login's
-        // provider unusable, refused where the compiler reports that rule.
-        if !login_placed {
-            refuse(catalog::field(compiler::ADMIN_LOGIN_PROVIDER));
+        let mut plan = compile_inputs(&inputs, bundled_policy, document, file)?;
+        if let Some(resolve) = resolve.filter(|_| !inputs.references.is_empty()) {
+            inputs.resolve(&plan, resolve, document, file)?;
+            plan = compile_inputs(&inputs, bundled_policy, document, file)?;
         }
-        for name in inputs.into_keys() {
-            refuse(catalog::field(name));
-        }
-        let mut plan = match compiled {
-            Ok(plan) => plan,
-            Err(error) => {
-                if error.diagnostics().is_empty() {
-                    refuse(None);
-                }
-                // A host input with no document setting of its own is reported
-                // by its variable: no place in the bundle is at fault.
-                let (host, document): (Vec<_>, Vec<_>) =
-                    error.diagnostics().iter().partition(|issue| {
-                        issue
-                            .variable
-                            .is_some_and(|name| bootstrap.contains(name) && is_host_input(name))
-                    });
-                for issue in document {
-                    refuse(issue.variable.and_then(catalog::field));
-                }
-                if diagnostics.is_empty() && !host.is_empty() {
-                    return Err(BindRefusal::Bootstrap(
-                        compiler::ConfigError::from_diagnostics(host.into_iter().cloned()),
-                    ));
-                }
-                return Err(diagnostics.into());
-            }
-        };
-        if diagnostics.is_empty() {
-            plan.mark_bundle_sources(development_listen_default, &bootstrap);
-            Ok(Some(Compiled {
-                plan: Box::new(plan),
-                references,
-            }))
-        } else {
-            Err(diagnostics.into())
-        }
+        Ok(Some(Compiled {
+            plan: Box::new(plan),
+            references: inputs.references,
+        }))
     }
 
     /// The compiler's inputs, or `None` when the document needs something
@@ -246,7 +216,7 @@ impl Settings {
                 ("/spec/admin_login/redirect_uri", SettingValue::Text(value)) => {
                     login.redirect_uri = Some(value);
                 }
-                ("/spec/admin_login/client_secret", SettingValue::Secret(reference)) => {
+                (LOGIN_CLIENT_SECRET_PATH, SettingValue::Secret(reference)) => {
                     login.client_secret = Some(reference);
                 }
                 (
@@ -351,6 +321,243 @@ impl Settings {
                 _ => None,
             })
     }
+}
+
+/// Compiles one set of inputs, locating every refusal in the document or, for
+/// a host input, by its variable.
+fn compile_inputs(
+    inputs: &CompilerInputs,
+    bundled_policy: bool,
+    document: &Node,
+    file: &FileName,
+) -> Result<ConfigPlan, BindRefusal> {
+    let CompilerInputs {
+        slots,
+        bootstrap,
+        development_listen_default,
+        login_placed,
+        ..
+    } = inputs;
+    let mut inputs = inputs.values.clone();
+    let compiled = compiler::plan::compile_source(
+        |name| inputs.remove(name).ok_or(VarError::NotPresent),
+        bundled_policy,
+        slots,
+    );
+    let mut diagnostics = Vec::new();
+    let mut refuse = |field: Option<&'static Field>| {
+        let path = if let Some(bound) = field.filter(|field| bootstrap.contains(field.environment))
+        {
+            super::listeners::mount_path(bound.environment).unwrap_or(STORES_PATH)
+        } else {
+            field.and_then(Field::document_path).unwrap_or("/spec")
+        };
+        let diagnostic = at_setting(
+            Code::InvalidDeploymentSetting,
+            file,
+            document,
+            path.split('/').skip(1),
+        );
+        if !diagnostics.contains(&diagnostic) {
+            diagnostics.push(diagnostic);
+        }
+    };
+    // A login client that joined no provider entry makes the login's
+    // provider unusable, refused where the compiler reports that rule.
+    if !login_placed {
+        refuse(catalog::field(compiler::ADMIN_LOGIN_PROVIDER));
+    }
+    for name in inputs.into_keys() {
+        refuse(catalog::field(name));
+    }
+    let mut plan = match compiled {
+        Ok(plan) => plan,
+        Err(error) => {
+            if error.diagnostics().is_empty() {
+                refuse(None);
+            }
+            // A host input with no document setting of its own is reported
+            // by its variable: no place in the bundle is at fault.
+            let (host, document): (Vec<_>, Vec<_>) =
+                error.diagnostics().iter().partition(|issue| {
+                    issue
+                        .variable
+                        .is_some_and(|name| bootstrap.contains(name) && is_host_input(name))
+                });
+            for issue in document {
+                refuse(issue.variable.and_then(catalog::field));
+            }
+            if diagnostics.is_empty() && !host.is_empty() {
+                return Err(BindRefusal::Bootstrap(
+                    compiler::ConfigError::from_diagnostics(host.into_iter().cloned()),
+                ));
+            }
+            return Err(diagnostics.into());
+        }
+    };
+    if diagnostics.is_empty() {
+        plan.mark_bundle_sources(*development_listen_default, bootstrap);
+        Ok(plan)
+    } else {
+        Err(diagnostics.into())
+    }
+}
+
+impl CompilerInputs {
+    /// Puts each reference's material where its slot stands, for a second
+    /// compile without slots. A reference that cannot be used is reported at
+    /// every place that names its alias, never by the alias or a value.
+    fn resolve(
+        &mut self,
+        plan: &ConfigPlan,
+        resolve: &mut ResolveSecrets<'_>,
+        document: &Node,
+        file: &FileName,
+    ) -> Result<(), Vec<BundleDiagnostic>> {
+        let declared: BTreeSet<_> = plan
+            .connections
+            .connection_secret_aliases
+            .iter()
+            .map(|alias| alias.id.as_str())
+            .collect();
+        let reserved: BTreeSet<_> = plan
+            .storage
+            .authority_events
+            .pseudonym_key_aliases()
+            .collect();
+        let mut material = BTreeMap::new();
+        for (_, slot) in &self.references {
+            let alias = slot.reference.alias_id();
+            let known = if reserved.contains(alias) {
+                Err(Code::SecretAliasReserved)
+            } else if declared.contains(alias) {
+                Ok(String::new())
+            } else {
+                Err(Code::SecretAliasUnknown)
+            };
+            material.insert(alias.to_owned(), known);
+        }
+        let asked: Vec<String> = material
+            .iter()
+            .filter(|(_, known)| known.is_ok())
+            .map(|(alias, _)| alias.clone())
+            .collect();
+        let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
+        let mut answers = resolve(plan, &asked).into_iter();
+        for alias in asked {
+            // A resolver that answers short has refused the rest.
+            let answer = answers.next().unwrap_or(Err(SecretRefusal::Unavailable));
+            material.insert(
+                alias.to_owned(),
+                answer.map_err(|refusal| match refusal {
+                    SecretRefusal::Unavailable => Code::SecretUnavailable,
+                    SecretRefusal::InvalidMaterial => Code::SecretInvalidMaterial,
+                }),
+            );
+        }
+        let mut diagnostics = Vec::new();
+        for (setting, slot) in &self.references {
+            let alias = slot.reference.alias_id();
+            let placed = match material.get(alias) {
+                Some(Ok(value)) => place(self.values.get_mut(setting), &slot.pointer, value)
+                    .ok_or(Code::InvalidDeploymentSetting),
+                Some(Err(code)) => Err(*code),
+                None => Err(Code::SecretAliasUnknown),
+            };
+            if let Err(code) = placed {
+                for diagnostic in at_references(code, setting, alias, document, file) {
+                    if !diagnostics.contains(&diagnostic) {
+                        diagnostics.push(diagnostic);
+                    }
+                }
+            }
+        }
+        if diagnostics.is_empty() {
+            self.slots = SecretSlots::default();
+            self.references.clear();
+            Ok(())
+        } else {
+            Err(diagnostics)
+        }
+    }
+}
+
+/// Writes `value` at `pointer` of a setting's environment form: the whole
+/// input for `""`, a string member of its JSON otherwise.
+fn place(input: Option<&mut String>, pointer: &str, value: &str) -> Option<()> {
+    let input = input?;
+    if pointer.is_empty() {
+        value.clone_into(input);
+        return Some(());
+    }
+    let mut form: serde_json::Value = serde_json::from_str(input).ok()?;
+    *form.pointer_mut(pointer)? = serde_json::Value::String(value.to_owned());
+    *input = form.to_string();
+    Some(())
+}
+
+/// One diagnostic for each place in `setting` that references `alias`.
+fn at_references(
+    code: Code,
+    setting: &str,
+    alias: &str,
+    document: &Node,
+    file: &FileName,
+) -> Vec<BundleDiagnostic> {
+    fn visit(node: &Node, alias: &str, found: &mut Vec<Position>) {
+        if SecretReference::from_node(node).is_ok_and(|reference| reference.alias_id() == alias) {
+            found.push(node.position);
+            return;
+        }
+        match &node.value {
+            Value::Object(members) => {
+                for member in members {
+                    visit(&member.value, alias, found);
+                }
+            }
+            Value::Array(entries) => {
+                for entry in entries {
+                    visit(entry, alias, found);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // The only secret of `AUTH_PROVIDERS` is the login client's, which the
+    // document holds beside its login.
+    let path = if setting == compiler::AUTH_PROVIDERS {
+        LOGIN_CLIENT_SECRET_PATH
+    } else {
+        catalog::field(setting)
+            .and_then(Field::document_path)
+            .unwrap_or("/spec")
+    };
+    let segments = || path.split('/').skip(1);
+    let mut node = Some(document);
+    for segment in segments() {
+        node = node.and_then(Node::as_object).and_then(|members| {
+            members
+                .iter()
+                .find(|member| member.key == segment)
+                .map(|member| &member.value)
+        });
+    }
+    let mut positions = Vec::new();
+    if let Some(node) = node {
+        visit(node, alias, &mut positions);
+    }
+    let place = at_setting(code, file, document, segments());
+    if positions.is_empty() {
+        return vec![place];
+    }
+    positions
+        .into_iter()
+        .map(|position| BundleDiagnostic {
+            position: Some(position),
+            ..place.clone()
+        })
+        .collect()
 }
 
 /// The `spec.admin_login` client members, which belong to the

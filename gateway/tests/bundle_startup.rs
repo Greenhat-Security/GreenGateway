@@ -59,8 +59,9 @@ impl Fixture {
         self.0.join("state")
     }
 
-    /// The development scaffold, listening on `address`.
-    fn write_bundle(&self, address: &str) {
+    /// The development scaffold, listening on `address`, with `extra` at the
+    /// end of its deployment's `spec`.
+    fn write_bundle(&self, address: &str, extra: &str) {
         let files = init::scaffold(Profile::Development, &init::Answers::default());
         let written = &files
             .iter()
@@ -68,7 +69,7 @@ impl Fixture {
             .expect("a scaffold has a deployment")
             .bytes;
         let text = std::str::from_utf8(written).expect("UTF-8");
-        let moved = text.replace("127.0.0.1:8080", address);
+        let moved = text.replace("127.0.0.1:8080", address) + extra;
         assert_ne!(moved, text, "the scaffold names its listener");
         for file in &files {
             let bytes = match file.role {
@@ -84,13 +85,14 @@ impl Fixture {
         }
     }
 
-    fn start(&self) -> Gateway {
+    fn start(&self, host_inputs: &[(&str, &str)]) -> Gateway {
         Gateway(
             Command::new(env!("CARGO_BIN_EXE_gateway"))
                 .env_clear()
                 .env("GATEWAY_CONFIG_SOURCE", "bundle")
                 .env("GATEWAY_CONFIG_BUNDLE", self.bundle())
                 .env("GATEWAY_STATE_DIR", self.state())
+                .envs(host_inputs.iter().copied())
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
@@ -150,24 +152,75 @@ fn event_types(state: &Path) -> Vec<String> {
         .expect("the rows should read")
 }
 
-#[test]
-fn the_binary_serves_a_scaffolded_bundle_and_records_what_it_activated() {
-    let fixture = Fixture::new();
-    let address = TcpListener::bind(("127.0.0.1", 0))
+fn free_address() -> String {
+    TcpListener::bind(("127.0.0.1", 0))
         .and_then(|listener| listener.local_addr())
         .expect("a free port")
-        .to_string();
-    fixture.write_bundle(&address);
-    let mut gateway = fixture.start();
+        .to_string()
+}
 
+fn wait_until_live(gateway: &mut Gateway, address: &str) {
     let deadline = Instant::now() + DEADLINE;
-    while !status_line(&address, "/livez").is_some_and(|line| line.contains(" 200")) {
+    while !status_line(address, "/livez").is_some_and(|line| line.contains(" 200")) {
         if let Some(status) = gateway.0.try_wait().expect("the status should read") {
-            panic!("the gateway exited ({status}): {}", stderr(&mut gateway));
+            panic!("the gateway exited ({status}): {}", stderr(gateway));
         }
         assert!(Instant::now() < deadline, "the gateway did not serve");
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn the_binary_reads_a_referenced_secret_and_refuses_one_it_cannot() {
+    let fixture = Fixture::new();
+    let address = free_address();
+    fixture.write_bundle(&address, "  upstream:\n    url: { secret: alias-canary }\n");
+    let secrets = fixture.0.join("secrets-canary");
+    fs::create_dir(&secrets).expect("the secrets root should be created");
+    fs::set_permissions(&secrets, fs::Permissions::from_mode(0o700))
+        .expect("the secrets root should be private");
+    let aliases = r#"[{"id":"alias-canary","label":"Upstream","source":{"type":"file","key":"file-canary"}}]"#;
+    let root = secrets.to_str().expect("UTF-8");
+    let declared = [
+        ("CONNECTION_SECRET_ALIASES", aliases),
+        ("CONNECTION_SECRETS_ROOT", root),
+    ];
+    let refused = |host_inputs: &[(&str, &str)], code: &str| {
+        let mut gateway = fixture.start(host_inputs);
+        assert!(!wait_for_exit(&mut gateway).success());
+        let text = stderr(&mut gateway);
+        assert!(text.contains(code), "{code}: {text}");
+        assert!(!text.contains("canary"), "{text}");
+        assert!(
+            !fixture.state().join("audit.sqlite3").exists(),
+            "nothing is opened"
+        );
+    };
+    let write = |value: &str| {
+        let file = secrets.join("file-canary");
+        fs::write(&file, value).expect("the secret should be written");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600))
+            .expect("the secret should be private");
+    };
+    refused(&[], "secret.alias_unknown");
+    refused(&declared, "secret.unavailable");
+    write("");
+    refused(&declared, "secret.invalid_material");
+    write("value-canary is not a url");
+    refused(&declared, "bundle.invalid_deployment_setting");
+
+    write("https://upstream.example.test");
+    let mut gateway = fixture.start(&declared);
+    wait_until_live(&mut gateway, &address);
+}
+
+#[test]
+fn the_binary_serves_a_scaffolded_bundle_and_records_what_it_activated() {
+    let fixture = Fixture::new();
+    let address = free_address();
+    fixture.write_bundle(&address, "");
+    let mut gateway = fixture.start(&[]);
+    wait_until_live(&mut gateway, &address);
     // The state directory is locked while the gateway serves, and the
     // scaffold's default-deny policy is enforced.
     assert!(StateDirectory::acquire(&fixture.state()).is_err());
@@ -201,7 +254,7 @@ fn the_binary_serves_a_scaffolded_bundle_and_records_what_it_activated() {
         r#"{"schema_version": "0.1.0", "id": "tamper-canary"}"#,
     )
     .expect("the policy should be replaced");
-    let mut gateway = fixture.start();
+    let mut gateway = fixture.start(&[]);
     assert!(!wait_for_exit(&mut gateway).success());
     let text = stderr(&mut gateway);
     assert!(text.contains("bundle.digest_mismatch"), "{text}");

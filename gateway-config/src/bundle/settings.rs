@@ -63,7 +63,8 @@ use crate::{
     state_dir::StateFile,
 };
 
-pub(super) use plan::host_bootstrap;
+pub(super) use plan::{host_bootstrap, HostInputs};
+pub use plan::{ResolveSecrets, SecretRefusal};
 pub use render::{render_deployment_reference, render_deployment_schema};
 
 use super::{
