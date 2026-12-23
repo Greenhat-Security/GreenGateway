@@ -360,6 +360,17 @@
             }
           }
         },
+        "policy_evidence": {
+          "description": "Signing policy evidence packages.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "signing_key_alias": {
+              "description": "POLICY_EVIDENCE_SIGNING_KEY_ALIAS in environment mode: docs/configuration.md#policy_evidence_signing_key_alias.",
+              "$ref": "#/$defs/text"
+            }
+          }
+        },
         "cors": {
           "description": "Cross-origin resource sharing.",
           "type": "object",

@@ -67,13 +67,13 @@ not touch or extend a draft, and leaves one `policy.evidence_exported` audit
 event. The owner can fetch the same bytes again by the run's id within that
 hour ([below](#fetching-a-stored-run)).
 
-Packages are **unsigned**. Signing them with protected keys and verifying a
-signature against an out-of-band trust root is a later slice (#243 slice 21),
-which needs protected signer references (#240). Until then a package is
-integrity-checkable (its manifest binds every artifact by digest) but says
-nothing about who produced it. `ggctl evidence verify` checks that integrity
-offline ([below](#verifying-a-package)) and reports a package that passes as
-`integrity_valid` and `unsigned`, never as trusted.
+The package itself is always **unsigned**: its manifest binds every artifact by
+digest, so it is integrity-checkable, but it says nothing about who produced
+it. Where the gateway has a [signing key](#signed-attestations), it can also
+sign a stored package, and the signature is a separate file. `ggctl evidence
+verify` checks both offline ([below](#verifying-a-package)). It reports a
+package without its attestation as `integrity_valid` and `unsigned`, never as
+trusted.
 
 ## Requesting a package
 
@@ -207,6 +207,13 @@ a replay also `admin:audit:read`, and one with an analysis
 `admin:policy:analyze`. A missing one is `403` naming it, before any byte is
 served. Route-level RBAC covers the fetch under the `admin:policy:read` rule
 for safe policy methods.
+
+[Signing a stored run](#signed-attestations) needs everything fetching it
+does and `admin:policy:evidence:export` as well. That permission implies none
+of the others, and none of them implies it, so a role can read evidence
+without being able to have the gateway sign it. The route-level rule for
+`POST /v1/admin/policy/evidence` covers the attestation route by prefix; the
+handler checks the rest.
 
 ## The package
 
@@ -572,6 +579,115 @@ RFC 8785, so treat a mismatch from this sketch as a reason to check with a
 conforming encoder. A matching digest shows that an artifact is the one the
 manifest names. Without a signature it does not show who produced it.
 
+## Signed attestations
+
+The gateway can sign a stored run with a key it holds in a secret provider. The
+answer is a **detached attestation**: a separate file that travels beside the
+package, whose bytes do not change.
+
+```sh
+curl --fail-with-body -sS -X POST \
+  "$GATEWAY/v1/admin/policy/evidence/$RUN_ID/attestation" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -o policy-evidence.attestation.json
+
+ggctl evidence verify policy-evidence.json \
+  --attestation policy-evidence.attestation.json --trust evidence-trust.json
+```
+
+What a signature means, in the words every attestation carries:
+
+> The signature proves that the evidence package was produced by the holder of the trusted signing key and was not changed afterward. It does not prove that the mutable SQLite/PostgreSQL audit source was complete or untampered before export.
+
+It makes nothing in the package more complete or more true than it was
+unsigned, and the statement at the top of this document still holds.
+
+### What is signed
+
+The attestation is a [DSSE](https://github.com/secure-systems-lab/dsse)
+envelope (`application/vnd.dsse.envelope.v1+json`) in RFC 8785 form, with one
+Ed25519 signature, around an [in-toto Statement
+v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) of
+predicate type `https://greengateway.dev/policy-evidence/v1`. Its subjects are
+the package file, by SHA-256, and the candidate policy. Its predicate repeats
+the package's size, digest, manifest and `generated_at`, the candidate's ETag
+and semantic digest and the report's completeness, and adds the signer's public
+key and key ID, `signed_at` (this gateway's clock, not a trusted timestamp) and
+the limitation above. A verifier derives the whole statement from the package
+again and requires the signed one to be equal to it.
+
+The caller chooses which of their own stored runs to sign and nothing else. The
+request names the JSON media type, as every unsafe request to the gateway must,
+but takes no body: one that carries any is refused, so the route cannot be
+made to sign bytes or a digest of the caller's. The key signs nothing but
+these statements. Signing stores nothing and changes no run; signing the same
+run again gives an equally valid attestation with a later `signed_at`.
+
+The answer is released only once its `policy.evidence_attested` audit event is
+accepted. If the key cannot be resolved, is not usable, or the event cannot be
+recorded, the answer is a refusal, no part of a signature is released, and the
+package stays available, unsigned.
+
+### The signing key
+
+Give the gateway an alias, never the key:
+
+1. Generate an unencrypted PKCS#8 Ed25519 key where your secrets are managed:
+   `openssl genpkey -algorithm ed25519 -out evidence-signing.pem`.
+2. Store it in a secret provider: a file or variable named by
+   [CONNECTION_SECRET_ALIASES](configuration.md#connection_secret_aliases), or
+   Vault, a cloud secret manager or Kubernetes. The encrypted local store does
+   not hold it.
+3. Set [`POLICY_EVIDENCE_SIGNING_KEY_ALIAS`](configuration.md#policy_evidence_signing_key_alias)
+   to its alias and restart. No Connection may bind that alias.
+4. Export the public half for the trust bundle:
+   `openssl pkey -in evidence-signing.pem -pubout -outform DER | base64`.
+
+The gateway resolves the key for each signature and wipes it afterwards. Use a
+key for this purpose alone; whoever holds it can sign evidence.
+
+### The trust bundle
+
+A verifier decides whom to trust from a file you give it, which must reach it
+by another route than the package: from your configuration repository, say.
+The attestation carries its own public key only so that a verifier can tell an
+unknown signer from a broken signature. That key is never trusted for being
+there.
+
+```json
+{
+  "schema_version": "policy-evidence-trust.v1",
+  "max_attestation_age_days": 400,
+  "keys": [
+    {
+      "key_id": "sha256:...",
+      "algorithm": "ed25519",
+      "public_key": "...",
+      "status": "active"
+    }
+  ]
+}
+```
+
+The published schema is
+[`policy-evidence-trust.v1`](schemas/policy-evidence-trust.v1.schema.json).
+`public_key` is the DER public key (SubjectPublicKeyInfo) in base64, the one line
+between the markers of a public key PEM. `key_id` is `sha256:` and the hex
+SHA-256 of the same DER bytes:
+`openssl pkey -in evidence-signing.pem -pubout -outform DER | sha256sum`.
+A bundle holds 1 to 64 keys and is refused whole if any entry is inconsistent.
+`max_attestation_age_days` is optional.
+
+- **Rotate:** add the new key as `active` to every verifier's bundle, then
+  replace the material behind the gateway's alias, then mark the old key
+  `"status": "retired"` with `retired_at` (RFC 3339). What the old key signed up
+  to then still verifies.
+- **Revoke** a key that may have leaked with `"status": "revoked"`. Nothing it
+  signed verifies any more, whatever date it carries, because whoever holds the
+  key can write any date. Sign the packages you still need again; a run is
+  kept for one hour, so keep the packages themselves if you must be able to
+  regenerate evidence.
+
 ## Listing your stored runs
 
 `GET /v1/admin/policy/evidence` lists the caller's own unexpired runs as JSON
@@ -676,6 +792,8 @@ as before, and no retry key is offered.
 
 ## Status codes
 
+`POST /v1/admin/policy/evidence` answers:
+
 | Status | Reason | When |
 | --- | --- | --- |
 | `200` | | The package |
@@ -719,6 +837,20 @@ as before, and no retry key is offered.
 | `410` | `policy_evidence_run_expired` | Your run has expired and is not yet deleted |
 | `503` | `policy_evidence_runs_unavailable` | No run store is configured, or it could not be read |
 | `503` | `policy_evidence_audit_unavailable` | The retrieval could not be recorded; no package was released |
+
+`POST /v1/admin/policy/evidence/{id}/attestation` answers as the fetch does up
+to its section permissions, then:
+
+| Status | Reason | When |
+| --- | --- | --- |
+| `200` | | The attestation |
+| `400` | `policy_evidence_attestation_body_refused` | The request carries a body |
+| `403` | | `admin:policy:evidence:export` is missing |
+| `409` | `policy_evidence_signing_not_configured` | `POLICY_EVIDENCE_SIGNING_KEY_ALIAS` is unset |
+| `429` | `policy_evidence_busy` | Four signatures are being made on this replica |
+| `500` | | The stored run could not be attested |
+| `503` | `policy_evidence_signer_unavailable` | The key did not resolve within 15 seconds, or is not one usable key; nothing was signed |
+| `503` | `policy_evidence_audit_unavailable` | The signature could not be recorded; it was not released |
 
 `GET /v1/admin/policy/evidence` answers:
 
@@ -780,6 +912,15 @@ It carries the acting principal and the request envelope, `run_id`,
 `completeness`, whether tests, cases, the analysis and a replay were
 included, `package_bytes`, and the run's `created_at` and `expires_at` (RFC
 3339). It never carries the package. Refused fetches are not recorded.
+
+`policy.evidence_attested` is the record that a stored run was signed: the
+acting principal and the request envelope, `run_id`, `candidate_kind`,
+`policy_etag`, `report_digest`, `package_digest`, `completeness` and the
+`public_key_id` it was signed with. It never carries the key's alias, the
+signature or the package. Refused requests are not recorded;
+`greengateway_policy_evidence_attestations_total` counts those that reached
+the signer by `outcome` (`signed`, `not_configured`, `busy`,
+`key_unavailable`, `failed`, `audit_unavailable`).
 
 Listing your stored runs (`GET /v1/admin/policy/evidence`) is not audited.
 
@@ -846,7 +987,6 @@ same database leaves expired rows in place.
 
 Not part of this work, and not to be inferred from it:
 
-- Signing (DSSE envelopes, in-toto statements, protected signer references,
-  key rotation) and verifying a signature against a trust root (slice 21,
-  #240, #242). `ggctl evidence verify` checks integrity only.
+- Timestamps or signing times from anyone but this gateway, transparency logs
+  and certificate-based signer identities.
 - Packages about an inline candidate.

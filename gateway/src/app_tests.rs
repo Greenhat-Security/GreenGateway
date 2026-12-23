@@ -177,6 +177,7 @@ fn test_config(cors_allow_origins: Vec<&str>) -> config::Config {
         bundle: None,
         policy_history_sqlite_path: None,
         policy_tests_required: false,
+        policy_evidence_signing_key_alias: None,
         cors_allow_origins: cors_allow_origins.into_iter().map(str::to_owned).collect(),
         max_body_size: 1_048_576,
         max_request_path_bytes: config::DEFAULT_MAX_REQUEST_PATH_BYTES,
@@ -3795,6 +3796,8 @@ mod admin_policy_replays_tests;
 mod admin_policy_analyses_tests;
 #[path = "admin_policy_analysis_suppressions_tests.rs"]
 mod admin_policy_analysis_suppressions_tests;
+#[path = "admin_policy_evidence_attestation_tests.rs"]
+mod admin_policy_evidence_attestation_tests;
 #[path = "admin_policy_evidence_runs_tests.rs"]
 mod admin_policy_evidence_runs_tests;
 #[path = "admin_policy_evidence_tests.rs"]

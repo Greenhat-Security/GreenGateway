@@ -38,7 +38,9 @@ takes effect at the next start. Startup:
 4. compiles the deployment with the host's
    [bootstrap inputs](adr/0008-setup-cli-and-configuration-bundles.md#bootstrap-inputs),
    such as `TLS_CERT_FILE`, and refuses one the deployment never reads;
-5. starts and serves as it does from the environment, and records
+5. reads the secrets the deployment references ([secret references at
+   startup](#secret-references-at-startup)), and compiles it with their values;
+6. starts and serves as it does from the environment, and records
    `config.activated` in the audit trail before `gateway.ready`. The event
    carries the source mode, the `apiVersion` and the bundle's source and
    semantic digests, and no value from the bundle.
@@ -46,11 +48,71 @@ takes effect at the next start. Startup:
 A refusal names a file, a location and a stable code, never a value, and opens
 no database or listener.
 
-**This build does not start every valid bundle.** One whose deployment holds a
-[secret reference](#secret-references) or selects PostgreSQL
-(`spec.state.backend: postgres`) is refused with `source.mode_unavailable`, as
-is ledger mode. Those are later #242 slices. `ggctl` still checks such a bundle
-offline.
+Ledger mode is a later #242 slice, and is refused with
+`source.mode_unavailable`.
+
+### Cluster bundles
+
+A deployment that selects PostgreSQL (`spec.state.backend: postgres`) needs
+`spec.cluster.deployment_id`, and these host inputs beside the bundle:
+
+- `DATABASE_URL_FILE`, and `DATABASE_TLS_CA_FILE` for a private CA;
+- `RATE_LIMIT_KEYRING` and `CONNECTION_SECRETS_ROOT`, and `ADMIN_LOGIN_KEYRING`
+  when the deployment configures an admin login.
+
+One that is missing is refused by its variable's name.
+
+PostgreSQL is the only writer of a cluster's policy, tools and Connections, so
+the manifest gives each `source: server`. One with `source: bundle` is refused
+(`reference.source_unsupported`), and the admin API can change all three. A
+new cluster has no policy, and the gateway does not serve without one: load the
+first with [`gateway import-standalone`](deployment/cutover.md).
+
+### One-shot commands
+
+`gateway migrate`, `import-standalone`, `connection-secrets`, `revoke-jwt`,
+`jwt-revocations-cleanup`, `rate-limit-buckets-cleanup`, `cluster-members` and
+`maintenance-run` read the bundle under the same rules as serving. For a
+deployment with standalone stores they need the state directory's lock, so they
+run only while the gateway is stopped. `gateway healthcheck` reads no
+configuration.
+
+`gateway migrate` alone reads none of the secrets the deployment references, so
+a migration job needs the database locator of the schema owner and no
+application secret. It still checks the keyring settings, but opens no key.
+
+### Secret references at startup
+
+A deployment names a secret as `{ secret: <alias-id> }`. The host declares what
+each alias reads in
+[`CONNECTION_SECRET_ALIASES`](configuration.md#connection_secret_aliases), a
+variable or a file beneath `CONNECTION_SECRETS_ROOT`, as it does for
+Connections:
+
+```sh
+CONNECTION_SECRET_ALIASES='[{"id":"orders-upstream","label":"Orders upstream","source":{"type":"file","key":"orders-upstream"}}]' \
+CONNECTION_SECRETS_ROOT=/run/secrets/greengateway \
+GATEWAY_CONFIG_SOURCE=bundle GATEWAY_CONFIG_BUNDLE=/etc/greengateway/bundle \
+gateway
+```
+
+The gateway reads each alias once, at startup, and applies every configuration
+rule to the value. A changed secret takes effect at the next start. The start is
+refused, before anything is opened or migrated, when:
+
+- `CONNECTION_SECRET_ALIASES` does not declare the alias
+  (`secret.alias_unknown`). Aliases of the encrypted local store, Vault, the
+  cloud secret managers and the Kubernetes API serve Connections only; a
+  deployment cannot reference one in this build;
+- the alias is the authority evidence key's (`secret.alias_reserved`);
+- its variable or file is unset, missing or unreadable (`secret.unavailable`);
+- the material is empty, over 8 KiB or not text (`secret.invalid_material`).
+  It is used exactly as stored, a trailing newline included;
+- the value breaks a rule of its setting, such as a URL that is not one
+  (`bundle.invalid_deployment_setting`).
+
+The diagnostic gives the line of the reference. It never contains the alias ID,
+the variable, the file or the value.
 
 **The bundle is the only writer of its policy and tools.** The admin API reads
 both, and policy validation, simulation and analysis still work. Every change
@@ -352,7 +414,8 @@ schema's `$defs`:
   or digit. A plain value in a sensitive setting is `secret.inline_value`, and the
   diagnostic never contains it; any other shape is `secret.invalid_reference`.
   The form cannot express a value, an environment-variable name, a file path, a
-  provider locator, or ciphertext. The reader never resolves a reference.
+  provider locator, or ciphertext. The reader never resolves a reference; the
+  gateway does, [at startup](#secret-references-at-startup).
 - **Unresolved placeholders.** `{ unresolved: legacy_inline_secret | template_value | not_representable }`
   marks a value an export, conversion, or template could not or would not
   supply. No setting accepts one (`reference.unresolved`), so an output that
@@ -525,6 +588,14 @@ The stored policy test suite as a gate on policy changes.
 | Member | Value | Default | Environment mode |
 | --- | --- | --- | --- |
 | `policy_tests.required` | `true` or `false` | `false` | [`POLICY_TESTS_REQUIRED`](configuration.md#policy_tests_required) |
+
+#### `spec.policy_evidence`
+
+Signing policy evidence packages.
+
+| Member | Value | Default | Environment mode |
+| --- | --- | --- | --- |
+| `policy_evidence.signing_key_alias` | string | unset | [`POLICY_EVIDENCE_SIGNING_KEY_ALIAS`](configuration.md#policy_evidence_signing_key_alias) |
 
 #### `spec.cors`
 
@@ -973,8 +1044,7 @@ These fields require HTTPS in production and migration. Development can use
 HTTP on a loopback host. Endpoints with embedded credentials or a fragment
 are refused. An ordinary JWT issuer used only as a claim may be opaque.
 The gateway checks the endpoints it learns from secure OIDC discovery before
-publishing the login configuration. Host secret resolution is tracked in
-#242.
+publishing the login configuration.
 
 ## Generated bundles
 
@@ -1403,6 +1473,10 @@ can appear in one. A published code never changes meaning.
 | `secret.inline_value` | A sensitive setting holds a literal value. |
 | `secret.invalid_reference` | A secret reference is not a single opaque alias ID. |
 | `secret.too_many_references` | The deployment exceeds 512 secret references. Repeated uses of an alias count separately across all settings. |
+| `secret.alias_unknown` | At gateway startup: `CONNECTION_SECRET_ALIASES` does not declare the referenced alias. |
+| `secret.alias_reserved` | At gateway startup: the referenced alias is the authority evidence key's. |
+| `secret.unavailable` | At gateway startup: the variable or file the alias names is unset, missing or unreadable. |
+| `secret.invalid_material` | At gateway startup: the material is empty, over 8 KiB or not text. |
 | `resource.unsupported_schema_version` | The manifest declares a resource version this reader does not implement. |
 | `resource.schema_version_mismatch` | The resource's `schema_version` differs from the declared one. |
 | `resource.unknown_member` | The declared policy version does not define this top-level member. |

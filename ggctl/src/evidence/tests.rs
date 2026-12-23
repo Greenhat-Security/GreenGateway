@@ -450,8 +450,9 @@ fn collect_entries(value: &Value, listed: &mut Vec<(String, String, String)>) {
     }
 }
 
-/// The command reads nothing but its one file: no remote option, and no
-/// network capability is named anywhere in this module.
+/// The command reads nothing but the files it is given: no remote option,
+/// and no network capability is named anywhere in this module or the
+/// signature code it calls.
 #[test]
 fn verification_has_no_network_capability() {
     let command = crate::cli::COMMANDS
@@ -461,8 +462,11 @@ fn verification_has_no_network_capability() {
     assert!(command
         .options
         .iter()
-        .all(|option| option.name == "--format"));
-    let source = include_str!("../evidence.rs");
+        .all(|option| ["--attestation", "--trust", "--format"].contains(&option.name)));
+    let source = concat!(
+        include_str!("../evidence.rs"),
+        include_str!("../../../gateway-config/src/evidence_signature.rs")
+    );
     // The client crate's name is assembled, so that no file but the remote
     // client names it (scripts/check-egress-only.sh).
     for capability in [
@@ -501,4 +505,164 @@ fn the_human_form_says_unsigned_and_not_trusted() {
         String::from_utf8(out).expect("UTF-8"),
         "evidence package: integrity_invalid, unsigned (not trusted)\n"
     );
+}
+
+/// The PKCS#8 PEM of the Ed25519 key a repeated byte seeds, so that no
+/// private key is written down.
+fn signing_key(byte: u8) -> evidence_signature::SigningKey {
+    const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut der = b"\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20".to_vec();
+    der.extend_from_slice(&[byte; 32]);
+    let body: String = der
+        .chunks(3)
+        .flat_map(|chunk| {
+            let bits = chunk
+                .iter()
+                .fold(0u32, |bits, byte| bits << 8 | u32::from(*byte))
+                << (8 * (3 - chunk.len()));
+            [18, 12, 6, 0].map(|shift| char::from(BASE64[(bits >> shift & 63) as usize]))
+        })
+        .collect();
+    evidence_signature::SigningKey::from_pkcs8_pem(
+        format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n").as_bytes(),
+    )
+    .expect("a signing key")
+}
+
+fn trust_bundle(byte: u8, status: &str) -> Vec<u8> {
+    let key = signing_key(byte).public_key();
+    json!({
+        "schema_version": "policy-evidence-trust.v1",
+        "keys": [{
+            "key_id": key.key_id(),
+            "algorithm": "ed25519",
+            "public_key": key.to_base64(),
+            "status": status,
+        }]
+    })
+    .to_string()
+    .into_bytes()
+}
+
+/// A package whose report names its candidate, as a gateway's does.
+fn attestable() -> Vec<u8> {
+    let mut report = report(None);
+    report["candidate_kind"] = json!("publication");
+    report["publication"]["policy"] = json!({
+        "etag": format!("\"sha256:{}\"", "1".repeat(64)),
+        "semantic_digest": null,
+    });
+    served(&json!({
+        "schema_version": "policy-evidence.v1",
+        "generated_at": "2026-10-28T12:00:00Z",
+        "manifest": [json_entry("report", REPORT_MEDIA_TYPE, "policy-evidence-report.v1", &report)],
+        "report": report,
+    }))
+}
+
+fn judged(package: &[u8], attestation: &[u8], trust: &[u8]) -> (VerifyResult, Vec<Code>) {
+    let (mut result, mut diagnostics) = verify_bytes(package);
+    verify_attestation(
+        &mut result,
+        &mut diagnostics,
+        package,
+        attestation,
+        trust,
+        SystemTime::now(),
+    );
+    let codes = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect();
+    (result, codes)
+}
+
+#[test]
+fn only_a_key_the_trust_bundle_trusts_makes_a_package_trusted() {
+    let package = attestable();
+    let attestation = signing_key(1)
+        .attest(&package, SystemTime::now().into())
+        .expect("an attestation");
+
+    let (result, codes) = judged(&package, &attestation, &trust_bundle(1, "active"));
+    assert_eq!(codes, [Code::EvidenceSignatureValid]);
+    assert_eq!(
+        (result.verdict, result.signature, result.trusted),
+        (INTEGRITY_VALID, SIGNATURE_VALID, true)
+    );
+    let mut out = Vec::new();
+    write_human(&result, &mut out).expect("writes");
+    let text = String::from_utf8(out).expect("UTF-8");
+    assert!(
+        text.starts_with("evidence package: integrity_valid, valid (trusted)\n  signed        "),
+        "{text}"
+    );
+    assert!(text.contains("It does not prove that the mutable SQLite/PostgreSQL audit source was complete or untampered before export."));
+
+    let mut forged = attestation.clone();
+    let digit = forged.len() - 8;
+    forged[digit] = if forged[digit] == b'A' { b'B' } else { b'A' };
+    for (attestation, trust, signature, code) in [
+        (
+            &attestation[..],
+            trust_bundle(2, "active"),
+            SIGNATURE_UNTRUSTED,
+            Code::EvidenceKeyUntrusted,
+        ),
+        (
+            &attestation,
+            trust_bundle(1, "revoked"),
+            SIGNATURE_UNTRUSTED,
+            Code::EvidenceKeyRevoked,
+        ),
+        (
+            &forged,
+            trust_bundle(1, "active"),
+            SIGNATURE_INVALID,
+            Code::EvidenceSignatureInvalid,
+        ),
+        (
+            b"{}",
+            trust_bundle(1, "active"),
+            NOT_VERIFIED,
+            Code::EvidenceAttestationMalformed,
+        ),
+        (
+            &attestation,
+            b"{}".to_vec(),
+            NOT_VERIFIED,
+            Code::EvidenceTrustInvalid,
+        ),
+    ] {
+        let (result, codes) = judged(&package, attestation, &trust);
+        assert_eq!(codes, [code]);
+        assert_eq!((result.signature, result.trusted), (signature, false));
+        assert!(result.attestation.is_none());
+        assert_eq!(result.verdict, INTEGRITY_VALID);
+        assert_ne!(code.exit(), Exit::Success);
+    }
+}
+
+/// A tampered package is refused for what it is, whoever signed it, and a
+/// sound package is refused an attestation of another.
+#[test]
+fn a_signature_never_rescues_a_package() {
+    let package = attestable();
+    let key = signing_key(1);
+    let mut envelope: Value = serde_json::from_slice(&package).expect("JSON");
+    envelope["report"]["completeness"] = json!("complete");
+    let tampered = served(&envelope);
+    let attestation = key
+        .attest(&tampered, SystemTime::now().into())
+        .expect("an attestation");
+
+    let (result, codes) = judged(&tampered, &attestation, &trust_bundle(1, "active"));
+    assert_eq!(codes, [Code::EvidenceDigestMismatch]);
+    assert_eq!(
+        (result.verdict, result.signature, result.trusted),
+        (INTEGRITY_INVALID, NOT_VERIFIED, false)
+    );
+    let (result, codes) = judged(&package, &attestation, &trust_bundle(1, "active"));
+    assert_eq!(codes, [Code::EvidenceAttestationMismatch]);
+    assert!(!result.trusted);
 }

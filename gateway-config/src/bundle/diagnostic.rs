@@ -192,6 +192,10 @@ pub enum Code {
     InlineSecretValue,
     InvalidSecretReference,
     TooManySecretReferences,
+    SecretAliasUnknown,
+    SecretAliasReserved,
+    SecretUnavailable,
+    SecretInvalidMaterial,
     // Referenced policy and tools documents.
     UnsupportedSchemaVersion,
     SchemaVersionMismatch,
@@ -292,6 +296,10 @@ impl Code {
         Self::InlineSecretValue,
         Self::InvalidSecretReference,
         Self::TooManySecretReferences,
+        Self::SecretAliasUnknown,
+        Self::SecretAliasReserved,
+        Self::SecretUnavailable,
+        Self::SecretInvalidMaterial,
         Self::UnsupportedSchemaVersion,
         Self::SchemaVersionMismatch,
         Self::ResourceUnknownMember,
@@ -605,6 +613,22 @@ impl Code {
             Self::TooManySecretReferences => (
                 "secret.too_many_references",
                 "the deployment exceeds the secret reference limit",
+            ),
+            Self::SecretAliasUnknown => (
+                "secret.alias_unknown",
+                "a secret reference names an alias that CONNECTION_SECRET_ALIASES does not declare",
+            ),
+            Self::SecretAliasReserved => (
+                "secret.alias_reserved",
+                "a secret reference names an alias reserved for authority evidence",
+            ),
+            Self::SecretUnavailable => (
+                "secret.unavailable",
+                "the variable or file a secret reference's alias names is unset, missing or unreadable",
+            ),
+            Self::SecretInvalidMaterial => (
+                "secret.invalid_material",
+                "the material a secret reference resolves to is empty, too large or not text",
             ),
             Self::UnsupportedSchemaVersion => (
                 "resource.unsupported_schema_version",

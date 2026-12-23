@@ -63,7 +63,8 @@ use crate::{
     state_dir::StateFile,
 };
 
-pub(super) use plan::host_bootstrap;
+pub(super) use plan::{host_bootstrap, Compiled, HostInputs};
+pub use plan::{ResolveSecrets, SecretRefusal};
 pub use render::{render_deployment_reference, render_deployment_schema};
 
 use super::{
@@ -316,6 +317,10 @@ pub const SECTIONS: &[Section] = &[
     Section {
         path: "/spec/policy_tests",
         description: "The stored policy test suite as a gate on policy changes.",
+    },
+    Section {
+        path: "/spec/policy_evidence",
+        description: "Signing policy evidence packages.",
     },
     Section {
         path: "/spec/cors",

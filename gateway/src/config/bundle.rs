@@ -35,6 +35,7 @@ pub struct BundleAuthority {
     policy: Option<Policy>,
     tools: Option<BundledTools>,
     state_directory: Option<StateDirectory>,
+    owns_resources: bool,
 }
 
 /// The bundle's tools document as written, and as its validator built it.
@@ -83,6 +84,7 @@ impl BundleAuthority {
             policy,
             tools,
             state_directory,
+            owns_resources: !bundle.deployment.cluster,
         }))
     }
 
@@ -92,6 +94,12 @@ impl BundleAuthority {
 
     pub(crate) fn tools(&self) -> Option<&BundledTools> {
         self.tools.as_ref()
+    }
+
+    /// Whether the bundle is the only writer of the policy and tools. A
+    /// cluster's PostgreSQL control planes are theirs, and stay writable.
+    pub(crate) fn owns_resources(&self) -> bool {
+        self.owns_resources
     }
 
     pub(crate) fn state_directory(&self) -> Option<&StateDirectory> {

@@ -6475,7 +6475,7 @@
         "standalone"
       ],
       "entrypoints": [],
-      "boundary": "The configuration compiler validates the environment and selects authorities without I/O; serving bootstrap's preflight, activation and serving stages then assemble runtime state from that one compiled result. PostgreSQL document seeding uses normal document commits but does not establish a revisioned whole-configuration authority. Under AUTHORITY_EVIDENCE_DURABILITY=required, start_serving asks authority_events::required::startup_refusal after the compiler accepts the environment and before preflight, and stops: no stage runs, so nothing is connected, migrated, published, seeded, activated or served. Bundle mode stops earlier with source.mode_unavailable and must pass the same check when bundle serving ships. Offline commands do not ask.",
+      "boundary": "The configuration compiler validates the environment and selects authorities without I/O; serving bootstrap's preflight, activation and serving stages then assemble runtime state from that one compiled result. PostgreSQL document seeding uses normal document commits but does not establish a revisioned whole-configuration authority. Under AUTHORITY_EVIDENCE_DURABILITY=required, start_serving asks authority_events::required::startup_refusal after the compiler accepts the environment and before preflight, and stops: no stage runs, so nothing is connected, migrated, published, seeded, activated or served. Bundle mode, standalone and cluster, compiles its configuration first and is held to the same check. Offline commands do not ask.",
       "record": "No common configuration activation manifest/event transaction. File/environment configuration remains operator-owned; revisioned policy/tools records cover only their own resources. Because nothing records an activation, required mode refuses to start in both modes.",
       "actor": "Startup system process; no authenticated changing operator.",
       "identity": "No authoritative whole-configuration operation/revision identity.",
@@ -6506,8 +6506,8 @@
           "anchor": "pub(super) async fn run("
         },
         {
-          "path": "gateway/src/config.rs",
-          "anchor": "pub fn from_env("
+          "path": "gateway/src/bootstrap/source.rs",
+          "anchor": "pub(crate) fn compile_source("
         }
       ],
       "tests": [

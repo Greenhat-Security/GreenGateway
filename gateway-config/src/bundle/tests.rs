@@ -1420,12 +1420,16 @@ fn mounted_listener_paths_require_exact_declarations_and_keep_bootstrap_provenan
         (compiler::ADMIN_CLIENT_CERT_CRL_FILE, "admin-crl"),
     ]);
     let compile = |values: &BTreeMap<&str, &str>| {
-        mounted.bind_mounted(None, |name| {
-            values
-                .get(name)
-                .map(|value| value.to_string())
-                .ok_or(VarError::NotPresent)
-        })
+        mounted.bind_mounted(
+            None,
+            |name| {
+                values
+                    .get(name)
+                    .map(|value| value.to_string())
+                    .ok_or(VarError::NotPresent)
+            },
+            &mut no_secrets,
+        )
     };
     let bound = compile(&bindings).unwrap().unwrap();
     let plan = bound.plan();
@@ -1600,34 +1604,38 @@ fn an_accepted_bundle_keeps_its_exact_files_in_order() {
         format!("{DEPLOYMENT_YAML}  state:\n    backend: postgres\n").as_bytes(),
     );
     let manifest = server.manifest();
-    let start = manifest
-        .find(
-            "    tools:
-",
-        )
-        .expect("tools declaration");
-    let end = manifest
-        .find(
-            "    connections:
-",
-        )
+    let (head, resources) = manifest
+        .split_once("    policy:\n")
+        .expect("policy declaration");
+    let (_, connections) = resources
+        .split_once("    connections:\n")
         .expect("connections declaration");
     let manifest = format!(
-        "{}    tools:
-      source: server
-{}",
-        &manifest[..start],
-        &manifest[end..]
+        "{head}    policy:\n      source: server\n    tools:\n      source: server\n    connections:\n{connections}"
     );
     server.write("bundle.yaml", manifest.as_bytes());
+    fs::remove_file(server.root.join("policy.json")).expect("policy file should remove");
     fs::remove_file(server.root.join("tools.json")).expect("tools file should remove");
     let read = server.read().bundle.expect("bundle should be read");
     let roles: Vec<_> = read.source_files().iter().map(|file| file.role).collect();
-    assert_eq!(
-        roles,
-        [FileRole::Manifest, FileRole::Deployment, FileRole::Policy]
-    );
+    assert_eq!(roles, [FileRole::Manifest, FileRole::Deployment]);
+    assert!(matches!(read.policy, Some(BundledResource::Server)));
     assert!(matches!(read.tools, Some(BundledResource::Server)));
+
+    // A cluster's PostgreSQL control planes write both, so a bundle that
+    // brings either document would be a second writer.
+    let second = TempBundle::complete("source-files-second-writer");
+    second.write(
+        "deployment.yaml",
+        format!("{DEPLOYMENT_YAML}  state:\n    backend: postgres\n").as_bytes(),
+    );
+    second.write("bundle.yaml", second.manifest().as_bytes());
+    let report = second.read();
+    assert!(report.bundle.is_none());
+    assert_eq!(
+        only_codes(&report),
+        [Code::SourceUnsupported, Code::SourceUnsupported]
+    );
 }
 
 #[test]
@@ -2943,6 +2951,35 @@ fn no_bindings(_: &str) -> Result<String, std::env::VarError> {
     Err(std::env::VarError::NotPresent)
 }
 
+/// No test that passes this declares an alias, so nothing is ever asked.
+fn no_secrets(
+    _: &crate::compiler::ConfigPlan,
+    aliases: &[&str],
+) -> Vec<Result<String, super::SecretRefusal>> {
+    assert!(aliases.is_empty(), "no alias is declared");
+    Vec::new()
+}
+
+/// The host's bootstrap environment declaring each alias.
+fn declaring(aliases: &[&str]) -> impl FnMut(&str) -> Result<String, std::env::VarError> {
+    let document: Vec<_> = aliases
+        .iter()
+        .map(|alias| {
+            serde_json::json!({
+                "id": alias,
+                "label": "test",
+                "source": {"type": "environment", "key": "GGW_TEST"}
+            })
+        })
+        .collect();
+    let document = serde_json::Value::from(document).to_string();
+    move |name| {
+        (name == crate::compiler::CONNECTION_SECRET_ALIASES)
+            .then(|| document.clone())
+            .ok_or(std::env::VarError::NotPresent)
+    }
+}
+
 #[test]
 fn a_reference_bundle_reports_unrelated_compiler_refusals() {
     let report = production_report(&deployment_with(&format!(
@@ -3154,43 +3191,148 @@ fn an_invalid_admin_login_with_client_members_reports_this_diagnostic_list() {
 }
 
 #[test]
-fn a_plan_with_references_is_never_bound_for_serving() {
+fn an_unresolved_reference_is_never_bound_for_serving() {
     let state = StateRoot::new("references-unbound");
-    let with_stores = production_bundle(&deployment_with(&format!(
-        "{ALL_STORES}{REFERENCED_UPSTREAM}"
-    )));
-    assert!(with_stores
-        .bind_standalone_stores(state.acquire())
-        .expect("the deployment is valid")
-        .is_none());
-    assert!(with_stores
-        .bind_mounted(Some(state.acquire()), no_bindings)
-        .expect("the deployment is valid")
-        .is_none());
-
-    let without_stores = production_bundle(&deployment_with(REFERENCED_UPSTREAM));
-    assert!(without_stores
-        .bind_mounted(None, no_bindings)
-        .expect("the deployment is valid")
-        .is_none());
-
-    for (kind, extra, _) in OTHER_REFERENCES {
+    for extra in [REFERENCED_UPSTREAM]
+        .into_iter()
+        .chain(OTHER_REFERENCES.iter().map(|(_, extra, _)| *extra))
+    {
         let with_stores = production_bundle(&deployment_with(&format!("{ALL_STORES}{extra}")));
         assert!(
             with_stores
                 .bind_standalone_stores(state.acquire())
                 .expect("the deployment is valid")
                 .is_none(),
-            "{kind}"
+            "{extra}"
         );
-        assert!(
-            with_stores
-                .bind_mounted(Some(state.acquire()), no_bindings)
-                .expect("the deployment is valid")
-                .is_none(),
-            "{kind}"
+        // The host declares no alias at all.
+        let Err(refusal) =
+            with_stores.bind_mounted(Some(state.acquire()), no_bindings, &mut no_secrets)
+        else {
+            panic!("an undeclared alias must be refused: {extra}");
+        };
+        assert!(!refusal.bundle_diagnostics().is_empty(), "{extra}");
+        for issue in refusal.bundle_diagnostics() {
+            assert_eq!(issue.code, Code::SecretAliasUnknown, "{extra}");
+        }
+        assert!(!format!("{refusal:?}").contains(CANARY));
+    }
+}
+
+#[test]
+fn resolved_references_stand_where_the_environment_would_hold_the_value() {
+    let bind = |extra: &str, aliases: &[&str]| {
+        let bundle = production_bundle(&deployment_with(extra));
+        let mut asked = Vec::new();
+        let plan = bundle
+            .bind_mounted(None, declaring(aliases), &mut |plan, aliases| {
+                assert!(!plan.connections.connection_secret_aliases.is_empty());
+                asked.extend(aliases.iter().map(|alias| (*alias).to_owned()));
+                aliases
+                    .iter()
+                    .map(|alias| Ok(format!("https://{alias}.example.test")))
+                    .collect()
+            })
+            .expect("the references resolve")
+            .expect("the plan is complete")
+            .into_parts()
+            .0;
+        assert_eq!(asked, aliases, "each alias is asked for once, in order");
+        plan
+    };
+    let plan = bind(REFERENCED_UPSTREAM, &["zqcanary-upstream"]);
+    assert_eq!(
+        plan.proxy.upstream_url.as_deref(),
+        Some("https://zqcanary-upstream.example.test")
+    );
+    let plan = bind(REFERENCED_POOL, &["zqcanary-pool-a", "zqcanary-pool-b"]);
+    let urls: Vec<_> = plan.proxy.upstream_routes[0]
+        .upstreams
+        .iter()
+        .map(|endpoint| endpoint.url.as_str())
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            "https://zqcanary-pool-a.example.test",
+            "https://zqcanary-pool-b.example.test"
+        ]
+    );
+    let plan = bind(REFERENCED_MCP, &["zqcanary-mcp"]);
+    assert_eq!(
+        plan.proxy.mcp_upstream_servers[0].url,
+        "https://zqcanary-mcp.example.test"
+    );
+    bind(REFERENCED_LOGIN, &["zqcanary-login"]);
+    // One alias used twice is read once.
+    let twice = REFERENCED_POOL.replace("pool-b", "pool-a");
+    bind(&twice, &["zqcanary-pool-a"]);
+}
+
+#[test]
+fn a_reference_that_cannot_be_used_is_located_and_never_echoed() {
+    use super::SecretRefusal;
+    let bundle = production_bundle(&deployment_with(REFERENCED_POOL));
+    let declared = ["zqcanary-pool-a", "zqcanary-pool-b"];
+    let refused = |answer: Result<String, SecretRefusal>| {
+        let good = "https://a.example.test".to_owned();
+        let Err(refusal) = bundle.bind_mounted(None, declaring(&declared), &mut |_, _| {
+            vec![Ok(good.clone()), answer.clone()]
+        }) else {
+            panic!("the second reference must be refused");
+        };
+        assert!(!format!("{refusal:?}").contains(CANARY));
+        refusal
+            .bundle_diagnostics()
+            .iter()
+            .map(|issue| {
+                (
+                    issue.code,
+                    issue.pointer.to_string(),
+                    issue.position.map(|position| position.line),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let routes = "/spec/upstream/routes".to_owned();
+    for (refusal, code) in [
+        (SecretRefusal::Unavailable, Code::SecretUnavailable),
+        (SecretRefusal::InvalidMaterial, Code::SecretInvalidMaterial),
+    ] {
+        // The line is the second endpoint's `url`.
+        assert_eq!(
+            refused(Err(refusal)),
+            [(code, routes.clone(), Some(13))],
+            "{code:?}"
         );
     }
+    // Material the compiler refuses is reported at its setting: the rules
+    // the slot skipped offline all run on the value.
+    let found = refused(Ok("zqcanary not a url".to_owned()));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, Code::InvalidDeploymentSetting);
+    assert_eq!(found[0].1, routes);
+
+    // A resolver that answers short has refused the rest.
+    let Err(refusal) = bundle.bind_mounted(None, declaring(&declared), &mut |_, _| Vec::new())
+    else {
+        panic!("no answer is not a value");
+    };
+    assert_eq!(refusal.bundle_diagnostics().len(), 2);
+
+    // The authority evidence key's alias is never a deployment's to use.
+    let bundle = production_bundle(&deployment_with(&format!(
+        "{REFERENCED_UPSTREAM}  authority_evidence:\n    event_sink: log\n    pseudonym_key_alias: zqcanary-upstream\n"
+    )));
+    let Err(refusal) =
+        bundle.bind_mounted(None, declaring(&["zqcanary-upstream"]), &mut no_secrets)
+    else {
+        panic!("a reserved alias must be refused");
+    };
+    assert_eq!(
+        refusal.bundle_diagnostics()[0].code,
+        Code::SecretAliasReserved
+    );
 }
 
 #[test]
@@ -3200,7 +3342,8 @@ fn an_invalid_mounted_reference_bundle_is_refused_at_bind() {
     let bundle = production_bundle(&deployment_with(&format!(
         "{ALL_STORES}{REFERENCED_UPSTREAM}{UNTRUSTED_PROXY_HEADERS}"
     )));
-    let Err(issues) = bundle.bind_mounted(Some(state.acquire()), no_bindings) else {
+    let Err(issues) = bundle.bind_mounted(Some(state.acquire()), no_bindings, &mut no_secrets)
+    else {
         panic!("an unrelated refusal must refuse the bound reference bundle");
     };
     assert!(issues
@@ -3214,7 +3357,8 @@ fn an_invalid_mounted_reference_bundle_is_refused_at_bind() {
         let bundle = production_bundle(&deployment_with(&format!(
             "{ALL_STORES}{extra}{UNTRUSTED_PROXY_HEADERS}"
         )));
-        let Err(issues) = bundle.bind_mounted(Some(state.acquire()), no_bindings) else {
+        let Err(issues) = bundle.bind_mounted(Some(state.acquire()), no_bindings, &mut no_secrets)
+        else {
             panic!("an unrelated refusal must refuse the bound {kind} reference bundle");
         };
         assert!(

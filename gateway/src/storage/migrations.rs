@@ -855,9 +855,7 @@ impl fmt::Display for MigrateError {
                 "`gateway migrate` requires STATE_BACKEND=postgres with DEPLOYMENT_ID and \
                  DATABASE_URL_FILE configured",
             ),
-            Self::ConfigurationInvalid(problems) => {
-                write!(formatter, "configuration is invalid:\n{problems}")
-            }
+            Self::ConfigurationInvalid(problems) => formatter.write_str(problems),
             Self::DatabaseUnavailable => formatter.write_str(
                 "the PostgreSQL database did not become reachable within the bounded retry \
                  budget; see DATABASE_STARTUP_RETRY_LIMIT",

@@ -1159,7 +1159,7 @@ struct Standalone {
 impl Standalone {
     /// Settings that select or configure the shared authority. Removing
     /// exactly these turns a cluster replica's environment into a
-    /// standalone one; `Config::from_env` refuses a configuration that
+    /// standalone one; `Config::from_env_vars` refuses a configuration that
     /// names a local authority while `STATE_BACKEND=postgres`, so the two
     /// shapes cannot be merged and the removal has to be explicit.
     const AUTHORITY_SETTINGS: &'static [&'static str] = &[

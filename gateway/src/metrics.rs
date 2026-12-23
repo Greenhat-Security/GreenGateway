@@ -7,6 +7,10 @@ pub const POLICY_SIMULATION_DURATION_SECONDS: &str =
 /// Successful simulation responses whose optional stage traces reached their bound.
 pub const POLICY_SIMULATION_TRACES_TRUNCATED_TOTAL: &str =
     "greengateway_policy_simulation_traces_truncated_total";
+/// Requests to sign a stored evidence run that reached the signer, by fixed
+/// outcome class.
+pub const POLICY_EVIDENCE_ATTESTATIONS_TOTAL: &str =
+    "greengateway_policy_evidence_attestations_total";
 /// Committed background write checks, with fixed store and outcome labels.
 pub const SQLITE_STORAGE_CHECKS_TOTAL: &str = "greengateway_sqlite_storage_checks_total";
 /// Last security-store check succeeded and is no more than 45 seconds old.

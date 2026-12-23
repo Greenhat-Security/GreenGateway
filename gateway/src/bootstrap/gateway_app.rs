@@ -1245,13 +1245,22 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
         cluster_readiness.clone(),
         &audit_log,
     );
+    // Only a bundle that owns the policy and tools refuses their changes.
+    let owned_bundle = config
+        .bundle
+        .clone()
+        .filter(|bundle| bundle.owns_resources());
     let policy_admin_state = PolicyAdminState {
         policy_file: config.policy_file.as_ref().map(PathBuf::from),
-        bundle: config.bundle.clone(),
+        bundle: owned_bundle.clone(),
         rbac_state: rbac_state.clone(),
         history_store: policy_history_store,
         draft_store: policy_draft_store,
         evidence_run_store: policy_evidence_run_store,
+        evidence_signer: PolicyEvidenceSigner::configured(
+            config.policy_evidence_signing_key_alias.as_deref(),
+            connection_control_plane.secret_resolver_handle(),
+        ),
         test_suite_store: policy_test_suite_store,
         analysis_suppression_store,
         policy_tests_required: config.policy_tests_required,
@@ -1307,7 +1316,7 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
     let tool_admin_state = ToolAdminState {
         connections: connection_control_plane.clone(),
         tools_file: config.tools_file.as_ref().map(PathBuf::from),
-        bundle: config.bundle.clone(),
+        bundle: owned_bundle.clone(),
         registry: tool_registry.clone(),
         inventory: capability_inventory,
         executor: tool_executor,

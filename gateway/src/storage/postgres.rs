@@ -160,7 +160,7 @@ pub(crate) enum PostgresFoundationError {
     ContractFenceUnreadable,
     /// Cluster mode was selected but the configuration this build validated
     /// did not carry the settings the mode requires. Unreachable through
-    /// `Config::from_env`; a defensive fail-closed arm.
+    /// `Config::from_env_vars`; a defensive fail-closed arm.
     NotConfigured,
 }
 

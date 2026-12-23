@@ -75,6 +75,12 @@ pub const POLICY_EVIDENCE_EXPORTED: &str = "policy.evidence_exported";
 /// package is released only once this event is recorded, and every fetch
 /// records one.
 pub const POLICY_EVIDENCE_RETRIEVED: &str = "policy.evidence_retrieved";
+/// A stored policy evidence run was signed for its owner (issue #243, item
+/// 21). Records the run id, the candidate, its ETag, the report and package
+/// digests, completeness and the public key's ID; never the key's alias, the
+/// signature or the package. The attestation is released only once this
+/// event is recorded.
+pub const POLICY_EVIDENCE_ATTESTED: &str = "policy.evidence_attested";
 /// A structural policy analysis completed (issue #243, slice 15). Records
 /// the base and candidate ETags, the request digest, completeness and
 /// finding counts, never a finding's element or policy content.

@@ -2151,7 +2151,7 @@ async fn a_second_apply_is_refused_and_the_source_survives_the_cutover() {
 /// each for a reason rather than by omission:
 ///
 /// * `target_deployment_id_missing` is **unreachable through the CLI**.
-///   `Config::from_env` refuses `STATE_BACKEND=postgres` with no
+///   `Config::from_env_vars` refuses `STATE_BACKEND=postgres` with no
 ///   `DEPLOYMENT_ID` before `import::run` is ever called (`config.rs`'s
 ///   `reject_local_authority_in_postgres_mode`), so the process exits on a
 ///   configuration error and the import's own code never renders. It is

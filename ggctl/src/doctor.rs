@@ -180,7 +180,13 @@ impl Stage {
             | Code::InvalidDigest
             | Code::PinNotRewritable
             | Code::SourceUnsupported
-            | Code::Unresolved => Self::References,
+            | Code::Unresolved
+            // Only a gateway start resolves references, so no offline report
+            // holds these.
+            | Code::SecretAliasUnknown
+            | Code::SecretAliasReserved
+            | Code::SecretUnavailable
+            | Code::SecretInvalidMaterial => Self::References,
             Code::ResourceUnknownMember | Code::ResourceInvalid => Self::Resources,
             Code::AuthDisabled
             | Code::AuthObserveOnly

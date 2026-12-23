@@ -657,6 +657,10 @@ fn admin_routes_keep_default_api_prefix_and_remap_custom_api_under_v1() {
         default_routes.policy_evidence_run_route,
         POLICY_EVIDENCE_RUN_ADMIN_ROUTE
     );
+    assert_eq!(
+        default_routes.policy_evidence_attestation_route,
+        POLICY_EVIDENCE_ATTESTATION_ADMIN_ROUTE
+    );
     assert_eq!(default_routes.tokens_route, TOKENS_ADMIN_ROUTE);
     assert_eq!(default_routes.token_route, TOKEN_ADMIN_ROUTE);
     assert_eq!(

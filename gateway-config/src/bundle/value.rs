@@ -108,9 +108,7 @@ impl SecretReference {
         }
     }
 
-    // The bundle front end that resolves references is a later #242 slice;
-    // until then only the tests read the ID.
-    #[cfg(test)]
+    /// Only to resolve the reference: no output carries the ID.
     pub(crate) fn alias_id(&self) -> &str {
         &self.alias_id
     }

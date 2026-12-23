@@ -11,7 +11,7 @@
 //! decide whether the cutover succeeded.
 //!
 //! Two configurations are involved and they cannot be one process
-//! environment: `Config::from_env` deliberately refuses a configuration
+//! environment: `Config::from_env_vars` deliberately refuses a configuration
 //! that names both a local authority (`POLICY_FILE`, the `*_SQLITE_PATH`
 //! settings) and `STATE_BACKEND=postgres`. So the process environment is
 //! the TARGET (the cluster: `STATE_BACKEND=postgres`, `DEPLOYMENT_ID`,

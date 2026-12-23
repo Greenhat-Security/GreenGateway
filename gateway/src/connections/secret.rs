@@ -28,6 +28,8 @@ pub const MAX_TLS_CERTIFICATE_BYTES: usize = 1024 * 1024;
 /// is under 7 KiB. The cap leaves room for a comment line while refusing
 /// anything that is plainly not one key -- a bundle, a keystore, a log file.
 pub const MAX_ASSERTION_SIGNING_KEY_BYTES: usize = 16 * 1024;
+/// Exceeds any PKCS#8 PEM Ed25519 private key, which is under 256 bytes.
+pub const MAX_POLICY_EVIDENCE_SIGNING_KEY_BYTES: usize = 1024;
 /// An authority pseudonym key is exactly 64 hexadecimal characters (32 random
 /// bytes). The bound is that exact length, so a trailing newline is refused at
 /// resolution rather than trimmed; `authority_events::pseudonym` checks the
@@ -713,6 +715,11 @@ pub enum SecretPurpose {
     /// it, so it is not among an alias's compatible purposes, and like the
     /// signing key the encrypted local store does not hold it.
     AuthorityPseudonymKey,
+    /// The PKCS#8 Ed25519 private key policy evidence packages are signed
+    /// with (issue #243). Like the pseudonym key it is no Connection's
+    /// credential, never leaves the gateway, and is not held by the encrypted
+    /// local store.
+    PolicyEvidenceSigningKey,
 }
 
 impl SecretPurpose {
@@ -726,6 +733,7 @@ impl SecretPurpose {
             Self::TlsCertificate | Self::TlsCaBundle => MAX_TLS_CERTIFICATE_BYTES,
             Self::AssertionSigningKey => MAX_ASSERTION_SIGNING_KEY_BYTES,
             Self::AuthorityPseudonymKey => MAX_AUTHORITY_PSEUDONYM_KEY_BYTES,
+            Self::PolicyEvidenceSigningKey => MAX_POLICY_EVIDENCE_SIGNING_KEY_BYTES,
         }
     }
 
@@ -735,7 +743,7 @@ impl SecretPurpose {
     /// The OAuth and token-exchange client secrets are deliberately excluded:
     /// each is URL-encoded and then base64-encoded into a Basic credential, so
     /// bytes that no header may carry survive that transformation harmlessly.
-    /// The assertion signing key and the authority pseudonym key are excluded
+    /// The two signing keys and the authority pseudonym key are excluded
     /// because they never leave the gateway at all; only signatures and
     /// references made with them do.
     pub(crate) const fn is_http_header_value(self) -> bool {
@@ -756,6 +764,7 @@ impl SecretPurpose {
             Self::AssertionSigningKey
                 | Self::TokenExchangeClientSecret
                 | Self::AuthorityPseudonymKey
+                | Self::PolicyEvidenceSigningKey
         )
     }
 }

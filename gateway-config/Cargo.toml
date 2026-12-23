@@ -13,6 +13,10 @@ license-file.workspace = true
 # database and the directory's lock file. Every dependency below is already in
 # the workspace graph through the gateway, at the same version and features.
 [dependencies]
+# Policy evidence attestations (`src/evidence_signature.rs`): Ed25519 and
+# the base64 of a DSSE envelope and a PEM key, whose bytes are wiped.
+aws-lc-rs.workspace = true
+base64.workspace = true
 # The bundle reader opens files beneath one directory capability, without
 # following links, and reads link counts from open handles.
 cap-fs-ext.workspace = true
@@ -50,6 +54,7 @@ tracing.workspace = true
 # The secret provider documents' endpoint and address validators parse the
 # URLs an operator configures (they never dial them).
 url.workspace = true
+zeroize.workspace = true
 
 # `statfs` for the state directory's best-effort network-filesystem check and
 # `statvfs` for its available space (`src/state_dir/filesystem.rs`), the two

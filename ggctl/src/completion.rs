@@ -567,7 +567,7 @@ mod tests {
             powershell.matches(')').count()
         );
         assert!(powershell.contains(
-            "$previous -in @('--against', '--against-env', '--answers', '--ca-file', '--candidate', '--env', '--output', '--state-dir', '--token-file')"
+            "$previous -in @('--against', '--against-env', '--answers', '--attestation', '--ca-file', '--candidate', '--env', '--output', '--state-dir', '--token-file', '--trust')"
         ));
         // A bundle directory completes directory names.
         assert!(bash
@@ -639,7 +639,7 @@ mod tests {
         assert!(powershell.contains(
             "        'policy' = @('lint', 'test', 'explain', 'replay', '--help', '-h')\n"
         ));
-        assert!(powershell.contains("        'evidence verify' = @('--format', '--help', '-h')\n"));
+        assert!(powershell.contains("        'evidence verify' = @('--attestation', '--trust', '--format', '--help', '-h')\n"));
         // No family command is offered as a first word.
         assert!(!bash.contains(
             "compgen -W 'version schema init validate pin convert doctor diff ledger seed"

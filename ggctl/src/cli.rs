@@ -462,6 +462,18 @@ const POLICY_TEST_FORMAT: OptionSpec = OptionSpec {
     repeatable: false,
     help: "human (default), json (one GgctlReport document) or junit (the gateway's JUnit XML report) on standard output",
 };
+const ATTESTATION: OptionSpec = OptionSpec {
+    name: "--attestation",
+    value: Some(("FILE", ValueKind::File)),
+    repeatable: false,
+    help: "the package's signed attestation, as the gateway served it; needs --trust",
+};
+const TRUST: OptionSpec = OptionSpec {
+    name: "--trust",
+    value: Some(("FILE", ValueKind::File)),
+    repeatable: false,
+    help: "a policy-evidence-trust.v1 bundle of the public keys you trust, obtained apart from the package and its attestation",
+};
 const CANDIDATE: OptionSpec = OptionSpec {
     name: "--candidate",
     value: Some(("FILE", ValueKind::File)),
@@ -1061,7 +1073,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "evidence verify",
-        summary: "Verify a policy evidence package's integrity offline",
+        summary: "Verify a policy evidence package and its signature offline",
         description: &[
             "Reads the policy evidence package in PACKAGE, at most 4 MiB, and checks it with no \
              network request: that it is exactly the RFC 8785 bytes a gateway serves, that its \
@@ -1069,11 +1081,16 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
              in order, with the media type and schema version its name defines, that the \
              package holds every artifact the manifest names and nothing else, and that each \
              artifact's size and ADR-0004 digest are the ones its entry states.",
-            "Packages are unsigned: a package that passes is reported as integrity_valid and \
-             unsigned, which shows it is unchanged since its manifest was computed but not who \
-             computed it, and never as trusted. Exits 0 when it passes, 7 when it fails, 3 for \
-             a version or artifact this ggctl does not verify, 2 for a PACKAGE that is not a \
-             regular file and 1 when it could not be read.",
+            "On its own, a package that passes is reported as integrity_valid and unsigned, \
+             which shows it is unchanged since its manifest was computed but not who computed \
+             it, and never as trusted.",
+            "With --attestation and --trust it also checks the gateway's Ed25519 signature over \
+             exactly this package. Only a key the trust bundle holds is trusted: the key an \
+             attestation carries never vouches for itself. A trusted signature does not show \
+             that the gateway's history or audit sources were complete or untampered.",
+            "Exits 0 when everything asked for passes, 7 when the package or its signature \
+             fails, 3 for a version, artifact, algorithm or trust bundle this ggctl does not \
+             verify, 2 for a file that is not a regular file and 1 when one could not be read.",
         ],
         arguments: &[ArgumentSpec {
             name: "PACKAGE",
@@ -1081,7 +1098,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
             required: true,
             help: "the package file, as the gateway served it",
         }],
-        options: &[FORMAT],
+        options: &[ATTESTATION, TRUST, FORMAT],
         run: crate::evidence::verify,
     },
     CommandSpec {

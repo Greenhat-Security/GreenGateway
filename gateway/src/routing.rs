@@ -454,6 +454,11 @@ pub(super) fn add_admin_api_routes(
                     get(policy_evidence_run_get_endpoint),
                 )
                 .route(
+                    routes.admin.policy_evidence_attestation_route.as_str(),
+                    // The signer bounds its own concurrency.
+                    post(policy_evidence_attestation_endpoint),
+                )
+                .route(
                     routes.admin.policy_analyses_route.as_str(),
                     // Its own limiter, so analyses never take a simulation's,
                     // test run's or replay's slots.

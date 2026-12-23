@@ -349,58 +349,83 @@ pub(super) async fn policy_evidence_run_get_endpoint(
     response
 }
 
-async fn fetch_policy_evidence_run(
+/// The caller's unexpired run, once they hold the two permissions every
+/// package needs, `also` when given, and those of the package's sections.
+pub(super) async fn owned_policy_evidence_run(
     state: &PolicyAdminState,
-    parts: &http::request::Parts,
     principal: &auth::Principal,
     run_id: &str,
-) -> Response {
+    also: Option<&'static str>,
+) -> ResponseResult<PolicyEvidenceRunRecord> {
     let rbac_state = match authorized_policy_state(state, principal, ADMIN_POLICY_READ_PERMISSION) {
         Ok(rbac_state) => rbac_state,
-        Err(error) => return policy_admin_authz_error_response(error),
+        Err(error) => return Err(Box::new(policy_admin_authz_error_response(error))),
     };
-    if !rbac_state.principal_has_permission(principal, ADMIN_POLICY_EVIDENCE_READ_PERMISSION) {
-        return admin_permission_denied_response(ADMIN_POLICY_EVIDENCE_READ_PERMISSION.to_owned());
+    let denied = |permission: &str| {
+        Err(Box::new(admin_permission_denied_response(
+            permission.to_owned(),
+        )))
+    };
+    for permission in [Some(ADMIN_POLICY_EVIDENCE_READ_PERMISSION), also]
+        .into_iter()
+        .flatten()
+    {
+        if !rbac_state.principal_has_permission(principal, permission) {
+            return denied(permission);
+        }
     }
     let Some(store) = state.evidence_run_store.as_ref() else {
-        return policy_evidence_runs_unavailable();
+        return Err(Box::new(policy_evidence_runs_unavailable()));
     };
     // A malformed id never reaches the store.
     if !is_policy_evidence_run_id(run_id) {
-        return policy_evidence_run_not_found();
+        return Err(Box::new(policy_evidence_run_not_found()));
     }
     // An owner the store cannot hold (an empty, NUL-bearing or over-long
     // subject) can never own a run: the same `404` as any missing run, on
     // both backends, without asking the store.
     let owner = policy_evidence_run_owner(principal);
     if !is_policy_evidence_run_owner(&owner) {
-        return policy_evidence_run_not_found();
+        return Err(Box::new(policy_evidence_run_not_found()));
     }
     // Owner-scoped: another owner's run is not found, expired or not.
     let record = match store.get(&owner, run_id).await {
         Ok(Some(record)) => record,
-        Ok(None) => return policy_evidence_run_not_found(),
+        Ok(None) => return Err(Box::new(policy_evidence_run_not_found())),
         Err(error) => {
             tracing::error!(error = %error, "a policy evidence run could not be read");
-            return policy_evidence_runs_unavailable();
+            return Err(Box::new(policy_evidence_runs_unavailable()));
         }
     };
     // Judged on the store's clock when the row was read, so an expired run
     // is never served whether or not the sweeper has deleted it.
     if record.summary.expired {
-        return evidence_refusal(
+        return Err(Box::new(evidence_refusal(
             StatusCode::GONE,
             "policy evidence run has expired",
             "policy_evidence_run_expired",
-        );
+        )));
     }
     // Nobody reads through a stored package what they could not read
     // directly: each stored section's permission, as the export checks it.
     for permission in stored_section_permissions(&record.summary.sections) {
         if !rbac_state.principal_has_permission(principal, permission) {
-            return admin_permission_denied_response(permission.to_owned());
+            return denied(permission);
         }
     }
+    Ok(record)
+}
+
+async fn fetch_policy_evidence_run(
+    state: &PolicyAdminState,
+    parts: &http::request::Parts,
+    principal: &auth::Principal,
+    run_id: &str,
+) -> Response {
+    let record = match owned_policy_evidence_run(state, principal, run_id, None).await {
+        Ok(record) => record,
+        Err(response) => return *response,
+    };
 
     // Released only once the retrieval is on the record.
     let receipt = state

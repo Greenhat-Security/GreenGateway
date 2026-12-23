@@ -350,6 +350,56 @@ mod cluster_document_keys {
         assert!(receipt["committed_at"].is_string(), "{receipt}");
     }
 
+    /// A cluster bundle leaves the policy and tools to PostgreSQL (#242), so
+    /// the admin API changes them and offers to.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cluster_bundle_leaves_policy_and_tools_writable() {
+        let Some((_database, foundation)) = database().await else {
+            return;
+        };
+        let (router, _) = keyed_replica(foundation.pool(), false, test_audit_log(), |config| {
+            config.bundle = Some(bundle_mode_app_tests::cluster_authority());
+        })
+        .await;
+        let admin = signed_token_with_issuer("operator", &["policy-admin"], CLUSTER_ISSUER);
+        let (status, headers, body) = call(
+            &router,
+            Method::GET,
+            POLICY_ADMIN_ROUTE,
+            &admin,
+            None,
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(headers["x-greengateway-policy-write"], "true");
+        let etag = headers[header::ETAG].to_str().unwrap();
+        let (status, _, body) = call(
+            &router,
+            Method::PUT,
+            POLICY_ADMIN_ROUTE,
+            &admin,
+            Some(cluster_policy("changed").to_string()),
+            &[("if-match", etag)],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        // An empty registration is refused for what it lacks.
+        let (status, _, body) = call(
+            &router,
+            Method::POST,
+            "/v1/admin/tools/openapi/register",
+            &admin,
+            Some("{}".to_owned()),
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+
     /// The keyed policy routes in cluster mode, end to end: while a live
     /// member lacks `caller_operation_keys` a keyed change is `409
     /// capability_not_advertised`, changes nothing and reserves nothing,
