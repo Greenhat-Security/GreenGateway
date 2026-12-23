@@ -635,7 +635,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/discovery/projector/lease_ttl_ms"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "discovery_projector_poll_ms",
@@ -653,7 +653,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/discovery/projector/poll_ms"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "discovery_projector_batch",
@@ -671,7 +671,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/discovery/projector/batch"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "principal_sqlite_path",
@@ -743,7 +743,7 @@ pub const FIELDS: &[Field] = &[
         sensitivity: Sensitivity::SecretLocator,
         state_backends: StateBackends::Cluster,
         bundle: BundleMapping::Bootstrap(BootstrapCategory::SecretProviderWiring),
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "rate_limit_keyring",
@@ -755,7 +755,7 @@ pub const FIELDS: &[Field] = &[
         sensitivity: Sensitivity::SecretLocator,
         state_backends: StateBackends::Cluster,
         bundle: BundleMapping::Bootstrap(BootstrapCategory::SecretProviderWiring),
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "connection_vault_provider",
@@ -1501,7 +1501,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/cluster/heartbeat_ms"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     // Its floor of three heartbeats is the ClusterMemberStaleWindow rule.
     Field {
@@ -1520,7 +1520,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/cluster/member_stale_ms"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "cluster_maintenance_interval_ms",
@@ -1538,7 +1538,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/cluster/maintenance_interval_ms"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "cluster_maintenance_lease_ttl_ms",
@@ -1556,7 +1556,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/cluster/maintenance_lease_ttl_ms"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "readiness_probe_cache_ms",
@@ -1574,7 +1574,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/cluster/readiness_probe_cache_ms"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     // Honoured in both modes. The Cloudflare wrapper excludes it because it
     // serves no cluster status endpoint, not because of cluster mode.
@@ -1590,7 +1590,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/cluster/status_expose_hostnames"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::NoClusterStatus),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "audit_postgres_retention_days",
@@ -1608,7 +1608,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/audit/postgres_retention_days"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "tool_runtime_default_timeout_ms",
@@ -1952,7 +1952,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/state/backend"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "deployment_id",
@@ -1966,7 +1966,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/cluster/deployment_id"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "database_url_file",
@@ -1978,7 +1978,7 @@ pub const FIELDS: &[Field] = &[
         sensitivity: Sensitivity::SecretLocator,
         state_backends: StateBackends::Cluster,
         bundle: BundleMapping::Bootstrap(BootstrapCategory::HostLocator),
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     // Standalone mode accepts and ignores this and the pool, timeout and
     // retry settings below; it refuses DATABASE_URL_FILE, DATABASE_TLS_CA_FILE,
@@ -1995,7 +1995,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/state/postgres/tls_mode"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "database_tls_ca_file",
@@ -2007,7 +2007,7 @@ pub const FIELDS: &[Field] = &[
         sensitivity: Sensitivity::HostPath,
         state_backends: StateBackends::Cluster,
         bundle: BundleMapping::Bootstrap(BootstrapCategory::HostLocator),
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "database_pool_max",
@@ -2025,7 +2025,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/state/postgres/pool_max"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "database_connect_timeout_ms",
@@ -2043,7 +2043,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/state/postgres/connect_timeout_ms"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "database_acquire_timeout_ms",
@@ -2061,7 +2061,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/state/postgres/acquire_timeout_ms"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "database_statement_timeout_ms",
@@ -2079,7 +2079,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/state/postgres/statement_timeout_ms"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "database_idle_in_transaction_timeout_ms",
@@ -2097,7 +2097,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/state/postgres/idle_in_transaction_timeout_ms"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "database_lock_timeout_ms",
@@ -2115,7 +2115,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/state/postgres/lock_timeout_ms"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "database_startup_retry_limit",
@@ -2133,7 +2133,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/state/postgres/startup_retry_limit"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "database_auto_migrate",
@@ -2147,7 +2147,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/state/postgres/auto_migrate"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "database_migration_statement_timeout_ms",
@@ -2165,7 +2165,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/state/postgres/migration_statement_timeout_ms"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     // Read in both modes, like the sink and pseudonym-key settings after it;
     // only the journal capacity and retention are cluster settings.
@@ -2269,7 +2269,7 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/authority_evidence/event_journal_capacity"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
     Field {
         id: "authority_event_retention_hours",
@@ -2287,6 +2287,6 @@ pub const FIELDS: &[Field] = &[
         bundle: BundleMapping::Deployment {
             path: Some("/spec/authority_evidence/event_retention_hours"),
         },
-        cloudflare: Cloudflare::Excluded(CloudflareExclusion::ClusterMode),
+        cloudflare: Cloudflare::Forwarded,
     },
 ];

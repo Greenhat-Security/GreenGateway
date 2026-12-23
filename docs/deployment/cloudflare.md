@@ -55,8 +55,6 @@ The wrapper forwards non-empty string Worker variables and secrets whose names m
 - the inbound TLS settings (`TLS_CERT_FILE`, `TLS_KEY_FILE`, `ADMIN_TLS_CERT_FILE`, `ADMIN_TLS_KEY_FILE`, `TLS_MIN_VERSION`, `TLS_HANDSHAKE_TIMEOUT_MS`, `TLS_MAX_CONCURRENT_HANDSHAKES`), because Cloudflare terminates TLS at its edge and reaches the container over plain HTTP/1.1. There is also nowhere to mount a certificate and key in this deployment shape.
 - the gRPC settings (`GRPC_LISTEN_ADDR`, `GRPC_MAX_CONCURRENT_STREAMS`, `GRPC_MAX_METADATA_BYTES`), because **Cloudflare Containers can never carry gRPC**. See [gRPC cannot work on Cloudflare Containers](#grpc-cannot-work-on-cloudflare-containers) below.
 - the client-certificate settings (`CLIENT_CERT_MODE`, `CLIENT_CERT_CA_FILE`, `CLIENT_CERT_CRL_FILE`, `CLIENT_CERT_IDENTITY_SOURCE`, `ADMIN_CLIENT_CERT_MODE`, `ADMIN_CLIENT_CERT_CA_FILE`, `ADMIN_CLIENT_CERT_CRL_FILE`), because the edge terminates the client's TLS connection, so a client certificate never reaches the container. Forwarding `CLIENT_CERT_MODE=required` would refuse every request.
-- cluster mode and every setting only cluster mode reads: `STATE_BACKEND`, `DEPLOYMENT_ID`, the `DATABASE_*` settings, `ADMIN_LOGIN_KEYRING`, `RATE_LIMIT_KEYRING`, `DISCOVERY_PROJECTOR_LEASE_TTL_MS`, `DISCOVERY_PROJECTOR_POLL_MS`, `DISCOVERY_PROJECTOR_BATCH`, `CLUSTER_HEARTBEAT_MS`, `CLUSTER_MEMBER_STALE_MS`, `CLUSTER_MAINTENANCE_INTERVAL_MS`, `CLUSTER_MAINTENANCE_LEASE_TTL_MS`, `AUDIT_POSTGRES_RETENTION_DAYS`, `READINESS_PROBE_CACHE_MS`, `AUTHORITY_EVENT_JOURNAL_CAPACITY`, and `AUTHORITY_EVENT_RETENTION_HOURS`. Cluster mode takes its connection string only from a permission-checked file (`DATABASE_URL_FILE`), and this deployment has no volume to mount one on. Without cluster mode the rest of the group is useless: most of it is refused in standalone mode, so forwarding it could only fail the container's startup, and the remaining `DATABASE_*` pool and timeout settings have no effect there.
-- `CLUSTER_STATUS_EXPOSE_HOSTNAMES`, so `local.hostname` on `GET /v1{ADMIN_PREFIX}/cluster` is always `null` on this deployment.
 
 The [configuration field catalog](../configuration-catalog.json) marks every setting forwarded or excluded, with the reason for each exclusion above, and an automated parity test (`gateway/tests/env_example.rs`) holds the forwarding allowlist to the forwarded settings and this list to the excluded ones, so a newly supported key cannot silently be omitted. `SHUTDOWN_DRAIN_DELAY_MS`, `SHUTDOWN_TIMEOUT_MS`, and `AUDIT_DRAIN_TIMEOUT_MS` are forwarded; keep their sum within the Cloudflare container termination budget used by the selected platform plan. `AUDIT_DURABILITY` and `AUDIT_DURABILITY_TIMEOUT_MS` are forwarded too; see [the configuration reference](../configuration.md#audit_durability). So are `AUTHORITY_EVIDENCE_DURABILITY` and the standalone delivery settings `AUTHORITY_EVENT_SINK`, `AUTHORITY_EVENT_FORMAT`, `AUTHORITY_EVENT_FILE`, `AUTHORITY_PSEUDONYM_KEY_ALIAS` and `AUTHORITY_PSEUDONYM_PREVIOUS_KEY_ALIAS`; the Worker refuses `AUTHORITY_EVIDENCE_DURABILITY=required` itself (above), and forwards `best_effort`. A `file` sink on this deployment writes to the container's ephemeral disk, like the audit store, so prefer `log` and collect the container's log stream; see [the configuration reference](../configuration.md#authority_event_sink).
 
@@ -76,7 +74,36 @@ npx --no-install wrangler secret put GATEWAY_SECRET_FILES
 "GATEWAY_SECRET_FILES_DIR": "/tmp/greengateway-secrets"
 ```
 
-Keyring settings can then name files in that directory through `CONNECTION_SECRETS_ROOT`. Use `{"base64": "..."}` for a 32-byte key. Cloudflare limits the size of one secret, so keep the set small. This provides the files, not durable storage: the limitations below still apply, and cluster mode is still not forwarded.
+Keyring settings can then name files in that directory through `CONNECTION_SECRETS_ROOT`. Use `{"base64": "..."}` for a 32-byte key. Cloudflare limits the size of one secret, so keep the set small. This provides the files, not durable storage; for state that outlives the container, use [cluster mode](#cluster-mode-with-postgresql).
+
+### Cluster mode with PostgreSQL
+
+`STATE_BACKEND=postgres` keeps policy, tools, Connections, service tokens, admin sessions and the audit record in PostgreSQL, so they outlive the container. The Worker forwards the setting and every other one cluster mode reads. Cloudflare provides no PostgreSQL itself, so bring your own, with a certificate the gateway can verify, and read [the PostgreSQL deployment guide](postgres.md) first. The container opens ordinary TCP connections to it: connect straight to the writable primary, not through a pooler or Hyperdrive.
+
+1. Create the database, its two roles and its grants as [the guide](postgres.md) describes, and run `gateway migrate up` with the migration role from a machine of your own that has a gateway build of the same version. The container only checks the schema. Do not give it the migration role, and leave `DATABASE_AUTO_MIGRATE` unset. A new deployment also needs its policy imported, as in [the cutover runbook](cutover.md).
+2. Put the serving role's connection string and the keyring keys in `GATEWAY_SECRET_FILES`, for example:
+
+   ```json
+   {
+     "database-url": { "text": "postgresql://<serving role>:<password>@<host>:5432/<database>" },
+     "rate-limit.primary": { "base64": "<32 random bytes, base64>" }
+   }
+   ```
+
+3. Set the variables that name them, and remove `AUDIT_SQLITE_PATH` and any other `*_SQLITE_PATH`, because cluster mode refuses a local store beside PostgreSQL:
+
+   ```json
+   "GATEWAY_SECRET_FILES_DIR": "/tmp/greengateway-secrets",
+   "STATE_BACKEND": "postgres",
+   "DEPLOYMENT_ID": "<a stable name for this deployment>",
+   "DATABASE_URL_FILE": "/tmp/greengateway-secrets/database-url",
+   "CONNECTION_SECRETS_ROOT": "/tmp/greengateway-secrets",
+   "RATE_LIMIT_KEYRING": "[{\"id\":\"rate-v1\",\"file\":\"rate-limit.primary\",\"role\":\"primary\"}]"
+   ```
+
+   Admin login needs `ADMIN_LOGIN_KEYRING` in the same form. If the database's certificate comes from a private authority, add its PEM as another file and name it in `DATABASE_TLS_CA_FILE`.
+
+This Worker sends every request to one container, so cluster mode here adds durable state, not more capacity or a standby. It has not been qualified on Cloudflare yet; treat it as evaluation until [a qualification run](qualification.md) says otherwise.
 
 These values are passed to the container when it starts. If you change a Worker variable after the container is already running, redeploy or restart the container before relying on the new value.
 
@@ -143,7 +170,7 @@ To proxy gRPC through GreenGateway, run it somewhere the container is reached ov
 
 ## Important Limitations
 
-- Cloudflare Containers use an ephemeral container filesystem by default. GreenGateway settings such as `AUDIT_SQLITE_PATH`, `DISCOVERY_SQLITE_PATH`, `PRINCIPAL_SQLITE_PATH`, `SERVICE_TOKEN_SQLITE_PATH`, and `CONNECTIONS_SQLITE_PATH` can work for evaluation, but their contents are lost on container replacement unless the deployment explicitly supplies durable storage. A redeploy must be treated as potential state loss, not as a persistence mechanism.
+- Cloudflare Containers use an ephemeral container filesystem by default. GreenGateway settings such as `AUDIT_SQLITE_PATH`, `DISCOVERY_SQLITE_PATH`, `PRINCIPAL_SQLITE_PATH`, `SERVICE_TOKEN_SQLITE_PATH`, and `CONNECTIONS_SQLITE_PATH` can work for evaluation, but their contents are lost on container replacement unless the deployment explicitly supplies durable storage. A redeploy must be treated as potential state loss, not as a persistence mechanism. [Cluster mode](#cluster-mode-with-postgresql) keeps that state in PostgreSQL instead.
 - The default `AUDIT_SQLITE_PATH` above lets the gateway wait for each authentication and authorization record to commit before acting on it, and refuse the request with `503 audit_unavailable` when it cannot, but the committed records live only as long as the container. Treat a container replacement as the loss of that audit history, collect stdout if you need the events beyond it, and do not read this deployment's audit store as a durable record. Setting `AUDIT_DURABILITY=best_effort` does not make it more durable; it only stops the gateway waiting for the record.
 - File-backed settings such as `POLICY_FILE`, `TOOLS_FILE`, `OPENAPI_SPEC_PATH`, `CONNECTION_SECRETS_ROOT`, CA bundles, and mTLS client identities must point at files that exist inside the image or are otherwise created at runtime. The one-click wrapper does not create a secure mount; [Secret files](#secret-files) covers small protected files. A plain or secret Worker variable is not a mounted private-key file; do not put PEM key material, local encryption keys, or resolved Connection secrets in `wrangler.jsonc`, public variables, image layers, or inline route JSON.
 - The one-click wrapper does not expose `ADMIN_LISTEN_ADDR`; use the shared `ADMIN_PREFIX` surface with normal authentication/RBAC.

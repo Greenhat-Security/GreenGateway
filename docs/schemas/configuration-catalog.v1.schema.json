@@ -240,9 +240,7 @@
                     "single_container_port",
                     "edge_terminates_tls",
                     "no_grpc",
-                    "no_client_certificates",
-                    "cluster_mode",
-                    "no_cluster_status"
+                    "no_client_certificates"
                   ]
                 }
               }

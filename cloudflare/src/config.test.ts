@@ -250,6 +250,28 @@ describe("buildGreenGatewayContainerEnv", () => {
     }
   });
 
+  it("forwards cluster mode with the secret files it reads its database from", () => {
+    const settings = {
+      GATEWAY_SECRET_FILES: '{"database-url":{"text":"placeholder"}}',
+      GATEWAY_SECRET_FILES_DIR: "/tmp/greengateway-secrets",
+      STATE_BACKEND: "postgres",
+      DEPLOYMENT_ID: "example",
+      DATABASE_URL_FILE: "/tmp/greengateway-secrets/database-url",
+      DATABASE_TLS_CA_FILE: "/tmp/greengateway-secrets/database-ca",
+      CONNECTION_SECRETS_ROOT: "/tmp/greengateway-secrets",
+      RATE_LIMIT_KEYRING:
+        '[{"id":"rate-v1","file":"rate-limit.primary","role":"primary"}]',
+      ADMIN_LOGIN_KEYRING:
+        '[{"id":"login-v1","file":"admin-login.primary","role":"primary"}]',
+    };
+
+    // The blank AUDIT_SQLITE_PATH is how a deployment clears the wrapper's
+    // default, which cluster mode refuses.
+    const env = buildGreenGatewayContainerEnv({ ...settings, AUDIT_SQLITE_PATH: "" });
+
+    expect(env).toEqual({ ...settings, LISTEN_ADDR: `0.0.0.0:${CONTAINER_PORT}` });
+  });
+
   it("does not expand environment aliases outside the exact forwarding allowlist", () => {
     const aliases =
       '[{"id":"billing-token","label":"Billing token","source":{"type":"environment","key":"GGW_BILLING_TOKEN"}}]';
