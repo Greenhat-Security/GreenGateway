@@ -2160,6 +2160,14 @@ fn validate_auth_providers(
                         "{provider_name} must set jwks_url or issuer for jwt providers"
                     ));
                 }
+                // An issuer signs tokens for every application it serves.
+                // Without an audience, one made for another application
+                // would be a credential here.
+                if audience.is_none() && provider.provider_type.trim() == "jwt" {
+                    problems.push(format!(
+                        "{provider_name} must set audience for jwt providers"
+                    ));
+                }
             }
             AuthProviderType::CookieSession => {
                 introspection_url = normalize_optional_config_string(provider.introspection_url);

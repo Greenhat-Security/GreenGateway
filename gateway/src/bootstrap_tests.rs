@@ -191,7 +191,7 @@ const STANDALONE: &[(&str, &str)] = &[
     ("UPSTREAM_URL", "https://upstream.invalid"),
     (
         "AUTH_PROVIDERS",
-        r#"[{"name":"corp","type":"jwt","issuer":"https://issuer.invalid"}]"#,
+        r#"[{"name":"corp","type":"jwt","audience":"greengateway","issuer":"https://issuer.invalid"}]"#,
     ),
     (
         "MCP_UPSTREAM_SERVERS",
@@ -605,7 +605,7 @@ fn compiling_touches_nothing_the_configuration_names() {
         ("UPSTREAM_URL", "https://upstream.invalid"),
         (
             "AUTH_PROVIDERS",
-            r#"[{"name":"corp","type":"jwt","issuer":"https://issuer.invalid"}]"#,
+            r#"[{"name":"corp","type":"jwt","audience":"greengateway","issuer":"https://issuer.invalid"}]"#,
         ),
         (
             "MCP_UPSTREAM_SERVERS",

@@ -337,6 +337,7 @@ function gatewayEnvironment() {
       {
         name: 'issue-240-jwt',
         type: 'jwt',
+        audience: 'greengateway',
         jwks_url: `http://${FIXTURE_HOST}:${FIXTURE_PORT}/jwks.json`,
         roles_claim: 'roles',
         require_jti: false,
@@ -396,6 +397,7 @@ function signedToken(subject, roles) {
   const payload = base64Url(
     JSON.stringify({
       sub: subject,
+      aud: 'greengateway',
       email: `${subject}@example.test`,
       roles,
       iat: now,

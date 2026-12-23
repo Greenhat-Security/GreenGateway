@@ -1415,8 +1415,8 @@ fn signed_in_spec() -> Value {
     json!({
         "profile": "production",
         "authentication": {"providers": [
-            {"name": "primary", "type": "jwt", "issuer": "https://issuer.example.test"},
-            {"name": "partner", "type": "jwt", "issuer": "https://partner.example.test"}
+            {"name": "primary", "type": "jwt", "audience": "greengateway", "issuer": "https://issuer.example.test"},
+            {"name": "partner", "type": "jwt", "audience": "greengateway", "issuer": "https://partner.example.test"}
         ]},
         "admin_login": {
             "provider": "primary",
@@ -1513,7 +1513,7 @@ fn a_bundles_admin_sign_in_and_providers_are_admin_authentication_paths() {
             "a provider changed",
             signed_in_spec(),
             spec_edited(|s| {
-                s["authentication"]["providers"][1]["audience"] = json!("greengateway")
+                s["authentication"]["providers"][1]["audience"] = json!("partner-only")
             }),
             "AUTH_PROVIDERS",
             &[ADMIN_PATH, auth_trust],
@@ -1525,7 +1525,7 @@ fn a_bundles_admin_sign_in_and_providers_are_admin_authentication_paths() {
             spec_edited(|s| {
                 push(
                     &mut s["authentication"]["providers"],
-                    json!({"name": "contractors", "type": "jwt", "issuer": "https://contractors.example.test"}),
+                    json!({"name": "contractors", "type": "jwt", "audience": "greengateway", "issuer": "https://contractors.example.test"}),
                 )
             }),
             "AUTH_PROVIDERS",
@@ -1796,7 +1796,7 @@ fn a_bundles_fingerprinted_change_in_cluster_mode_is_a_coordinated_cutover() {
         ),
         (
             "a provider",
-            |s| s["authentication"]["providers"][1]["audience"] = json!("greengateway"),
+            |s| s["authentication"]["providers"][1]["audience"] = json!("partner-only"),
             "AUTH_PROVIDERS",
             cutover,
         ),

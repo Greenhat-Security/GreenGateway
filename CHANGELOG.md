@@ -7,8 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [2.0.0-rc.1] - 2026-12-23
+
+The first release candidate of 2.0.0, for testing and not for production.
+
 ### Production readiness fixes
 
+- **Breaking:** require an audience on every JWT provider (part of #44). An `AUTH_PROVIDERS` entry of type `jwt` without `audience`, or `JWT_JWKS_URL` without `JWT_AUDIENCE`, now stops the gateway at startup and is refused by `ggctl validate`, where it used to log a warning. An issuer signs tokens for every application it serves, so without an audience a token made for another application was accepted. **Upgrade note:** before upgrading, set the audience to the value your identity provider puts in the `aud` claim of this gateway's tokens. Cookie-session providers are not affected.
+- Publish release candidates. A `vMAJOR.MINOR.PATCH-rc.N` tag now publishes an image under that version, after the same checks as a release and without moving `latest`. [Versioning](docs/RELEASING.md#versioning).
 - Route every admin API operation in the development policy, and the Setup Center's checklist in the policy `ggctl init` generates (part of #242). Both deny by default and had no rule for `/v1/admin/setup/status`, so the page answered `403`. **Upgrade note:** a default-deny policy of your own needs rules for the new configuration, setup and diagnostics routes before anyone can use them; [Permissions](docs/setup-center.md#permissions) has them ready to copy. Nothing else changes without them.
 - Let the published image start from a configuration bundle or ledger (part of #242). The image set `LISTEN_ADDR`, and a gateway in either mode refuses any gateway setting in its environment, so it stopped with `source.conflicting_environment`. The image now sets none; the gateway listens on `0.0.0.0:8080` by default, as before. Images built before this change run in environment mode only.
 - Mount the bundle `ggctl deploy render --target kubernetes` writes as a projected volume (part of #242). It was a plain ConfigMap volume, whose root the kubelet makes world-writable without the sticky bit, so the gateway refused it with `bundle.unsafe_permissions`. Render again to get the corrected files.

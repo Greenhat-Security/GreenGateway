@@ -1461,11 +1461,11 @@ mod tests {
     fn fingerprint_ignores_secret_values_but_not_their_presence() {
         let with_secret = config_from(&[(
             "AUTH_PROVIDERS",
-            r#"[{"name":"primary","type":"jwt","issuer":"https://idp.example.test","client_id":"admin-ui","client_secret":"first-secret-value"}]"#,
+            r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://idp.example.test","client_id":"admin-ui","client_secret":"first-secret-value"}]"#,
         )]);
         let with_other_secret = config_from(&[(
             "AUTH_PROVIDERS",
-            r#"[{"name":"primary","type":"jwt","issuer":"https://idp.example.test","client_id":"admin-ui","client_secret":"completely-different-secret-value"}]"#,
+            r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://idp.example.test","client_id":"admin-ui","client_secret":"completely-different-secret-value"}]"#,
         )]);
         assert_eq!(
             static_config_fingerprint(&with_secret),
@@ -1475,7 +1475,7 @@ mod tests {
 
         let without_secret = config_from(&[(
             "AUTH_PROVIDERS",
-            r#"[{"name":"primary","type":"jwt","issuer":"https://idp.example.test","client_id":"admin-ui"}]"#,
+            r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://idp.example.test","client_id":"admin-ui"}]"#,
         )]);
         assert_ne!(
             static_config_fingerprint(&with_secret),
@@ -1494,7 +1494,7 @@ mod tests {
             config_from(&[(
                 "AUTH_PROVIDERS",
                 &format!(
-                    r#"[{{"name":"primary","type":"jwt","issuer":"https://idp.example.test"{extra}}}]"#
+                    r#"[{{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://idp.example.test"{extra}}}]"#
                 ),
             )])
         };
@@ -1541,7 +1541,7 @@ mod tests {
             config_from(&[(
                 "AUTH_PROVIDERS",
                 &format!(
-                    r#"[{{"name":"primary","type":"jwt","issuer":"https://idp.example.test"{extra}}}]"#
+                    r#"[{{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://idp.example.test"{extra}}}]"#
                 ),
             )])
         };

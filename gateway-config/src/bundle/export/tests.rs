@@ -149,7 +149,7 @@ fn what_a_document_cannot_hold_is_unresolved_and_refused() {
         r#"[{{"id":"a","path_prefix":"/a","upstream_url":"https://{CANARY}.example.test","add_request_headers":{{"x-key":"{CANARY}"}}}}]"#
     );
     let providers = format!(
-        r#"[{{"name":"corporate","type":"jwt","issuer":"https://idp.example.test","jwks_url":null,"client_id":"admin","client_secret":"{CANARY}","redirect_uri":"https://gateway.example.test/v1/admin/auth/callback"}}]"#
+        r#"[{{"name":"corporate","type":"jwt","audience":"greengateway","issuer":"https://idp.example.test","jwks_url":null,"client_id":"admin","client_secret":"{CANARY}","redirect_uri":"https://gateway.example.test/v1/admin/auth/callback"}}]"#
     );
     let export = export_of(
         &vec![
@@ -203,14 +203,14 @@ fn a_url_that_can_hold_a_credential_is_unresolved_in_every_mode() {
         cases.push((
             "AUTH_PROVIDERS",
             provider(format!(
-                r#""type":"jwt","issuer":"https://idp.example.test","jwks_url":"{url}""#
+                r#""type":"jwt","audience":"greengateway","issuer":"https://idp.example.test","jwks_url":"{url}""#
             )),
             "/spec/authentication/providers/0/jwks_url",
         ));
         cases.push((
             "AUTH_PROVIDERS",
             provider(format!(
-                r#""type":"jwt","issuer":"{url}","jwks_url":"https://idp.example.test/jwks""#
+                r#""type":"jwt","audience":"greengateway","issuer":"{url}","jwks_url":"https://idp.example.test/jwks""#
             )),
             "/spec/authentication/providers/0/issuer",
         ));
@@ -233,7 +233,11 @@ fn a_url_that_can_hold_a_credential_is_unresolved_in_every_mode() {
         "/spec/cors/allowed_origins/1",
     ));
     for (name, value, pointer) in cases {
-        let export = export_of(&vec![(name, value)], false);
+        let mut set = vec![(name, value)];
+        if name == "JWT_JWKS_URL" {
+            set.push(("JWT_AUDIENCE", "greengateway".to_owned()));
+        }
+        let export = export_of(&set, false);
         assert!(
             pointers(&export).contains(&(pointer, "legacy_inline_secret")),
             "{name}: {:?}",

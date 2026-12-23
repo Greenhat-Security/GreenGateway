@@ -730,6 +730,13 @@ fn parse_providers_and_csrf(
             parse_auth_providers(AUTH_PROVIDERS, inputs.auth_providers.value(), problems)
         })
         .unwrap_or_else(|| {
+            if authentication.jwt_jwks_url.is_some() && authentication.jwt_audience.is_none() {
+                findings.refuse(
+                    AUTH_PROVIDERS,
+                    ConfigRule::JwtAudienceRequired,
+                    format!("{JWT_AUDIENCE} must be set when {JWT_JWKS_URL} is set"),
+                );
+            }
             legacy_auth_providers(
                 authentication.jwt_jwks_url.as_deref(),
                 authentication.jwt_issuer.as_deref(),

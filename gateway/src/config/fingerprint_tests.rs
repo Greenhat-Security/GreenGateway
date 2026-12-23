@@ -46,7 +46,7 @@ fn the_fingerprint_is_the_same_whatever_the_secrets_and_their_locators_are() {
             (
                 "AUTH_PROVIDERS",
                 format!(
-                    r#"[{{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"{tag}-client-secret"}}]"#
+                    r#"[{{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"{tag}-client-secret"}}]"#
                 ),
             ),
             (
@@ -115,7 +115,7 @@ const CLUSTER: &[(&str, &str)] = &[
 const LOGIN_READY: &[(&str, &str)] = &[
     (
         "AUTH_PROVIDERS",
-        r#"[{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"}]"#,
+        r#"[{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"generated-fixture-placeholder","redirect_uri":"https://management.example.test/v1/admin/auth/callback"}]"#,
     ),
     (
         "ADMIN_LOGIN_KEYRING",
@@ -237,13 +237,16 @@ fn sample(setting: &catalog::Field) -> Option<(Vec<(&'static str, &'static str)>
         "RBAC_EXEMPT_PATHS" | "AUTH_EXEMPT_PATHS" | "CSRF_EXEMPT_PATHS" => named(&[], "/health"),
         "VALIDATION_ALLOWED_CONTENT_TYPES" => named(&[], "application/json,text/plain"),
         "AUTH_COOKIE_NAME" => named(&[], "other_session"),
-        "JWT_JWKS_URL" => named(&[], "https://issuer.example.test/jwks"),
+        "JWT_JWKS_URL" => named(
+            &[&[("JWT_AUDIENCE", "greengateway")]],
+            "https://issuer.example.test/jwks",
+        ),
         "JWT_ISSUER" => named(&[], "https://issuer.example.test"),
         "JWT_AUDIENCE" => named(&[], "greengateway"),
         "ROLES_CLAIM" => named(&[], "groups"),
         "AUTH_PROVIDERS" => named(
             &[],
-            r#"[{"name":"partner","type":"jwt","issuer":"https://partner.example.test"}]"#,
+            r#"[{"name":"partner","type":"jwt","audience":"greengateway","issuer":"https://partner.example.test"}]"#,
         ),
         "CSRF_COOKIE_NAME" => named(&[], "other_csrf"),
         "CSRF_HEADER_NAME" => named(&[], "x-other-csrf"),

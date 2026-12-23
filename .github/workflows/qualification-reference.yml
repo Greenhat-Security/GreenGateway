@@ -61,7 +61,7 @@ name: qualification-reference
         required: true
         type: string
       source-ref:
-        description: The source ref of that build (refs/heads/main or refs/tags/vX.Y.Z)
+        description: The source ref of that build (refs/heads/main or refs/tags/vX.Y.Z[-rc.N])
         required: true
         type: string
         default: refs/heads/main
@@ -81,7 +81,7 @@ name: qualification-reference
         type: string
         default: ""
       upgrade-from-ref:
-        description: The source ref of the predecessor's build (refs/heads/main or refs/tags/vX.Y.Z)
+        description: The source ref of the predecessor's build (refs/heads/main or refs/tags/vX.Y.Z[-rc.N])
         required: false
         type: string
         default: refs/heads/main
@@ -157,8 +157,8 @@ jobs:
             || { echo "::error::release-digest must be sha256: followed by 64 lowercase hex digits"; exit 2; }
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] \
             || { echo "::error::source-sha must be a full 40-hex commit"; exit 2; }
-          [[ "$SOURCE_REF" =~ ^(refs/heads/main|refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]] \
-            || { echo "::error::source-ref must be refs/heads/main or refs/tags/vMAJOR.MINOR.PATCH"; exit 2; }
+          [[ "$SOURCE_REF" =~ ^(refs/heads/main|refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?)$ ]] \
+            || { echo "::error::source-ref must be refs/heads/main or refs/tags/vMAJOR.MINOR.PATCH[-rc.N]"; exit 2; }
           names='^[a-z -]*$'
           [[ "$DRILLS" =~ $names ]] \
             || { echo "::error::drills holds only reference drill names separated by spaces"; exit 2; }
@@ -172,8 +172,8 @@ jobs:
             esac
           done
           # The upgrade drill's predecessor: a digest and a commit together, or neither.
-          [[ "$UPGRADE_FROM_REF" =~ ^(refs/heads/main|refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]] \
-            || { echo "::error::upgrade-from-ref must be refs/heads/main or refs/tags/vMAJOR.MINOR.PATCH"; exit 2; }
+          [[ "$UPGRADE_FROM_REF" =~ ^(refs/heads/main|refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?)$ ]] \
+            || { echo "::error::upgrade-from-ref must be refs/heads/main or refs/tags/vMAJOR.MINOR.PATCH[-rc.N]"; exit 2; }
           if [[ -n "$UPGRADE_FROM_DIGEST$UPGRADE_FROM_SHA" ]]; then
             [[ "$UPGRADE_FROM_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] \
               || { echo "::error::upgrade-from-digest must be sha256: followed by 64 lowercase hex digits"; exit 2; }

@@ -10,6 +10,7 @@ fn raw_auth_provider_config_debug_redacts_client_secret() {
         r#"{{
                 "name": "primary",
                 "type": "jwt",
+                "audience": "greengateway",
                 "issuer": "https://issuer.example.test/",
                 "jwks_url": "https://issuer.example.test/.well-known/jwks.json",
                 "client_id": "admin-ui",
@@ -29,6 +30,7 @@ fn raw_auth_provider_config_debug_redacts_client_secret() {
         r#"{
                 "name": "primary",
                 "type": "jwt",
+                "audience": "greengateway",
                 "issuer": "https://issuer.example.test/",
                 "jwks_url": "https://issuer.example.test/.well-known/jwks.json",
                 "client_id": "admin-ui",
@@ -285,7 +287,7 @@ fn referenced_pool_and_mcp_urls_skip_only_their_url_rules() {
 
 /// An admin login provider whose every client member is set, with an empty
 /// client secret where a bundle's reference stands.
-const LOGIN_PROVIDER: &str = r#"{"name":"primary","type":"jwt","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"","redirect_uri":"https://management.example.test/v1/admin/auth/callback"}"#;
+const LOGIN_PROVIDER: &str = r#"{"name":"primary","type":"jwt","audience":"greengateway","issuer":"https://issuer.example.test","client_id":"admin-ui","client_secret":"","redirect_uri":"https://management.example.test/v1/admin/auth/callback"}"#;
 
 fn admin_login_refused(report: &diagnostic::Report) -> bool {
     report

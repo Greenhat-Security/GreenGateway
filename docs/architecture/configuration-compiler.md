@@ -281,6 +281,7 @@ holds this table to `diagnostic::ConfigRule`.
 | `ClientCertIdentitySourceUnused` | An identity source while both listeners' client-certificate modes are `off`. |
 | `AdminSessionSettingsWithoutMode` | Admin session settings without a session mode that reads them. |
 | `AdminSessionIdleTimeoutBounds` | An idle timeout outside 1 and the session's absolute lifetime. |
+| `JwtAudienceRequired` | `JWT_JWKS_URL` without `JWT_AUDIENCE`, while `AUTH_PROVIDERS` is unset. |
 | `AdminLoginProviderUnusable` | An `ADMIN_LOGIN_PROVIDER` that cannot serve the admin login. |
 | `AdminSessionRequirements` | An admin session store without the login, authentication, CSRF protection, or HTTPS redirect it relies on. |
 | `AdminSessionCsrfExemption` | CSRF exemptions for admin API routes while an admin session store is on. |
