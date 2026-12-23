@@ -1,8 +1,9 @@
 /* Applied while a baseline comparison is captured (policy-studio-visual
    .screenshot.spec.ts). The app's fonts are the visitor's system fonts, which
-   differ between machines; Liberation is what Playwright installs on Linux. */
+   differ between machines; Playwright installs these on Linux; the Free
+   fonts have the check marks and crosses Liberation lacks. */
 :root {
-  --gh-ref-font-body: "Liberation Sans";
-  --gh-ref-font-display: "Liberation Sans";
-  --gh-ref-font-mono: "Liberation Mono";
+  --gh-ref-font-body: "Liberation Sans", "FreeSans";
+  --gh-ref-font-display: "Liberation Sans", "FreeSans";
+  --gh-ref-font-mono: "Liberation Mono", "FreeMono";
 }
