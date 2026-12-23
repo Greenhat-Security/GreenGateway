@@ -420,14 +420,21 @@ function TargetFields({
           { value: 'contextless', label: 'Served by the gateway itself' },
           { value: 'mcp_alias', label: 'MCP endpoint alias' },
           { value: 'proxy_dispatch', label: 'Proxied to an upstream' },
+          { value: 'gateway_routing', label: "This gateway's own routing (Simulate only)" },
         ]}
-        hint="Routing facts are hypothetical: an upstream origin is only compared with rule matchers and is never contacted."
+        hint={
+          kind === 'gateway_routing'
+            ? 'The gateway decides from its configuration how it would route this path and host, and the result says how. Tests and evidence refuse it, because their answers must not depend on one gateway.'
+            : 'Routing facts are hypothetical: an upstream origin is only compared with rule matchers and is never contacted.'
+        }
         onChange={(next) =>
           onChange(
             next === 'contextless'
               ? undefined
               : next === 'mcp_alias'
                 ? { kind: next, canonical_path: '/mcp' }
+                : next === 'gateway_routing'
+                ? { kind: next }
                 : { kind: next, upstream_origin: '' },
           )
         }

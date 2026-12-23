@@ -126,6 +126,12 @@
         {
           "type": "object",
           "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {"kind": {"const": "gateway_routing"}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
           "required": ["kind", "canonical_path"],
           "properties": {"kind": {"const": "mcp_alias"}, "canonical_path": {"$ref": "#/$defs/path"}}
         },
