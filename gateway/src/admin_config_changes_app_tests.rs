@@ -49,7 +49,20 @@ fn served_ledger_router() -> (
     std::path::PathBuf,
     Arc<config::bundle::BundleAuthority>,
 ) {
-    let (config, root) = ledger_config();
+    ledger_router_with(|_| {})
+}
+
+#[allow(clippy::type_complexity)]
+fn ledger_router_with(
+    adjust: impl FnOnce(&mut config::Config),
+) -> (
+    Router,
+    tokio::sync::broadcast::Receiver<audit::AuditEvent>,
+    std::path::PathBuf,
+    Arc<config::bundle::BundleAuthority>,
+) {
+    let (mut config, root) = ledger_config();
+    adjust(&mut config);
     let authority = config.bundle.clone().expect("a ledger");
     // Holds every request's own event, so no configuration event is dropped.
     let (sender, events) = tokio::sync::broadcast::channel(1024);
@@ -829,6 +842,194 @@ async fn policy_and_tools_edits_become_active_revisions() {
     assert_eq!(status, StatusCode::OK, "{body}");
 
     // Windows removes no directory with an open file, and both hold the ledger.
+    drop((router, authority));
+    std::fs::remove_dir_all(root).expect("the directory should be removed");
+}
+
+/// Plans `subject`, accepts its risks, and sends it with `stageOnly`: the
+/// plan, and what the change was answered with.
+async fn change(
+    router: &Router,
+    subject: Value,
+    stage_only: bool,
+    key: &str,
+) -> (Value, StatusCode, Value) {
+    let (status, _, plan) = Call::post(CONFIG_PLANS_ADMIN_ROUTE, subject.clone())
+        .send(router)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{plan}");
+    let id = text(&plan, "id");
+    if plan["riskCodes"] != json!([]) {
+        let accept = json!({"riskCodes": plan["riskCodes"]});
+        let (status, _, body) = Call::post(CONFIG_ACKNOWLEDGEMENTS_ADMIN_ROUTE, accept)
+            .id(id)
+            .send(router)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let mut body = json!({"planId": id, "stageOnly": stage_only});
+    let call = match subject["rollbackTo"].as_str() {
+        Some(target) => Call::post(CONFIG_ROLLBACK_ADMIN_ROUTE, body).id(target),
+        None => {
+            body["files"] = subject["files"].clone();
+            Call::post(CONFIG_REVISIONS_ADMIN_ROUTE, body)
+        }
+    };
+    let (status, _, body) = call
+        .with(&[
+            ("if-match", text(&plan, "baseEtag")),
+            ("idempotency-key", key),
+        ])
+        .send(router)
+        .await;
+    (plan, status, body)
+}
+
+/// A planned change of the policy, or of the tools, is recorded as the active
+/// revision and served at once when the request asks for it.
+#[tokio::test]
+async fn a_planned_change_of_one_document_takes_effect_at_once() {
+    let (router, mut events, root, authority) = served_ledger_router();
+    let seed = Call::get(CONFIG_ADMIN_ROUTE, "").send(&router).await.2["ledger"]["active"].clone();
+    let subject = json!({"files": files(&renamed_policy())});
+    let (plan, status, applied) = change(&router, subject, false, "live-1").await;
+    assert_eq!(plan["activation"], "live", "{plan}");
+    assert_eq!(status, StatusCode::CREATED, "{applied}");
+    assert_eq!(applied["active"], true);
+    assert_eq!(applied["restartPending"], false);
+    let (_, _, live) = Call::get(POLICY_ADMIN_ROUTE, "").answer(&router).await;
+    assert_eq!(live["id"], "bundled-policy-2");
+    let event = next_config_event(&mut events).await;
+    assert_eq!(event.event_type, "config.activated");
+    assert_eq!(event.payload["plan"], plan["id"]);
+    assert_eq!(event.payload["parent"], seed);
+    assert_eq!(event.payload["revision"], applied["revision"]["revision"]);
+    // The policy's own history has it too.
+    let (_, _, history) = Call::get(POLICY_HISTORY_ADMIN_ROUTE, "")
+        .answer(&router)
+        .await;
+    assert!(
+        history.to_string().contains("configuration_applied"),
+        "{history}"
+    );
+
+    // The same request again changes nothing.
+    let (status, _, replay) = Call::post(
+        CONFIG_REVISIONS_ADMIN_ROUTE,
+        json!({"planId": plan["id"], "stageOnly": false, "files": files(&renamed_policy())}),
+    )
+    .with(&[
+        ("if-match", text(&plan, "baseEtag")),
+        ("idempotency-key", "live-1"),
+    ])
+    .send(&router)
+    .await;
+    assert_eq!(status, StatusCode::OK, "{replay}");
+    assert_eq!(replay["replayed"], true);
+
+    // A tools change: roll back what an OpenAPI registration added.
+    let (_, tools_etag, _) = Call::post(
+        TOOLS_OPENAPI_PREVIEW_ADMIN_ROUTE,
+        json!(widget_openapi_spec()),
+    )
+    .answer(&router)
+    .await;
+    let (status, _, body) = Call::post(
+        TOOLS_OPENAPI_REGISTER_ADMIN_ROUTE,
+        json!({"spec": widget_openapi_spec(), "selected_tool_names": ["createWidget"]}),
+    )
+    .with(&[("if-match", &tools_etag.expect("an ETag"))])
+    .answer(&router)
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let registered = next_config_event(&mut events).await;
+    assert_eq!(registered.payload["changed_sections"], json!(["tools"]));
+    let subject = json!({"rollbackTo": applied["revision"]["revision"]});
+    let (plan, status, body) = change(&router, subject, false, "live-2").await;
+    assert_eq!(plan["changedSections"], json!(["tools"]));
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["active"], true);
+    let (_, _, listed) = Call::get("/v1/admin/tools", "").answer(&router).await;
+    assert!(!listed.to_string().contains("createWidget"), "{listed}");
+    for expected in ["config.activated", "config.rolled_back"] {
+        let event = next_config_event(&mut events).await;
+        assert_eq!(event.event_type, expected);
+        assert_eq!(event.payload["plan"], plan["id"]);
+    }
+
+    // What is served is what the next start reads.
+    let served = authority.served();
+    let revision = served.revision.as_ref().expect("a revision");
+    assert_eq!(body["revision"]["revision"], json!(revision.as_str()));
+    assert_eq!(
+        recorded(&authority).1,
+        served.tools.as_ref().expect("tools").document
+    );
+    drop((served, router, authority));
+    std::fs::remove_dir_all(root).expect("the directory should be removed");
+}
+
+/// A change that cannot take effect at once is refused whole when the request
+/// asks for that, and so is one the policy API itself would refuse.
+#[tokio::test]
+async fn a_planned_change_that_cannot_take_effect_at_once_is_refused() {
+    let (router, _events, root, authority) =
+        ledger_router_with(|config| config.policy_tests_required = true);
+    let seed = Call::get(CONFIG_ADMIN_ROUTE, "").send(&router).await.2["ledger"].clone();
+    let unchanged = || async {
+        let (_, _, state) = Call::get(CONFIG_ADMIN_ROUTE, "").send(&router).await;
+        assert_eq!(state["ledger"], seed);
+        let (_, _, served) = Call::get(POLICY_ADMIN_ROUTE, "").answer(&router).await;
+        assert_eq!(served["id"], "bundled-policy");
+    };
+    // No stored suite passes, so the policy API would refuse this policy.
+    let renamed = json!({"files": files(&renamed_policy())});
+    let (_, status, body) = change(&router, renamed.clone(), false, "refused-1").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["reason"], "apply.policy_refused");
+    assert!(body["checks"]["required_tests"].is_object(), "{body}");
+    unchanged().await;
+
+    // Both documents at once wait for a start.
+    let mut both = files(&renamed_policy());
+    let tools = text(&both, "tools.json").to_owned();
+    let mut document: Value = serde_json::from_str(&tools).expect("JSON");
+    document["tools"]
+        .as_array_mut()
+        .expect("tools")
+        .push(json!({
+            "name": "added", "description": "Added.",
+            "input_json_schema": {
+                "type": "object",
+                "properties": {"note": {"type": "string"}},
+                "additionalProperties": false
+            },
+            "upstream": {
+                "method": "POST",
+                "path_template": "/v1/added",
+                "body": {"mode": "whole_args_json"}
+            }
+        }));
+    let changed = document.to_string();
+    both["bundle.yaml"] = json!(text(&both, "bundle.yaml").replace(
+        &gateway_config::bundle::sha256_pin(tools.as_bytes()),
+        &gateway_config::bundle::sha256_pin(changed.as_bytes()),
+    ));
+    both["tools.json"] = json!(changed);
+    let both = json!({"files": both});
+    let (plan, status, body) = change(&router, both, false, "refused-2").await;
+    assert_eq!(plan["activation"], "restart", "{plan}");
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["reason"], "apply.restart_required");
+    unchanged().await;
+
+    // Nor does a change jump a staged one.
+    let (_, status, body) = change(&router, renamed, true, "staged-1").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let again = files(&policy().replace("bundled-policy", "bundled-policy-3"));
+    let (_, status, body) = change(&router, json!({"files": again}), false, "refused-3").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["reason"], "apply.restart_pending");
     drop((router, authority));
     std::fs::remove_dir_all(root).expect("the directory should be removed");
 }

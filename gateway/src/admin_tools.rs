@@ -619,6 +619,7 @@ async fn tools_openapi_register(state: ToolAdminState, request: AxumRequest) -> 
                             &parts,
                             &principal,
                             &edit,
+                            None,
                         );
                     }
                     response

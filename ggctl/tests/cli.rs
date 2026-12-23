@@ -2859,6 +2859,37 @@ fn a_bundle_is_planned_acknowledged_and_recorded_once() {
     let body: Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!(body["planId"], PLAN_ID);
     assert_eq!(body["files"], sent["files"]);
+    // The plan's change could be served at once, so that is asked for.
+    assert_eq!(body["stageOnly"], false);
+
+    words.push("--stage-only");
+    words.retain(|word| *word != "--wait");
+    let gateway = ScriptedGateway::start(vec![
+        serving(SourceMode::Ledger),
+        plan_answer("200 OK", &risks, true),
+        plan_answer("200 OK", &risks, true),
+        json_response("201 Created", "", &applied(&digest, false)),
+    ]);
+    let (exit, reported) = remote_report(&gateway, &words);
+    assert_eq!(exit, 0, "{reported:#}");
+    let body: Value = serde_json::from_slice(&gateway.requests()[3].1).expect("JSON");
+    assert_eq!(body["stageOnly"], true);
+
+    // The plan is gone, and the earlier run had asked to stage it.
+    let gateway = ScriptedGateway::start(vec![
+        serving(SourceMode::Ledger),
+        refused("404 Not Found", "plan.unknown"),
+        refused("409 Conflict", "apply.idempotency_conflict"),
+        json_response("200 OK", "", &applied(&digest, true)),
+    ]);
+    let (exit, reported) = remote_report(&gateway, &change);
+    assert_eq!(exit, 0, "{reported:#}");
+    assert_eq!(reported["result"]["change"]["replayed"], true);
+    let asked: Vec<Value> = gateway.requests()[2..]
+        .iter()
+        .map(|(_, body)| serde_json::from_slice::<Value>(body).expect("JSON")["stageOnly"].clone())
+        .collect();
+    assert_eq!(asked, [json!(false), json!(true)]);
 }
 
 /// A lost answer is looked up by its key and never resent.

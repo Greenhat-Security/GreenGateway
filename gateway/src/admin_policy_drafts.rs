@@ -1537,6 +1537,7 @@ async fn policy_draft_publish(
                     parts: &parts,
                     principal: &principal,
                     caller: caller.as_ref(),
+                    planned: None,
                 },
                 storage::DocumentAction::PolicyPublish,
                 &live_policy,

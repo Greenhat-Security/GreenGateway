@@ -13,7 +13,9 @@
 //!   risk codes.
 //! - `POST /config/revisions` and `POST /config/rollback/{id}` record the
 //!   planned revision as the desired one. The running gateway keeps serving the
-//!   active revision; the next start activates the desired one.
+//!   active revision, and the next start activates the desired one, unless
+//!   the request asks for a `live` change to take effect at once
+//!   ([`super::admin_config_activation`]).
 //! - `GET /config/operations/{id}` reads what an idempotency key recorded, for
 //!   a client that lost the answer.
 //!
@@ -97,12 +99,21 @@ struct AcknowledgeBody {
 struct StageBody {
     plan_id: String,
     files: SubmittedFiles,
+    #[serde(default = "staged")]
+    stage_only: bool,
+}
+
+/// A change waits for the next start unless the request says otherwise.
+fn staged() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RollbackBody {
     plan_id: String,
+    #[serde(default = "staged")]
+    stage_only: bool,
 }
 
 /// One problem with a submitted bundle, as `ggctl validate` reports it: a
@@ -348,14 +359,23 @@ pub(super) async fn config_stage_endpoint(
 ) -> Response {
     record_request(CONFIG_REVISIONS_ADMIN_ROUTE);
     let (parts, body) = request.into_parts();
-    let staged = async {
+    let pins = parts.extensions.clone();
+    let staged = async move {
         let caller = authorize(&state, principal, &[ADMIN_CONFIG_WRITE])?;
         require_ledger(&state)?;
         let body: StageBody = json_body(&parts.headers, body, bundle_body_limit(&state)).await?;
         let subject = PlanSubject::Bundle(body.files.0);
-        stage(&state, caller, &parts, &body.plan_id, subject).await
+        stage(
+            &state,
+            caller,
+            &parts,
+            &body.plan_id,
+            subject,
+            body.stage_only,
+        )
+        .await
     };
-    settle(staged.await)
+    document_change_to_completion(pins, Box::pin(async { settle(staged.await) })).await
 }
 
 /// `POST /v1{ADMIN_PREFIX}/config/rollback/{id}`: as
@@ -368,7 +388,8 @@ pub(super) async fn config_rollback_endpoint(
 ) -> Response {
     record_request(CONFIG_ROLLBACK_ADMIN_ROUTE);
     let (parts, body) = request.into_parts();
-    let staged = async {
+    let pins = parts.extensions.clone();
+    let staged = async move {
         let caller = authorize(&state, principal, &[ADMIN_CONFIG_WRITE])?;
         require_ledger(&state)?;
         let body: RollbackBody = json_body(&parts.headers, body, MAX_SMALL_BODY_BYTES).await?;
@@ -377,18 +398,28 @@ pub(super) async fn config_rollback_endpoint(
             .and_then(|Path(target)| RevisionId::parse(&target))
             .ok_or_else(|| configuration_refusal(RevisionError::RollbackTargetUnknown))?;
         let subject = PlanSubject::Rollback(target);
-        stage(&state, caller, &parts, &body.plan_id, subject).await
+        stage(
+            &state,
+            caller,
+            &parts,
+            &body.plan_id,
+            subject,
+            body.stage_only,
+        )
+        .await
     };
-    settle(staged.await)
+    document_change_to_completion(pins, Box::pin(async { settle(staged.await) })).await
 }
 
-/// Records a planned revision as the desired one, without activating it.
+/// Records a planned revision as the desired one. With `stage_only` unset it
+/// takes effect at once ([`activate`]), or is refused when it cannot.
 async fn stage(
     state: &StatusAdminState,
     (principal, rbac): Caller,
     parts: &http::request::Parts,
     plan: &str,
     subject: PlanSubject,
+    stage_only: bool,
 ) -> ResponseResult<Response> {
     let if_match = match exact_strong_if_match(&parts.headers) {
         Ok(etag) => Some(etag),
@@ -408,8 +439,11 @@ async fn stage(
         if_match,
         idempotency_key: idempotency_key(&parts.headers)?,
         subject,
-        stage_only: true,
+        stage_only,
     };
+    if !stage_only {
+        return activate(state, (principal, rbac), parts, request).await;
+    }
     let plan = request.plan.clone();
     let holder = principal.clone();
     let applied = with_ledger(state, move |ledger| {
@@ -662,7 +696,7 @@ fn plan_response(
 
 /// The `ETag` names the revision the change recorded: the `If-Match` of the
 /// next one, while nothing else follows it.
-fn applied_response(status: StatusCode, applied: &Applied) -> ResponseResult<Response> {
+pub(super) fn applied_response(status: StatusCode, applied: &Applied) -> ResponseResult<Response> {
     let etag =
         HeaderValue::from_str(&revision_etag(&applied.revision)).map_err(|_| unfinished())?;
     let mut response = no_store(AppliedRecord::of(applied));
@@ -687,26 +721,32 @@ pub(super) fn edit_problems(error: &RevisionError) -> Option<Vec<String>> {
 }
 
 /// `config.activated` for a policy or tools change this gateway recorded in
-/// its ledger and serves: who made it, and what changed by codes.
+/// its ledger and serves: who made it, under which plan, and what changed by
+/// codes.
 pub(super) fn emit_configuration_edited(
     audit_log: &audit::AuditLog,
     client_ip_policy: &client_ip::ClientIpPolicy,
     parts: &http::request::Parts,
     principal: &auth::Principal,
     edit: &config::bundle::RecordedEdit,
+    plan: Option<&PlanId>,
 ) {
+    let mut payload = edit.activated_payload();
+    if let Some(plan) = plan {
+        payload["plan"] = plan.as_str().into();
+    }
     audit_log.emit(audit::AuditEvent::new(
         audit::event::CONFIG_ACTIVATED,
         client_ip::request_id(&parts.headers, &parts.extensions),
         client_ip::canonical_client_ip(&parts.headers, &parts.extensions, client_ip_policy),
         Some(auth::actor_from_principal(principal)),
-        edit.activated_payload(),
+        payload,
     ));
 }
 
 /// `config.revision_staged` or `config.rolled_back`: opaque IDs, section names
 /// and codes, never a value.
-fn emit_staged(
+pub(super) fn emit_staged(
     state: &StatusAdminState,
     parts: &http::request::Parts,
     principal: &auth::Principal,

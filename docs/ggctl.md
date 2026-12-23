@@ -107,11 +107,11 @@ ggctl doctor (BUNDLE | --env FILE | [BUNDLE] --state-dir DIR) [--format human|js
 ggctl doctor --server URL --network [REMOTE] [--format human|json]
 ggctl diff (BUNDLE | --env FILE) (--against BUNDLE | --against-env FILE) [--check] [--strict] [--format human|json|sarif]
 ggctl plan (BUNDLE | --rollback REVISION) --server URL [REMOTE] [--format human|json]
-ggctl apply BUNDLE --server URL [REMOTE] --plan PLAN_ID --if-match ETAG [--acknowledge RISK_CODE]... [--wait] [--format human|json]
+ggctl apply BUNDLE --server URL [REMOTE] --plan PLAN_ID --if-match ETAG [--acknowledge RISK_CODE]... [--stage-only] [--wait] [--format human|json]
 ggctl status --server URL [REMOTE] [--format human|json]
 ggctl history --server URL [REMOTE] [--limit N] [--format human|json]
 ggctl export --server URL [REMOTE] --output DIR [--template] [--format human|json]
-ggctl rollback REVISION --server URL [REMOTE] --plan PLAN_ID --if-match ETAG [--acknowledge RISK_CODE]... [--wait] [--format human|json]
+ggctl rollback REVISION --server URL [REMOTE] --plan PLAN_ID --if-match ETAG [--acknowledge RISK_CODE]... [--stage-only] [--wait] [--format human|json]
 ggctl ledger seed BUNDLE --state-dir DIR [--format human|json]
 ggctl ledger verify --state-dir DIR [--format human|json]
 ggctl ledger rollback REVISION --state-dir DIR [--acknowledge RISK_CODE]... [--format human|json]
@@ -428,14 +428,15 @@ These change the configuration of a running gateway that [serves from its ledger
 S="--server https://gateway.example.test/v1/admin --token-file admin.token"
 ggctl plan ./bundle $S                    # what would change, its risks, the plan ID and ETag
 ggctl apply ./bundle $S --plan plan-0f... --if-match '"sha256:..."' \
-  --acknowledge risk.policy_broadened     # record exactly that
+  --acknowledge risk.policy_broadened     # apply exactly that
 ggctl plan --rollback rev-0f... $S        # the same, for an earlier revision
 ggctl rollback rev-0f... $S --plan plan-1f... --if-match '"sha256:..."'
 ```
 
 - **`plan`** changes nothing. It holds the bundle to `ggctl validate --strict` first, so an invalid one is never sent. A plan lasts 15 minutes, and only the caller that made it can use it.
 - **Every risk is acknowledged by name.** `--acknowledge` must name exactly the plan's risk codes; otherwise nothing is sent and the plan is reported. There is no option that accepts them all. A risk such as `risk.admin_access_path_removed` cannot be accepted online at all (`change.not_acknowledgeable_online`).
-- **A recorded revision is not served yet.** The gateway keeps serving its active one until it restarts, and `ggctl` restarts nothing. `--wait` polls for at most 10 minutes until the gateway serves the new one, so run it beside the restart.
+- <a id="apply-at-once"></a>**A change of the policy alone, or of the tools alone, takes effect at once.** Its plan's `activation` is `live`. The gateway first holds the document to the checks its own admin API makes, such as the stored tests `POLICY_TESTS_REQUIRED` asks for, and refuses the whole change with `apply.policy_refused` or `apply.tools_refused` when they fail. `--stage-only` records the change for the next start instead.
+- **Any other change waits for a restart.** Its `activation` is `restart`; a change of the policy and the tools together is one. The gateway keeps serving its active revision until it restarts, and `ggctl` restarts nothing. `--wait` polls for at most 10 minutes until the gateway serves the new one, so run it beside the restart. While a restart is pending, a further change can only be staged.
 - **A change is sent once and is safe to repeat.** The same command run again answers with the revision already recorded. When an answer is lost, `ggctl` asks the gateway what it recorded, and reports `change.outcome_unknown` (exit `1`) if that does not settle it.
 - `rollback` records the content of `REVISION` again as a new revision. To recover a gateway no administrator can reach, use [`ledger rollback`](#ledger-rollback) with it stopped.
 
@@ -768,7 +769,7 @@ A gateway serves its configuration capability document at `GET /v1{ADMIN_PREFIX}
 {"methods": ["GET"], "path_prefix": "/v1/admin/config", "permission": "admin:config:read"}
 ```
 
-The document states the gateway version, the configuration source mode, the configuration document versions the server accepts and the configuration operations it has enabled. Every gateway accepts a bundle to validate (`validate`) and exports its own configuration (`export`), and checks its connections when asked (`diagnose`); one that serves from its ledger also reports `plan`, `stage` and `rollback`, which `ggctl plan`, `apply` and `rollback` need.
+The document states the gateway version, the configuration source mode, the configuration document versions the server accepts and the configuration operations it has enabled. Every gateway accepts a bundle to validate (`validate`) and exports its own configuration (`export`), and checks its connections when asked (`diagnose`); one that serves from its ledger also reports `plan`, `stage` and `rollback`, which `ggctl plan`, `apply` and `rollback` need, and `activate`, without which every change waits for a restart.
 
 Compatibility is exact. `ggctl` reads only the capability document versions it implements, and only as a closed document: a member it does not define, a duplicate member or a value outside its grammar makes the document unreadable as a whole (`compat.capabilities_invalid`), and another document version is `compat.unsupported_capabilities_version`. Both exit `3`, and a server that does not serve the document at all is `compat.capabilities_unavailable`. `version --server` still reports the gateway version when the document stated a well-formed one. The lists of documents and operations are open: a configuration command (later slices) asks only whether the one document version and operation it is about to use are listed, and refuses to proceed when they are not.
 

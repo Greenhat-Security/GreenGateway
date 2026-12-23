@@ -1185,6 +1185,7 @@ async fn commit_suggestion_acceptance_standalone(
             parts,
             principal,
             caller,
+            planned: None,
         },
         storage::DocumentAction::PolicySuggestionAccept,
         acceptance.before_policy,

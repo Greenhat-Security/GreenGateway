@@ -295,6 +295,49 @@ pub struct ApplyRequest {
     pub stage_only: bool,
 }
 
+/// What [`RevisionService::prepare_apply`] found.
+pub enum ApplyStep<P, T> {
+    /// The same request was recorded before.
+    Replayed(Box<Applied>),
+    Ready(Box<PreparedApply<P, T>>),
+}
+
+/// An apply that passed every check, not yet recorded.
+pub struct PreparedApply<P, T> {
+    plan: PlanId,
+    base: RevisionId,
+    assessment: Assessment<P, T>,
+    activation: ActivationClass,
+    actor: LedgerActor,
+    key: String,
+    binding: String,
+    codes: RevisionCodes,
+    request: RevisionRequest,
+}
+
+impl<P, T> PreparedApply<P, T> {
+    /// The bundle the revision will hold.
+    pub fn bundle(&self) -> &Bundle<P, T> {
+        &self.assessment.candidate.bundle
+    }
+
+    pub fn semantic_digest(&self) -> &str {
+        &self.assessment.candidate.semantic_digest
+    }
+
+    pub fn is_rollback(&self) -> bool {
+        matches!(self.assessment.operation, Operation::Rollback { .. })
+    }
+
+    /// The one resource a `live` change replaces.
+    pub fn resource(&self) -> Option<edits::EditedResource> {
+        match self.activation {
+            ActivationClass::Live => changed_resource(&self.assessment.required_permissions),
+            ActivationClass::Restart => None,
+        }
+    }
+}
+
 /// The apply of a rollback plan by an offline operator command
 /// ([`RevisionService::apply_offline_rollback`]).
 #[derive(Clone, Debug)]
@@ -729,15 +772,34 @@ impl<C: PlanCompiler> RevisionService<C> {
         Ok(plan.clone())
     }
 
-    /// Applies a plan, conditionally. `permitted` answers whether the actor
-    /// holds one permission; the service asks it for every permission of the
-    /// plan's union.
+    /// Applies a plan, conditionally: [`Self::prepare_apply`], then
+    /// [`Self::commit_apply`].
     pub fn apply(
         &mut self,
         request: ApplyRequest,
         permitted: impl Fn(&str) -> bool,
         now: SystemTime,
     ) -> Result<Applied, RevisionError> {
+        match self.prepare_apply(request, permitted, now)? {
+            ApplyStep::Replayed(applied) => Ok(*applied),
+            ApplyStep::Ready(prepared) => self.commit_apply(*prepared, now),
+        }
+    }
+
+    /// Everything an apply checks before it writes. `permitted` answers
+    /// whether the actor holds one permission; the service asks it for every
+    /// permission of the plan's union.
+    ///
+    /// An apply that activates (`stage_only` unset) needs the gateway between
+    /// the two steps: it holds the document to its own admin API's checks,
+    /// builds what it is going to serve, commits, and serves it.
+    #[allow(clippy::type_complexity)]
+    pub fn prepare_apply(
+        &mut self,
+        request: ApplyRequest,
+        permitted: impl Fn(&str) -> bool,
+        now: SystemTime,
+    ) -> Result<ApplyStep<PolicyOf<C>, ToolsOf<C>>, RevisionError> {
         let if_match = request
             .if_match
             .clone()
@@ -755,7 +817,9 @@ impl<C: PlanCompiler> RevisionService<C> {
         // A key already used answers before anything else is checked: the
         // head has moved on since, and the plan is gone.
         if let Some(earlier) = self.ledger.revision_for_request(&key)? {
-            return self.replay(earlier, &binding);
+            return self
+                .replay(earlier, &binding)
+                .map(|applied| ApplyStep::Replayed(Box::new(applied)));
         }
 
         self.expire(now);
@@ -831,25 +895,46 @@ impl<C: PlanCompiler> RevisionService<C> {
                 .collect::<Vec<_>>(),
             &assessment.required_permissions,
         )?;
+        Ok(ApplyStep::Ready(Box::new(PreparedApply {
+            plan: plan.id,
+            base: plan.base,
+            assessment,
+            activation,
+            actor: request.actor,
+            key,
+            binding,
+            codes,
+            request: revision_request,
+        })))
+    }
+
+    /// Records a prepared apply, conditionally on the revision it was
+    /// prepared from. One that activates moves the active pointer in the same
+    /// transaction: the caller must then serve it, or stop serving.
+    pub fn commit_apply(
+        &mut self,
+        prepared: PreparedApply<PolicyOf<C>, ToolsOf<C>>,
+        now: SystemTime,
+    ) -> Result<Applied, RevisionError> {
         let appended = self.ledger.append(
-            &plan.base,
+            &prepared.base,
             Proposal {
-                bundle: &assessment.candidate.bundle,
-                actor: request.actor,
-                operation: assessment.operation,
-                activation,
-                codes,
-                request: Some(revision_request),
+                bundle: &prepared.assessment.candidate.bundle,
+                actor: prepared.actor,
+                operation: prepared.assessment.operation,
+                activation: prepared.activation,
+                codes: prepared.codes,
+                request: Some(prepared.request),
                 recorded_at: now,
             },
         );
         match appended {
             Ok(revision) => {
-                self.plans.remove(&plan.id);
+                self.plans.remove(&prepared.plan);
                 let state = self.ledger.state()?;
                 Ok(Applied::of(revision, false, &state))
             }
-            // Another writer moved the head between the read above and the
+            // Another writer moved the head between the read and the
             // append: the ledger compared it again and wrote nothing.
             Err(LedgerError::Stale { .. }) => {
                 let state = self.ledger.state()?;
@@ -861,9 +946,9 @@ impl<C: PlanCompiler> RevisionService<C> {
             Err(LedgerError::IdempotencyKeyUsed { .. }) => {
                 let earlier = self
                     .ledger
-                    .revision_for_request(&key)?
+                    .revision_for_request(&prepared.key)?
                     .ok_or(RevisionError::IdempotencyConflict)?;
-                self.replay(earlier, &binding)
+                self.replay(earlier, &prepared.binding)
             }
             Err(error) => Err(error.into()),
         }
@@ -1084,7 +1169,15 @@ impl<C: PlanCompiler> RevisionService<C> {
         if diff.is_empty() && base.semantic_digest != candidate.semantic_digest {
             return Err(RevisionError::Unclassified);
         }
-        let activation = activation_class(&diff)?;
+        let required_permissions = required_permissions(&diff);
+        // A gateway replaces one document at a time while it serves, so a
+        // change of both waits for a start, which takes them together.
+        let activation = match activation_class(&diff)? {
+            Some(ActivationClass::Live) if changed_resource(&required_permissions).is_none() => {
+                Some(ActivationClass::Restart)
+            }
+            class => class,
+        };
         let risk_codes = diff
             .risks()
             .into_iter()
@@ -1097,7 +1190,6 @@ impl<C: PlanCompiler> RevisionService<C> {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let required_permissions = required_permissions(&diff);
         Ok(Assessment {
             operation,
             candidate,
@@ -1301,6 +1393,16 @@ fn diff<P, T>(base: &Compiled<P, T>, candidate: &Compiled<P, T>) -> SemanticDiff
         ),
     );
     comparison.finish()
+}
+
+/// The resource a change that needs `permissions` replaces, when it is only one.
+fn changed_resource(permissions: &[&str]) -> Option<edits::EditedResource> {
+    let needs = |permission| permissions.contains(&permission);
+    match (needs(ADMIN_POLICY_WRITE), needs(ADMIN_TOOLS_WRITE)) {
+        (true, false) => Some(edits::EditedResource::Policy),
+        (false, true) => Some(edits::EditedResource::Tools),
+        _ => None,
+    }
 }
 
 /// The activation class of a diff: `None` when it is empty, `restart` when

@@ -426,7 +426,7 @@ Every change in a plan or diff carries exactly one class:
 
 | Class | Meaning |
 | --- | --- |
-| `live` | Activates in the running process in ledger mode. |
+| `live` | Activates in the running process in ledger mode, when the whole change is of one resource. A change of the policy and the tools together is planned as `restart`, because a running process replaces one document at a time. |
 | `restart` | Durable once staged; active only after a new process proves it compiled the revision. |
 | `coordinated_cutover` | A fingerprinted change in cluster mode. |
 | `bootstrap` | Owned by a bootstrap input; a bundle cannot change it. |
@@ -485,7 +485,7 @@ The `policy` and `evidence` families are #243's contribution to this tree (ADR-0
 
 `--env FILE` reads a `KEY=VALUE` file as data, in the grammar `gateway import-standalone` already accepts for its source file; it never reads the process environment for that purpose and never sources the file. A key assigned twice is a warning (`env.duplicate_key`), and an error under `--strict`, because a reviewer may read the first assignment while every reader applies the last. This lets a deployment that stays in environment mode get the same offline validation, doctor, and diff in CI.
 
-`plan` has no `--output`: `--format json` is its file form, on standard output like every other report, so the command writes nothing. Until the gateway activates a revision while it runs, every online apply and rollback is stored for the next start and `--stage-only` would change nothing, so the option arrives with live activation.
+`plan` has no `--output`: `--format json` is its file form, on standard output like every other report, so the command writes nothing. Without `--stage-only`, `ggctl` asks for a `live` plan to be activated at once and for any other to be staged, which its plan says. Over the API a request that does not say is staged.
 
 The names `ggctl db` and `ggctl cluster` are reserved. `ggctl` never opens a PostgreSQL connection: database migration, import, revocation, and cluster maintenance stay on the `gateway` one-shot commands (#241), which run where the DDL role and network already are. Invoking a reserved name exits `2` with `usage.reserved_command` and names the `gateway` command to run. Renderers emit the migration Job; `ggctl` does not run it.
 

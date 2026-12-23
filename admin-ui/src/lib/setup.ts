@@ -193,23 +193,27 @@ export async function acknowledgePlan(plan: ConfigPlan): Promise<ConfigPlan> {
   );
 }
 
-/** Records the planned change; `files` is null for a rollback. */
+/**
+ * Records the planned change; `files` is null for a rollback. Unless
+ * `stageOnly`, the gateway serves it at once, which only a `live` plan can.
+ */
 export async function recordPlan(
   plan: ConfigPlan,
   files: BundleFiles | null,
   idempotencyKey: string,
+  stageOnly: boolean,
 ): Promise<ConfigChangeResult> {
   const conditions = { headers: { 'If-Match': plan.baseEtag }, idempotencyKey };
   if (plan.operation === 'rollback') {
     if (plan.rollbackOf === undefined) throw new SetupAnswerUnreadable();
     return read(isChangeResult, `/config/rollback/${encodeURIComponent(plan.rollbackOf)}`, {
-      ...post({ planId: plan.id }, conditions.headers),
+      ...post({ planId: plan.id, stageOnly }, conditions.headers),
       idempotencyKey,
     });
   }
   if (files === null) throw new BundleFilesRefused('Choose the planned bundle’s files again.');
   return read(isChangeResult, '/config/revisions', {
-    ...post({ planId: plan.id, files }, conditions.headers),
+    ...post({ planId: plan.id, files, stageOnly }, conditions.headers),
     idempotencyKey,
   });
 }
