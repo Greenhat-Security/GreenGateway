@@ -141,7 +141,7 @@ export function RuleEditor() {
   });
   const [errors, setErrors] = useState<FormErrors>({});
   const [canWrite, setCanWrite] = useState(true);
-  const { markChanged, markSaved } = useUnsavedChanges();
+  const { markChanged, markSaved, revision } = useUnsavedChanges();
   const [previewWindowHours, setPreviewWindowHours] = useState(
     DEFAULT_PREVIEW_WINDOW_HOURS,
   );
@@ -400,10 +400,12 @@ export function RuleEditor() {
       roles: addUnique(current.roles, value),
       roleDraft: '',
     }));
+    markChanged();
     setSaveState({ kind: 'idle' });
   }
 
   function removeRole(role: string) {
+    markChanged();
     setForm((current) => ({
       ...current,
       roles: current.roles.filter((item) => item !== role),
@@ -421,10 +423,12 @@ export function RuleEditor() {
       issuers: addUnique(current.issuers, value),
       issuerDraft: '',
     }));
+    markChanged();
     setSaveState({ kind: 'idle' });
   }
 
   function removeIssuer(issuer: string) {
+    markChanged();
     setForm((current) => ({
       ...current,
       issuers: current.issuers.filter((item) => item !== issuer),
@@ -442,10 +446,12 @@ export function RuleEditor() {
       principalIds: addUnique(current.principalIds, value),
       principalIdDraft: '',
     }));
+    markChanged();
     setSaveState({ kind: 'idle' });
   }
 
   function removePrincipalId(principalId: string) {
+    markChanged();
     setForm((current) => ({
       ...current,
       principalIds: current.principalIds.filter((item) => item !== principalId),
@@ -481,6 +487,7 @@ export function RuleEditor() {
     savingRef.current = true;
     setSaveState({ kind: 'saving' });
     const rule = ruleFromForm(form);
+    const sentRevision = revision();
     const persistedRuleId = persistedRuleIdRef.current;
 
     try {
@@ -505,7 +512,7 @@ export function RuleEditor() {
         persistedRuleIdRef.current = createdId;
         setSearchParams({ rule_id: createdId }, { replace: true });
       }
-      markSaved();
+      markSaved(sentRevision);
       setSaveState({ kind: 'saved', message: 'Rule saved.' });
     } catch (error) {
       setSaveState(toSaveError(error));

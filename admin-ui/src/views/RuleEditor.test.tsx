@@ -305,6 +305,28 @@ describe('RuleEditor', () => {
       .toEqual({ kind: 'legacy', upstream_origin: 'https://api.example.test' });
   });
 
+  it('asks before leaving after a chip button removed a constraint', async () => {
+    const existingRule: PolicyRule = {
+      id: 'support-read',
+      methods: ['GET'],
+      path: '/existing',
+      principal: { roles: ['support'] },
+      action: 'allow',
+    };
+    vi.stubGlobal(
+      'fetch',
+      policyBackedFetch(policyFixture({ rules: [existingRule] }), 'W/"policy-1"'),
+    );
+    renderRuleEditor('/policy/rules/editor?rule_id=support-read');
+    await screen.findByDisplayValue('/existing');
+    const unload = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(unload()).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove support' }));
+
+    expect(unload()).toBe(true);
+  });
+
   it('validates path patterns before submitting', async () => {
     const fetchMock = policyBackedFetch(policyFixture(), 'W/"policy-1"');
     vi.stubGlobal('fetch', fetchMock);

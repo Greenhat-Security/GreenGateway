@@ -29,18 +29,25 @@ type ObservedEvent = { event_type: string; request_id: string; payload: Record<s
 /**
  * Drops the events of successful reads of the gateway itself. A refused or
  * failed request, a write, and any event that is not one of the three routine
- * ones stay, as does anything whose request outcome is not loaded.
+ * ones stay, as does anything whose request outcome is not loaded. Callers may
+ * send their own request IDs, so an ID that any other request also used hides
+ * nothing.
  */
 export function withoutRoutineGatewayEvents<T extends ObservedEvent>(events: readonly T[]): T[] {
-  const routine = new Set<string>();
+  const reads = new Set<string>();
+  const others = new Set<string>();
   for (const { event_type, request_id, payload } of events) {
     const { method, path, status } = payload;
-    if (event_type === 'http.request_observed'
-      && (method === 'GET' || method === 'HEAD')
-      && typeof path === 'string' && isGatewayPath(path)
-      && typeof status === 'number' && status < 400) {
-      routine.add(request_id);
+    const read = (method === undefined || method === 'GET' || method === 'HEAD')
+      && (path === undefined || (typeof path === 'string' && isGatewayPath(path)));
+    if (event_type === 'http.request_observed') {
+      const routine = read && method !== undefined && path !== undefined
+        && typeof status === 'number' && status < 400;
+      (routine ? reads : others).add(request_id);
+    } else if (ROUTINE_EVENTS.has(event_type) && !read) {
+      others.add(request_id);
     }
   }
-  return events.filter((event) => !(ROUTINE_EVENTS.has(event.event_type) && routine.has(event.request_id)));
+  return events.filter((event) =>
+    !(ROUTINE_EVENTS.has(event.event_type) && reads.has(event.request_id) && !others.has(event.request_id)));
 }

@@ -39,4 +39,14 @@ describe('the gateway’s own traffic', () => {
       'proxied http.request_observed',
     ]);
   });
+
+  it('hides nothing under a request ID that another request reused', () => {
+    const events = [
+      observed('reused', 'GET', '/v1/admin/status', 200),
+      observed('reused', 'DELETE', '/api/orders/1', 500),
+      event('authz.allowed', 'also', { method: 'DELETE', path: '/api/orders/1' }),
+      observed('also', 'GET', '/version', 200),
+    ];
+    expect(withoutRoutineGatewayEvents(events)).toEqual(events);
+  });
 });

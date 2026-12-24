@@ -249,6 +249,8 @@ export function ConnectionEditor() {
       | Partial<ConnectionFormState>
       | ((current: ConnectionFormState) => ConnectionFormState),
   ) {
+    // Binding a secret changes the form without a change event.
+    markChanged();
     setForm((current) =>
       typeof patch === 'function' ? patch(current) : { ...current, ...patch },
     );
