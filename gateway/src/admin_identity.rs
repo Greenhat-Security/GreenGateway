@@ -250,8 +250,14 @@ pub(super) async fn admin_auth_completion_endpoint(
                         state.record(&parts, "session", "accepted", "session_issued");
                         session_issued_response(issued, csrf_cookie)
                     }
-                    Err(auth::AuthError::InvalidSession(_)) => {
-                        state.record(&parts, "session", "denied", "access_token_rejected");
+                    Err(auth::AuthError::InvalidSession(detail)) => {
+                        state.record_with_detail(
+                            &parts,
+                            "session",
+                            "denied",
+                            "access_token_rejected",
+                            Some(&detail),
+                        );
                         unauthorized()
                     }
                     Err(auth::AuthError::Upstream(_)) => {
@@ -366,8 +372,14 @@ pub(super) async fn admin_auth_token_session_endpoint(
             state.record(&parts, PHASE, "accepted", "session_issued");
             session_issued_response(issued, csrf_cookie)
         }
-        Err(auth::AuthError::InvalidSession(_)) => {
-            state.record(&parts, PHASE, "denied", "access_token_rejected");
+        Err(auth::AuthError::InvalidSession(detail)) => {
+            state.record_with_detail(
+                &parts,
+                PHASE,
+                "denied",
+                "access_token_rejected",
+                Some(&detail),
+            );
             unauthorized()
         }
         Err(auth::AuthError::Upstream(_)) => {

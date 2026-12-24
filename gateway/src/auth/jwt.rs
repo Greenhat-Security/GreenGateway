@@ -9,7 +9,7 @@ use base64::Engine as _;
 use http::Method;
 
 use crate::lifecycle::GatewayLifecycle;
-use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
+use jsonwebtoken::{decode, decode_header, errors::ErrorKind, Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use tokio::{
@@ -25,10 +25,9 @@ use super::{
     claims::{extract_roles, extract_scopes, extract_string_claim, extract_verified_claims},
     oidc,
     principal::provider_issuer,
-    AuthError, AuthMethod, Principal, SessionCredential, SessionValidator,
+    refusal, AuthError, AuthMethod, Principal, SessionCredential, SessionValidator,
 };
 
-const INVALID_TOKEN: &str = "invalid or expired token";
 /// The floor between two *demand-driven* JWKS fetches. Unknown kids are
 /// attacker-controlled, so a kid miss cannot be allowed to turn into an IdP
 /// request each time; this is the per-validator, per-replica cap on that
@@ -439,13 +438,11 @@ impl JwtValidator {
     }
 
     async fn decode(&self, token: &str) -> Result<JwtClaims, AuthError> {
-        let header = decode_header(token).map_err(|_| invalid_token())?;
+        let header = decode_header(token).map_err(|_| refused(refusal::MALFORMED_TOKEN))?;
         if !is_accepted_token_type(header.typ.as_deref()) {
-            return Err(invalid_token());
+            return Err(refused(refusal::WRONG_TOKEN_TYPE));
         }
-        let kid = header
-            .kid
-            .ok_or_else(|| AuthError::InvalidSession("unknown kid".to_owned()))?;
+        let kid = header.kid.ok_or_else(|| refused(refusal::UNKNOWN_KID))?;
 
         // A cached kid is only trusted while the key set it came from is inside
         // its trust window. Past that, the issuer may have withdrawn the key, so
@@ -466,7 +463,7 @@ impl JwtValidator {
             if let Some(key) = self.keys.read().await.get(&kid).cloned() {
                 return self.decode_with_key(token, &key);
             }
-            return Err(AuthError::InvalidSession("unknown kid".to_owned()));
+            return Err(refused(refusal::UNKNOWN_KID));
         }
 
         self.refresh_jwks().await?;
@@ -478,7 +475,7 @@ impl JwtValidator {
             return self.decode_with_key(token, &key);
         }
 
-        Err(AuthError::InvalidSession("unknown kid".to_owned()))
+        Err(refused(refusal::UNKNOWN_KID))
     }
 
     fn decode_with_key(
@@ -509,7 +506,7 @@ impl JwtValidator {
 
         let claims = decode::<JwtClaims>(token, &key.decoding_key, &validation)
             .map(|token_data| token_data.claims)
-            .map_err(|_| invalid_token())?;
+            .map_err(|error| refused(decode_refusal(error.kind())))?;
         self.validate_issuer_claim(&claims)?;
 
         Ok(claims)
@@ -523,9 +520,9 @@ impl JwtValidator {
             .iss
             .as_deref()
             .and_then(oidc::normalize_issuer)
-            .ok_or_else(invalid_token)?;
+            .ok_or_else(|| refused(refusal::unusable_claim("iss")))?;
         if actual_issuer != *expected_issuer {
-            return Err(invalid_token());
+            return Err(refused(refusal::WRONG_ISSUER));
         }
 
         Ok(())
@@ -619,7 +616,7 @@ impl JwtValidator {
         {
             Ok(())
         } else {
-            Err(invalid_token())
+            Err(refused(refusal::WRONG_RESOURCE))
         }
     }
 
@@ -631,7 +628,7 @@ impl JwtValidator {
         let claims = self.decode(token).await?;
         match extract_string_claim(&claims.extra, Some("nonce")).as_deref() {
             Some(nonce) if nonce == expected_nonce => Ok(()),
-            _ => Err(invalid_token()),
+            _ => Err(refused(refusal::WRONG_NONCE)),
         }
     }
 }
@@ -651,9 +648,9 @@ impl SessionValidator for JwtValidator {
         resource: Option<&str>,
     ) -> Result<Principal, AuthError> {
         match credential {
-            SessionCredential::Cookie(_) | SessionCredential::ClientCertificate(_) => Err(
-                AuthError::InvalidSession("jwt validator only supports bearer tokens".to_owned()),
-            ),
+            SessionCredential::Cookie(_) | SessionCredential::ClientCertificate(_) => {
+                Err(refused(refusal::NOT_BEARER_FOR_JWT))
+            }
             SessionCredential::Bearer(token) => {
                 let claims = self.decode(token).await?;
                 self.validate_resource_audience(&claims, resource)?;
@@ -820,8 +817,26 @@ impl AudienceClaim {
     }
 }
 
-fn invalid_token() -> AuthError {
-    AuthError::InvalidSession(INVALID_TOKEN.to_owned())
+fn refused(reason: &'static str) -> AuthError {
+    AuthError::InvalidSession(reason.to_owned())
+}
+
+/// Which check a token failed. The library verifies the signature before it
+/// reads the claims, so a reason about a claim is about a token its issuer
+/// did sign.
+fn decode_refusal(kind: &ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::InvalidSignature => refusal::INVALID_SIGNATURE,
+        ErrorKind::InvalidAlgorithm => refusal::WRONG_ALGORITHM,
+        ErrorKind::ExpiredSignature => refusal::EXPIRED,
+        ErrorKind::ImmatureSignature => refusal::NOT_YET_VALID,
+        ErrorKind::InvalidAudience => refusal::WRONG_AUDIENCE,
+        ErrorKind::MissingRequiredClaim(claim) | ErrorKind::InvalidClaimFormat(claim) => {
+            refusal::unusable_claim(claim)
+        }
+        ErrorKind::Base64(_) | ErrorKind::Json(_) | ErrorKind::Utf8(_) => refusal::MALFORMED_TOKEN,
+        _ => refusal::INVALID_TOKEN,
+    }
 }
 
 /// Half the maximum key age, never below the demand floor: a key set is

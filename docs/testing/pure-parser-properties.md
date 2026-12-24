@@ -104,7 +104,7 @@ cannot pin. Each calls the production `JwtValidator::decode_with_key`
   refuse it, and every form but a `null` `exp` is what a wrapping, saturating,
   rounding or string-coercing parse, or one that reads `null` as absent, would
   turn into an accepted token. Every
-  form is refused with the generic `invalid or expired token`, by
+  form is refused for its form, never as expired or early, by
   `decode_with_key` and through `validate_session`. That validator's DNS
   resolver and revocation store are the corpus doubles that count and panic on
   use; neither is reached.

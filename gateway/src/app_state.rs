@@ -910,6 +910,23 @@ impl AdminAuthState {
         outcome: &'static str,
         reason: &'static str,
     ) {
+        self.record_with_detail(parts, phase, outcome, reason, None);
+    }
+
+    /// `detail` says which check a refused token failed. It is for the audit
+    /// log; the caller's answer is the same for every one of them.
+    pub(super) fn record_with_detail(
+        &self,
+        parts: &http::request::Parts,
+        phase: &'static str,
+        outcome: &'static str,
+        reason: &'static str,
+        detail: Option<&str>,
+    ) {
+        let mut payload = json!({"phase": phase, "outcome": outcome, "reason": reason});
+        if let Some(detail) = detail {
+            payload["detail"] = json!(detail);
+        }
         self.audit.emit(audit::AuditEvent::new(
             "admin_login.transaction",
             client_ip::request_id(&parts.headers, &parts.extensions),
@@ -919,7 +936,7 @@ impl AdminAuthState {
                 &self.client_ip_policy,
             ),
             None,
-            json!({"phase": phase, "outcome": outcome, "reason": reason}),
+            payload,
         ));
     }
 

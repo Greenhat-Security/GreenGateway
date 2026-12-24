@@ -67,7 +67,7 @@ pub trait SessionValidator: Send + Sync {
     ) -> Result<Principal, AuthError> {
         if resource.is_some() {
             return Err(AuthError::InvalidSession(
-                "validator does not support resource-bound sessions".to_owned(),
+                super::refusal::NOT_RESOURCE_BOUND.to_owned(),
             ));
         }
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:8080";
 const DEFAULT_RATE_LIMIT_READ_RPS = 50;
@@ -142,6 +144,13 @@ function mintToken(privateKeyPem, { role, expired, runId }) {
     jti: `${runId}-${role}-${crypto.randomUUID()}`,
     roles: [role],
   });
+}
+
+/** The token `scripts/dev-token.mjs` prints, as a developer would get it. */
+async function printedToken() {
+  const script = fileURLToPath(new URL("./dev-token.mjs", import.meta.url));
+  const { stdout } = await promisify(execFile)(process.execPath, [script]);
+  return stdout.trim();
 }
 
 function bearer(token) {
@@ -493,6 +502,44 @@ async function generateTrafficRound({
     marker: proxyMarker,
   });
   record(proxyResult);
+
+  console.log("Printed development token");
+  const printed = bearer(await printedToken());
+  for (const adminPath of ["/v1/admin/principals", "/v1/admin/tokens"]) {
+    await sendRequest({
+      baseUrl,
+      path: adminPath,
+      headers: printed,
+      requestId: requestId(runId, round, `printed-token-${adminPath.split("/").pop()}`),
+      label: "printed-token",
+      expected: 200,
+      smokeTest,
+    }).then(record);
+  }
+  await sendRequest({
+    baseUrl,
+    method: "POST",
+    path: "/mcp",
+    headers: {
+      ...printed,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "greengateway-dev-traffic-generator", version: "0.1.0" },
+      },
+    }),
+    requestId: requestId(runId, round, "printed-token-mcp"),
+    label: "printed-token",
+    expected: 200,
+    smokeTest,
+  }).then(record);
 
   console.log("Malformed body validation rejection");
   await sendRequest({

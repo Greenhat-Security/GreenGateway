@@ -28,7 +28,7 @@ use crate::{
 use super::{
     claims::{extract_roles, extract_string_claim},
     principal::provider_issuer,
-    AuthError, AuthMethod, Principal, SessionCredential, SessionValidator,
+    refusal, AuthError, AuthMethod, Principal, SessionCredential, SessionValidator,
 };
 
 const COOKIE_SESSION_CACHE_MAX_ENTRIES: usize = 1024;
@@ -216,9 +216,7 @@ impl SessionValidator for CookieSessionValidator {
         credential: &SessionCredential,
     ) -> Result<Principal, AuthError> {
         let SessionCredential::Cookie(cookie_value) = credential else {
-            return Err(AuthError::InvalidSession(
-                "cookie-session validator requires cookie credentials".to_owned(),
-            ));
+            return Err(AuthError::InvalidSession(refusal::NOT_A_COOKIE.to_owned()));
         };
 
         let cache_key = cache_key_for_cookie(cookie_value);

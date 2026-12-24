@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::{AuthError, Principal, SessionCredential, SessionValidator};
+use super::{refusal, AuthError, Principal, SessionCredential, SessionValidator};
 
 const NO_PROVIDER_ACCEPTED: &str = "no configured auth provider accepted the credential";
 
@@ -13,6 +13,10 @@ const NO_PROVIDER_ACCEPTED: &str = "no configured auth provider accepted the cre
 /// by every other provider. The failure is remembered and returned only when no
 /// provider accepted the credential, so an operational failure is still
 /// surfaced as such rather than reported as an invalid session.
+///
+/// When every provider refused, the reason is that of the one that got
+/// furthest with the credential, the first of them on a tie. It is for the
+/// audit log only; the caller's answer does not depend on it.
 pub struct ChainValidator {
     validators: Vec<Arc<dyn SessionValidator>>,
 }
@@ -38,13 +42,19 @@ impl SessionValidator for ChainValidator {
         resource: Option<&str>,
     ) -> Result<Principal, AuthError> {
         let mut upstream_failure = None;
+        let mut refused = (0, NO_PROVIDER_ACCEPTED.to_owned());
         for validator in &self.validators {
             match validator
                 .validate_session_for_resource(credential, resource)
                 .await
             {
                 Ok(principal) => return Ok(principal),
-                Err(AuthError::InvalidSession(_)) => continue,
+                Err(AuthError::InvalidSession(reason)) => {
+                    let progress = refusal::progress(&reason);
+                    if progress > refused.0 {
+                        refused = (progress, reason);
+                    }
+                }
                 Err(error @ AuthError::Upstream(_)) => {
                     // Keep the first operational failure and keep going: a later
                     // provider may own this credential. Nothing is authenticated
@@ -57,7 +67,7 @@ impl SessionValidator for ChainValidator {
 
         match upstream_failure {
             Some(error) => Err(error),
-            None => Err(AuthError::InvalidSession(NO_PROVIDER_ACCEPTED.to_owned())),
+            None => Err(AuthError::InvalidSession(refused.1)),
         }
     }
 
@@ -243,13 +253,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn all_invalid_sessions_return_final_invalid_session() {
+    async fn the_reason_is_from_the_validator_that_got_furthest() {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let chain = ChainValidator::new(vec![
             validator("first", MockOutcome::InvalidSession("unknown kid"), &calls),
             validator(
                 "second",
-                MockOutcome::InvalidSession("bad signature"),
+                MockOutcome::InvalidSession(refusal::EXPIRED),
+                &calls,
+            ),
+            validator(
+                "third",
+                MockOutcome::InvalidSession(refusal::WRONG_AUDIENCE),
+                &calls,
+            ),
+            validator(
+                "fourth",
+                MockOutcome::InvalidSession(refusal::NOT_A_SERVICE_TOKEN),
                 &calls,
             ),
         ]);
@@ -259,8 +279,31 @@ mod tests {
             .await
             .expect_err("chain should reject credentials no provider accepts");
 
+        assert!(matches!(
+            error,
+            AuthError::InvalidSession(reason) if reason == refusal::EXPIRED
+        ));
+        assert_eq!(
+            logged_calls(&calls),
+            vec!["first", "second", "third", "fourth"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_credential_no_validator_is_for_keeps_the_general_reason() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let chain = ChainValidator::new(vec![validator(
+            "first",
+            MockOutcome::InvalidSession(refusal::NOT_A_SERVICE_TOKEN),
+            &calls,
+        )]);
+
+        let error = chain
+            .validate_session(&SessionCredential::Bearer("token".to_owned()))
+            .await
+            .expect_err("no validator judges this credential");
+
         assert_final_invalid_session(error);
-        assert_eq!(logged_calls(&calls), vec!["first", "second"]);
     }
 
     #[test]

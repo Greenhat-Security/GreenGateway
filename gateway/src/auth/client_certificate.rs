@@ -36,7 +36,7 @@ use sha2::{Digest, Sha256};
 use tokio_rustls::rustls::pki_types::CertificateDer;
 
 use super::{
-    principal::provider_issuer, AuthError, AuthMethod, Principal, SessionCredential,
+    principal::provider_issuer, refusal, AuthError, AuthMethod, Principal, SessionCredential,
     SessionValidator,
 };
 
@@ -362,8 +362,7 @@ impl SessionValidator for ClientCertificateValidator {
     ) -> Result<Principal, AuthError> {
         let SessionCredential::ClientCertificate(identity) = credential else {
             return Err(AuthError::InvalidSession(
-                "client-certificate validator only accepts client-certificate credentials"
-                    .to_owned(),
+                refusal::NOT_A_CERTIFICATE.to_owned(),
             ));
         };
 

@@ -11,6 +11,7 @@ pub mod principal;
 pub mod principal_directory;
 pub mod protected_resource;
 pub mod reauthentication;
+mod refusal;
 pub mod service_token_validator;
 pub mod tokens;
 pub mod validator;
