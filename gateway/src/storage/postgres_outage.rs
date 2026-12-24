@@ -202,7 +202,7 @@ struct WaitingRequest<'a>(&'a AtomicUsize);
 impl<'a> WaitingRequest<'a> {
     fn enter(waiting: &'a AtomicUsize) -> Option<Self> {
         waiting
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 (count < MAX_WAITING).then_some(count + 1)
             })
             .ok()

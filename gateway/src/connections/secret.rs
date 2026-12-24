@@ -178,6 +178,7 @@ impl SecretResolveError {
         }
     }
 
+    #[cfg(test)]
     pub fn alias_id(&self) -> &str {
         &self.alias_id
     }
@@ -832,6 +833,7 @@ impl ResolvedSecret {
         self.value.as_slice()
     }
 
+    #[cfg(test)]
     pub fn replace(&mut self, value: Vec<u8>) -> Result<(), SecretValueError> {
         let replacement = Self::new(self.purpose, value)?;
         self.value = replacement.value;
@@ -872,7 +874,7 @@ mod tests {
         SecretProviderKind::KubernetesSecrets,
     ];
 
-    #[allow(dead_code)]
+    #[allow(dead_code)] // Never called: it exists to fail the build.
     fn assert_secret_provider_kinds_exhaustive(kind: SecretProviderKind) {
         match kind {
             SecretProviderKind::OperatorEnvironment

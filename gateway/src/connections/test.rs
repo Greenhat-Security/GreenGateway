@@ -120,6 +120,7 @@ pub enum ConnectionTestReason {
     DelegatedTokenUnavailable,
     AuthenticationFailed,
     TransportUnavailable,
+    #[allow(dead_code)] // A published code of the admin API, kept for its contract.
     InvalidTargetPath,
     ConnectionKindMismatch,
     ConnectionChanged,
@@ -444,6 +445,7 @@ impl ConnectionTestService {
     /// Runs the stored test for no principal at all. A `delegated_issuer_token`
     /// or `google_domain_wide_delegation` Connection is refused with
     /// `delegated_token_no_principal`; see [`Self::execute_as`].
+    #[cfg(test)]
     pub async fn execute(
         &self,
         record: &StoredConnection,
@@ -453,6 +455,7 @@ impl ConnectionTestService {
     }
 
     /// Runs the stored test as `caller`, the principal who asked for it.
+    #[cfg(test)]
     pub async fn execute_as(
         &self,
         record: &StoredConnection,

@@ -1258,6 +1258,7 @@ pub trait ConnectionStore: Send + Sync {
         caller: Option<&CallerOperation>,
     ) -> Result<CallerOutcome<()>, ConnectionStoreError>;
     /// [`Self::create_with_operation`] without a caller key.
+    #[cfg(test)]
     fn create(
         &self,
         candidate: ConnectionWrite,
@@ -1266,6 +1267,7 @@ pub trait ConnectionStore: Send + Sync {
         committed(self.create_with_operation(candidate, actor, None))
     }
     /// An identical replacement changes nothing and records nothing.
+    #[cfg(test)]
     fn replace(
         &self,
         id: &ConnectionId,
@@ -1275,6 +1277,7 @@ pub trait ConnectionStore: Send + Sync {
     ) -> Result<StoredConnection, ConnectionStoreError> {
         committed(self.replace_with_operation(id, expected, candidate, actor, None))
     }
+    #[cfg(test)]
     fn delete(
         &self,
         id: &ConnectionId,
@@ -1288,6 +1291,7 @@ pub trait ConnectionStore: Send + Sync {
 /// The change an unkeyed store call committed. Only a keyed call is ever
 /// answered from a receipt, so a receipt here is a store defect and is
 /// refused rather than taken for a change.
+#[cfg(test)]
 pub(crate) fn committed<T>(
     outcome: Result<CallerOutcome<T>, ConnectionStoreError>,
 ) -> Result<T, ConnectionStoreError> {
@@ -1699,6 +1703,7 @@ impl StoredOpenApiSourceReports {
 }
 
 impl StoredOpenApiOverlay {
+    #[cfg(test)]
     pub fn etag(&self, connection_revision: u64, catalog_revision: u64) -> OverlayEtag {
         OverlayEtag::for_revisions(
             self.connection_id.as_str(),
@@ -2068,6 +2073,7 @@ impl SqliteConnectionStore {
         })
     }
 
+    #[cfg(test)]
     pub fn maximum_connections(&self) -> usize {
         self.maximum_connections
     }
@@ -2086,6 +2092,7 @@ impl SqliteConnectionStore {
         )
     }
 
+    #[cfg(test)]
     pub fn add_dependency(
         &self,
         id: &ConnectionId,
@@ -2145,6 +2152,7 @@ impl SqliteConnectionStore {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn remove_dependency(
         &self,
         id: &ConnectionId,
@@ -2424,6 +2432,7 @@ impl SqliteConnectionStore {
             .next())
     }
 
+    #[cfg(test)]
     pub fn replace_mcp_catalog(
         &self,
         id: &ConnectionId,
@@ -2458,6 +2467,7 @@ impl SqliteConnectionStore {
     /// in `catalog_change_evidence` (migration 13) in the same transaction,
     /// as the PostgreSQL store does; an actor the evidence cannot record
     /// exactly is refused before anything is read.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn replace_mcp_catalog_expecting(
         &self,
@@ -2861,6 +2871,7 @@ impl SqliteConnectionStore {
     }
 
     /// The stored OpenAPI overlay document, if any (issue #360).
+    #[cfg(test)]
     pub fn openapi_overlay(
         &self,
         id: &ConnectionId,
@@ -3075,6 +3086,7 @@ impl SqliteConnectionStore {
         })
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn replace_openapi_catalog(
         &self,
@@ -3106,6 +3118,7 @@ impl SqliteConnectionStore {
     /// one transaction (issue #360, D1). `overlay: None` leaves the stored
     /// overlay untouched (a refresh) and records its current revision on
     /// the catalog row.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn replace_openapi_catalog_with_overlay(
         &self,
@@ -3150,6 +3163,7 @@ impl SqliteConnectionStore {
     /// and anything else (no overlay change, or only refreshed source
     /// reports) `catalog.openapi.publish`. An actor the evidence cannot
     /// record exactly is refused before anything is read.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn replace_openapi_catalog_with_overlay_and_enum_values(
         &self,
@@ -3829,6 +3843,7 @@ impl SqliteConnectionStore {
         Ok(statuses)
     }
 
+    #[cfg(test)]
     pub fn status_history(
         &self,
         id: &ConnectionId,

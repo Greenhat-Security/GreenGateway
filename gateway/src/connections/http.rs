@@ -377,6 +377,7 @@ impl fmt::Debug for SessionCallerAssertions {
 
 impl SessionCallerAssertions {
     /// The header every assertion of the session travels in.
+    #[cfg(test)]
     pub fn header_name(&self) -> &HeaderName {
         &self.inner.binding.header_name
     }
@@ -486,6 +487,7 @@ impl SignedCallerAssertion {
         Ok(self.record)
     }
 
+    #[cfg(test)]
     pub fn issued(&self) -> &IssuedCallerAssertion {
         &self.record
     }
@@ -1358,6 +1360,7 @@ impl ConnectionHttpRuntime {
         )))
     }
 
+    #[cfg(test)]
     pub fn validate_binding(&self, connection_id: &str) -> Result<(), ConnectionHttpError> {
         self.target(connection_id, "/").map(|_| ())
     }
@@ -2560,10 +2563,6 @@ impl ConnectionHttpTestTarget {
 
     pub fn expected_statuses(&self) -> &[u16] {
         &self.expected_statuses
-    }
-
-    pub fn into_target(self) -> ConnectionHttpTarget {
-        self.target
     }
 }
 

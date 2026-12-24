@@ -408,10 +408,6 @@ impl VaultKvV2SecretProvider {
         })
     }
 
-    pub fn alias_ids(&self) -> BTreeSet<String> {
-        self.aliases.keys().cloned().collect()
-    }
-
     fn identity_guard(&self) -> MutexGuard<'_, VaultIdentityState> {
         match self.identity.lock() {
             Ok(guard) => guard,

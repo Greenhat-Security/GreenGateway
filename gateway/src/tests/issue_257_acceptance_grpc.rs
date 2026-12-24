@@ -1777,5 +1777,4 @@ async fn an_exempt_prefix_does_not_skip_policy_on_the_grpc_listener() {
 
 // Keeps the unused-import lint honest: `HashSet` is used by `test_config`'s
 /// surrounding module rather than by this file.
-#[allow(dead_code)]
 fn _unused(_: HashSet<u8>) {}

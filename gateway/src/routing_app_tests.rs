@@ -1419,6 +1419,91 @@ fn assert_admin_ui_csp_directives_are_strict(policy: &str) {
     }
 }
 
+/// Every script and stylesheet is offered compressed, and a client that does
+/// not accept that reads the same bytes. Its name carries a hash, so a browser
+/// may keep it; the page that names it may not be kept.
+#[tokio::test]
+async fn admin_ui_assets_are_compressed_on_request_and_cacheable() {
+    let router = app(
+        test_config(Vec::new()),
+        PrometheusBuilder::new().build_recorder().handle(),
+        test_audit_log(),
+        test_audit_event_sender(),
+    )
+    .expect("app should build");
+    let get = |path: String, accepted: Option<&'static str>| {
+        let router = router.clone();
+        async move {
+            let mut request = Request::builder().uri(format!("/admin/{path}"));
+            if let Some(accepted) = accepted {
+                request = request.header(header::ACCEPT_ENCODING, accepted);
+            }
+            let response = router
+                .oneshot(request.body(Body::empty()).expect("request should build"))
+                .await
+                .expect("request should complete");
+            assert_eq!(response.status(), StatusCode::OK);
+            let headers = response.headers().clone();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body should be readable");
+            (headers, body)
+        }
+    };
+
+    let assets: Vec<String> = AdminUiAssets::iter()
+        .filter(|path| path.ends_with(".js") || path.ends_with(".css"))
+        .map(|path| path.to_string())
+        .collect();
+    assert!(assets.iter().any(|path| path.ends_with(".js")));
+    assert!(assets.iter().any(|path| path.ends_with(".css")));
+    for path in assets {
+        let (plain_headers, plain) = get(path.clone(), None).await;
+        for (accepted, encoding) in [
+            (None, None),
+            (Some("identity"), None),
+            (Some("*"), None),
+            (Some("br;q=0, gzip;q=0.0"), None),
+            (Some("br;q=oops"), None),
+            (Some("gzip, deflate"), Some("gzip")),
+            (Some("br;q=0, GZIP;q=0.5"), Some("gzip")),
+            (Some("gzip, deflate, br, zstd"), Some("br")),
+        ] {
+            let (headers, body) = get(path.clone(), accepted).await;
+            let what = format!("{path} for {accepted:?}");
+            assert_eq!(
+                headers
+                    .get(header::CONTENT_ENCODING)
+                    .map(|value| value.to_str().expect("readable")),
+                encoding,
+                "{what}"
+            );
+            assert_eq!(
+                headers[header::CONTENT_TYPE],
+                plain_headers[header::CONTENT_TYPE],
+                "{what}"
+            );
+            assert_eq!(
+                headers[header::CACHE_CONTROL],
+                "max-age=31536000, immutable"
+            );
+            assert!(headers
+                .get_all(header::VARY)
+                .iter()
+                .any(|value| value.as_bytes().eq_ignore_ascii_case(b"accept-encoding")));
+            assert_admin_ui_csp_is_the_strict_literal(&what, &headers);
+            match encoding {
+                None => assert_eq!(body, plain, "{what}"),
+                Some(_) => assert!(body.len() * 3 < plain.len(), "{what}"),
+            }
+        }
+    }
+
+    let (headers, _) = get("no-such-page".to_owned(), Some("br")).await;
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert!(headers.get(header::CONTENT_ENCODING).is_none());
+}
+
 #[tokio::test]
 async fn admin_ui_content_security_policy_is_the_strict_literal() {
     assert_eq!(

@@ -29,6 +29,8 @@ use super::caller_assertion::{
     JWKS_MAX_AGE_SECONDS, KEY_PROBLEM_DUPLICATE_KID, KEY_PROBLEM_UNAVAILABLE,
     KEY_PROBLEM_UNRESOLVABLE,
 };
+#[cfg(test)]
+use super::local_secret::committed_change;
 use super::model::{
     CallerAssertionAlgorithm, CallerAssertionKeyRef, CALLER_ASSERTION_PUBLISHED_KEY_FIELD,
     CALLER_ASSERTION_SIGNING_KEY_FIELD,
@@ -51,8 +53,8 @@ use super::{
         KubernetesSecretProvider, KubernetesTransport,
     },
     local_secret::{
-        committed_change, CollectionPrecondition, ItemPrecondition, LocalSecretError,
-        LocalSecretKeyring, LocalSecretKeyringConfigError, LocalSecretManager, LocalSecretProvider,
+        CollectionPrecondition, ItemPrecondition, LocalSecretError, LocalSecretKeyring,
+        LocalSecretKeyringConfigError, LocalSecretManager, LocalSecretProvider,
         MasterKeyRotationProgress,
     },
     managed_store::ManagedConnectionStore,
@@ -1089,10 +1091,12 @@ impl ConnectionControlPlane {
             .ok_or(ManagedConnectionMutationUnavailable)
     }
 
+    #[cfg(test)]
     pub fn legacy(&self) -> &[LegacyConnectionProjection] {
         &self.legacy
     }
 
+    #[cfg(test)]
     pub fn omitted_legacy_projection_count(&self) -> usize {
         self.omitted_legacy_projection_count
     }
@@ -1597,6 +1601,7 @@ impl ConnectionControlPlane {
         Ok(status)
     }
 
+    #[cfg(test)]
     pub async fn create_managed(
         &self,
         expected_collection_etag: &str,
@@ -1743,6 +1748,7 @@ impl ConnectionControlPlane {
         Ok(CallerOutcome::Committed(created))
     }
 
+    #[cfg(test)]
     pub async fn replace_managed(
         &self,
         id: &ConnectionId,
@@ -1789,6 +1795,7 @@ impl ConnectionControlPlane {
         Ok(CallerOutcome::Committed(replaced))
     }
 
+    #[cfg(test)]
     pub async fn delete_managed(
         &self,
         id: &ConnectionId,
@@ -2646,6 +2653,7 @@ pub enum ConnectionMutationError {
 
 /// The change an unkeyed control-plane call committed: only a keyed call is
 /// answered from a receipt, so a receipt here is refused as a defect.
+#[cfg(test)]
 fn committed_mutation<T>(
     outcome: Result<CallerOutcome<T>, ConnectionMutationError>,
 ) -> Result<T, ConnectionMutationError> {
@@ -3514,6 +3522,7 @@ impl CoordinatedLocalSecretManager {
 }
 
 impl LocalSecretManager for CoordinatedLocalSecretManager {
+    #[cfg(test)]
     fn create(
         &self,
         label: &str,
@@ -3523,6 +3532,7 @@ impl LocalSecretManager for CoordinatedLocalSecretManager {
         committed_change(self.create_with_operation(label, secret, actor, None, &|| true))
     }
 
+    #[cfg(test)]
     fn rotate(
         &self,
         id: &str,
@@ -3532,6 +3542,7 @@ impl LocalSecretManager for CoordinatedLocalSecretManager {
         committed_change(self.rotate_with_operation(id, replacement, actor, None, &|_| true))
     }
 
+    #[cfg(test)]
     fn delete(&self, id: &str, actor: &ChangeActor) -> Result<(), LocalSecretError> {
         committed_change(self.delete_with_operation(id, actor, None, &|_| true))
     }
@@ -3621,10 +3632,6 @@ impl LocalSecretManager for CoordinatedLocalSecretManager {
         caller: &CallerOperation,
     ) -> Result<CallerKeyState, LocalSecretError> {
         self.provider.caller_operation_state(caller)
-    }
-
-    fn metadata(&self) -> Vec<SecretAliasMetadata> {
-        self.provider.metadata()
     }
 
     fn reencrypt_master_key_batch(

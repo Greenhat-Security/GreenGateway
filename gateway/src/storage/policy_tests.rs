@@ -84,7 +84,6 @@ pub enum PolicyTestSuiteCommitError {
     /// reserved for another action or another binding of this one; nothing
     /// was written. Only the cluster store binds keys, so only it answers
     /// this.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
     CallerOperationConflict,
 }
 

@@ -332,7 +332,6 @@ impl Config {
         }
     }
 
-    #[allow(dead_code)]
     pub fn rule_suggestion_config(&self) -> RuleSuggestionConfig {
         RuleSuggestionConfig {
             baseline_window_hours: self.rule_suggestion_baseline_window_hours,
@@ -341,57 +340,48 @@ impl Config {
 
     /// The bucket idle TTL as a duration, for the rate limiter's stores.
     /// The cluster-mode execution lease TTL (issue #241, PR 10).
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // read by the cluster wiring only
     pub fn tool_lease_ttl(&self) -> std::time::Duration {
         std::time::Duration::from_millis(self.tool_lease_ttl_ms)
     }
 
     /// The cluster-mode discovery projector's leadership lease TTL.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // Read by cluster startup.
     pub fn discovery_projector_lease_ttl(&self) -> std::time::Duration {
         std::time::Duration::from_millis(self.discovery_projector_lease_ttl_ms)
     }
 
     /// How long the cluster-mode discovery projector waits on an empty
     /// audit stream before reading again.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // Read by cluster startup.
     pub fn discovery_projector_poll_interval(&self) -> std::time::Duration {
         std::time::Duration::from_millis(self.discovery_projector_poll_ms)
     }
 
     /// The cluster membership heartbeat interval (issue #241, PR 13).
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // read by the cluster wiring only
     pub fn cluster_heartbeat_interval(&self) -> std::time::Duration {
         std::time::Duration::from_millis(self.cluster_heartbeat_ms)
     }
 
     /// How old a member's heartbeat may be before its row is stale.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // read by the cluster wiring only
     pub fn cluster_member_stale_window(&self) -> std::time::Duration {
         std::time::Duration::from_millis(self.cluster_member_stale_ms)
     }
 
     /// How long `/readyz` reuses one authority observation (issue #241,
     /// PR 14).
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // read by the cluster wiring only
     pub fn readiness_probe_cache(&self) -> std::time::Duration {
         std::time::Duration::from_millis(self.readiness_probe_cache_ms)
     }
 
     /// How often the maintenance leader runs one pass (issue #241, PR 13).
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // read by the cluster wiring only
     pub fn cluster_maintenance_interval(&self) -> std::time::Duration {
         std::time::Duration::from_millis(self.cluster_maintenance_interval_ms)
     }
 
     /// The maintenance lease TTL on the database clock.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // read by the cluster wiring only
     pub fn cluster_maintenance_lease_ttl(&self) -> std::time::Duration {
         std::time::Duration::from_millis(self.cluster_maintenance_lease_ttl_ms)
     }
 
     /// The PostgreSQL audit retention window, or `None` to keep everything.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // read by the cluster wiring only
     pub fn audit_postgres_retention(&self) -> Option<std::time::Duration> {
         self.audit_postgres_retention_days
             .filter(|days| *days > 0)

@@ -107,6 +107,16 @@ trait StdoutWriteTarget: Send + Sync {
     fn write_line(&self, line: &str) -> io::Result<()>;
 }
 
+/// Writes `line` and its newline in one call. A formatted write reaches the
+/// descriptor as two, which costs a second system call for every record and
+/// lets a crash between them leave a record without its newline.
+fn write_whole_line(target: &mut impl Write, line: &str) -> io::Result<()> {
+    let mut record = Vec::with_capacity(line.len() + 1);
+    record.extend_from_slice(line.as_bytes());
+    record.push(b'\n');
+    target.write_all(&record)
+}
+
 #[derive(Debug, Default)]
 struct ProcessStdout;
 
@@ -114,7 +124,7 @@ impl StdoutWriteTarget for ProcessStdout {
     fn write_line(&self, line: &str) -> io::Result<()> {
         let stdout = io::stdout();
         let mut handle = stdout.lock();
-        writeln!(handle, "{line}")?;
+        write_whole_line(&mut handle, line)?;
         handle.flush()
     }
 }
@@ -263,7 +273,7 @@ impl FileSink {
             return Err(io::Error::other("audit file handle was not opened"));
         };
 
-        writeln!(file, "{line}")?;
+        write_whole_line(file, line)?;
         file.flush()
     }
 
@@ -354,7 +364,10 @@ impl AuditSink for BroadcastSink {
     }
 
     fn emit(&self, event: &AuditEvent) {
-        if self.sender.send(event.clone()).is_err() {
+        // Nobody is watching most of the time, and the copy is the whole cost.
+        // A subscriber that arrives during this check starts with the next
+        // event, as one that arrives just after it always has.
+        if self.sender.receiver_count() == 0 || self.sender.send(event.clone()).is_err() {
             tracing::trace!("no active audit event stream subscribers");
         }
     }
@@ -892,7 +905,6 @@ pub mod tests {
         /// outcome; a noop would have made that assertion a tautology.
         // The store histogram is cluster-mode only, so a
         // `--no-default-features` test build has no caller for this yet.
-        #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
         pub fn histogram_values(&self, name: &str, labels: &[(&str, &str)]) -> Vec<f64> {
             let key = render_counter_key(name, labels);
             self.histograms

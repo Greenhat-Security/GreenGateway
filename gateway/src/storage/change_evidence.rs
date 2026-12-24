@@ -22,7 +22,6 @@
 /// revision ledger lands, so the action only names the operation
 /// `AUTHORITY_EVIDENCE_DURABILITY=required` refuses (issue #425, PR 4).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(not(feature = "postgres"), allow(dead_code))]
 pub enum DocumentAction {
     /// The whole policy document replaced (`PUT /admin/policy`).
     PolicyPublish,

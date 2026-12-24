@@ -1260,6 +1260,7 @@ pub(crate) struct PendingFlush {
 }
 
 impl PendingFlush {
+    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.deleted_keys.is_empty()
             && self.dirty_aggregates.is_empty()
@@ -1931,6 +1932,7 @@ pub(crate) struct ObservedRequest {
     /// The audit event this observation came from. The aggregator does not
     /// dedupe on it (the audit store already ingests events idempotently by
     /// id); it is carried so a durable backend can attribute what it applied.
+    #[cfg(test)]
     pub(crate) event_id: String,
     pub(crate) method: String,
     pub(crate) path: String,
@@ -1963,6 +1965,7 @@ impl ObservedRequest {
         }
 
         Some(Self {
+            #[cfg(test)]
             event_id: event.event_id.clone(),
             method: method.to_owned(),
             path: path.to_owned(),

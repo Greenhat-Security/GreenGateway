@@ -179,8 +179,6 @@ pub enum RepositoryErrorKind {
     /// The request data, or data read back from the store, was not valid.
     InvalidData,
     /// The store's schema is not one this binary can use.
-    #[allow(dead_code)] // Constructed by the PostgreSQL adapters' schema validation (PRs 3-4);
-    // no standalone SQLite path produces it today.
     IncompatibleSchema,
     /// An unexpected failure with no more specific classification.
     Internal,
@@ -229,7 +227,6 @@ impl RepositoryErrorKind {
     /// in step.
     // The only emitters are the cluster-mode store and pool-acquisition
     // histograms; a `--no-default-features` build has no store to time.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
     pub fn metric_label(self) -> &'static str {
         match self {
             Self::Unavailable => "unavailable",
@@ -285,8 +282,6 @@ impl RepositoryError {
         self.kind
     }
 
-    #[allow(dead_code)] // Read by the admin error responses of the PostgreSQL PRs; the
-                        // classified Display already carries the operation for today's callers.
     pub fn operation(&self) -> &'static str {
         self.operation
     }

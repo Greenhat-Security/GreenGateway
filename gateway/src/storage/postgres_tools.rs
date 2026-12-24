@@ -35,7 +35,6 @@ use super::{
 #[derive(Clone, Debug)]
 pub struct ActiveToolDocument {
     pub document: Value,
-    #[allow(dead_code)] // Read by the PR 8 tests; cluster status arrives later.
     pub version: i64,
     pub etag: String,
     pub security_revision: i64,
@@ -141,15 +140,6 @@ fn local_tool_names(document: &Value) -> Vec<String> {
 impl PostgresToolStore {
     pub fn new(pool: deadpool_postgres::Pool) -> Self {
         Self { pool }
-    }
-
-    /// The shared revision-counter view over this store's pool, for tests
-    /// and later cluster-status surfaces. Read-only; commits advance the
-    /// counter inside their own transactions.
-    #[allow(dead_code)] // The PR 8 tests read it; production consumers
-                        // (cluster status) arrive with #241 PR 14.
-    pub fn revision_source(&self) -> super::postgres_policy::SecurityRevisionSource {
-        super::postgres_policy::SecurityRevisionSource::new(self.pool.clone())
     }
 
     /// Idempotently seed the empty tools document. Racing first boots

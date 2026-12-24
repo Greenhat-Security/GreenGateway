@@ -3030,6 +3030,56 @@ async fn read_one_request(stream: &TcpStream) {
     }
 }
 
+/// A burst as wide as the pool keeps ready must not leave the next burst to
+/// open its connections again.
+#[tokio::test]
+async fn concurrent_bursts_reuse_their_connections() {
+    const BURST: usize = client_cache::CLIENT_POOL_MAX_IDLE_PER_HOST;
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("test listener should bind");
+    let addr = listener
+        .local_addr()
+        .expect("listener local address should be available");
+    let accepted_connections = Arc::new(AtomicUsize::new(0));
+    let served_requests = Arc::new(AtomicUsize::new(0));
+    let server = tokio::spawn(serve_keep_alive(
+        listener,
+        Arc::clone(&accepted_connections),
+        Arc::clone(&served_requests),
+    ));
+    let client = isolated_egress_client(
+        EgressConfig {
+            allowed_hosts: HashSet::from(["burst.example.test".to_owned()]),
+            deny_private_ips: false,
+            max_response_bytes: 2,
+            ..EgressConfig::default()
+        },
+        Arc::new(FakeDnsResolver::with_addresses(vec![addr])),
+    );
+    let url = format!("http://burst.example.test:{}/", addr.port());
+
+    for _ in 0..10 {
+        let responses =
+            futures_util::future::join_all((0..BURST).map(|_| client.request(Method::GET, &url)))
+                .await;
+        for response in responses {
+            assert_eq!(response.expect("request should succeed").body, b"ok");
+        }
+        // A connection rejoins the pool on its own task, after its response.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    assert_eq!(served_requests.load(Ordering::SeqCst), BURST * 10);
+    let accepted = accepted_connections.load(Ordering::SeqCst);
+    assert!(
+        accepted <= BURST * 2,
+        "{accepted} connections for ten bursts of {BURST}"
+    );
+    server.abort();
+    let _ = server.await;
+}
+
 async fn serve_keep_alive(
     listener: TcpListener,
     accepted_connections: Arc<AtomicUsize>,

@@ -93,7 +93,6 @@ pub(crate) fn write_secret_file(
 /// has no root yet. Removed on drop.
 pub(crate) struct AssertionSigningKeyRoot {
     root: PathBuf,
-    pem: String,
 }
 
 impl AssertionSigningKeyRoot {
@@ -108,7 +107,7 @@ impl AssertionSigningKeyRoot {
         let path = root.join(ASSERTION_SIGNING_KEY_ALIAS);
         fs::write(&path, &pem).expect("assertion signing key should write");
         restrict(&path, 0o600);
-        Self { root, pem }
+        Self { root }
     }
 
     /// Points `config` at this root and binds [`ASSERTION_SIGNING_KEY_ALIAS`].
@@ -123,10 +122,6 @@ impl AssertionSigningKeyRoot {
                     key: ASSERTION_SIGNING_KEY_ALIAS.to_owned(),
                 },
             });
-    }
-
-    pub(crate) fn pem(&self) -> &str {
-        &self.pem
     }
 
     /// Writes `value` into this root as the file behind `alias` and binds that

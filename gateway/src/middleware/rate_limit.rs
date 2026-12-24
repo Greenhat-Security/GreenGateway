@@ -180,7 +180,6 @@ struct RateLimitOverride {
 
 /// The policy rule a request matched: its local limiter, and what the
 /// shared store needs to decide the same request.
-#[cfg_attr(not(feature = "postgres"), allow(dead_code))]
 struct PolicyMatch {
     limiter: RateLimiter,
     fingerprint: Arc<str>,
@@ -1010,7 +1009,6 @@ struct LimiterUnavailableBody {
     error: &'static str,
 }
 
-#[cfg_attr(not(feature = "postgres"), allow(dead_code))]
 fn limiter_unavailable() -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,

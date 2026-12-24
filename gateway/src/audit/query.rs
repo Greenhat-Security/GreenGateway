@@ -594,7 +594,6 @@ impl AuditQueryStore {
     /// feature does not compile: there is no cluster for such a build to
     /// import into. The reader itself is standalone-only code and stays
     /// compiled in both, so the two builds cannot drift apart.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
     pub fn events_after(
         &self,
         after_id: i64,

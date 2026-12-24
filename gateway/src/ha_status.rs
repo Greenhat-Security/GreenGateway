@@ -103,7 +103,6 @@ pub(crate) const SECURITY_REVISION_NOT_COMPILED: &str = "security_revision_not_c
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 // A build without the `postgres` feature has no authority to observe;
 // only the tests construct these there.
-#[cfg_attr(not(feature = "postgres"), allow(dead_code))]
 pub(crate) enum AuthorityObservation {
     /// The authority answered on a writable session, and its migration
     /// ledger covers this many migrations.
@@ -187,7 +186,6 @@ pub(crate) struct ReadinessProbe {
 }
 
 impl ReadinessProbe {
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // built by the cluster wiring and tests
     pub(crate) fn new(
         readiness: Arc<ClusterReadiness>,
         authority: Arc<dyn ReadinessAuthority>,

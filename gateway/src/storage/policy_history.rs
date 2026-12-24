@@ -54,7 +54,6 @@ pub struct ActivePolicy {
     /// The immutable `policy_documents` version this document is stored as.
     /// Read by tests and (in later #241 PRs) cluster status; production
     /// wiring keys on the revision and the document itself.
-    #[allow(dead_code)]
     pub version: i64,
     pub etag: String,
     pub security_revision: i64,
@@ -71,9 +70,6 @@ pub enum PolicyCommitPrecondition {
     Expected { etag: String },
     /// The caller believes no active document exists and may install the
     /// initial one. A deployment is initialized exactly once.
-    #[allow(dead_code)] // Constructed by the PR 7 store tests and by the
-    // standalone-to-cluster import workflow of #241 PR 15; no production
-    // endpoint installs an initial document in this PR.
     Initialize,
 }
 

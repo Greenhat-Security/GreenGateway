@@ -101,13 +101,6 @@ pub struct StaticConfigFingerprint {
 }
 
 impl StaticConfigFingerprint {
-    /// The raw digest, for the cluster registration PRs (#241 PR 13+) that
-    /// store and compare fingerprints; not used by PR 3's startup path.
-    #[allow(dead_code)]
-    pub fn as_bytes(&self) -> &[u8; 32] {
-        &self.digest
-    }
-
     pub fn hex(&self) -> String {
         hex::encode(self.digest)
     }
@@ -213,7 +206,6 @@ impl ClusterReadiness {
     /// reports, for the rest of its life.
     pub const CONTRACT_FENCED: &'static str = "contract_fenced";
 
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // constructed by the cluster wiring only
     pub fn new() -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self::default())
     }
@@ -224,7 +216,6 @@ impl ClusterReadiness {
     }
 
     /// Record that every live member agrees with this replica. One-way.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // called by the membership heartbeat only
     pub fn record_fingerprint_agreement(&self) {
         self.fingerprint_agreed
             .store(true, std::sync::atomic::Ordering::Release);
@@ -240,7 +231,6 @@ impl ClusterReadiness {
     /// Record that the durable contract fence excludes this binary.
     /// One-way, like the fence. Returns `true` only for the call that
     /// recorded it, so the caller logs and audits the transition once.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // called by the membership heartbeat only
     pub fn record_contract_fenced(&self) -> bool {
         !self
             .contract_fenced
@@ -261,7 +251,6 @@ impl ClusterReadiness {
     /// row (issue #241, PR 14). Called by the heartbeat task on every
     /// successful write; a failed write records nothing, so the age
     /// below simply keeps growing until one lands.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // called by the membership heartbeat only
     pub fn record_heartbeat_success(&self) {
         *self
             .last_heartbeat_success

@@ -1918,7 +1918,6 @@ pub(crate) const LIST: [&str; 2] = [
 ];
 static STATIC: &str = "admin:static:read";
 #[cfg(test)]
-#[allow(dead_code)]
 pub(super) const TESTING: &str = "admin:testing:use";
 pub const fn helper() -> &'static str {
     "admin:helper:read"

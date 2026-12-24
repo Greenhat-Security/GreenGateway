@@ -19,7 +19,6 @@ async fn replica(config: config::Config, pool: &deadpool_postgres::Pool) -> Rout
     let boot = Arc::new(connections::managed_store::ClusterConnectionsBoot {
         mcp_catalogs: connections.mcp_catalogs().await.unwrap(),
         openapi_catalogs,
-        openapi_inventory_catalogs: connections.openapi_inventory_catalogs().await.unwrap(),
         openapi_overlays,
         enum_source_values: std::sync::Mutex::new(Some(
             connections.enum_source_values().await.unwrap(),

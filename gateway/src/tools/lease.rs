@@ -42,7 +42,6 @@ pub struct ExecutionLease {
 
 /// What an acquisition attempt found.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(not(feature = "postgres"), allow(dead_code))] // constructed by the PostgreSQL store and the test authority
 pub enum LeaseAttempt {
     Acquired(ExecutionLease),
     /// Every slot is held by a live lease (or a race took the one that
@@ -70,7 +69,7 @@ pub trait ExecutionLeaseStore: Send + Sync {
 
     /// Whether the lease is still held at this fence and unexpired: the
     /// check a fenced write of shared follow-up state makes.
-    #[allow(dead_code)] // PR 11's durable observation writes are the first fenced follow-up state.
+    #[cfg(test)]
     async fn is_current(&self, lease: &ExecutionLease) -> Result<bool, RepositoryError>;
 
     /// The lease's time to live on the authority's clock.

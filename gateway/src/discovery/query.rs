@@ -785,6 +785,7 @@ impl DiscoveryQueryStore {
             })
     }
 
+    #[cfg(test)]
     pub fn list_endpoints(
         &self,
         filters: &EndpointListFilters,
@@ -905,6 +906,7 @@ impl DiscoveryQueryStore {
         })
     }
 
+    #[cfg(test)]
     pub fn get_endpoint(
         &self,
         method: &str,

@@ -2704,7 +2704,6 @@ pub(super) enum PolicyMutationFailure {
     /// An exact keyed retry of a committed change, answered with its
     /// receipt (issue #425): this request wrote nothing and audits nothing.
     /// Only cluster mode binds a key.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
     Replayed(Box<Response>),
 }
 

@@ -42,11 +42,7 @@ pub struct OpenApiJsonBodyKey {
     pub required: bool,
 }
 
-impl OpenApiRequestShape {
-    pub fn is_empty(&self) -> bool {
-        self.query_params.is_empty() && self.json_body_keys.is_empty()
-    }
-}
+impl OpenApiRequestShape {}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct SchemaCoverageReport {

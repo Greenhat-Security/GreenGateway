@@ -73,7 +73,7 @@ pub struct CookieSessionValidator {
 }
 
 impl CookieSessionValidator {
-    #[allow(dead_code)] // Retained for direct callers and unit tests without provider metadata.
+    #[cfg(test)]
     pub fn new(
         cfg: CookieSessionAuthConfig,
         egress_client: Arc<EgressClient>,
@@ -100,11 +100,6 @@ impl CookieSessionValidator {
             principal_issuer,
             egress_client,
         })
-    }
-
-    #[allow(dead_code)] // Future session-admin hooks can evict a cached cookie value.
-    pub fn invalidate_session(&self, cookie_value: &str) {
-        self.cache.invalidate(&cache_key_for_cookie(cookie_value));
     }
 
     async fn introspect(
@@ -319,11 +314,6 @@ impl CookieSessionValidationCache {
             }
         }
         inner.insert(key, CacheEntry::new(value, now + self.ttl));
-    }
-
-    #[allow(dead_code)] // Called by the public invalidation hook above.
-    fn invalidate(&self, key: &str) {
-        self.inner_guard().remove(key);
     }
 
     fn inner_guard(&self) -> MutexGuard<'_, HashMap<String, CacheEntry<CachedSessionValidation>>> {

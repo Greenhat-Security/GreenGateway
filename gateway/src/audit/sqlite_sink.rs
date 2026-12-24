@@ -45,8 +45,12 @@ CREATE TABLE IF NOT EXISTS audit_events (
 );
 "#;
 
+/// `idx_audit_events_timestamp`, on the timestamp's text, is dropped from
+/// databases that have it: time filters read `timestamp_epoch_us` or
+/// `julianday(timestamp)`, so no query could use it, and every insert paid for
+/// it. An earlier version recreates it when it opens the database.
 const CREATE_INDEXES_SQL: &str = r#"
-CREATE INDEX IF NOT EXISTS idx_audit_events_timestamp ON audit_events(timestamp);
+DROP INDEX IF EXISTS idx_audit_events_timestamp;
 CREATE INDEX IF NOT EXISTS idx_audit_events_timestamp_epoch_us
     ON audit_events(timestamp_epoch_us);
 CREATE INDEX IF NOT EXISTS idx_audit_events_event_type ON audit_events(event_type);
@@ -1010,7 +1014,7 @@ mod tests {
             &connection,
             "idx_audit_events_timestamp_epoch_us"
         ));
-        assert!(index_exists(&connection, "idx_audit_events_timestamp"));
+        assert!(!index_exists(&connection, "idx_audit_events_timestamp"));
     }
 
     #[test]
@@ -1033,6 +1037,7 @@ mod tests {
             &connection,
             "idx_audit_events_timestamp_epoch_us"
         ));
+        assert!(!index_exists(&connection, "idx_audit_events_timestamp"));
 
         let promoted = connection
             .query_row(

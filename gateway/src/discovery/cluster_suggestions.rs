@@ -191,6 +191,7 @@ impl ClusterRuleSuggestionEngine {
         self.persist(planned).await
     }
 
+    #[cfg(test)]
     pub async fn list_suggestions(&self) -> Result<Vec<RuleSuggestion>, RuleSuggestionError> {
         self.suggestion_store.list_suggestions().await
     }

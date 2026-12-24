@@ -45,7 +45,6 @@ impl ActorKind {
 
     /// The kind a stored `actor_kind` value names, if it names one. Only the
     /// cluster-mode delivery projection reads stored kinds.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
     pub(crate) fn from_stored(value: &str) -> Option<Self> {
         [Self::Principal, Self::ServiceToken, Self::System]
             .into_iter()

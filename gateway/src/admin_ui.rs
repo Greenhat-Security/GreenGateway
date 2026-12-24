@@ -1,4 +1,6 @@
 //! admin ui boundary extracted from the application composition root.
+use std::borrow::Cow;
+
 use super::*;
 
 pub(super) async fn admin_ui_index(State(state): State<Arc<AppState>>) -> Response {
@@ -13,13 +15,14 @@ pub(super) async fn admin_ui_index(State(state): State<Arc<AppState>>) -> Respon
 pub(super) async fn admin_ui_asset(
     State(state): State<Arc<AppState>>,
     Path(path): Path<String>,
+    headers: HeaderMap,
 ) -> Response {
     record_request(ADMIN_UI_ROUTE);
 
     let asset_path = path.trim_start_matches('/');
     if !asset_path.is_empty() {
         if let Some(asset) = AdminUiAssets::get(asset_path) {
-            return embedded_asset_response(asset_path, asset);
+            return embedded_asset_response(asset_path, asset, &headers);
         }
     }
 
@@ -110,10 +113,34 @@ pub(super) fn html_attribute_value(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
-pub(super) fn embedded_asset_response(path: &str, asset: rust_embed::EmbeddedFile) -> Response {
-    (
+/// The encodings `admin-ui/vite.config.ts` stores beside each script and
+/// stylesheet, smallest first.
+const PRECOMPRESSED: [(&str, &str); 2] = [("br", ".br"), ("gzip", ".gz")];
+
+pub(super) fn embedded_asset_response(
+    path: &str,
+    asset: rust_embed::EmbeddedFile,
+    request_headers: &HeaderMap,
+) -> Response {
+    let encoded = PRECOMPRESSED
+        .into_iter()
+        .filter(|(encoding, _)| accepts_encoding(request_headers, encoding))
+        .find_map(|(encoding, suffix)| {
+            AdminUiAssets::get(&format!("{path}{suffix}")).map(|asset| (encoding, asset))
+        });
+    let (encoding, asset) = match encoded {
+        Some((encoding, asset)) => (Some(encoding), asset),
+        None => (None, asset),
+    };
+    let body = match asset.data {
+        Cow::Borrowed(data) => Bytes::from_static(data),
+        Cow::Owned(data) => Bytes::from(data),
+    };
+
+    let mut response = (
         [
             (header::CONTENT_TYPE, content_type_for_path(path)),
+            (header::VARY, HeaderValue::from_static("accept-encoding")),
             (
                 header::CONTENT_SECURITY_POLICY,
                 HeaderValue::from_static(ADMIN_UI_CONTENT_SECURITY_POLICY),
@@ -123,9 +150,48 @@ pub(super) fn embedded_asset_response(path: &str, asset: rust_embed::EmbeddedFil
                 HeaderValue::from_static(middleware::headers::PERMISSIONS_POLICY),
             ),
         ],
-        asset.data.into_owned(),
+        body,
     )
-        .into_response()
+        .into_response();
+    if let Some(encoding) = encoding {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_ENCODING, HeaderValue::from_static(encoding));
+    }
+    // The build puts a hash of the content in the name of everything under
+    // `assets/`, so a name never changes meaning. `index.html`, which names
+    // them, is never stored.
+    if path.starts_with("assets/") {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("max-age=31536000, immutable"),
+        );
+    }
+    response
+}
+
+/// Whether the request names `encoding` in `Accept-Encoding` without refusing
+/// it (`q=0`). A wildcard or an unreadable header gets the plain file, which
+/// every client can read.
+fn accepts_encoding(headers: &HeaderMap, encoding: &str) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|item| {
+            let mut parts = item.split(';').map(str::trim);
+            parts
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case(encoding))
+                && parts.all(|parameter| {
+                    parameter
+                        .split_once('=')
+                        .filter(|(name, _)| name.trim().eq_ignore_ascii_case("q"))
+                        .and_then(|(_, weight)| weight.trim().parse::<f32>().ok())
+                        .is_some_and(|weight| weight > 0.0)
+                })
+        })
 }
 
 pub(super) fn content_type_for_path(path: &str) -> HeaderValue {

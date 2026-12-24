@@ -6725,7 +6725,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::file_attributes#1",
-      "sha256": "7042b572848c1ee8185e5f9c47cecf5b3f0d539aea362eaaf6a1e6fcafe2b618",
+      "sha256": "33c0a8cd1f35ffd76b36159cc5bdb11fb7765e30208a4e87a099ccba13f046d9",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
@@ -7242,16 +7242,6 @@
     {
       "file": "gateway/src/admin_policy.rs",
       "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::admin_policy::PolicyMutationFailure#1",
-      "sha256": "478acbd74b0206b35d93293f72195446380558f9322c2e50b4440b93cc2139d7",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/admin_policy.rs",
-      "reasons": [
         "capability-import-or-glob"
       ],
       "scope": "gateway::admin_policy::document_change_to_completion#1",
@@ -7530,16 +7520,6 @@
       "purpose": "Audit/storage operations and instrumentation with existing shared backend authority."
     },
     {
-      "file": "gateway/src/audit/event.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::audit::event::POLICY_REPLAY_INTERRUPTED#1",
-      "sha256": "b4a586094188f2d52f5671213fa11bd6c55ca0fdd4d6f7c4562991865a583355",
-      "owner": "policy replay contexts (#243)",
-      "purpose": "Narrow cfg_attr(not(feature = \"postgres\"), allow(dead_code)) on the policy.replay_interrupted event name, which only cluster replay jobs record. An audit vocabulary entry; dead-code gating only, no transport or process capability."
-    },
-    {
       "file": "gateway/src/admin_policy_test_runs.rs",
       "reasons": [
         "capability-import-or-glob"
@@ -7708,26 +7688,6 @@
       "sha256": "a8baaee0f02a7cdc540d0ad536229b16c9a8cedefdcbc82c7a6e763e54448e74",
       "owner": "GreenGateway maintainers",
       "purpose": "Read bounded and verified binding and result records into the standalone job registry; no network operations."
-    },
-    {
-      "file": "gateway/src/admin_policy_replays.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::admin_policy_replays::ReplayJobState#1",
-      "sha256": "bfc5fdd54a86d3c56a28b4f489ea8f24ddea83ce058421cb6aebd52702ebc28b",
-      "owner": "policy replay contexts (#243)",
-      "purpose": "Narrow cfg_attr(not(feature = \"postgres\"), allow(dead_code)) on the interrupted job state, which only cluster replay jobs reach. Dead-code gating only; no transport or process capability."
-    },
-    {
-      "file": "gateway/src/admin_policy_replays.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::admin_policy_replays::ReplayJobEvidenceRefusal#1",
-      "sha256": "020aad7f73cd33d64b93c493e35538798a3661d6b587464840f9b985a08de036",
-      "owner": "policy replay contexts (#243)",
-      "purpose": "Narrow cfg_attr(not(feature = \"postgres\"), allow(dead_code)) on the evidence refusal for an unreadable cluster replay job store. Dead-code gating only; no transport or process capability."
     },
     {
       "file": "gateway/src/admin_policy_evidence.rs",
@@ -7928,16 +7888,6 @@
       "sha256": "9176b99ccc2d3c15ca388aec8f5865e042a159e642fb875215f56e10e4e7eafa",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
-    },
-    {
-      "file": "gateway/src/audit/query.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::audit::query::impl  AuditQueryStore::events_after#1",
-      "sha256": "323e531039c96df235ca56df707d0ca1c36702cb1cde911b23e8c2d480e308c1",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Audit/storage operations and instrumentation with existing shared backend authority."
     },
     {
       "file": "gateway/src/audit/query.rs",
@@ -8180,16 +8130,6 @@
       "purpose": "Audit/storage operations and instrumentation with existing shared backend authority."
     },
     {
-      "file": "gateway/src/auth/change_actor.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::auth::change_actor::impl  ActorKind::from_stored#1",
-      "sha256": "bdd791d1a53fcbb5367c2ab2fff92c125433b508697dd8e215ea00aa54bc4c2a",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Issue #425 parse of a stored actor_kind value against the closed vocabulary, read by the cluster-mode delivery projection. Its cfg_attr only allows dead code in builds without the postgres feature; pure string comparison, no I/O and no transport or process capability."
-    },
-    {
       "file": "gateway/src/auth/cookie_session_validator.rs",
       "reasons": [
         "unexpanded-macro"
@@ -8316,36 +8256,6 @@
       ],
       "scope": "gateway::auth::principal_directory::take_mutex_value#1",
       "sha256": "2529a37151a67d273e66d98720416d0bc5fe06dc124eb1dc2ffa309744be5014",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Authentication state or protocol handling; network requests consume the checked EgressClient API."
-    },
-    {
-      "file": "gateway/src/auth/service_token_validator.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::auth::service_token_validator::impl  ServiceTokenValidator::with_revision_source#1",
-      "sha256": "7a67a466cf416b91eaa1f8d7fc129da3783dce6de41ecaee54b49be668ca8692",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Authentication state or protocol handling; network requests consume the checked EgressClient API."
-    },
-    {
-      "file": "gateway/src/auth/service_token_validator.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::auth::service_token_validator::impl  ServiceTokenValidator::invalidate_all#1",
-      "sha256": "ce0b1e47ed977711498d3818eddd0bde0c7cc8dc91cf6b095e1789a90f66e34e",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Authentication state or protocol handling; network requests consume the checked EgressClient API."
-    },
-    {
-      "file": "gateway/src/auth/service_token_validator.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::auth::service_token_validator::impl  ServiceTokenVerificationCache::clear#1",
-      "sha256": "fe0d8986df6ec0897585ecfbd47137757681550170b8d5ab76b987efb8b1fee3",
       "owner": "GreenGateway maintainers",
       "purpose": "Authentication state or protocol handling; network requests consume the checked EgressClient API."
     },
@@ -8761,96 +8671,6 @@
       "purpose": "Reviewed for #242: records a missing admin client field as the Client variant of the validation result. The function checks presence, provider type and issuer using the supplied configuration."
     },
     {
-      "file": "gateway/src/config.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::config::impl  Config::tool_lease_ttl#1",
-      "sha256": "2ab8a6578bec47322cdddf20bf0d6630d947564243caa1f50e168ac33693e1dd",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/config.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::config::impl  Config::discovery_projector_lease_ttl#1",
-      "sha256": "fc97db6b0628516a66675cdb8807a994313aac0065c07e7e1d9b83d094aff62e",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/config.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::config::impl  Config::discovery_projector_poll_interval#1",
-      "sha256": "3dddb51ea3b2dfcd3d29d5d7ed42769a3247e8b1e13e76e1aa6b02a9e4d0595a",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/config.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::config::impl  Config::cluster_heartbeat_interval#1",
-      "sha256": "64668622101cab2fe6607c851ebdd1a52a6f3e1c65f20075a9804ca05db5e50f",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/config.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::config::impl  Config::cluster_member_stale_window#1",
-      "sha256": "6ac2a78e7aa95364fde9d46ae90d203e4b8f21a85d6066a9b442de07644749dd",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/config.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::config::impl  Config::readiness_probe_cache#1",
-      "sha256": "f3bd52e49119730052af81cfc37cbcf3c5482448d9aafacf2a7cc1122da88067",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/config.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::config::impl  Config::cluster_maintenance_interval#1",
-      "sha256": "2aebdf50d46fa0146a874f4aa780e7d1565e3c89689d618ba01dd86d7327612b",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/config.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::config::impl  Config::cluster_maintenance_lease_ttl#1",
-      "sha256": "fda1afb168291fb09b878130163db06bbd500de1f2fee334fe8ab7aa47f0592d",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/config.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::config::impl  Config::audit_postgres_retention#1",
-      "sha256": "914ed915b9f83fe7e23f1e6d7538b96ddbd5cdde759d472200bfa7fdecde45ab",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
       "file": "gateway-config/src/compiler.rs",
       "reasons": [
         "network-or-process-reference"
@@ -8955,8 +8775,8 @@
       "reasons": [
         "capability-import-or-glob"
       ],
-      "scope": "gateway::connections::control_plane::use super :: { aws_secret :: { provider_generation as aws_provider_generation , AwsProviderConfig , AwsProviderConfigError , AwsSecretsManagerProvider , AwsTransport , EgressAwsTransport , } , azure_secret :: { provider_generation as azure_provider_generation , AzureKeyVaultSecretProvider , AzureProviderConfig , AzureProviderConfigError , AzureTransport , EgressAzureTransport , } , gcp_secret :: { provider_generation as gcp_provider_generation , EgressGcpTransport , GcpProviderConfig , GcpProviderConfigError , GcpSecretManagerProvider , GcpTransport , } , kubernetes_secret :: { EgressKubernetesTransport , KubernetesProviderConfig , KubernetesProviderConfigError , KubernetesSecretProvider , KubernetesTransport , } , local_secret :: { committed_change , CollectionPrecondition , ItemPrecondition , LocalSecretError , LocalSecretKeyring , LocalSecretKeyringConfigError , LocalSecretManager , LocalSecretProvider , MasterKeyRotationProgress , } , managed_store :: ManagedConnectionStore , model :: { ConnectionAuthentication , ConnectionId , ConnectionWrite , MAX_CONCURRENT_REFRESHES , MAX_CONNECTIONS , } , projection :: { project_legacy_connections , LegacyConnectionProjection , LegacyProjectionError } , secret :: { configured_secret_generation_digest , OperatorAliasResolver , ResolvedSecret , SecretAliasMetadata , SecretProviderConfigError , SecretProviderKind , SecretPurpose , SecretResolveError , SecretResolveErrorKind , SecretResolver , } , status :: SafeConnectionStatus , store :: { CollectionCheck , ConnectionDependencyKind , ConnectionEtag , ConnectionStatusUpdate , ConnectionStore , ConnectionStoreError , SqliteConnectionStore , StoredConnection , } , vault_secret :: { provider_generation as vault_provider_generation , EgressVaultTransport , VaultKvV2SecretProvider , VaultProviderConfig , VaultProviderConfigError , VaultTransport , } , }#1",
-      "sha256": "e56ea49147f5d1e3053b573f05d8f8a85fb8644795d1108bca6f98815e89f077",
+      "scope": "gateway::connections::control_plane::use super :: { aws_secret :: { provider_generation as aws_provider_generation , AwsProviderConfig , AwsProviderConfigError , AwsSecretsManagerProvider , AwsTransport , EgressAwsTransport , } , azure_secret :: { provider_generation as azure_provider_generation , AzureKeyVaultSecretProvider , AzureProviderConfig , AzureProviderConfigError , AzureTransport , EgressAzureTransport , } , gcp_secret :: { provider_generation as gcp_provider_generation , EgressGcpTransport , GcpProviderConfig , GcpProviderConfigError , GcpSecretManagerProvider , GcpTransport , } , kubernetes_secret :: { EgressKubernetesTransport , KubernetesProviderConfig , KubernetesProviderConfigError , KubernetesSecretProvider , KubernetesTransport , } , local_secret :: { CollectionPrecondition , ItemPrecondition , LocalSecretError , LocalSecretKeyring , LocalSecretKeyringConfigError , LocalSecretManager , LocalSecretProvider , MasterKeyRotationProgress , } , managed_store :: ManagedConnectionStore , model :: { ConnectionAuthentication , ConnectionId , ConnectionWrite , MAX_CONCURRENT_REFRESHES , MAX_CONNECTIONS , } , projection :: { project_legacy_connections , LegacyConnectionProjection , LegacyProjectionError } , secret :: { configured_secret_generation_digest , OperatorAliasResolver , ResolvedSecret , SecretAliasMetadata , SecretProviderConfigError , SecretProviderKind , SecretPurpose , SecretResolveError , SecretResolveErrorKind , SecretResolver , } , status :: SafeConnectionStatus , store :: { CollectionCheck , ConnectionDependencyKind , ConnectionEtag , ConnectionStatusUpdate , ConnectionStore , ConnectionStoreError , SqliteConnectionStore , StoredConnection , } , vault_secret :: { provider_generation as vault_provider_generation , EgressVaultTransport , VaultKvV2SecretProvider , VaultProviderConfig , VaultProviderConfigError , VaultTransport , } , }#1",
+      "sha256": "64ee391a3d0032988ef0f30822d0eea6e3f593c8a4b3088aa64eeda0c26077d2",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     },
@@ -9083,6 +8903,16 @@
     {
       "file": "gateway/src/connections/local_secret.rs",
       "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::connections::local_secret::SecretChangeBinding#1",
+      "sha256": "07c7777017e5b7c214b34a416913c3e9fede522b5f1fd4caf92a7d2e0c14829d",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
+    },
+    {
+      "file": "gateway/src/connections/local_secret.rs",
+      "reasons": [
         "network-or-process-reference"
       ],
       "scope": "gateway::connections::local_secret::record_from_row#1",
@@ -9129,16 +8959,6 @@
       "sha256": "ac54e65b2c0996f354e206d909b401b959a5cf076d73a81198c308b31b23c266",
       "owner": "GreenGateway maintainers",
       "purpose": "Connection configuration, shared storage or checked provider/MCP protocol handling in this exact scope."
-    },
-    {
-      "file": "gateway/src/connections/mutation_approval.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::connections::mutation_approval::PrepareBinding#1",
-      "sha256": "f7a00d12225890c41ba76ff9fab12daecfb420e500c104e27155d07c6bceaef6",
-      "owner": "GreenGateway approval authority maintainers",
-      "purpose": "The standalone unused-field allowance describes a caller operation binding stored only by the PostgreSQL authority."
     },
     {
       "file": "gateway/src/connections/oauth.rs",
@@ -9313,16 +9133,6 @@
     {
       "file": "gateway/src/connections/pg_store.rs",
       "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::connections::pg_store::impl  PostgresConnectionStore::exported_statuses#1",
-      "sha256": "ef93f80edff49c58187e29fb38619f968e4b4a39ccec97680cd191ed540a42fb",
-      "owner": "GreenGateway maintainers",
-      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
-    },
-    {
-      "file": "gateway/src/connections/pg_store.rs",
-      "reasons": [
         "network-or-process-reference"
       ],
       "scope": "gateway::connections::pg_store::impl  PostgresConnectionStore::validate_within#1",
@@ -9363,11 +9173,10 @@
     {
       "file": "gateway/src/connections/pg_store.rs",
       "reasons": [
-        "network-or-process-reference",
-        "unexpanded-attribute"
+        "network-or-process-reference"
       ],
       "scope": "gateway::connections::pg_store::exported_status_rows#1",
-      "sha256": "bda3c7a61c00eebcd5e4ccc35b1c3eca7e9637eaa6605ce437f024ab2cf6a1e0",
+      "sha256": "e3943e47f40577e18c29776d3fc53086f4252fa29abab6405ce8246aefab3afa",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
@@ -10927,66 +10736,6 @@
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     },
     {
-      "file": "gateway/src/ha.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::ha::impl  ClusterReadiness::new#1",
-      "sha256": "56703fb648fbb1cfef275f5a14f9459eb2e42a6588a38ab26043f1a90e42e103",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/ha.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::ha::impl  ClusterReadiness::record_fingerprint_agreement#1",
-      "sha256": "e05aa1dfc746872aaa505b12ce8a3d1acc332a9fc5f2c24275a94c4f2fc218fd",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/ha.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::ha::impl  ClusterReadiness::record_contract_fenced#1",
-      "sha256": "4dc9fa21fb3f11387bacef1de3f7190b8279dbb5b316b08aeb5b8d688792e957",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/ha.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::ha::impl  ClusterReadiness::record_heartbeat_success#1",
-      "sha256": "166040cbb77d6455ac89dc196007d5debcc0b7e1ea49959332118b675ebc6240",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/ha_status.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::ha_status::AuthorityObservation#1",
-      "sha256": "a4168ecbc8833043ee7633f4e9193e97c7b989a5e3b8521123474bd452a9711f",
-      "owner": "GreenGateway maintainers",
-      "purpose": "HA readiness outcome data and its existing cfg_attr annotation; adds an explicit incompatible-history result without constructing transport or changing attribute behavior."
-    },
-    {
-      "file": "gateway/src/ha_status.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::ha_status::impl  ReadinessProbe::new#1",
-      "sha256": "3502ac390e1ecf26bddecb6a70e79df0c6ba582803fe67aac73806c298a14111",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
       "file": "gateway/src/ha_status.rs",
       "reasons": [
         "network-or-process-reference"
@@ -11800,16 +11549,6 @@
     {
       "file": "gateway/src/middleware/observation.rs",
       "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::middleware::observation::CLUSTER_CONFORMANCE_REFRESH_INTERVAL#1",
-      "sha256": "c62e976322ece950608d3ff4b82cad08f20a1e842cf7ca8705a2407d7b64bf84",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/middleware/observation.rs",
-      "reasons": [
         "unexpanded-macro"
       ],
       "scope": "gateway::middleware::observation::impl  InFlightRequestGuard::enter#1",
@@ -11840,21 +11579,10 @@
     {
       "file": "gateway/src/middleware/observation.rs",
       "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::middleware::observation::impl  SchemaConformanceState::from_config_cluster#1",
-      "sha256": "5de469c2f322b46988461f3113003040500f96283a0d3e01056f69af204eedee",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/middleware/observation.rs",
-      "reasons": [
-        "capability-in-macro-input",
-        "unexpanded-attribute"
+        "capability-in-macro-input"
       ],
       "scope": "gateway::middleware::observation::spawn_cluster_conformance_refresher#1",
-      "sha256": "2599f19fc482be175583f24236f4ae2df95403e1f7a0bb41510d39e79a58faac",
+      "sha256": "29274053d9868c2c0e589d57a69fbf43f30377255c2b01287fc648e3b9a3be22",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
@@ -11877,16 +11605,6 @@
       "sha256": "baa369a0fd9a9427b084978f8adea76216c39b7b826078e11135881dae91e980",
       "owner": "GreenGateway maintainers",
       "purpose": "Issue #243 policy clock: the system clock in production and a test-only fixed clock behind #[cfg(test)]; derive and cfg attributes only, no transport, provider, resolver or process authority."
-    },
-    {
-      "file": "gateway/src/middleware/rate_limit.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::middleware::rate_limit::PolicyMatch#1",
-      "sha256": "9bf9b847a71d294575cfd36a034e4d6318e6acadec763449eda2ae6bb0258302",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
     {
       "file": "gateway/src/middleware/rate_limit.rs",
@@ -11949,16 +11667,6 @@
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
     {
-      "file": "gateway/src/middleware/rate_limit.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::middleware::rate_limit::limiter_unavailable#1",
-      "sha256": "719f5e8a7bfc1cde31730a95c00ea808ac93477777f1a5532d95dadd0d55b0ad",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
       "file": "gateway/src/middleware/rbac.rs",
       "reasons": [
         "unexpanded-macro"
@@ -11967,16 +11675,6 @@
       "sha256": "52c9064f3d4f13e9d546f3bb9eff8f858efcfa91967cc085736d4131712a0c06",
       "owner": "GreenGateway maintainers",
       "purpose": "Issue #422 tool-lane cutover: the PINNED_POLICY task-local (static PINNED_POLICY: Arc<RbacPolicyState>) is now unconditional instead of postgres-only, so with_request_policy_snapshot and the tool runtime can pin one in-process policy snapshot for a check or an invocation in standalone mode too; doc rewritten. It changes which policy snapshot reads observe, not transport: no I/O and no network, provider, resolver or process authority."
-    },
-    {
-      "file": "gateway/src/middleware/rbac.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::middleware::rbac::RbacPolicyState#1",
-      "sha256": "2410eb116827f9fdee5881d98962cc01594fb3ebfba59b5d86a1e99b72251557",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Issue #422 structural attribution: the pre-cutover permission engine (engine) and route vector (routes) join the direct-rule matcher as #[cfg(test)] fields kept only for the frozen differential oracles, so serving snapshots carry only the compiled policy, whose own routes, direct rules and permission engine every HTTP and tool-lane decision, audit attribution and management permission reads. cfg gating and doc comments only; no field, client, socket, TLS, DNS or header authority is added. Reviewed for #243 (decision facts): each snapshot also holds decision_identity, an Arc of the installed policy's ETag, semantic digest and element ids computed once at install; plain data that adds no client, socket, TLS, DNS or header authority."
     },
     {
       "file": "gateway/src/middleware/rbac.rs",
@@ -12123,18 +11821,8 @@
       "reasons": [
         "unexpanded-attribute"
       ],
-      "scope": "gateway::policy_eval::PolicyAuthority#1",
-      "sha256": "2db6decc10b3987419848230b4218411a432077ecfb8f0ff5adae61cb3a53648",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Narrow dead-code expectation for the PostgreSql authority variant in non-test builds without the postgres feature. Feature-gated cluster authority only; no new network, process or store capability."
-    },
-    {
-      "file": "gateway/src/policy_eval/mod.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
       "scope": "gateway::policy_eval::PolicyDigest#1",
-      "sha256": "c4e2c2461e37ec91028dc994b40cce79706b53ab765fe6b873ce5a240567bd47",
+      "sha256": "245a004e4a86129e399eb3f04aeee0fa22966ebae99aea99dcda3f5ee0c4896a",
       "owner": "GreenGateway maintainers",
       "purpose": "Narrow cfg_attr(not(test), expect(dead_code)) for the existing offline analysis or rate-selection contract pending its separate adapter. Replaces the policy evaluator module-wide allowance; no transport or process capability is introduced."
     },
@@ -12164,7 +11852,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::policy_eval::EvaluationError#1",
-      "sha256": "188b4f6cee35138742cfe96af0a09904e768b365ed193b785eb72c4b343c2625",
+      "sha256": "ec8475c9caad332890d53e6ffc802a7d151fa42e83c94547b4f9c926e38f2d6b",
       "owner": "GreenGateway maintainers",
       "purpose": "Narrow cfg_attr(not(test), expect(dead_code)) for the existing offline analysis or rate-selection contract pending its separate adapter. Replaces the policy evaluator module-wide allowance; no transport or process capability is introduced."
     },
@@ -12760,7 +12448,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::proxy::RequestBodyMode#1",
-      "sha256": "b3f6447ea69dcc29e262f999e6a207491853b7c62a52dc3b6be95b1dfb8dee6f",
+      "sha256": "d0b23dbabdf270a5e0fe51fda4ca756838c5b59e25ec03e3bdece9bff5c0ab1d",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
@@ -12800,7 +12488,7 @@
         "capability-in-macro-input"
       ],
       "scope": "gateway::rbac::policy::temp_policy_file_name#1",
-      "sha256": "bb080ff83476544ea8ef58c08ac706237cbec29ecc0f7312f1a933df6f0dbcf9",
+      "sha256": "01c1dd9983d3f7f0b855d173bf59a69775b22493b81b75e12244c8be0cf8a527",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing application transport references or syntax in this exact item; new or changed authority requires explicit review."
     },
@@ -12893,16 +12581,6 @@
       "sha256": "c4f4d3979af46bfe535f5e660057fd04ac5f6f91a8205d5b6a44c32b15ff6396",
       "owner": "GreenGateway maintainers",
       "purpose": "Audit/storage operations and instrumentation with existing shared backend authority."
-    },
-    {
-      "file": "gateway/src/storage/change_evidence.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::storage::change_evidence::DocumentAction#1",
-      "sha256": "4edae494041651164ea43a93d09e06b129d3ef3ada50e9292fea8a0b4127b007",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Closed action vocabulary of document change evidence; its derive/cfg_attr attributes add no transport capability (issue #425)."
     },
     {
       "file": "gateway/src/storage/migrations.rs",
@@ -13185,16 +12863,6 @@
       "purpose": "Lock-poison recovery counter for the standalone stored policy test suite SQLite connection; metrics instrumentation only, no network, process or HTTP authority."
     },
     {
-      "file": "gateway/src/storage/policy_tests.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::storage::policy_tests::PolicyTestSuiteCommitError#1",
-      "sha256": "16316c907341e41531efa724b3484e2ee5730d75eb6a44f5ef8a5b5ffd7d5b2c",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
       "file": "gateway/src/storage/postgres.rs",
       "reasons": [
         "capability-import-or-glob"
@@ -13280,7 +12948,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres::impl  PostgresFoundation::pool#1",
-      "sha256": "30c49eaa94adb1b3f79cd8db21e2adedc8e2834300da15bf5990f65acc5cec84",
+      "sha256": "071e1216218950305d6e04e87d3ee1d1b125551f10778b99f5ade6340f1fbaae",
       "owner": "GreenGateway maintainers",
       "purpose": "Operator-configured PostgreSQL foundation: verified connector, bounded shared pool and connection lifecycle."
     },
@@ -14240,26 +13908,6 @@
     {
       "file": "gateway/src/storage/postgres_discovery_read.rs",
       "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::storage::postgres_discovery_read::impl  PostgresDiscoveryReadStore::exported_signals#1",
-      "sha256": "9ab2610c18117888bc71ad9cefbfdd81e06eb15abe57faa1af5edca8ac391033",
-      "owner": "GreenGateway maintainers",
-      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
-    },
-    {
-      "file": "gateway/src/storage/postgres_discovery_read.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::storage::postgres_discovery_read::impl  PostgresDiscoveryReadStore::exported_reviews#1",
-      "sha256": "49e1dbe0915950a1404f637a893480a241863156a5904e3795a9ebd6ee05a492",
-      "owner": "GreenGateway maintainers",
-      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
-    },
-    {
-      "file": "gateway/src/storage/postgres_discovery_read.rs",
-      "reasons": [
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_discovery_read::set_endpoint_review_transaction#1",
@@ -14723,7 +14371,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_membership::impl  PostgresMembershipStore::sweep_stale_with#1",
-      "sha256": "6ed5f9558aba50beefe43e41fa851bc1d45a771bd8a441e74b5fe285cac0679c",
+      "sha256": "d83478b5f40a5167ba084180913ab8693bbe4549efbe977b93988896dbfd5a6f",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
@@ -14733,7 +14381,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_membership::impl  PostgresMembershipStore::sweep_stale_with_inner#1",
-      "sha256": "68676d1b204dbe251c0cc789a18c2886039fd21a761bfaec3a219998fbaa068a",
+      "sha256": "500d0ab35065b7d48f265d709dc53e9ce645f0bdebfd37f2b430e68f1242f125",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
@@ -15463,7 +15111,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_service_tokens::_assert_to_sql#1",
-      "sha256": "426f5ecbdcbf492a3a2bb1a62a1ce3e5c9cebaf48bbf8ac1e601262dcc0dd25a",
+      "sha256": "eae9923e50cfe6e043594c99ca3ede8c6d8cf1d949fcc377fd7bd23dc899c699",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
@@ -15640,16 +15288,6 @@
     {
       "file": "gateway/src/storage/mod.rs",
       "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::storage::impl  RepositoryErrorKind::metric_label#1",
-      "sha256": "39c19bc0eb8e45f17c739310bab575ad397194b9541275a25449d6f3bbbac9aa",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Audit/storage operations and instrumentation with existing shared backend authority."
-    },
-    {
-      "file": "gateway/src/storage/mod.rs",
-      "reasons": [
         "unexpanded-macro"
       ],
       "scope": "gateway::storage::record_standalone_evidence_failure#1",
@@ -15710,52 +15348,12 @@
     {
       "file": "gateway/src/tools/definitions.rs",
       "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::tools::definitions::impl  ToolRegistry::validate_local_definitions#1",
-      "sha256": "1287dbffd1d67c314aef820bd460c0cd85672e84cc9c50697f36a34d9980914d",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/tools/definitions.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::tools::definitions::impl  ToolRegistry::install_local_definitions#1",
-      "sha256": "7985a3d312618b2df067b032acaa1e826cde26bbe85207c44fce62bfb681cf8f",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/tools/definitions.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::tools::definitions::impl  ToolRegistry::install_local_definitions_with#1",
-      "sha256": "d7bd6fd70540ac18592defe4e4ee55fd993c60524c32a8f9f196a36abbc246e5",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/tools/definitions.rs",
-      "reasons": [
         "capability-in-macro-input"
       ],
       "scope": "gateway::tools::definitions::tool_registry_file_watch_loop#1",
       "sha256": "ddf69fbc251c8a9a7eab34894b273b9d43027b11f1ae1e5ba7df0ffded17666c",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing application transport references or syntax in this exact item; new or changed authority requires explicit review."
-    },
-    {
-      "file": "gateway/src/tools/definitions.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::tools::definitions::tools_document_from_file#1",
-      "sha256": "05d742e7a9bb701ef58372e3a22e98fbe2a412abdcaa26b33e7c3e26d6920a13",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
     {
       "file": "gateway/src/tools/definitions.rs",
@@ -15834,16 +15432,6 @@
       ],
       "scope": "gateway::tools::executor::impl  ToolExecutionPrecondition::new#1",
       "sha256": "dad0335c5e8cf353ad9ad8ef739181b7c6dca11358ac8c539d68a516f2d00558",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
-    },
-    {
-      "file": "gateway/src/tools/lease.rs",
-      "reasons": [
-        "unexpanded-attribute"
-      ],
-      "scope": "gateway::tools::lease::LeaseAttempt#1",
-      "sha256": "0379988cd7815fff0c20f7bc7c7cb5ea7bd85dc6ca25f822e8269f0dcf69e689",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
@@ -16548,7 +16136,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::tools::runtime::ToolInvocationSource#1",
-      "sha256": "5fbf9be092bd58b850339de52f42f01d377fc17e4a78f881b4248454815eb31b",
+      "sha256": "e10239163f9af9fbe9b6aee247d9aae761af60ebd521b30e443ecc352eb0c4c1",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
@@ -16558,7 +16146,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::tools::runtime::ToolInvocationContext#1",
-      "sha256": "2f2c5b650d0b8638bb2e8beb879a629376a5cac97a76404347c6384af459ffbc",
+      "sha256": "8650a9aabdb3062b8b7404248d4d5b14e226a66bda49ca4850feac1366d81d1b",
       "owner": "GreenGateway maintainers",
       "purpose": "Issue #243 tool invocation context: carries the canonical client address the call entered with (Option<std::net::IpAddr>, a value set by the MCP and admin playground entry points) as the policy fact a source_network condition reads; a data field that adds no network, process or transport capability. Reviewed for #243 (scope and claim matchers): two more data fields, scopes (Option<Vec<String>>) and verified_claims (Vec<auth::VerifiedClaim>), carry the authenticated principal's verified scopes and allowlisted claims as policy facts; values only, never audited, signed or sent upstream, and no network, process or transport capability."
     },
@@ -16779,7 +16367,7 @@
         "capability-import-or-glob"
       ],
       "scope": "gateway::owner_only::options#1",
-      "sha256": "c06ecadbb833db7347943ae73a370e9de80a847c708b53052b36dcbda84fe791",
+      "sha256": "187943d7088583b601236f0322b0d6d685d6570198f594f18ce91261945cfdf3",
       "owner": "GreenGateway maintainers",
       "purpose": "Imports the Unix open-mode trait to create record files 0600; opens files only, no network or process."
     },

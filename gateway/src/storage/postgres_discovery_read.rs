@@ -118,7 +118,6 @@ impl PostgresDiscoveryReadStore {
     /// `DiscoveryQueryStore::exported_signals`. `list_signals` decodes into
     /// [`Signal`], which drops `target_key`; the import's validation pass
     /// (issue #241, PR 15, step 8) compares the rows.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
     pub(crate) async fn exported_signals(&self) -> Result<Vec<RawSignal>, DiscoveryQueryError> {
         let operation = OPERATION_EXPORT_SIGNALS;
         let client = self.client().await?;
@@ -140,7 +139,6 @@ impl PostgresDiscoveryReadStore {
     /// pass with one export shape. Cleared reviews are included -- a row
     /// with no `reviewed_at` still carries the revision a conditional write
     /// must expect.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
     pub(crate) async fn exported_reviews(
         &self,
     ) -> Result<Vec<ExportedEndpointReview>, DiscoveryQueryError> {

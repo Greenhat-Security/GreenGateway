@@ -367,7 +367,7 @@ pub enum BodyMappingMode {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ToolsFile {
-    #[allow(dead_code)]
+    #[allow(dead_code)] // Required in the file; its value is checked before this parse.
     schema_version: String,
     #[serde(default)]
     tools: Vec<ToolDefinition>,

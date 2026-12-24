@@ -16,7 +16,6 @@ use crate::config::Config;
 /// Open options that create a missing file `0600` on Unix. An existing file
 /// keeps the mode its operator gave it.
 pub(crate) fn options() -> OpenOptions {
-    #[allow(unused_mut)]
     let mut options = OpenOptions::new();
     #[cfg(unix)]
     {

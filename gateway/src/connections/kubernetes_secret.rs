@@ -515,10 +515,6 @@ impl KubernetesSecretProvider {
         })
     }
 
-    pub fn alias_ids(&self) -> BTreeSet<String> {
-        self.aliases.keys().cloned().collect()
-    }
-
     fn identity_guard(&self) -> MutexGuard<'_, KubernetesIdentityState> {
         match self.identity.lock() {
             Ok(guard) => guard,

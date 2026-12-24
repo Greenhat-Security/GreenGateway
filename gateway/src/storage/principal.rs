@@ -2,10 +2,11 @@
 
 use async_trait::async_trait;
 
+#[cfg(test)]
+use crate::auth::principal_directory::PrincipalObservation;
 use crate::auth::principal_directory::{
     PrincipalDirectory, PrincipalDirectoryKey, PrincipalDirectoryListFilters,
     PrincipalDirectoryListPage, PrincipalDirectoryQueryError, PrincipalDirectoryRecord,
-    PrincipalObservation,
 };
 
 use super::{
@@ -23,10 +24,7 @@ use super::{
 /// semantics are testable against any backend and reusable for import.
 #[async_trait]
 pub trait PrincipalDirectoryStore: Send + Sync {
-    #[allow(dead_code)] // Production ingestion stays on the queued observe/flush path;
-                        // this method pins the merge semantics as part of the contract for the
-                        // PostgreSQL implementations (PR 11) and the import workflow, and the
-                        // contract tests exercise it.
+    #[cfg(test)]
     async fn upsert_principals(
         &self,
         observations: &[PrincipalObservation],
@@ -49,6 +47,7 @@ pub trait PrincipalDirectoryStore: Send + Sync {
 /// are unchanged.
 #[async_trait]
 impl PrincipalDirectoryStore for PrincipalDirectory {
+    #[cfg(test)]
     async fn upsert_principals(
         &self,
         observations: &[PrincipalObservation],

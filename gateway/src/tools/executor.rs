@@ -150,7 +150,6 @@ pub(crate) struct ToolConnectionRuntimes {
     pub(crate) openapi_catalog: Option<OpenApiConnectionCatalogRuntime>,
 }
 
-#[allow(dead_code)] // Issue #33 will call this from the MCP endpoint.
 #[derive(Clone)]
 pub struct ToolExecutor {
     registry: ToolRegistry,
@@ -186,7 +185,6 @@ pub(crate) struct ServedToolDefinition<'a> {
     enum_sources_available: bool,
 }
 
-#[allow(dead_code)] // Issue #33 will expose executor errors to callers.
 #[derive(Debug)]
 pub enum ToolExecutorError {
     MissingUpstreamUrl,
@@ -879,7 +877,6 @@ struct ValidatorCacheKey {
 }
 
 impl ToolExecutor {
-    #[allow(dead_code)] // Issue #33 will construct this during app startup.
     pub fn from_config(
         config: &Config,
         registry: ToolRegistry,
@@ -920,7 +917,7 @@ impl ToolExecutor {
         )
     }
 
-    #[allow(dead_code)] // Tests and future app wiring construct the executor directly.
+    #[cfg(test)]
     pub fn new(
         registry: ToolRegistry,
         runtime: ToolRuntime,
@@ -1058,7 +1055,6 @@ impl ToolExecutor {
         })
     }
 
-    #[allow(dead_code)] // Issue #33 will call this from the MCP endpoint.
     pub async fn execute(
         &self,
         tool_name: &str,

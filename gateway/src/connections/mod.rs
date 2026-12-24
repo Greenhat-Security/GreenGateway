@@ -7,8 +7,6 @@
 //! revision-bound managed OpenAPI catalogs; the remaining protocol migrations
 //! stay isolated to their named issue #240 slices.
 
-#![allow(dead_code)]
-
 pub mod admin;
 pub mod aws_secret;
 pub mod azure_secret;

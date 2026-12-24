@@ -1,6 +1,6 @@
 use crate::auth::Principal;
 
-use super::conditions::{CompiledCondition, PolicyFacts, Truth, UNCAPTURED_FACTS};
+use super::conditions::{CompiledCondition, PolicyFacts, Truth};
 use super::rule::{
     PrincipalMatch, PrincipalMatcher, Rule, RuleAction, RuleDispatchKind, RuleDispatchMatcher,
 };
@@ -148,8 +148,14 @@ impl RuleMatcher {
         principal: Option<&Principal>,
         dispatch_context: RuleDispatchContext<'_>,
     ) -> Option<RuleDecision> {
-        self.scan_with_dispatch(method, path, principal, dispatch_context, &UNCAPTURED_FACTS)
-            .decided()
+        self.scan_with_dispatch(
+            method,
+            path,
+            principal,
+            dispatch_context,
+            &super::conditions::UNCAPTURED_FACTS,
+        )
+        .decided()
     }
 
     /// The first rule in source order that matches an HTTP request against
@@ -197,8 +203,14 @@ impl RuleMatcher {
         principal: Option<&Principal>,
         dispatch_context: RuleDispatchContext<'_>,
     ) -> Option<RuleDecision> {
-        self.scan_denies_with_dispatch(method, path, principal, dispatch_context, &UNCAPTURED_FACTS)
-            .decided()
+        self.scan_denies_with_dispatch(
+            method,
+            path,
+            principal,
+            dispatch_context,
+            &super::conditions::UNCAPTURED_FACTS,
+        )
+        .decided()
     }
 
     /// The first dispatch-compatible deny, ignoring every other rule.
@@ -237,7 +249,7 @@ impl RuleMatcher {
             principal,
             dispatch_context,
             denies_only,
-            &UNCAPTURED_FACTS,
+            &super::conditions::UNCAPTURED_FACTS,
         )
         .decided()
     }
@@ -319,7 +331,7 @@ impl RuleMatcher {
         tool_name: &str,
         principal: Option<&Principal>,
     ) -> Option<RuleDecision> {
-        self.scan_tool(tool_name, principal, &UNCAPTURED_FACTS)
+        self.scan_tool(tool_name, principal, &super::conditions::UNCAPTURED_FACTS)
             .decided()
     }
 
@@ -358,21 +370,6 @@ fn first_match<'a>(rules: impl Iterator<Item = (&'a CompiledRule, Truth)>) -> Ru
         }
     }
     RuleScan::NoMatch
-}
-
-pub(super) fn rule_matches(
-    rule: &Rule,
-    method: &str,
-    path: &str,
-    principal: Option<&Principal>,
-) -> bool {
-    CompiledRule::new(0, rule).http_truth(
-        method,
-        path,
-        principal,
-        RuleDispatchContext::contextless(),
-        &UNCAPTURED_FACTS,
-    ) == Truth::True
 }
 
 /// Standalone method matcher reusing the hardened, anchored implementation

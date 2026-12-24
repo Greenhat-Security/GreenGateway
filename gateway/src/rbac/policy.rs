@@ -23,10 +23,8 @@ pub use gateway_config::rbac::policy::*;
 use super::rule::principal_identity_matches;
 use crate::{auth::Principal, config::Config};
 
-#[allow(dead_code)]
 const TEMP_FILE_CREATE_ATTEMPTS: u8 = 16;
 
-#[allow(dead_code)]
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Reading a policy from its file, and writing one back.
@@ -175,7 +173,6 @@ fn policy_file_too_large(path: &Path) -> PolicyError {
     }
 }
 
-#[allow(dead_code)]
 fn persist_policy_bytes_with_rename<F>(
     path: &Path,
     contents: &[u8],
@@ -206,7 +203,6 @@ where
 /// Gives the replacement the mode the operator gave the policy file, so that an
 /// edit through the admin API does not make a restricted file readable by every
 /// account of the host. A file system without modes changes nothing.
-#[allow(dead_code)]
 fn keep_policy_file_mode(path: &Path, replacement: &fs::File) {
     let Ok(current) = fs::metadata(path) else {
         return;
@@ -216,7 +212,6 @@ fn keep_policy_file_mode(path: &Path, replacement: &fs::File) {
     }
 }
 
-#[allow(dead_code)]
 fn create_temp_policy_file(path: &Path) -> Result<(PathBuf, fs::File), PolicyError> {
     let parent = path
         .parent()
@@ -256,7 +251,6 @@ fn create_temp_policy_file(path: &Path) -> Result<(PathBuf, fs::File), PolicyErr
     ))
 }
 
-#[allow(dead_code)]
 fn temp_policy_file_name(file_name: &std::ffi::OsStr) -> OsString {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -269,14 +263,12 @@ fn temp_policy_file_name(file_name: &std::ffi::OsStr) -> OsString {
     temp_file_name
 }
 
-#[allow(dead_code)]
 fn write_policy_file_contents(file: &mut fs::File, contents: &[u8]) -> io::Result<()> {
     file.write_all(contents)?;
     file.flush()?;
     file.sync_all()
 }
 
-#[allow(dead_code)]
 fn policy_write_error(path: &Path, temp_path: Option<&Path>, source: io::Error) -> PolicyError {
     PolicyError::Write {
         path: path.to_owned(),
@@ -285,7 +277,6 @@ fn policy_write_error(path: &Path, temp_path: Option<&Path>, source: io::Error) 
     }
 }
 
-#[allow(dead_code)]
 fn remove_temp_policy_file(path: &Path, temp_path: &Path) {
     if let Err(err) = fs::remove_file(temp_path) {
         tracing::warn!(

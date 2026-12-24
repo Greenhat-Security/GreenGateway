@@ -274,12 +274,6 @@ impl OAuthClientCredentialsRuntime {
         self
     }
 
-    #[cfg(test)]
-    fn with_clock(mut self, clock: Arc<dyn OAuthClock>) -> Self {
-        self.cache = Arc::new(OAuthTokenCache::new(clock));
-        self
-    }
-
     pub(crate) async fn access_token(
         &self,
         binding: &OAuthBinding,

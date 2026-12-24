@@ -21,7 +21,7 @@ use crate::metrics::{
 pub(super) const CLIENT_CACHE_MAX_ENTRIES: usize = 128;
 pub(super) const CLIENT_CACHE_IDLE_TTL: Duration = Duration::from_secs(5 * 60);
 pub(super) const CLIENT_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
-pub(super) const CLIENT_POOL_MAX_IDLE_PER_HOST: usize = 8;
+pub(super) const CLIENT_POOL_MAX_IDLE_PER_HOST: usize = 64;
 pub(super) const CLIENT_TCP_KEEPALIVE: Duration = Duration::from_secs(30);
 
 const CLIENT_CACHE_SHARDS: usize = 16;

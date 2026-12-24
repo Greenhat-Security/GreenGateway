@@ -56,7 +56,6 @@ impl ServiceTokenValidator {
     }
 
     /// Bind the validator to the shared security revision (cluster mode).
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // Only cluster mode has a source.
     pub fn with_revision_source(mut self, source: Arc<dyn AuthRevisionSource>) -> Self {
         self.revision_source = Some(source);
         self
@@ -70,7 +69,6 @@ impl ServiceTokenValidator {
     /// when the service-token resource moved; the per-request revision
     /// check is what makes correctness not depend on it, this keeps stale
     /// entries from lingering until their TTL.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // Called by the cluster reconciler.
     pub fn invalidate_all(&self) {
         self.cache.clear();
     }
@@ -224,7 +222,6 @@ impl ServiceTokenVerificationCache {
             .and_then(|entry| entry.fresh_value(now))
     }
 
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // Reached through `invalidate_all`.
     fn clear(&self) {
         let mut inner = self.inner_guard();
         self.generation.fetch_add(1, Ordering::SeqCst);

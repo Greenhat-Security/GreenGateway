@@ -107,7 +107,6 @@ pub(crate) async fn with_pinned_tools<F: std::future::Future>(
     PINNED_TOOLS.scope(state, future).await
 }
 
-#[allow(dead_code)] // Future MCP executor and admin surfaces will query this registry state.
 pub(crate) struct ToolRegistryState {
     tools: BTreeMap<String, Arc<ToolDefinition>>,
     local_definitions: Vec<ToolDefinition>,
@@ -134,12 +133,12 @@ pub enum LaneConflicts {
 }
 
 impl ToolRegistry {
-    #[allow(dead_code)] // Exposed for callers that intentionally run without TOOLS_FILE.
+    #[cfg(test)]
     pub fn disabled() -> Self {
         Self::from_definitions_with_audit(Vec::new(), None)
     }
 
-    #[allow(dead_code)] // Future callers without audit wiring can construct the registry from Config.
+    #[cfg(test)]
     pub fn from_config(config: &Config) -> Result<Self, ToolRegistryError> {
         match config.tools_file.as_deref() {
             Some(path) => Self::from_file(path),
@@ -164,7 +163,7 @@ impl ToolRegistry {
         }
     }
 
-    #[allow(dead_code)] // Tests and future startup variants load registries directly from files.
+    #[cfg(test)]
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, ToolRegistryError> {
         let definitions = definitions_from_file(path.as_ref())?;
         Ok(Self::from_definitions_with_audit(definitions, None))
@@ -189,7 +188,6 @@ impl ToolRegistry {
         }
     }
 
-    #[allow(dead_code)] // Useful for API-side validation without a temporary file.
     pub fn from_json_value(value: Value) -> Result<Self, ToolRegistryError> {
         let definitions = definitions_from_json_value(value, None)?;
         Ok(Self::from_definitions_with_audit(definitions, None))
@@ -213,12 +211,10 @@ impl ToolRegistry {
         Arc::clone(&self.state)
     }
 
-    #[allow(dead_code)] // Future MCP call handling will query by tool name.
     pub fn get(&self, name: &str) -> Option<Arc<ToolDefinition>> {
         self.effective_state().tools.get(name).cloned()
     }
 
-    #[allow(dead_code)] // Future MCP list-tools handling will expose registry contents.
     pub fn list(&self) -> Vec<Arc<ToolDefinition>> {
         self.effective_state().tools.values().cloned().collect()
     }
@@ -670,9 +666,6 @@ impl ToolRegistry {
     /// commits the candidate to the authority between this validation and
     /// [`ToolRegistry::install_local_definitions`]; the install
     /// re-validates against the lanes current at install time.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // Only the
-                                                             // cluster-mode register path calls it; the file path validates inside
-                                                             // `replace_local_definitions_with_persist`.
     pub fn validate_local_definitions(
         &self,
         local_definitions: &[ToolDefinition],
@@ -700,8 +693,6 @@ impl ToolRegistry {
     /// (managed lanes may have moved since validation) and swaps. A
     /// rejected install keeps the existing registry active -- fail
     /// closed, exactly like a rejected file reload.
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // Only the
-                                                             // cluster-mode register path and the tools reconciler call it.
     pub fn install_local_definitions(
         &self,
         local_definitions: Vec<ToolDefinition>,
@@ -709,7 +700,6 @@ impl ToolRegistry {
         self.replace_local_definitions_with(local_definitions, LaneConflicts::Refuse)
     }
 
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))] // The cluster reconciler's install.
     pub fn install_local_definitions_with(
         &self,
         local_definitions: Vec<ToolDefinition>,
@@ -758,8 +748,7 @@ impl ToolRegistry {
     /// The currently installed local lane (the document-owned tools), in
     /// document order. Tests and cluster wiring observe reconciliation
     /// through this; serving paths use the merged snapshot.
-    #[allow(dead_code)] // Read by the cluster-mode tests; a production
-                        // consumer (cluster status) arrives with #241 PR 14.
+    #[cfg(test)]
     pub fn current_local_definitions(&self) -> Vec<ToolDefinition> {
         self.state.load().local_definitions.clone()
     }
@@ -1115,7 +1104,7 @@ fn openapi_catalog_provenance_problems(
     }
 }
 
-#[allow(dead_code)] // Retained for callers that only reload local tool definitions.
+#[cfg(test)]
 pub fn reload_tool_registry_from_file(
     registry: &ToolRegistry,
     path: impl AsRef<Path>,
@@ -1123,7 +1112,7 @@ pub fn reload_tool_registry_from_file(
     reload_tool_registry_from_file_with_optional_mcp_proxy_definitions(registry, path, None)
 }
 
-#[allow(dead_code)] // Used by config reload paths that can rediscover upstream MCP tools.
+#[cfg(test)]
 pub fn reload_tool_registry_from_file_with_mcp_proxy_definitions(
     registry: &ToolRegistry,
     path: impl AsRef<Path>,
@@ -1241,7 +1230,7 @@ async fn reload_tools_file_if_admitted(
     .is_ok()
 }
 
-#[allow(dead_code)] // Retained for callers that do not refresh MCP proxy definitions.
+#[cfg(test)]
 pub fn spawn_tool_registry_reload_tasks(
     tools_file: impl Into<PathBuf>,
     registry: ToolRegistry,
@@ -1249,6 +1238,7 @@ pub fn spawn_tool_registry_reload_tasks(
     spawn_tool_registry_reload_tasks_with_mcp_proxy_definitions_provider(tools_file, registry, None)
 }
 
+#[cfg(test)]
 pub fn spawn_tool_registry_reload_tasks_with_mcp_proxy_definitions_provider(
     tools_file: impl Into<PathBuf>,
     registry: ToolRegistry,
@@ -1482,7 +1472,6 @@ fn definitions_from_file(path: &Path) -> Result<Vec<ToolDefinition>, ToolRegistr
 /// accepts is exactly a document this binary would serve; the JSON is then
 /// returned verbatim, so the imported document is the operator's own bytes
 /// rather than a re-serialization of the parsed definitions.
-#[cfg_attr(not(feature = "postgres"), allow(dead_code))]
 pub(crate) fn tools_document_from_file(path: &Path) -> Result<Value, ToolRegistryError> {
     let contents = read_tools_file_to_string(path)?;
     let value: Value =

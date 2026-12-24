@@ -22,11 +22,12 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+#[cfg(test)]
+use crate::authority_events::caller_operation::{BindingRefusal, CallerOperationBinding};
 use crate::{
     auth::change_actor::ChangeActor,
     authority_events::caller_operation::{
-        BindingRefusal, CallerKeyReservation, CallerKeyState, CallerOperation,
-        CallerOperationBinding, CallerOutcome, OperationReceipt,
+        CallerKeyReservation, CallerKeyState, CallerOperation, CallerOutcome, OperationReceipt,
     },
 };
 
@@ -313,18 +314,21 @@ pub struct MasterKeyRotationProgress {
 /// whose actor evidence cannot record exactly is refused before anything is
 /// written.
 pub trait LocalSecretManager: Send + Sync {
+    #[cfg(test)]
     fn create(
         &self,
         label: &str,
         secret: ResolvedSecret,
         actor: &ChangeActor,
     ) -> Result<SecretAliasMetadata, LocalSecretError>;
+    #[cfg(test)]
     fn rotate(
         &self,
         id: &str,
         replacement: ResolvedSecret,
         actor: &ChangeActor,
     ) -> Result<SecretAliasMetadata, LocalSecretError>;
+    #[cfg(test)]
     fn delete(&self, id: &str, actor: &ChangeActor) -> Result<(), LocalSecretError>;
     /// Create under an optional caller key (issue #425), as
     /// [`LocalSecretProvider::create_with_operation`] describes.
@@ -362,7 +366,6 @@ pub trait LocalSecretManager: Send + Sync {
         &self,
         caller: &CallerOperation,
     ) -> Result<CallerKeyState, LocalSecretError>;
-    fn metadata(&self) -> Vec<SecretAliasMetadata>;
     /// A batch that finds nothing to re-encrypt changes nothing and records
     /// nothing.
     fn reencrypt_master_key_batch(
@@ -429,6 +432,7 @@ impl LocalSecretProvider {
         Ok(provider)
     }
 
+    #[cfg(test)]
     pub fn create(
         &self,
         label: &str,
@@ -549,6 +553,7 @@ impl LocalSecretProvider {
         Ok(CallerOutcome::Committed(metadata))
     }
 
+    #[cfg(test)]
     pub fn rotate(
         &self,
         id: &str,
@@ -661,6 +666,7 @@ impl LocalSecretProvider {
         Ok(CallerOutcome::Committed(metadata))
     }
 
+    #[cfg(test)]
     pub fn delete(&self, id: &str, actor: &ChangeActor) -> Result<(), LocalSecretError> {
         committed_change(self.delete_with_operation(id, actor, None, &|_| true))
     }
@@ -1226,6 +1232,7 @@ impl SecretResolver for LocalSecretProvider {
 }
 
 impl LocalSecretManager for LocalSecretProvider {
+    #[cfg(test)]
     fn create(
         &self,
         label: &str,
@@ -1235,6 +1242,7 @@ impl LocalSecretManager for LocalSecretProvider {
         LocalSecretProvider::create(self, label, secret, actor)
     }
 
+    #[cfg(test)]
     fn rotate(
         &self,
         id: &str,
@@ -1244,6 +1252,7 @@ impl LocalSecretManager for LocalSecretProvider {
         LocalSecretProvider::rotate(self, id, replacement, actor)
     }
 
+    #[cfg(test)]
     fn delete(&self, id: &str, actor: &ChangeActor) -> Result<(), LocalSecretError> {
         LocalSecretProvider::delete(self, id, actor)
     }
@@ -1294,10 +1303,6 @@ impl LocalSecretManager for LocalSecretProvider {
         LocalSecretProvider::caller_operation_state(self, caller)
     }
 
-    fn metadata(&self) -> Vec<SecretAliasMetadata> {
-        LocalSecretProvider::metadata(self)
-    }
-
     fn reencrypt_master_key_batch(
         &self,
         maximum_records: usize,
@@ -1339,6 +1344,7 @@ pub(crate) type CollectionPrecondition<'a> = &'a dyn Fn() -> bool;
 pub(crate) type ItemPrecondition<'a> = &'a dyn Fn(&str) -> bool;
 
 /// The value of an unkeyed store call, which can never be a replay.
+#[cfg(test)]
 pub(crate) fn committed_change<T>(
     outcome: Result<CallerOutcome<T>, LocalSecretError>,
 ) -> Result<T, LocalSecretError> {
@@ -1442,6 +1448,7 @@ pub(crate) fn local_secret_operation_receipt(
 /// ([`LocalSecretProvider::create_with_operation`]).
 pub(crate) struct SecretChangeBinding<'a> {
     pub(crate) action: &'static str,
+    #[cfg_attr(not(test), allow(dead_code))] // Read by `bind`, which only tests call.
     pub(crate) actor: &'a ChangeActor,
     pub(crate) secret_id: &'a str,
     pub(crate) if_match: &'a str,
@@ -1471,6 +1478,7 @@ impl SecretChangeBinding<'_> {
     }
 
     /// Bind `key` to this request ([`Self::canonical_request`]).
+    #[cfg(test)]
     pub(crate) fn bind(&self, key: Uuid) -> Result<CallerOperation, BindingRefusal> {
         CallerOperation::bind(
             key,

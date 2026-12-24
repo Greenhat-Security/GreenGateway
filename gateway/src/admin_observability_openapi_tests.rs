@@ -783,7 +783,6 @@ fn operation_parameter<'a>(document: &'a Value, path: &str, name: &str) -> &'a V
 /// here until it is named. Fields after `skip` are not serialized.
 macro_rules! member_names {
     ($ty:path { $($field:ident),* $(,)? } $(skip { $($skipped:ident),* })?) => {{
-        #[allow(dead_code)]
         fn _exhaustive(value: $ty) {
             let $ty { $($field: _,)* $($($skipped: _,)*)? } = value;
         }

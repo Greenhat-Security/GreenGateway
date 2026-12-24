@@ -58,7 +58,6 @@ use uuid::Uuid;
 pub struct ClusterConnectionsBoot {
     pub mcp_catalogs: Vec<StoredMcpCatalog>,
     pub openapi_catalogs: Vec<StoredOpenApiCatalog>,
-    pub openapi_inventory_catalogs: Vec<StoredOpenApiInventoryCatalog>,
     pub openapi_overlays: Vec<StoredOpenApiOverlay>,
     /// Full enum payloads may be large and have exactly one startup consumer.
     /// Taking them prevents the cluster boot snapshot from retaining a second
@@ -260,6 +259,7 @@ impl ManagedConnectionStore {
         }
     }
 
+    #[cfg(test)]
     pub fn maximum_connections(&self) -> usize {
         match self {
             Self::Sqlite(store) => store.maximum_connections(),
@@ -281,17 +281,6 @@ impl ManagedConnectionStore {
         }
     }
 
-    /// The security revision at which this resource's authoritative state
-    /// last changed, for the cluster security gate. Standalone mode has no
-    /// shared revision: its authority is this process.
-    #[cfg(feature = "postgres")]
-    pub async fn state_revision(&self) -> Option<Result<i64, ConnectionStoreError>> {
-        match self {
-            Self::Sqlite(_) => None,
-            Self::Postgres { store, .. } => Some(store.state_revision().await),
-        }
-    }
-
     // -- Boot-path readers -------------------------------------------------
     //
     // The app builder is synchronous, so these must not await. Standalone
@@ -308,14 +297,6 @@ impl ManagedConnectionStore {
         }
     }
 
-    pub fn boot_openapi_catalogs(&self) -> Result<Vec<StoredOpenApiCatalog>, ConnectionStoreError> {
-        match self {
-            Self::Sqlite(store) => store.openapi_catalogs(),
-            #[cfg(feature = "postgres")]
-            Self::Postgres { boot, .. } => Ok(boot.openapi_catalogs.clone()),
-        }
-    }
-
     pub fn boot_openapi_catalogs_with_overlays(
         &self,
     ) -> Result<(Vec<StoredOpenApiCatalog>, Vec<StoredOpenApiOverlay>), ConnectionStoreError> {
@@ -325,14 +306,6 @@ impl ManagedConnectionStore {
             Self::Postgres { boot, .. } => {
                 Ok((boot.openapi_catalogs.clone(), boot.openapi_overlays.clone()))
             }
-        }
-    }
-
-    pub fn boot_openapi_overlays(&self) -> Result<Vec<StoredOpenApiOverlay>, ConnectionStoreError> {
-        match self {
-            Self::Sqlite(store) => store.openapi_overlays(),
-            #[cfg(feature = "postgres")]
-            Self::Postgres { boot, .. } => Ok(boot.openapi_overlays.clone()),
         }
     }
 
@@ -351,18 +324,9 @@ impl ManagedConnectionStore {
         }
     }
 
-    pub fn boot_openapi_inventory_catalogs(
-        &self,
-    ) -> Result<Vec<StoredOpenApiInventoryCatalog>, ConnectionStoreError> {
-        match self {
-            Self::Sqlite(store) => store.openapi_inventory_catalogs(),
-            #[cfg(feature = "postgres")]
-            Self::Postgres { boot, .. } => Ok(boot.openapi_inventory_catalogs.clone()),
-        }
-    }
-
     // -- Records -----------------------------------------------------------
 
+    #[cfg(test)]
     pub async fn count(&self) -> Result<usize, ConnectionStoreError> {
         match self {
             Self::Sqlite(store) => {
@@ -374,6 +338,7 @@ impl ManagedConnectionStore {
         }
     }
 
+    #[cfg(test)]
     pub async fn list(&self) -> Result<Vec<StoredConnection>, ConnectionStoreError> {
         match self {
             Self::Sqlite(store) => {
@@ -412,6 +377,7 @@ impl ManagedConnectionStore {
     /// the control plane's local check against it is already
     /// authoritative. The PostgreSQL arm re-checks under the authority's
     /// lock, where the local check can be stale.
+    #[cfg(test)]
     pub async fn create(
         &self,
         candidate: ConnectionWrite,
@@ -460,23 +426,6 @@ impl ManagedConnectionStore {
         }
     }
 
-    /// Replace on behalf of `actor`, recorded as [`Self::create`] records it:
-    /// a `connection.replace` row and, when the credential revision
-    /// advances, a `credential.binding_change` row under the same operation.
-    /// An identical replacement records nothing in either store.
-    pub async fn replace(
-        &self,
-        id: &ConnectionId,
-        expected: &ConnectionEtag,
-        candidate: ConnectionWrite,
-        actor: &ChangeActor,
-    ) -> Result<StoredConnection, ConnectionStoreError> {
-        super::store::committed(
-            self.replace_with_operation(id, expected, candidate, actor, None)
-                .await,
-        )
-    }
-
     /// [`Self::replace`] under a caller key, as [`Self::create_with_operation`]
     /// describes. An identical replacement reserves nothing.
     pub async fn replace_with_operation(
@@ -513,18 +462,6 @@ impl ManagedConnectionStore {
                     .await
             }
         }
-    }
-
-    /// Delete on behalf of `actor`. Both stores record the whole actor as the
-    /// deletion's evidence in the deleting transaction: PostgreSQL
-    /// migrations 16 and 24, and the SQLite store's migration 12.
-    pub async fn delete(
-        &self,
-        id: &ConnectionId,
-        expected: &ConnectionEtag,
-        actor: &ChangeActor,
-    ) -> Result<(), ConnectionStoreError> {
-        super::store::committed(self.delete_with_operation(id, expected, actor, None).await)
     }
 
     /// [`Self::delete`] under a caller key, as [`Self::create_with_operation`]
@@ -723,6 +660,7 @@ impl ManagedConnectionStore {
         }
     }
 
+    #[cfg(test)]
     pub async fn status_history(
         &self,
         id: &ConnectionId,
@@ -760,48 +698,6 @@ impl ManagedConnectionStore {
     }
 
     // -- Dependencies ------------------------------------------------------
-
-    pub async fn add_dependency(
-        &self,
-        id: &ConnectionId,
-        kind: ConnectionDependencyKind,
-        consumer_id: &str,
-    ) -> Result<(), ConnectionStoreError> {
-        match self {
-            Self::Sqlite(store) => {
-                let store = store.clone();
-                let id = id.clone();
-                let consumer_id = consumer_id.to_owned();
-                blocking("connection dependency add", move || {
-                    store.add_dependency(&id, kind, &consumer_id)
-                })
-                .await
-            }
-            #[cfg(feature = "postgres")]
-            Self::Postgres { store, .. } => store.add_dependency(id, kind, consumer_id).await,
-        }
-    }
-
-    pub async fn remove_dependency(
-        &self,
-        id: &ConnectionId,
-        kind: ConnectionDependencyKind,
-        consumer_id: &str,
-    ) -> Result<(), ConnectionStoreError> {
-        match self {
-            Self::Sqlite(store) => {
-                let store = store.clone();
-                let id = id.clone();
-                let consumer_id = consumer_id.to_owned();
-                blocking("connection dependency remove", move || {
-                    store.remove_dependency(&id, kind, &consumer_id)
-                })
-                .await
-            }
-            #[cfg(feature = "postgres")]
-            Self::Postgres { store, .. } => store.remove_dependency(id, kind, consumer_id).await,
-        }
-    }
 
     pub async fn replace_dependencies_for_kind(
         &self,
@@ -892,6 +788,7 @@ impl ManagedConnectionStore {
         }
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)] // The store's own signature, one per axis.
     pub async fn replace_mcp_catalog(
         &self,
@@ -985,19 +882,6 @@ impl ManagedConnectionStore {
 
     // -- OpenAPI catalogs --------------------------------------------------
 
-    pub async fn openapi_catalogs(
-        &self,
-    ) -> Result<Vec<StoredOpenApiCatalog>, ConnectionStoreError> {
-        match self {
-            Self::Sqlite(store) => {
-                let store = store.clone();
-                blocking("openapi catalog list", move || store.openapi_catalogs()).await
-            }
-            #[cfg(feature = "postgres")]
-            Self::Postgres { store, .. } => store.openapi_catalogs().await,
-        }
-    }
-
     pub async fn openapi_inventory_catalogs(
         &self,
     ) -> Result<Vec<StoredOpenApiInventoryCatalog>, ConnectionStoreError> {
@@ -1064,19 +948,7 @@ impl ManagedConnectionStore {
         }
     }
 
-    pub async fn openapi_overlays(
-        &self,
-    ) -> Result<Vec<StoredOpenApiOverlay>, ConnectionStoreError> {
-        match self {
-            Self::Sqlite(store) => {
-                let store = store.clone();
-                blocking("OpenAPI overlays read", move || store.openapi_overlays()).await
-            }
-            #[cfg(feature = "postgres")]
-            Self::Postgres { store, .. } => store.openapi_overlays().await,
-        }
-    }
-
+    #[cfg(test)]
     pub async fn openapi_overlay(
         &self,
         id: &ConnectionId,
@@ -1089,22 +961,6 @@ impl ManagedConnectionStore {
             }
             #[cfg(feature = "postgres")]
             Self::Postgres { store, .. } => store.openapi_overlay(id).await,
-        }
-    }
-
-    pub async fn enum_source_values(
-        &self,
-    ) -> Result<Vec<StoredEnumSourceValue>, ConnectionStoreError> {
-        match self {
-            Self::Sqlite(store) => {
-                let store = store.clone();
-                blocking("enum source values read", move || {
-                    store.enum_source_values()
-                })
-                .await
-            }
-            #[cfg(feature = "postgres")]
-            Self::Postgres { store, .. } => store.enum_source_values().await,
         }
     }
 
@@ -1185,6 +1041,7 @@ impl ManagedConnectionStore {
         }
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn replace_openapi_catalog(
         &self,
@@ -1213,6 +1070,7 @@ impl ManagedConnectionStore {
         .await
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn replace_openapi_catalog_with_overlay(
         &self,
@@ -1245,6 +1103,7 @@ impl ManagedConnectionStore {
         .await
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn replace_openapi_catalog_with_overlay_and_enum_values(
         &self,
