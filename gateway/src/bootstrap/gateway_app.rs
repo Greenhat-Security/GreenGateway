@@ -659,8 +659,14 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
             // never submit OIDC tokens to an external cookie introspector or
             // allow a different provider in the global chain to own the identity.
             let mut authority_config = config.clone();
+            // Without one, a pasted token may come from any JWT provider, as
+            // it may in an Authorization header; the session stays bound to
+            // the identity and issuer it was issued to.
             authority_config.auth_providers.retain(|provider| {
-                Some(provider.name.as_str()) == config.admin_login_provider.as_deref()
+                match config.admin_login_provider.as_deref() {
+                    Some(login_provider) => provider.name == login_provider,
+                    None => provider.provider_type == config::AuthProviderType::Jwt,
+                }
             });
             let authority = auth_validator_from_config(
                 &authority_config,
@@ -693,7 +699,7 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
                 authority,
                 store,
                 &config.admin_prefix,
-                state.login.redirect_origin(),
+                admin_session_origin(&config, state.login.as_ref())?,
                 &config.csrf_header_name,
             )?;
             if sessions.cookie_name == config.auth_cookie_name
@@ -1395,7 +1401,7 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
         proxy: proxy_state,
         routes: routes.clone(),
         client_ip_policy: client_ip_policy.clone(),
-        admin_login_configured: admin_auth_state.is_some(),
+        admin_login_configured: config.admin_login_provider.is_some(),
         admin_session: admin_auth_state
             .as_ref()
             .and_then(AdminAuthState::session_capabilities),

@@ -580,7 +580,7 @@ fn admin_login_and_the_standalone_session_add_their_routes_under_a_custom_prefix
         ])
     );
 
-    // The standalone session adds logout and config, for authentication and
+    // The standalone session adds logout, config and session, for authentication and
     // authorization alike, and never exempts anything from CSRF.
     let mut session = login.to_vec();
     session.push(("ADMIN_SESSION_MODE", "standalone_memory"));
@@ -591,6 +591,7 @@ fn admin_login_and_the_standalone_session_add_their_routes_under_a_custom_prefix
         "/v1/operations/auth/callback",
         "/v1/operations/auth/logout",
         "/v1/operations/auth/config",
+        "/v1/operations/auth/session",
     ]);
     assert_eq!(config.identity.auth_exempt_paths, expected);
     assert_eq!(config.identity.rbac_exempt_paths, expected);
@@ -604,6 +605,59 @@ fn admin_login_and_the_standalone_session_add_their_routes_under_a_custom_prefix
             max_entries: 1_024,
         })
     );
+}
+
+/// Without a login provider only pasted tokens begin a session. That needs a
+/// provider that can judge them and the origin sessions are issued to, and a
+/// cluster keeps requiring the login provider.
+#[test]
+fn an_admin_session_for_pasted_tokens_needs_a_jwt_provider_and_a_public_url() {
+    let jwt = [
+        ("ADMIN_SESSION_MODE", "standalone_memory"),
+        ("JWT_JWKS_URL", "https://issuer.example.test/jwks.json"),
+        ("JWT_AUDIENCE", "greengateway"),
+    ];
+    let mut complete = jwt.to_vec();
+    complete.push(("GATEWAY_PUBLIC_URL", "http://localhost:8080"));
+    let identity = accepted(&complete).identity;
+    assert!(identity.admin_session.is_some());
+    assert!(identity
+        .auth_exempt_paths
+        .contains(&"/v1/admin/auth/session".to_owned()));
+    // No login provider, so the login pair is not exempt.
+    assert!(!identity
+        .auth_exempt_paths
+        .contains(&"/v1/admin/auth/login".to_owned()));
+
+    let is_refused = |vars: &[(&str, &str)], store: &str| {
+        let problems = refused(vars).problems;
+        assert!(
+            problems.iter().any(|problem| problem.starts_with(&format!(
+                "ADMIN_SESSION_MODE={store} requires ADMIN_LOGIN_PROVIDER"
+            ))),
+            "{problems:?}"
+        );
+    };
+    is_refused(&jwt, "standalone_memory");
+    is_refused(
+        &[
+            ("ADMIN_SESSION_MODE", "standalone_memory"),
+            ("GATEWAY_PUBLIC_URL", "http://localhost:8080"),
+        ],
+        "standalone_memory",
+    );
+    for (name, value) in [
+        ("AUTH_MODE", "observe"),
+        ("CSRF_ENABLED", "false"),
+        ("AUTH_ENABLED", "false"),
+    ] {
+        let mut weakened = complete.clone();
+        weakened.push((name, value));
+        is_refused(&weakened, "standalone_memory");
+    }
+    let mut cluster = complete.clone();
+    cluster[0].1 = "cluster_postgres";
+    is_refused(&cluster, "cluster_postgres");
 }
 
 #[test]
@@ -775,7 +829,7 @@ fn the_public_origin_cors_and_csrf_settings_keep_their_legacy_shapes() {
     // ... but the standalone admin session refuses to run without them.
     assert_eq!(
         refused(&[("ADMIN_SESSION_MODE", "standalone_memory")]).problems,
-        ["ADMIN_SESSION_MODE=standalone_memory requires ADMIN_LOGIN_PROVIDER, AUTH_ENABLED=true, AUTH_MODE=required and CSRF_ENABLED=true"]
+        ["ADMIN_SESSION_MODE=standalone_memory requires ADMIN_LOGIN_PROVIDER (or, with standalone_memory, a JWT provider and GATEWAY_PUBLIC_URL), AUTH_ENABLED=true, AUTH_MODE=required and CSRF_ENABLED=true"]
     );
 }
 
