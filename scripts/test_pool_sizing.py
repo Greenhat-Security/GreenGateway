@@ -938,6 +938,8 @@ class ExampleTests(Files):
     def test_a_cluster_mode_kubernetes_example_needs_a_budget(self):
         self.edit("deploy/kubernetes/greengateway.example.yaml", '  LISTEN_ADDR: "0.0.0.0:8080"\n',
                   '  LISTEN_ADDR: "0.0.0.0:8080"\n  STATE_BACKEND: "postgres"\n')
+        # A cluster's replicas roll; the standalone example's one replica does not.
+        self.edit("deploy/kubernetes/greengateway.example.yaml", "  strategy:\n    type: Recreate\n", "")
         with self.assertRaisesRegex(sizing.InputError, "names no connection budget"):
             sizing.examples(self.root)
         budgets = {**sizing.EXAMPLE_BUDGETS, "deploy/kubernetes/greengateway.example.yaml": {

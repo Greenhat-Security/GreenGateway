@@ -11,13 +11,31 @@ data:
   SHUTDOWN_DRAIN_DELAY_MS: "5000"
   SHUTDOWN_TIMEOUT_MS: "30000"
   AUDIT_DRAIN_TIMEOUT_MS: "5000"
+  # AUDIT_DURABILITY is "required" by default: a request whose record cannot be
+  # stored is refused, so the gateway needs a volume to store it on.
+  AUDIT_SQLITE_PATH: "/var/lib/greengateway/audit.sqlite3"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: greengateway
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: greengateway
 spec:
+  # The audit store belongs to one process. Do not scale this example
+  # horizontally, and let the old pod stop before the new one starts.
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: greengateway
@@ -31,10 +49,14 @@ spec:
         kubernetes.io/os: linux
         kubernetes.io/arch: amd64
       terminationGracePeriodSeconds: 45
+      securityContext:
+        # Lets the gateway's account write the volume.
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: gateway
-          # Promoted audit fixes; revision and digest verified by the release checks.
-          image: ghcr.io/greenhat-security/greengateway:878e6c904da65683ca72d312a529ad79984a6978@sha256:db1f8d0d344e9f552a32037301f076b9c5b6934d9db66c0b62024bd7bc355838
+          # Revision and digest from its promotion run: README.md, "Verified image".
+          image: ghcr.io/greenhat-security/greengateway:bdcd1b897c51f00dcc8598d0aa9b0b1da8d3772a@sha256:6773c243237d470bd799682e57688d6f9e49948c23a8890c6e3ace99d5b18165
           imagePullPolicy: IfNotPresent
           env:
             - name: ADMIN_LISTEN_ADDR
@@ -85,6 +107,13 @@ spec:
             limits:
               cpu: "1"
               memory: 512Mi
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/greengateway
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: greengateway
 ---
 apiVersion: v1
 kind: Service

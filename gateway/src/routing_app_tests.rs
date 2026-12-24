@@ -533,13 +533,13 @@ async fn startup_upstream_health_check_reports_reachable_without_blocking_startu
 
 #[tokio::test]
 async fn startup_upstream_health_check_reports_unreachable_without_blocking_startup() {
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("test listener should bind");
-    let upstream_addr = listener
-        .local_addr()
-        .expect("listener local address should be available");
-    drop(listener);
+    // Bound and never listening: it refuses connections, and keeps its port
+    // from a test that runs beside this one.
+    let unavailable = tokio::net::TcpSocket::new_v4().expect("socket");
+    unavailable
+        .bind(([127, 0, 0, 1], 0).into())
+        .expect("socket should bind");
+    let upstream_addr = unavailable.local_addr().expect("socket address");
     let mut config = proxy_config(upstream_addr);
     config.upstream_timeout_ms = Some(100);
     config.upstream_connect_timeout_ms = Some(100);

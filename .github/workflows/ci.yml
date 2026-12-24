@@ -1205,6 +1205,9 @@ jobs:
       - name: Deploy, change and roll back the rendered files
         run: scripts/check-rendered-kubernetes.sh target/debug/ggctl greengateway:candidate "$CLUSTER"
 
+      - name: Start the shipped Kubernetes examples
+        run: scripts/check-kubernetes-examples.sh greengateway:candidate "$CLUSTER"
+
   dev-traffic-smoke:
     name: dev-traffic-smoke
     needs: gateway-image

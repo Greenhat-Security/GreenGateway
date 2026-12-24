@@ -5535,13 +5535,13 @@ mod tests {
 
     #[tokio::test]
     async fn retryable_connect_failure_prefers_a_different_endpoint() {
-        let unavailable_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .expect("temporary listener");
-        let unavailable_addr = unavailable_listener
-            .local_addr()
-            .expect("temporary listener address");
-        drop(unavailable_listener);
+        // Bound and never listening: it refuses connections, and keeps its
+        // port from a test that runs beside this one.
+        let unavailable = tokio::net::TcpSocket::new_v4().expect("socket");
+        unavailable
+            .bind(([127, 0, 0, 1], 0).into())
+            .expect("socket should bind");
+        let unavailable_addr = unavailable.local_addr().expect("socket address");
         let second_requests = Arc::new(Mutex::new(Vec::new()));
         let (second_addr, second_server) =
             spawn_status_upstream(StatusCode::OK, Arc::clone(&second_requests)).await;

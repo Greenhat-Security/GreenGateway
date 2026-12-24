@@ -13,6 +13,7 @@ data:
   LISTEN_ADDR: "0.0.0.0:8080"
   AUTH_ENABLED: "true"
   AUTH_MODE: "required"
+  AUDIT_SQLITE_PATH: "/var/lib/greengateway/audit.sqlite3"
   CONNECTIONS_SQLITE_PATH: "/var/lib/greengateway/connections.sqlite"
   CONNECTION_SECRETS_ROOT: "/run/greengateway-secrets"
   CONNECTION_LOCAL_SECRET_KEYRING: >-
@@ -90,7 +91,7 @@ spec:
       containers:
         - name: gateway
           # Promoted audit fixes; revision and digest verified by the release checks.
-          image: ghcr.io/greenhat-security/greengateway:878e6c904da65683ca72d312a529ad79984a6978@sha256:db1f8d0d344e9f552a32037301f076b9c5b6934d9db66c0b62024bd7bc355838
+          image: ghcr.io/greenhat-security/greengateway:bdcd1b897c51f00dcc8598d0aa9b0b1da8d3772a@sha256:6773c243237d470bd799682e57688d6f9e49948c23a8890c6e3ace99d5b18165
           imagePullPolicy: IfNotPresent
           env:
             - name: ADMIN_LISTEN_ADDR

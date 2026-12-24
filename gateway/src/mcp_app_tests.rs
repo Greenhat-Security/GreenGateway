@@ -1538,13 +1538,13 @@ async fn proxied_mcp_tool_call_appears_as_per_tool_traffic_inventory_row() {
 
 #[tokio::test]
 async fn non_schema_mismatch_mcp_tool_failure_appears_as_error_inventory_row() {
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("test listener should bind");
-    let upstream_addr = listener
-        .local_addr()
-        .expect("listener address should be available");
-    drop(listener);
+    // Bound and never listening: it refuses connections, and keeps its port
+    // from a test that runs beside this one.
+    let unavailable = tokio::net::TcpSocket::new_v4().expect("socket");
+    unavailable
+        .bind(([127, 0, 0, 1], 0).into())
+        .expect("socket should bind");
+    let upstream_addr = unavailable.local_addr().expect("socket address");
     let harness = mcp_inventory_test_harness(McpInventoryHarnessConfig {
         upstream_url: Some(format!("http://{upstream_addr}")),
         tools_document: mcp_tools_document(),
