@@ -1058,7 +1058,10 @@ mod tests {
         let receipt = audit_log.record(test_event("audit.lone"));
         audit_log.confirm(receipt).await.unwrap();
         assert_eq!(commits.lock().unwrap().last(), Some(&1));
-        assert_eq!(audit_log.oldest_queued_age(), Duration::ZERO);
+        // The writer confirms a record just before it marks itself idle.
+        assert_eventually(Duration::from_secs(5), || {
+            audit_log.oldest_queued_age() == Duration::ZERO
+        });
     }
 
     #[tokio::test]

@@ -80,6 +80,8 @@ libc = "0.2.189"
 metrics = "0.25.1"
 metrics-exporter-prometheus = { version = "0.19.0", default-features = false }
 mime_guess = "2"
+# The gateway's allocator. `secure` adds guard pages and encoded free lists.
+mimalloc = { version = "3.7.3", default-features = false, features = ["secure"] }
 notify = "9.0.1"
 # Already in the graph transitively: jsonwebtoken's `simple_asn1` depends on it,
 # and this is the same 0.4.x it resolves. Naming it directly adds a dependency

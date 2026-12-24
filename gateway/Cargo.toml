@@ -31,6 +31,7 @@ jsonwebtoken.workspace = true
 metrics.workspace = true
 metrics-exporter-prometheus.workspace = true
 mime_guess.workspace = true
+mimalloc.workspace = true
 notify.workspace = true
 num-bigint.workspace = true
 percent-encoding.workspace = true
