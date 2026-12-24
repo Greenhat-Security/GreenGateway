@@ -171,7 +171,7 @@ fn exempt_path_replacement_claims_disclose_the_forced_admin_auth_routes() {
             );
             assert!(
                 block.contains(
-                    "Logout still requires the exact management origin and configured CSRF pair"
+                    "Logout and the session exchange still require the exact management origin and configured CSRF pair"
                 ),
                 "{} should disclose that logout retains its origin and CSRF checks:\n\n{block}",
                 path.display()

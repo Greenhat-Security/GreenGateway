@@ -1293,6 +1293,10 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
     ("#/components/schemas/ConfigError", "checks"),
     ("#/components/schemas/ConfigStageRequest", "stageOnly"),
     ("#/components/schemas/ConfigRollbackRequest", "stageOnly"),
+    // Absent when no login provider is set, so only a pasted token begins a
+    // session.
+    ("#/components/schemas/AdminSessionOffer", "login_url"),
+    ("#/components/schemas/AdminSessionOffer", "completion_url"),
     // Optional in the request, defaulting to a plain export.
     ("#/components/schemas/ConfigExportRequest", "template"),
     ("#/components/schemas/DiagnosticsRequest", "checks"),
