@@ -137,10 +137,10 @@ Important standalone and operator boundaries:
   separate steps. A history append can fail after the mutation succeeds, as the
   existing API regression tests explicitly require. File watcher/SIGHUP
   activation has no common ledger transaction. These operations stay
-  `unsupported_future_operation` for required durability until #242 lands.
+  `unsupported_future_operation` for required durability until #1007 lands.
 - Tools registration writes a file and installs registry state. File
   watcher/SIGHUP reload and legacy MCP rediscovery can also change its published
-  contents. Include those paths in #242 integration; they have no atomic
+  contents. Include those paths in #1007 integration; they have no atomic
   publication/evidence record.
 - Connections and local secrets (one database) and service tokens each have an
   owning SQLite store. Required evidence must join that same store's mutation
@@ -156,7 +156,7 @@ Important standalone and operator boundaries:
   provider write. Gateway credential **binding** changes are separate rows.
 - Startup configuration activation has no whole-configuration revision ledger,
   so `AUTHORITY_EVIDENCE_DURABILITY=required` refuses to start in either mode
-  until #242 provides one ([Required-durability mode](#required-durability-mode)).
+  until #1007 provides one ([Required-durability mode](#required-durability-mode)).
   A unified, redacted configuration-export/release operation is not shipped.
   Canonical projections used internally by `import-standalone` are not such
   an export API and contain state that must never enter authority events.
@@ -1212,7 +1212,7 @@ only. Rows `policy_postgres` (`policy.publish`, `policy.rollback`,
 (`tools.publish`) and `policy_tests_postgres` (`policy_tests.publish`) are
 qualified. The standalone rows stay refused: the standalone policy files and suite
 store record no caller key, so a standalone route refuses a key with
-`400 standalone_caller_key_unsupported` before anything is read, and #242 tracks
+`400 standalone_caller_key_unsupported` before anything is read, and #1007 tracks
 standalone evidence for them. The family has no withdrawal: deleting a rule
 publishes the policy without it.
 
@@ -1288,7 +1288,7 @@ publishes the policy without it.
   sink and a Unix build is admitted, and every other form, service-token callers
   included, is `409 authority_evidence_unsupported` before anything is read or
   written (an unkeyed draft publication included). The admin UI sends no key, so
-  under `required` it cannot change policy, register tools or store a policy test suite (#242 tracks adding keys to it). The
+  under `required` it cannot change policy, register tools or store a policy test suite (#1007 tracks adding keys to it). The
   first-boot tools seed is an unkeyed system-actor `tools.publish`: when the tools
   document does not exist, cluster preflight asks the gate for that form before
   seeding, so under `required` it refuses to start and says how to provision the
@@ -2129,7 +2129,7 @@ protocol.
 
 `AUTHORITY_EVIDENCE_DURABILITY=required` ([configuration](configuration.md#authority_evidence_durability))
 is the mode PR 4 asks for: it refuses the authority changes a deployment mode cannot
-evidence. **Until #242 provides evidence of configuration activation, a gateway in
+evidence. **Until #1007 provides evidence of configuration activation, a gateway in
 this mode refuses to start, in both deployment modes** (owner decision of
 2026-11-19); the rest of this section describes what the mode does once a gateway
 can start in it, and what the tests that build the application directly prove.
@@ -2157,7 +2157,7 @@ sink and a Unix build, and names the first of these that fails
 | --- | --- | --- |
 | `admitted` | Cluster Connection delete, token revocation, JWT revocation, and admin session grant and withdrawal, and standalone Connection delete, local-secret delete and re-encryption, and token revocation | Runs it. Its evidence is the row's `record`. Nine of these pairs stay admitted without qualification on purpose ([below](#rows-admitted-without-qualification)) |
 | `caller_key_required` | PostgreSQL mutation approval preparation, and in both modes Connection create and replace (with the credential binding change a replacement makes), managed catalog publication and overlay put and delete, and service-token issue and rotation, and standalone local-secret create and rotation, and in cluster mode policy mutations, OpenAPI tools registration and stored policy test suite writes | Admits only the issuer-bound keyed request with `qualified_v1`, `AUTHORITY_EVENT_SINK=file` and a Unix build. Required mode refuses the ordinary preparation POST, the unkeyed Connection create and replace, the unkeyed refresh, OpenAPI registration and overlay put and delete, the unkeyed token issue and rotation, the unkeyed standalone local-secret create and rotation, and the unkeyed cluster policy, tools and policy test changes. |
-| `refused` | Standalone mutation approval preparation and mutation approval review, revocation and consumption in both modes. Standalone policy mutations, policy file reloads, stored policy test suite writes, and tools publication (admin API and file reloads), which stay with #242. The writing form of the offline import (`import-standalone --apply`, with or without `--resume`) in cluster mode | Refuses it when asked, before anything is written |
+| `refused` | Standalone mutation approval preparation and mutation approval review, revocation and consumption in both modes. Standalone policy mutations, policy file reloads, stored policy test suite writes, and tools publication (admin API and file reloads), which stay with #1007. The writing form of the offline import (`import-standalone --apply`, with or without `--resume`) in cluster mode | Refuses it when asked, before anything is written |
 | `refused_at_startup` | Standalone admin sessions (`ADMIN_SESSION_MODE=standalone_memory`), and configuration activation in both modes | Refuses to start |
 | `unavailable` | Cluster policy file reload and local secrets, standalone JWT revocation and import, configuration export | Nothing to refuse: the mode or the build has no such operation. A gate that is asked anyway refuses it |
 | `outside_gateway` | External secret-provider rotation | Not covered: the provider owns the write and the gateway cannot refuse it |
@@ -2179,7 +2179,7 @@ Enforcement:
   `authority_evidence_activation_unevidenced: AUTHORITY_EVIDENCE_DURABILITY=required
   refuses configuration.activate: ...`, naming the deployment mode and no configured
   value, and exits non-zero. The compiler's refusals are reported first.
-  `ActivationProof` in `gateway/src/authority_events/required.rs` has no value: #242
+  `ActivationProof` in `gateway/src/authority_events/required.rs` has no value: #1007
   lifts the refusal only by giving it a constructor that verifies, inside the
   activation stage and atomically with it, that a ledger or activation record
   matches the exact configuration being activated (same digest, same revision),
@@ -2270,7 +2270,7 @@ What required mode does not do:
   [Rows admitted without qualification](#rows-admitted-without-qualification) are
   atomic and delivered, but carry no caller key.
 - A standalone gateway in required mode therefore changes its policy and tools only
-  through its startup files (those rows stay refused until #242, see
+  through its startup files (those rows stay refused until #1007, see
   [Next reviewable slices](#next-reviewable-slices-and-validation-gates), item 5),
   and issues and rotates service tokens, creates and replaces Connections,
   publishes managed catalogs and overlays, and creates and rotates local secrets
@@ -2315,7 +2315,7 @@ the refusal line, status 1 and nothing written.
 
 These hold when issue #425 closes:
 
-- Required mode cannot serve in either deployment mode until #242 provides
+- Required mode cannot serve in either deployment mode until #1007 provides
   per-activation evidence. The qualified rows are proven by tests that build the
   application directly; no deployment has run them in required mode.
 - Required mode admits keyed non-withdrawal changes only from provider-authenticated
@@ -2350,7 +2350,7 @@ The family changes recorded these further limits:
 - Admin UI: the admin UI sends an `Idempotency-Key` on token issue and
   rotation, Connection create and replace, catalog refresh and registration, and
   local-secret create and rotation, and none on a withdrawal. It sends none on the
-  policy family, so under required mode it still cannot publish (#242).
+  policy family, so under required mode it still cannot publish (#1007).
 - Catalogs: a keyed refresh or OpenAPI registration retried after its Connection
   was deleted answers `404`, not the receipt.
 - Local secrets exist only in standalone mode. On a replayed create or rotation the
@@ -2562,7 +2562,7 @@ and metric marker tests for Connections, catalogs, and policy, tools and policy
 tests (#842); the suggestion and draft publication handler tests on the
 verified-TLS shard (#843); and the closing reconciliation of this inventory and these docs. Items 1 to 4 below are
 the evidence and delivery slices those changes built on, and say where each gained
-its caller-bound form. Item 5 is what stays open, handed to #242. The limits that remain are listed under
+its caller-bound form. Item 5 is what stays open, handed to #1007. The limits that remain are listed under
 [Remaining limits](#remaining-limits).
 
 1. **PostgreSQL Connection deletion evidence (landed).** The delete transaction
@@ -2655,7 +2655,7 @@ its caller-bound form. Item 5 is what stays open, handed to #242. The limits tha
    A caller-bound operation identity landed for catalog publication and overlay
    changes in both modes with #837, and for cluster policy, tools and policy test
    changes with #840 ([Keyed policy, tools and policy test changes](#keyed-policy-tools-and-policy-test-changes));
-   standalone policy and tools changes stay with #242 (item 5). No scheduled catalog
+   standalone policy and tools changes stay with #1007 (item 5). No scheduled catalog
    refresh ships, so no system catalog actor is recorded yet.
 4. **Durable dispatch and standalone evidence (landed).** Migration 21's
    journal, capacity reservation and dispatcher cursor, the leased dispatcher and
@@ -2686,14 +2686,14 @@ its caller-bound form. Item 5 is what stays open, handed to #242. The limits tha
    Since #827, under `AUTHORITY_EVENT_FORMAT=qualified_v1`, every caller-bound
    principal change of both modes is delivered as `authority_event.v1`
    ([Authority event v1](#authority-event-v1)).
-5. **#242 hand-off: the standalone revision ledger and configuration activation.**
+5. **#1007 (handed on by #242): the standalone revision ledger and configuration activation.**
    By owner decision (recorded 2026-11-19), the rows that depend on the standalone
    revision ledger and bundle activation are not part of #425 and are tracked in
-   #242: `policy_standalone`, `policy_reload`, `tools_standalone` and
+   #1007: `policy_standalone`, `policy_reload`, `tools_standalone` and
    `policy_tests_standalone` (refused in required mode), `configuration_activation`
    (refused at startup, in both modes) and `configuration_export` (unavailable).
    Each row's `follow_up` in the inventory says so. Required mode keeps each of them
-   as it is until #242 demonstrates, with tests: a ledger-owned safe manifest and
+   as it is until #1007 demonstrates, with tests: a ledger-owned safe manifest and
    digest; parent revision and compare-and-swap; actor and operation intent;
    activation and evidence that are atomic or recoverably staged; authoritative
    replay after interruption; and export intent accepted before an artifact is
@@ -2702,7 +2702,7 @@ its caller-bound form. Item 5 is what stays open, handed to #242. The limits tha
    1. `AUTHORITY_EVIDENCE_DURABILITY=required` refuses to start until an
       `ActivationProof` exists for the exact configuration being activated. The
       proof must be checked per activation, inside the activation stage, and never
-      granted per backend; #242 changes the type, the place of the check and the
+      granted per backend; #1007 changes the type, the place of the check and the
       `configuration_activation` row in one reviewed change.
    2. Bundle-mode serving must pass the same check when it ships.
    3. In cluster mode, required-mode preflight refuses to seed an empty tools
