@@ -13467,7 +13467,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_audit::impl AuditEventStore PostgresAuditEventStore::query_events#1",
-      "sha256": "370ef8e9611eb20f45efddc77b0987646124fc848661108f0415243c22bc37e6",
+      "sha256": "e91162fd13b3804b218411128f5ce2aeb5d0298e9e45f8b11ab41e54ed5bc078",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },

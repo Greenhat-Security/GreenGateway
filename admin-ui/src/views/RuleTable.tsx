@@ -13,11 +13,14 @@ import {
   hasExplicitPolicyRuleId,
   isPolicyRuleEnabled,
   patchPolicyRule,
+  policyRoutes,
   policyRuleId,
   reorderPolicyRules,
 } from '../lib/policy';
+import { pathCaseGap } from '../lib/pathCase';
+import { PathCaseSummary } from './PathCaseWarning';
+import { PolicyRoutesPanel, countLabel } from './PolicyRoutesPanel';
 import { RuleWorkspaceNav } from './RuleWorkspaceNav';
-import { MethodBadge } from './trafficBadges';
 
 type PolicyLoadError = {
   kind:
@@ -131,6 +134,14 @@ export function RuleTable() {
       })) ?? []
     );
   }, [policy]);
+  const caseGaps = useMemo(
+    () =>
+      policy?.rules.flatMap((rule, index) => {
+        const gap = pathCaseGap(policy, index);
+        return gap ? [{ id: policyRuleId(rule, index), gap }] : [];
+      }) ?? [],
+    [policy],
+  );
   const showWritePermissionNotice =
     policy !== null &&
     !canWritePolicy &&
@@ -339,15 +350,19 @@ export function RuleTable() {
           <div>
             <h2 id="rule-heading">Rulebase</h2>
           </div>
-          <span className="result-count">{rows.length} rules</span>
+          <span className="result-count">
+            {countLabel(rows.length, 'rule')}
+            {policy ? `, ${countLabel(policyRoutes(policy).length, 'route')}` : ''}
+          </span>
         </div>
 
         <RuleWorkspaceNav />
 
-        {policy ? <DefaultActionBanner action={policy.default_action} shadow={policy.enforcement_mode === 'shadow'} /> : null}
+        {policy ? <DefaultActionBanner policy={policy} /> : null}
         {rows.length > 0 ? (
           <p className="rule-order-note">Rules are evaluated top to bottom. First match wins.</p>
         ) : null}
+        {caseGaps.length > 0 ? <PathCaseSummary gaps={caseGaps} /> : null}
         <p className="sr-only" role="status" aria-live="polite">
           {orderAnnouncement}
         </p>
@@ -371,6 +386,9 @@ export function RuleTable() {
         {!isLoading && rows.length === 0 && !loadError ? (
           <div className="empty-state">
             No direct firewall rules are configured.
+            {policy && policyRoutes(policy).length > 0
+              ? ' The routes below decide who gets through.'
+              : ''}
           </div>
         ) : null}
 
@@ -498,39 +516,31 @@ export function RuleTable() {
             </table>
           </div>
         ) : null}
+
+        {policy ? <PolicyRoutesPanel policy={policy} /> : null}
       </section>
     </main>
   );
 }
 
-function DefaultActionBanner({ action, shadow }: { action: PolicyDefaultAction; shadow: boolean }) {
-  const title = actionTitle(action);
+function DefaultActionBanner({ policy }: { policy: PolicyDocument }) {
+  const action = policy.default_action;
+  const shadow = policy.enforcement_mode === 'shadow';
   const alertClass = shadow ? 'warning' : action === 'allow' ? 'warning' : 'info';
+  const missed = policyRoutes(policy).length > 0
+    ? 'Requests that miss every enabled rule and every route'
+    : 'Requests that miss every enabled rule';
 
   return (
     <div className={`rule-default-banner alert ${alertClass}`} role="status">
       <span className={`badge ${actionBadgeClass(action)}`}>
-        Default action: {title}
+        Default action: {actionTitle(action)}
       </span>
       <span>
         {shadow && action === 'deny'
-          ? 'Requests that miss every enabled rule are forwarded and recorded as would-deny while global enforcement is in shadow mode.'
-          : `Requests that miss every enabled rule are ${action === 'allow' ? 'allowed' : 'denied'}.`}
+          ? `${missed} are forwarded and recorded as would-deny while global enforcement is in shadow mode.`
+          : `${missed} are ${action === 'allow' ? 'allowed' : 'denied'}.`}
       </span>
-    </div>
-  );
-}
-
-export function MethodList({ methods }: { methods: string[] }) {
-  if (methods.length === 0 || methods.some((method) => method.trim() === '*')) {
-    return <span className="badge neutral">Any method</span>;
-  }
-
-  return (
-    <div className="rule-method-list" role="group" aria-label="Matched methods">
-      {methods.map((method) => (
-        <MethodBadge method={method} key={method} />
-      ))}
     </div>
   );
 }

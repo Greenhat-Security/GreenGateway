@@ -328,7 +328,13 @@ export function LiveTail() {
                         <td data-label="Path">{displayPayloadField(event, 'path')}</td>
                         <td data-label="Status">{displayPayloadField(event, 'status')}</td>
                         <td data-label="Request ID">
-                          <code className="request-id">{event.request_id}</code>
+                          <Link
+                            className="request-id"
+                            title="Show every event of this request in Logs"
+                            to={`/logs?request_id=${encodeURIComponent(event.request_id)}`}
+                          >
+                            {event.request_id}
+                          </Link>
                         </td>
                         <td data-label="Actions">
                           <div className="signal-actions">

@@ -135,6 +135,59 @@ describe('RuleTable', () => {
     expect(screen.getByText('Deny').className).toContain('danger');
   });
 
+  it('lists the routes that let traffic through when the policy has no rules', async () => {
+    vi.stubGlobal('fetch', policyFetchMock({policy: policyDocument({
+      enforcement_mode: 'enforce',
+      roles: { admin: { permissions: ['*'] }, reader: { permissions: ['orders:read'] }, other: { permissions: ['x'] } },
+      routes: [
+        { path_prefix: '/v1/admin/audit', methods: ['GET'], permission: 'admin:audit:read' },
+        { path_prefix: '/orders', methods: ['GET'], hosts: ['shop.example'], permission: 'orders:read' },
+        { path_prefix: '/', permission: 'root', enforcement_mode: 'shadow' },
+      ],
+    })}).fetch);
+    renderRuleTable();
+
+    expect(await screen.findByText('0 rules, 3 routes')).toBeTruthy();
+    expect(screen.getByText('Requests that miss every enabled rule and every route are denied.')).toBeTruthy();
+    expect(screen.getByText(/The routes below decide who gets through/)).toBeTruthy();
+    const orders = within(screen.getByTestId('route-row-1'));
+    expect(orders.getByText('2')).toBeTruthy();
+    expect(orders.getByText('/orders')).toBeTruthy();
+    expect(orders.getByText('and everything below it, on shop.example')).toBeTruthy();
+    expect(orders.getByText('admin, reader')).toBeTruthy();
+    expect(orders.getByText('Enforcing')).toBeTruthy();
+    const everything = within(screen.getByTestId('route-row-2'));
+    expect(everything.getByText('every path')).toBeTruthy();
+    expect(everything.getByText('Any method')).toBeTruthy();
+    expect(everything.getByText('Log only')).toBeTruthy();
+
+    // The gateway's own routes are folded away until asked for.
+    expect(screen.queryByTestId('route-row-0')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Show the gateway’s own routes/ }));
+    expect(within(screen.getByTestId('route-row-0')).getByText('admin:audit:read')).toBeTruthy();
+  });
+
+  it('says so when no route covers the user’s own APIs', async () => {
+    vi.stubGlobal('fetch', policyFetchMock({policy: policyDocument({
+      routes: [{ path_prefix: '/v1/admin', permission: 'admin' }],
+    })}).fetch);
+    renderRuleTable();
+    expect(await screen.findByText(/No route covers your own APIs/)).toBeTruthy();
+  });
+
+  it('warns about a deny rule that another spelling of the path gets past', async () => {
+    vi.stubGlobal('fetch', policyFetchMock({policy: policyDocument({
+      default_action: 'allow',
+      rules: [rule({ id: 'deny-admin', path: '/internal/**', action: 'deny' }), rule({ id: 'open', path: '/open' })],
+    })}).fetch);
+    renderRuleTable();
+    const note = within(await screen.findByRole('note'));
+    expect(note.getByText('Changing upper or lower case can get past a deny rule.')).toBeTruthy();
+    expect(note.getByText('/Internal/…')).toBeTruthy();
+    expect(note.getByRole('link', { name: 'deny-admin' }).getAttribute('href'))
+      .toContain('rule_id=deny-admin');
+  });
+
   it('shows unavailable hit evidence as unavailable rather than as zero hits', async () => {
     const fetcher = policyFetchMock({
       policy: policyDocument({

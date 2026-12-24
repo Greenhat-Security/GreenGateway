@@ -40,6 +40,8 @@ pub struct AuditQueryFilters {
     pub event_type: Option<String>,
     /// Exact match against either top-level string `reason` or `failure_reason`.
     pub reason: Option<String>,
+    /// Exact match against the request ID every event of one request shares.
+    pub request_id: Option<String>,
     pub actor: Option<String>,
     pub actor_issuer: Option<String>,
     pub actor_auth_mode: Option<String>,
@@ -1219,6 +1221,10 @@ fn build_query(filters: &AuditQueryFilters) -> (String, Vec<SqlValue>) {
         params.push(SqlValue::Text(reason.clone()));
         params.push(SqlValue::Text(reason.clone()));
     }
+    if let Some(request_id) = &filters.request_id {
+        clauses.push("request_id = ?");
+        params.push(SqlValue::Text(request_id.clone()));
+    }
     if let Some(actor) = &filters.actor {
         clauses.push("actor_user_id = ?");
         params.push(SqlValue::Text(actor.clone()));
@@ -1882,6 +1888,7 @@ mod tests {
                 status: None,
                 matched_rule_id: None,
                 reason: None,
+                request_id: None,
                 limit: 10,
                 before_id: None,
             })
@@ -1951,6 +1958,7 @@ mod tests {
                 status: None,
                 matched_rule_id: None,
                 reason: None,
+                request_id: None,
                 limit: 10,
                 before_id: None,
             })
@@ -2499,6 +2507,7 @@ mod tests {
                 status: None,
                 matched_rule_id: None,
                 reason: None,
+                request_id: None,
                 limit: 100,
                 before_id: None,
             },
@@ -2519,6 +2528,7 @@ mod tests {
                 status: None,
                 matched_rule_id: None,
                 reason: None,
+                request_id: None,
                 limit: 100,
                 before_id: None,
             },
@@ -2539,6 +2549,7 @@ mod tests {
                 status: Some(204),
                 matched_rule_id: None,
                 reason: None,
+                request_id: None,
                 limit: 100,
                 before_id: None,
             },
@@ -2559,6 +2570,7 @@ mod tests {
                 status: None,
                 matched_rule_id: None,
                 reason: None,
+                request_id: None,
                 limit: 100,
                 before_id: Some(500_000),
             },

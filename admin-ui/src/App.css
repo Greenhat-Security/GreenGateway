@@ -235,6 +235,7 @@ h3 {
 
 /* Every text field, select and text area looks the same in every form. */
 .token-row input,
+.log-export select,
 .filter-form :is(input:not([type="checkbox"], [type="radio"]), select, textarea),
 .flow-controls :is(input, select),
 :is(.connection-form, .connection-form-section) :is(input:not([type="checkbox"], [type="radio"]), select, textarea),
@@ -291,13 +292,13 @@ textarea.rule-input {
   opacity: 1;
 }
 
-:is(.token-row, .filter-form, .connection-form, .connection-form-section, .flow-controls, .rule-preview-window)
+:is(.token-row, .log-export, .filter-form, .connection-form, .connection-form-section, .flow-controls, .rule-preview-window)
   :is(input, select, textarea):hover:not(:disabled),
 .rule-input:hover:not(:disabled):not(.is-error) {
   border-color: var(--gh-sys-border-hover);
 }
 
-:is(.token-row, .filter-form, .connection-form, .connection-form-section, .flow-controls, .rule-preview-window)
+:is(.token-row, .log-export, .filter-form, .connection-form, .connection-form-section, .flow-controls, .rule-preview-window)
   :is(input:not([type="checkbox"], [type="radio"]), select, textarea):focus,
 .rule-input:focus,
 .studio-source:focus {
@@ -1929,6 +1930,38 @@ input[type="file"]::file-selector-button {
   color: var(--gh-sys-fg-muted);
   font-size: var(--gh-type-body-sm);
   line-height: var(--gh-lh-body-sm);
+}
+
+.path-case-warning {
+  display: grid;
+  gap: var(--gh-ref-space-2);
+  overflow-wrap: anywhere;
+}
+
+.path-case-warning ul {
+  margin: 0;
+  padding-inline-start: 20px;
+}
+
+.path-case-warning code {
+  font-family: var(--gh-ref-font-mono);
+}
+
+.policy-routes {
+  display: grid;
+  gap: var(--gh-ref-space-4);
+  min-width: 0;
+}
+
+.policy-route-path {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.policy-route-note {
+  color: var(--gh-sys-fg-muted);
+  font-size: var(--gh-type-caption);
 }
 
 /* Under this width the table scrolls in its frame, until it becomes cards. */
@@ -3768,6 +3801,29 @@ input[type="file"]::file-selector-button {
   min-height: 40px;
   font-size: var(--gh-type-body-sm);
   font-weight: 500;
+}
+
+.log-export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gh-ref-space-3);
+  font-size: var(--gh-type-body-sm);
+}
+
+.log-export label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--gh-ref-space-2);
+}
+
+.log-export select {
+  width: auto;
+}
+
+.log-export-status {
+  color: var(--gh-sys-fg-muted);
 }
 
 .gateway-traffic-count {

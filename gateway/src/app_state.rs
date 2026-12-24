@@ -8,6 +8,15 @@ pub(super) const REQUEST_ID_HEADER: &str = "x-request-id";
 pub(super) const ADMIN_COOKIE_NAMESPACE: &str = "ggw-admin-";
 /// The longest `x-request-id` the gateway takes from a caller.
 pub(super) const MAX_REQUEST_ID_BYTES: usize = 128;
+
+/// Whether `value` is a request ID the gateway records: 1 to 128 letters,
+/// digits and `-_.:/+=`.
+pub(super) fn is_request_id(value: &[u8]) -> bool {
+    (1..=MAX_REQUEST_ID_BYTES).contains(&value.len())
+        && value
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:/+=".contains(byte))
+}
 #[cfg(test)]
 pub(super) const X_FORWARDED_FOR_HEADER: HeaderName = HeaderName::from_static("x-forwarded-for");
 #[cfg(test)]

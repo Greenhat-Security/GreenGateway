@@ -1,5 +1,5 @@
 import { FormEvent, Fragment, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 
 import { AdminApiError } from '../lib/api';
 import {
@@ -8,6 +8,7 @@ import {
   emptyAuditFilters,
   fetchAuditEvents,
 } from '../lib/audit';
+import { LogExport } from './LogExport';
 import { FilterBar } from './FilterBar';
 import { Icon } from '../navigation';
 import { EventTime } from './EventTime';
@@ -26,12 +27,13 @@ type AuditLoadError = {
 };
 
 export function LogExplorer() {
+  // `?request_id=` opens the page on one request, so a link can name it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedRequestId = searchParams.get('request_id')?.trim() ?? '';
   const [filters, setFilters] = useState<AuditFilters>(() =>
-    emptyAuditFilters(),
+    ({ ...emptyAuditFilters(), requestId: linkedRequestId }),
   );
-  const [appliedFilters, setAppliedFilters] = useState<AuditFilters>(() =>
-    emptyAuditFilters(),
-  );
+  const [appliedFilters, setAppliedFilters] = useState<AuditFilters>(filters);
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [nextCursor, setNextCursor] = useState<number | null>(null);
   const [expandedEventIds, setExpandedEventIds] = useState<Set<string>>(
@@ -45,6 +47,14 @@ export function LogExplorer() {
   const unfiltered = Object.values(appliedFilters).every((value) => value.trim() === '');
   const quiet = unfiltered ? withoutRoutineGatewayEvents(events) : events;
   const visible = showGateway ? events : quiet;
+
+  useEffect(() => {
+    if (linkedRequestId === '' || linkedRequestId === appliedFilters.requestId) return;
+    const linked = { ...emptyAuditFilters(), requestId: linkedRequestId };
+    setFilters(linked);
+    setAppliedFilters(linked);
+    // Only a new link changes the filters, not the filters changing.
+  }, [linkedRequestId]);
 
   useEffect(() => {
     let isCurrent = true;
@@ -91,12 +101,18 @@ export function LogExplorer() {
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setAppliedFilters({ ...filters });
+    if (filters.requestId.trim() !== linkedRequestId) forgetLink();
+  }
+
+  function forgetLink() {
+    if (searchParams.has('request_id')) setSearchParams({}, { replace: true });
   }
 
   function clearFilters() {
     const empty = emptyAuditFilters();
     setFilters(empty);
     setAppliedFilters(empty);
+    forgetLink();
   }
 
   async function loadMore() {
@@ -196,6 +212,17 @@ export function LogExplorer() {
                 onChange={(event) => updateFilter('status', event.target.value)}
               />
             </label>
+            <label>
+              Request ID
+              <input
+                type="text"
+                value={filters.requestId}
+                placeholder="X-Request-Id of a response"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => updateFilter('requestId', event.target.value)}
+              />
+            </label>
           </div>
           <div className="form-actions">
             <button
@@ -216,6 +243,11 @@ export function LogExplorer() {
           </div>
         </FilterBar>
 
+        <LogExport
+          filters={appliedFilters}
+          disabled={isLoading || error !== null}
+          hidesGateway={unfiltered && !showGateway && events.length > quiet.length}
+        />
         {unfiltered ? (
           <GatewayTrafficToggle hidden={events.length - quiet.length} shown={showGateway} noun="requests" onChange={setShowGateway} />
         ) : null}
@@ -275,7 +307,13 @@ export function LogExplorer() {
                           <td data-label="Path">{displayPayloadField(event, 'path')}</td>
                           <td data-label="Status">{displayPayloadField(event, 'status')}</td>
                           <td data-label="Request ID">
-                          <code className="request-id">{event.request_id}</code>
+                          <Link
+                            className="request-id"
+                            title="Show every event of this request"
+                            to={`/logs?request_id=${encodeURIComponent(event.request_id)}`}
+                          >
+                            {event.request_id}
+                          </Link>
                         </td>
                         </tr>
                         {isExpanded ? (

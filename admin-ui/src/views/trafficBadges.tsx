@@ -21,6 +21,20 @@ export function MethodBadge({ method }: { method: string }) {
   return <span className="badge neutral">{method}</span>;
 }
 
+export function MethodList({ methods }: { methods: string[] }) {
+  if (methods.length === 0 || methods.some((method) => method.trim() === '*')) {
+    return <span className="badge neutral">Any method</span>;
+  }
+
+  return (
+    <div className="rule-method-list" role="group" aria-label="Matched methods">
+      {methods.map((method) => (
+        <MethodBadge method={method} key={method} />
+      ))}
+    </div>
+  );
+}
+
 export function EndpointLifecycleBadges({
   endpoint,
 }: {
