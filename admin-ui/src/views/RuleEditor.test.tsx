@@ -38,6 +38,19 @@ describe('RuleEditor', () => {
     expect(details?.textContent).toContain('the gateway never parses it');
   });
 
+  it('warns when changing letter case gets past the deny rule being written', async () => {
+    vi.stubGlobal('fetch', policyBackedFetch(
+      { ...policyFixture(), default_action: 'allow', rules: [] }, 'W/"policy-1"'));
+    renderRuleEditor();
+    const pathInput = await screen.findByLabelText('Path pattern');
+    expect(screen.queryByRole('note')).toBeNull();
+    fireEvent.change(pathInput, { target: { value: '/internal/reports' } });
+    expect(screen.getByRole('note').textContent).toContain(
+      '/internal/reports is denied but /internal/Reports is not');
+    fireEvent.click(screen.getByRole('radio', { name: /Allow/ }));
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+
   it('starts from the unchanged blank form when no prefill params are present', async () => {
     vi.stubGlobal('fetch', policyBackedFetch(policyFixture(), 'W/"policy-1"'));
 

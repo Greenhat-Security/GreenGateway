@@ -2659,6 +2659,20 @@ async fn audit_query_admin_principal_filters_events() {
         audit_event_ids(router.clone(), "/v1/admin/audit?status=403").await,
         vec!["fractionally-newer-event".to_owned()]
     );
+    // The fixtures share one request ID; no event has the other.
+    assert_eq!(
+        audit_event_ids(
+            router.clone(),
+            "/v1/admin/audit?request_id=request-test&status=403"
+        )
+        .await,
+        vec!["fractionally-newer-event".to_owned()]
+    );
+    assert!(
+        audit_event_ids(router.clone(), "/v1/admin/audit?request_id=request-tes")
+            .await
+            .is_empty()
+    );
     assert_eq!(
         audit_event_ids(
             router,
@@ -2848,6 +2862,7 @@ async fn audit_query_malformed_params_return_bad_request() {
     let db = TempDb::new("audit-query-malformed");
     create_audit_schema(&db.path);
     let (router, _policy) = audit_query_router(Some(&db.path));
+    let long_request_id = format!("/v1/admin/audit?request_id={}", "a".repeat(129));
 
     for (uri, parameter) in [
         ("/v1/admin/audit?status=not-a-number", "status"),
@@ -2864,6 +2879,10 @@ async fn audit_query_malformed_params_return_bad_request() {
             "/v1/admin/audit?reason=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "reason",
         ),
+        ("/v1/admin/audit?request_id=", "request_id"),
+        ("/v1/admin/audit?request_id=a%20b", "request_id"),
+        ("/v1/admin/audit?request_id=a%00b", "request_id"),
+        (long_request_id.as_str(), "request_id"),
     ] {
         let response = router
             .clone()

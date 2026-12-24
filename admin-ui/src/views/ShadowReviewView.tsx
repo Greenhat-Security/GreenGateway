@@ -21,7 +21,8 @@ import {
   policyRuleId,
   shadowReviewBinding,
 } from '../lib/policy';
-import { MethodList, formatPrincipal, ruleTarget } from './RuleTable';
+import { formatPrincipal, ruleTarget } from './RuleTable';
+import { MethodList } from './trafficBadges';
 import { RuleWorkspaceNav } from './RuleWorkspaceNav';
 
 type ShadowReviewError = {
