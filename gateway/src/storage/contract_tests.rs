@@ -170,6 +170,7 @@ async fn audit_event_store_contract(store: &dyn AuditEventStore) {
             status: Some(200),
             matched_rule_id: None,
             reason: None,
+            request_id: None,
             limit: 100,
             before_id: None,
         })
@@ -194,6 +195,7 @@ async fn audit_event_store_contract(store: &dyn AuditEventStore) {
             status: None,
             matched_rule_id: None,
             reason: None,
+            request_id: None,
             limit: 100,
             before_id: None,
         })
@@ -206,6 +208,7 @@ async fn audit_event_store_contract(store: &dyn AuditEventStore) {
     );
 
     audit_reason_filter_contract(store).await;
+    audit_request_id_filter_contract(store).await;
 }
 
 async fn audit_reason_filter_contract(store: &dyn AuditEventStore) {
@@ -319,6 +322,47 @@ async fn audit_reason_filter_contract(store: &dyn AuditEventStore) {
         assert!(page.events.is_empty(), "unexpected match for {reason}");
         assert_eq!(page.next_cursor, None);
     }
+}
+
+/// One request's events share its ID; the filter finds all of them and
+/// nothing else, and combines with the other filters.
+async fn audit_request_id_filter_contract(store: &dyn AuditEventStore) {
+    let events = [
+        ("request-id-auth", "auth.success", "gw/one+1="),
+        ("request-id-other", "auth.success", "gw/one+1"),
+        ("request-id-observed", "http.request_observed", "gw/one+1="),
+    ]
+    .map(|(event_id, event_type, request_id)| {
+        let mut event = contract_event(event_id, event_type, json!({}));
+        event.request_id = request_id.to_owned();
+        event
+    });
+    store
+        .insert_events(&events)
+        .await
+        .expect("request ID fixtures should insert");
+
+    let mut filters = AuditQueryFilters {
+        request_id: Some("gw/one+1=".to_owned()),
+        ..query_filters(None, 10)
+    };
+    let page = store
+        .query_events(&filters)
+        .await
+        .expect("a request ID should query");
+    assert_eq!(event_ids(&page), ["request-id-observed", "request-id-auth"]);
+    filters.event_type = Some("auth.success".to_owned());
+    let page = store
+        .query_events(&filters)
+        .await
+        .expect("a request ID should combine with another filter");
+    assert_eq!(event_ids(&page), ["request-id-auth"]);
+    filters.request_id = Some("gw/one".to_owned());
+    let page = store
+        .query_events(&filters)
+        .await
+        .expect("an unknown request ID should query");
+    assert!(page.events.is_empty());
 }
 
 async fn request_observation_contract(store: &dyn AuditEventStore) {
@@ -5322,6 +5366,7 @@ fn query_filters(before_id: Option<i64>, limit: usize) -> AuditQueryFilters {
         status: None,
         matched_rule_id: None,
         reason: None,
+        request_id: None,
         limit,
         before_id,
     }

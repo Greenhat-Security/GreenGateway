@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 
@@ -71,6 +71,75 @@ describe('LogExplorer', () => {
     expect(await screen.findByText(text)).toBeTruthy();
   });
 
+  it('opens on the request a link names, and forgets it when cleared', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, { events: [auditEvent({ request_id: 'gw/2+', payload: { path: '/orders' } })], next_cursor: null })));
+    vi.stubGlobal('fetch', fetchMock);
+    const query = (call: number) => new URL(String(fetchMock.mock.calls[call][0]), 'http://localhost').searchParams;
+
+    renderLogExplorer('/logs?request_id=gw%2F1');
+    const row = await screen.findByRole('link', { name: 'gw/2+' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(query(0).get('request_id')).toBe('gw/1');
+
+    // The ID in a row narrows the page to that request.
+    fireEvent.click(row);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(query(1).get('request_id')).toBe('gw/2+');
+    expect((screen.getByLabelText('Request ID') as HTMLInputElement).value).toBe('gw/2+');
+
+    await screen.findByRole('link', { name: 'gw/2+' });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(query(2).has('request_id')).toBe(false);
+    fireEvent.click(await screen.findByRole('link', { name: 'gw/2+' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    expect(query(3).get('request_id')).toBe('gw/2+');
+  });
+
+  it('exports every matching event, not only the loaded page', async () => {
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:logs');
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = createObjectURL;
+      static revokeObjectURL = vi.fn();
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const fetchMock = vi.fn()
+      .mockImplementation((input: string) => {
+        const params = new URL(String(input), 'http://localhost').searchParams;
+        const second = params.get('before_id') === '5';
+        return Promise.resolve(jsonResponse(200, {
+          events: [auditEvent({ event_id: second ? 'older' : 'newer', payload: { path: '/orders' } })],
+          next_cursor: second ? null : 5,
+        }));
+      });
+    vi.stubGlobal('fetch', fetchMock);
+    renderLogExplorer();
+    await screen.findByText('http.request_observed');
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+
+    expect(await screen.findByText('Saved 2 events.')).toBeTruthy();
+    expect(click).toHaveBeenCalledTimes(1);
+    const text = await createObjectURL.mock.calls[0][0].text();
+    expect(text.trim().split('\n').map((line) => JSON.parse(line).event_id)).toEqual(['newer', 'older']);
+    click.mockRestore();
+  });
+
+  it('saves nothing when an export fails part way', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse(200, { events: [auditEvent({ payload: { path: '/orders' } })], next_cursor: 5 }))
+      .mockResolvedValueOnce(jsonResponse(200, { events: [auditEvent({ payload: { path: '/orders' } })], next_cursor: 5 }))
+      .mockResolvedValueOnce(jsonResponse(500, { error: 'audit query failed' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    renderLogExplorer();
+    await screen.findByText('http.request_observed');
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    expect(await screen.findByText(/Export failed, and no file was saved/)).toBeTruthy();
+    expect(click).not.toHaveBeenCalled();
+    click.mockRestore();
+  });
+
   it('expands a row to reveal the complete event JSON', async () => {
     const event = auditEvent({
       event_id: 'event-1',
@@ -113,9 +182,9 @@ describe('LogExplorer', () => {
   });
 });
 
-function renderLogExplorer() {
+function renderLogExplorer(entry = '/logs') {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[entry]}>
       <LogExplorer />
     </MemoryRouter>,
   );
