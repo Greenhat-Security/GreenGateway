@@ -86,6 +86,12 @@ async fn token_create(state: TokenAdminState, request: AxumRequest) -> Response 
     {
         return bad_request("service-token scopes exceed the maximum serialized size");
     }
+    // The name is a label for people. It is judged, and trimmed, before the
+    // caller key is bound to the request below.
+    let name = match auth::tokens::normalize_token_name(requested.name.as_deref()) {
+        Ok(name) => name,
+        Err(problem) => return bad_request(problem),
+    };
     // Scopes become the token's roles at authentication, so they are held to
     // the principal role bounds when written: a token the validator would
     // refuse must not be creatable.
@@ -147,6 +153,7 @@ async fn token_create(state: TokenAdminState, request: AxumRequest) -> Response 
         Err(response) => return *response,
     };
     let request = auth::tokens::CreateTokenRequest {
+        name,
         scopes: requested.scopes,
         created_by: principal.user_id.clone(),
         expires_at: requested.expires_at,
@@ -511,7 +518,8 @@ impl KeyedTokenChange {
 }
 
 /// The request an issue's caller key is bound to: what the token will be,
-/// its scopes in the order given and its expiry as given, as canonical JSON.
+/// its name and expiry as given and its scopes in the order given, as
+/// canonical JSON.
 /// The body is parsed with unknown fields refused, so this is the body
 /// whatever its whitespace or key order. It holds no secret: the plaintext
 /// does not exist until the store mints it.
@@ -521,10 +529,16 @@ pub(super) fn canonical_token_request(
     #[derive(Serialize)]
     struct Bound<'a> {
         expires_at: Option<&'a str>,
+        // Left out when the request has none, so a request without a name
+        // binds the bytes it bound before names existed and a retry still
+        // finds its receipt after an upgrade.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<&'a str>,
         scopes: &'a [String],
     }
     serde_json::to_vec(&Bound {
         expires_at: requested.expires_at.as_deref(),
+        name: requested.name.as_deref(),
         scopes: &requested.scopes,
     })
     .map_err(|error| {

@@ -111,6 +111,13 @@ pub(super) const POLICY_DRAFT_ETAG_HEADER: &str = "x-greengateway-policy-draft-e
 /// its owner explicitly re-pins it.
 pub(super) const POLICY_DRAFT_WARNING_HEADER: &str = "x-greengateway-policy-draft-warning";
 pub(super) const POLICY_DRAFT_STATE_NOT_RECORDED_WARNING: &str = "policy_draft_state_not_recorded";
+/// Requests for a second person's approval of a policy change.
+pub(super) const POLICY_APPROVALS_ADMIN_ROUTE: &str = "/v1/admin/policy/approvals";
+pub(super) const POLICY_APPROVAL_ADMIN_ROUTE: &str = "/v1/admin/policy/approvals/{id}";
+pub(super) const POLICY_APPROVAL_DECISION_ADMIN_ROUTE: &str =
+    "/v1/admin/policy/approvals/{id}/decision";
+pub(super) const POLICY_APPROVAL_PUBLISH_ADMIN_ROUTE: &str =
+    "/v1/admin/policy/approvals/{id}/publish";
 pub(super) const TOKENS_ADMIN_ROUTE: &str = "/v1/admin/tokens";
 pub(super) const TOKEN_ADMIN_ROUTE: &str = "/v1/admin/tokens/{id}";
 pub(super) const TOKEN_KEYED_REVOKE_ADMIN_ROUTE: &str = "/v1/admin/tokens/{id}/revoke";
@@ -190,6 +197,10 @@ pub(super) const ADMIN_MCP_CLIENTS_READ_PERMISSION: &str = "admin:mcp:clients:re
 pub(super) const ADMIN_CLUSTER_READ_PERMISSION: &str = connections::permissions::ADMIN_CLUSTER_READ;
 pub(super) const ADMIN_POLICY_READ_PERMISSION: &str = "admin:policy:read";
 pub(super) const ADMIN_POLICY_WRITE_PERMISSION: &str = "admin:policy:write";
+/// Approving or rejecting another person's policy change
+/// (`POLICY_APPROVAL_REQUIRED`). Apart from `admin:policy:write`, so an
+/// approver need not be able to change the policy.
+pub(super) const ADMIN_POLICY_APPROVE_PERMISSION: &str = "admin:policy:approve";
 /// Run synthetic policy evaluations: policy test suites today, and the
 /// simulation resource ADR-0004 reserves it for. Always held together with
 /// `admin:policy:read`, which it never implies.
@@ -236,7 +247,7 @@ pub(super) const ADMIN_PRINCIPALS_WRITE_PERMISSION: &str = "admin:principals:wri
 /// validation reports an `admin:` grant outside it that no route of the
 /// policy requires (`admin_permission_unknown`). A test scans the sources so
 /// that a permission declared anywhere else cannot be left out.
-pub(crate) const ADMIN_PERMISSIONS: [&str; 37] = [
+pub(crate) const ADMIN_PERMISSIONS: [&str; 38] = [
     ADMIN_AUDIT_READ_PERMISSION,
     ADMIN_AUDIT_STREAM_PERMISSION,
     ADMIN_STATUS_READ_PERMISSION,
@@ -250,6 +261,7 @@ pub(crate) const ADMIN_PERMISSIONS: [&str; 37] = [
     ADMIN_CLUSTER_READ_PERMISSION,
     ADMIN_POLICY_READ_PERMISSION,
     ADMIN_POLICY_WRITE_PERMISSION,
+    ADMIN_POLICY_APPROVE_PERMISSION,
     ADMIN_POLICY_SIMULATE_PERMISSION,
     ADMIN_POLICY_EVIDENCE_READ_PERMISSION,
     ADMIN_POLICY_EVIDENCE_EXPORT_PERMISSION,
@@ -427,6 +439,10 @@ pub(super) struct AdminRoutes {
     pub(super) policy_drafts_route: String,
     pub(super) policy_draft_route: String,
     pub(super) policy_draft_publish_route: String,
+    pub(super) policy_approvals_route: String,
+    pub(super) policy_approval_route: String,
+    pub(super) policy_approval_decision_route: String,
+    pub(super) policy_approval_publish_route: String,
     pub(super) tokens_route: String,
     pub(super) token_route: String,
     pub(super) token_keyed_revoke_route: String,
@@ -578,6 +594,12 @@ impl AdminRoutes {
             policy_drafts_route: format!("{api_prefix}/policy/drafts"),
             policy_draft_route: format!("{api_prefix}/policy/drafts/{{id}}"),
             policy_draft_publish_route: format!("{api_prefix}/policy/drafts/{{id}}/publish"),
+            policy_approvals_route: format!("{api_prefix}/policy/approvals"),
+            policy_approval_route: format!("{api_prefix}/policy/approvals/{{id}}"),
+            policy_approval_decision_route: format!(
+                "{api_prefix}/policy/approvals/{{id}}/decision"
+            ),
+            policy_approval_publish_route: format!("{api_prefix}/policy/approvals/{{id}}/publish"),
             tokens_route: format!("{api_prefix}/tokens"),
             token_route: format!("{api_prefix}/tokens/{{id}}"),
             token_keyed_revoke_route: format!("{api_prefix}/tokens/{{id}}/revoke"),
@@ -734,6 +756,14 @@ pub(super) struct PolicyAdminState {
     /// mode. `None` leaves the suppression routes answering `503` and every
     /// analysis reporting its suppressions unavailable.
     pub(super) analysis_suppression_store: Option<Arc<dyn storage::AnalysisSuppressionStore>>,
+    /// Requests for a second person's approval of a policy change: a table in
+    /// the policy history database standalone, migration 39's table in
+    /// cluster mode. `None` leaves the approval routes answering `503`.
+    pub(super) approval_store: Option<Arc<dyn storage::PolicyApprovalStore>>,
+    /// `POLICY_APPROVAL_REQUIRED`: a policy change is committed only once a
+    /// second person has approved it (`admin_policy_approvals`). With no
+    /// `approval_store` it is refused instead.
+    pub(super) policy_approval_required: bool,
     /// `POLICY_TESTS_REQUIRED`: every policy publication must first pass
     /// the stored suite (`admin_policy_test_gate`). With no `test_suite_store`
     /// it is refused instead.

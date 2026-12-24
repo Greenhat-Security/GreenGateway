@@ -3,7 +3,7 @@
   "info": {
     "title": "GreenGateway Admin API",
     "version": "0.1.0",
-    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the configuration state, plan and revision routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, the signed-in people and ending their sessions, the legacy tool registration (tools-file import) routes, the observability routes (schema coverage and inference, signals and their acknowledge and dismiss transitions, traffic inventory and review, principal directory and delegated-token purge), the rule suggestion routes, and the policy document, history, rule, draft, validation, conversion, simulation, test, replay, analysis and evidence routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with. Every answer to a request under this prefix carries `Cache-Control: no-store`, whichever part of the gateway gave it; the header is listed on the answers whose handler sets it."
+    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the configuration state, plan and revision routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, the signed-in people and ending their sessions, the legacy tool registration (tools-file import) routes, the observability routes (schema coverage and inference, signals and their acknowledge and dismiss transitions, traffic inventory and review, principal directory and delegated-token purge), the rule suggestion routes, and the policy document, history, rule, draft, approval, validation, conversion, simulation, test, replay, analysis and evidence routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with. Every answer to a request under this prefix carries `Cache-Control: no-store`, whichever part of the gateway gave it; the header is listed on the answers whose handler sets it."
   },
   "servers": [
     {
@@ -6433,7 +6433,7 @@
             "description": "The caller owns no draft with this id (reason `policy_draft_not_found`); or the bound suggestion was not found, this deployment keeps no suggestions, or no POLICY_FILE is set (AdminError)."
           },
           "409": {
-            "description": "Nothing was changed: the draft is already published (`policy_draft_published`), its base is no longer the live policy (`policy_draft_base_stale`), its resources have changed (`policy_draft_resources_stale`), its risks are not confirmed (PolicyRisksRefused), the bound suggestion has moved (`suggestion_stale`) or is not in the draft (`suggestion_rule_absent`), or any refusal a policy change can get. Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
+            "description": "Nothing was changed: the draft is already published (`policy_draft_published`), its base is no longer the live policy (`policy_draft_base_stale`), its resources have changed (`policy_draft_resources_stale`), its risks are not confirmed (PolicyRisksRefused), the bound suggestion has moved (`suggestion_stale`) or is not in the draft (`suggestion_rule_absent`), or any refusal a policy change can get. Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). With POLICY_APPROVAL_REQUIRED on, the change needs a second person's approval (`policy_approval_required`): it was filed as a request, unless `approval` is null. New reasons may be added.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6458,6 +6458,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/PolicyResourceSnapshotStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PolicyApprovalRequired"
                     }
                   ]
                 }
@@ -6492,6 +6495,370 @@
           },
           "428": {
             "$ref": "#/components/responses/PolicyDraftPreconditionRequired"
+          },
+          "500": {
+            "$ref": "#/components/responses/PolicyChangeFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/PolicyChangeUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/policy/approvals": {
+      "get": {
+        "operationId": "listPolicyApprovals",
+        "tags": [
+          "Policy"
+        ],
+        "summary": "List policy changes sent for approval",
+        "description": "Requires admin:policy:read. With POLICY_APPROVAL_REQUIRED on, a policy change is committed only once a second person has approved it, and trying one files it here.",
+        "x-greengateway-permission": "admin:policy:read",
+        "responses": {
+          "200": {
+            "description": "The requests that have not lapsed.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/PolicyPrivateNoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyApprovalList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/PolicyNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/PolicyReadFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/PolicyApprovalsUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/policy/approvals/{id}": {
+      "get": {
+        "operationId": "readPolicyApproval",
+        "tags": [
+          "Policy"
+        ],
+        "summary": "Read a policy change sent for approval",
+        "description": "Requires admin:policy:read. Everyone who can read the policy can read every request.",
+        "x-greengateway-permission": "admin:policy:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PolicyApprovalId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request, with the policy it would publish.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/PolicyPrivateNoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/PolicyApprovalNotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/PolicyApprovalExpired"
+          },
+          "500": {
+            "$ref": "#/components/responses/PolicyReadFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/PolicyApprovalsUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/policy/approvals/{id}/decision": {
+      "post": {
+        "operationId": "decidePolicyApproval",
+        "tags": [
+          "Policy"
+        ],
+        "summary": "Approve, reject or withdraw a policy change",
+        "description": "Requires admin:policy:read. Approving or rejecting also requires admin:policy:approve, and withdrawing admin:policy:write. The person who asked for the change can only withdraw it; anyone else can only approve or reject it. A service token or client certificate can do neither. A change can be approved only while the live policy is the one it was asked against. Deciding changes no policy: an approved change is published by sending it again, or by publishPolicyApproval. Each decision emits an audit event (`policy.approval_approved`, `policy.approval_rejected` or `policy.approval_withdrawn`).",
+        "x-greengateway-permission": "admin:policy:read",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PolicyApprovalId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The decision. At most MAX_BODY_SIZE bytes. The Content-Type only decides admission: `application/json` stands for the configured VALIDATION_ALLOWED_CONTENT_TYPES.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyApprovalDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The decided request.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/PolicyPrivateNoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyApproval"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not a decision (`invalid policy approval decision JSON: ...`). Nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "The principal lacks the permission (`forbidden`), or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`); or the caller asked for this change (`policy_approval_own_request`), is not the person who asked (`policy_approval_not_requester`), or is not a signed-in person (`policy_approval_person_required`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AdminError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AdminReasonedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/PolicyApprovalNotFound"
+          },
+          "409": {
+            "description": "The request is already closed (`policy_approval_closed`), or the live policy changed after it was asked for (`policy_approval_stale`). Nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminReasonedError"
+                }
+              }
+            }
+          },
+          "410": {
+            "$ref": "#/components/responses/PolicyApprovalExpired"
+          },
+          "413": {
+            "description": "The request body exceeds MAX_BODY_SIZE (a declared Content-Length is refused by the request pipeline, a longer body by the handler while reading it); nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLarge"
+                },
+                "example": {
+                  "error": "payload too large",
+                  "max_body_size": 1048576
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/PolicyReadFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/PolicyApprovalsUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/admin/policy/approvals/{id}/publish": {
+      "post": {
+        "operationId": "publishPolicyApproval",
+        "tags": [
+          "Policy"
+        ],
+        "summary": "Publish an approved policy change",
+        "description": "Requires admin:policy:write. Commits the candidate of an approved request over the live policy it was asked against, once. Like every admin POST it needs an allowed Content-Type; the body is empty or `{}`. The changed policy is checked as a whole, against the other resources and, with POLICY_TESTS_REQUIRED on, by the stored test suite, before anything is written. A committed change emits the audit event `policy.changed`, which names both people when POLICY_APPROVAL_REQUIRED is on.",
+        "x-greengateway-permission": "admin:policy:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PolicyApprovalId"
+          },
+          {
+            "$ref": "#/components/parameters/PolicyResourceSnapshotHeader"
+          },
+          {
+            "$ref": "#/components/parameters/PolicyIdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The published policy, as committed. In cluster mode an exact retry under the same Idempotency-Key answers 200 with the first request's receipt (no ETag, `Cache-Control: no-store`) and changes nothing.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/PolicyETag"
+              },
+              "X-GreenGateway-Policy-History-Warning": {
+                "$ref": "#/components/headers/PolicyHistoryWarning"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PolicyDocument"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PolicyOperationReceipt"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not empty (`publishing an approved policy change takes no body`). The changed policy is not valid (PolicyErrors), the checks against other resources refused it (PolicyPublicationRefused), a header is malformed (AdminError), or the Idempotency-Key was refused (`standalone_caller_key_unsupported` in standalone mode). In every case nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AdminError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AdminReasonedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PolicyErrors"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PolicyPublicationRefused"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden",
+            "description": "The principal does not hold admin:policy:write (`forbidden`) or cannot own an Idempotency-Key, or a request with neither a bearer credential nor the matching CSRF cookie and header was refused before authentication (`csrf token missing or invalid`)."
+          },
+          "404": {
+            "$ref": "#/components/responses/PolicyApprovalNotFound"
+          },
+          "409": {
+            "description": "Nothing was changed: the request is not approved yet (`policy_approval_not_approved`), is already closed (`policy_approval_closed`), or was asked against another live policy (`policy_approval_stale`); or any refusal a policy change can get, as for replacePolicy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AdminError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AdminReasonedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AuthorityEvidenceUnsupported"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PolicyResourceSnapshotStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PolicyApprovalRequired"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "$ref": "#/components/responses/PolicyApprovalExpired"
+          },
+          "412": {
+            "$ref": "#/components/responses/PolicyChanged"
+          },
+          "413": {
+            "description": "The request body exceeds MAX_BODY_SIZE (a declared Content-Length is refused by the request pipeline, a longer body by the handler while reading it); nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLarge"
+                },
+                "example": {
+                  "error": "payload too large",
+                  "max_body_size": 1048576
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/PolicyRequiredTestsFailed"
           },
           "500": {
             "$ref": "#/components/responses/PolicyChangeFailed"
@@ -6894,7 +7261,7 @@
             "$ref": "#/components/responses/SuggestionNotFound"
           },
           "409": {
-            "description": "The suggestion is not open (`suggestion_not_open`) or not at the revision sent (`suggestion_revision_mismatch`); it was generated against a policy or resources that are no longer live (`suggestion_binding_stale`, `suggestion_binding_unrecorded`); the policy already holds its rule (`suggestion_rule_already_present`); or its traffic cannot be described by a direct rule (AdminError). Nothing was changed. The one exception is reason `suggestion_transitioned_concurrently`: the rule was created, but the suggestion had moved. Also any refusal a policy change can get. Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
+            "description": "The suggestion is not open (`suggestion_not_open`) or not at the revision sent (`suggestion_revision_mismatch`); it was generated against a policy or resources that are no longer live (`suggestion_binding_stale`, `suggestion_binding_unrecorded`); the policy already holds its rule (`suggestion_rule_already_present`); or its traffic cannot be described by a direct rule (AdminError). Nothing was changed. The one exception is reason `suggestion_transitioned_concurrently`: the rule was created, but the suggestion had moved. Also any refusal a policy change can get. Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). With POLICY_APPROVAL_REQUIRED on, the change needs a second person's approval (`policy_approval_required`): it was filed as a request, unless `approval` is null. New reasons may be added.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6913,6 +7280,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/PolicyResourceSnapshotStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PolicyApprovalRequired"
                     }
                   ]
                 }
@@ -9679,6 +10049,15 @@
           "type": "string"
         }
       },
+      "PolicyApprovalId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The approval request's id.",
+        "schema": {
+          "type": "string"
+        }
+      },
       "SuggestionId": {
         "name": "id",
         "in": "path",
@@ -10784,7 +11163,7 @@
         }
       },
       "ConfigConflict": {
-        "description": "Nothing was recorded. `config_source_read_only`: the gateway is not in ledger mode. `plan.unknown`: no live plan of yours has this ID. `plan.stale`: plan again. `plan.risk_not_acknowledgeable`, `apply.acknowledgement_required`, `apply.no_change`, `apply.idempotency_conflict`: a key already used for a different request. Other `plan.*`, `apply.*` and `ledger.full` codes say why in `error`.",
+        "description": "Nothing was recorded. `config_source_read_only`: the gateway is not in ledger mode. `plan.unknown`: no live plan of yours has this ID. `plan.stale`: plan again. `plan.risk_not_acknowledgeable`, `apply.acknowledgement_required`, `apply.no_change`, `apply.idempotency_conflict`: a key already used for a different request. `policy_approval_required`, `policy_approval_quota_exceeded`, `policy_approval_too_large`: POLICY_APPROVAL_REQUIRED holds a policy change that would take effect at once, and `approval` names the request filed for it. `policy_approval_stage_refused`: it refuses one that would only be staged. Other `plan.*`, `apply.*` and `ledger.full` codes say why in `error`.",
         "content": {
           "application/json": {
             "schema": {
@@ -11007,7 +11386,7 @@
         }
       },
       "PolicyChangeConflict": {
-        "description": "Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). New reasons may be added.",
+        "description": "Nothing was changed: the change alters the egress allowlist, which only a restart applies (AdminError); the configuration of this deployment owns the policy (`reason` for example `resource_managed_by_bundle`), or a staged configuration revision waits for a restart (`apply.restart_pending`); the resources named by X-GreenGateway-Resource-Snapshot have changed (`resource_snapshot_stale`); AUTHORITY_EVIDENCE_DURABILITY=required does not admit this form of the change (`authority_evidence_unsupported`); or, in cluster mode, the Idempotency-Key is bound to a different request (`caller_operation_conflict`) or a live replica lacks what the change needs (for example `capability_not_advertised`). With POLICY_APPROVAL_REQUIRED on, the change needs a second person's approval (`policy_approval_required`): it was filed as a request, unless `approval` is null. New reasons may be added.",
         "content": {
           "application/json": {
             "schema": {
@@ -11023,6 +11402,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/PolicyResourceSnapshotStale"
+                },
+                {
+                  "$ref": "#/components/schemas/PolicyApprovalRequired"
                 }
               ]
             }
@@ -11089,7 +11471,7 @@
         }
       },
       "PolicyChangeUnavailable": {
-        "description": "The change could not be completed now: the required test suite could not be read (`policy_tests_unavailable`); cluster mode could not read or commit the policy, or its operation gate could not decide (`{error, reason}`); the admin API could not prove a current policy revision; or the request pipeline could not verify the credential or reach its rate limiter. Nothing was changed, except in cluster mode after `policy was committed but its snapshot could not be installed on this replica`; after `the change could not be completed`, read the policy again.",
+        "description": "The change could not be completed now: the required test suite could not be read (`policy_tests_unavailable`); the approvals could not be read (`policy_approvals_unavailable`); cluster mode could not read or commit the policy, or its operation gate could not decide (`{error, reason}`); the admin API could not prove a current policy revision; or the request pipeline could not verify the credential or reach its rate limiter. Nothing was changed, except in cluster mode after `policy was committed but its snapshot could not be installed on this replica`; after `the change could not be completed`, read the policy again.",
         "content": {
           "application/json": {
             "schema": {
@@ -11160,6 +11542,50 @@
                 },
                 {
                   "$ref": "#/components/schemas/PolicyDraftRefused"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "PolicyApprovalNotFound": {
+        "description": "There is no approval request with this id (reason `policy_approval_not_found`), or no POLICY_FILE is set (AdminError).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                {
+                  "$ref": "#/components/schemas/AdminReasonedError"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "PolicyApprovalExpired": {
+        "description": "The approval request has lapsed (reason `policy_approval_expired`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AdminReasonedError"
+            }
+          }
+        }
+      },
+      "PolicyApprovalsUnavailable": {
+        "description": "The approvals could not be read (reason `policy_approvals_unavailable`), or the policy could not be read or the request pipeline could not decide now.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                {
+                  "$ref": "#/components/schemas/AdminReasonedError"
                 }
               ]
             }
@@ -12330,6 +12756,7 @@
                 "admin:cluster:read",
                 "admin:policy:read",
                 "admin:policy:write",
+                "admin:policy:approve",
                 "admin:policy:simulate",
                 "admin:policy:evidence:read",
                 "admin:policy:evidence:export",
@@ -12388,6 +12815,7 @@
                 "admin:cluster:read",
                 "admin:policy:read",
                 "admin:policy:write",
+                "admin:policy:approve",
                 "admin:policy:simulate",
                 "admin:policy:evidence:read",
                 "admin:policy:evidence:export",
@@ -12512,7 +12940,7 @@
       },
       "ServiceTokenRecord": {
         "type": "object",
-        "description": "A service token's record. It never carries the token's secret or its hash. `expires_at`, `last_used_at` and `revoked_at` are omitted, never null, while unset.",
+        "description": "A service token's record. It never carries the token's secret or its hash. `name`, `expires_at`, `last_used_at` and `revoked_at` are omitted, never null, while unset.",
         "additionalProperties": false,
         "required": [
           "id",
@@ -12525,6 +12953,10 @@
           "id": {
             "type": "string",
             "description": "The token's ID, used in the /tokens/{id} routes."
+          },
+          "name": {
+            "type": "string",
+            "description": "The label the token was given when it was issued, to tell tokens apart. It is not unique. Omitted, never null, for a token without one."
           },
           "token_prefix": {
             "type": "string",
@@ -12567,6 +12999,13 @@
           "scopes"
         ],
         "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A label to tell the token apart by: at most 100 characters after leading and trailing spaces are removed, with no control or invisible characters (else 400). It is shown to everyone who can list tokens and recorded in the audit log, so put no secret in it. It cannot be changed later. Omitted, null or blank issues a token without one."
+          },
           "scopes": {
             "type": "array",
             "description": "The roles the token will carry: at most 256, each non-empty and at most 256 bytes in UTF-8, and the list at most 65,536 bytes serialized as JSON (else 400 `service-token scopes out of bounds: ...` or `service-token scopes exceed the maximum serialized size`). Each scope must be a role the caller may delegate, else 403 `requested scopes exceed creator authority: <sorted list>`. An empty list is accepted.",
@@ -15198,6 +15637,27 @@
                 "$ref": "#/components/schemas/PolicyRequiredTestsRefused"
               }
             ]
+          },
+          "approval": {
+            "description": "Only when POLICY_APPROVAL_REQUIRED holds a policy change that would take effect at once: the request filed for a second person's approval, or null when none was filed. Send the same change again once it is approved, or publish the request.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PolicyApprovalFiled"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_open_requests": {
+            "description": "Only with `policy_approval_quota_exceeded`.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_candidate_bytes": {
+            "description": "Only with `policy_approval_too_large`.",
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -17319,6 +17779,239 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "PolicyApprovalPerson": {
+        "type": "object",
+        "description": "A signed-in person, by canonical issuer and subject.",
+        "additionalProperties": false,
+        "required": [
+          "issuer",
+          "subject"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        }
+      },
+      "PolicyApproval": {
+        "type": "object",
+        "description": "A request for a second person's approval of one policy change. `policy`, the candidate, is omitted in listings and decisions.",
+        "additionalProperties": false,
+        "required": [
+          "approval_id",
+          "state",
+          "action",
+          "requested_by",
+          "decided_by",
+          "base_etag",
+          "candidate_etag",
+          "created_at",
+          "decided_at",
+          "published_at",
+          "expires_at",
+          "stale",
+          "requested_by_caller",
+          "caller_may_decide"
+        ],
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "pattern": "^pa_[0-9a-f]{32}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "withdrawn",
+              "published"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "description": "The kind of change that was tried, for example `policy_replaced`, `policy_rolled_back` or `rule_created`. New values may be added."
+          },
+          "requested_by": {
+            "$ref": "#/components/schemas/PolicyApprovalPerson"
+          },
+          "decided_by": {
+            "description": "Who approved, rejected or withdrew it; null while it is pending.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PolicyApprovalPerson"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "base_etag": {
+            "type": "string",
+            "description": "The live policy ETag the change was asked against."
+          },
+          "candidate_etag": {
+            "type": "string",
+            "description": "The ETag the policy has once the change is published."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "An RFC 3339 timestamp."
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An RFC 3339 timestamp; null while it is pending."
+          },
+          "published_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An RFC 3339 timestamp; null until it is published."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "An RFC 3339 timestamp; the request is gone after it."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "Whether the live policy is no longer the one the change was asked against, so that it can no longer be approved or published."
+          },
+          "requested_by_caller": {
+            "type": "boolean",
+            "description": "Whether the caller is the person who asked."
+          },
+          "caller_may_decide": {
+            "type": "boolean",
+            "description": "Whether the caller may approve or reject the request while it is open: a signed-in person who holds admin:policy:approve and did not ask for it."
+          },
+          "policy": {
+            "$ref": "#/components/schemas/PolicyDocument"
+          }
+        }
+      },
+      "PolicyApprovalList": {
+        "type": "object",
+        "description": "The approval requests that have not lapsed, newest first, without their candidates.",
+        "additionalProperties": false,
+        "required": [
+          "required",
+          "approvals"
+        ],
+        "properties": {
+          "required": {
+            "type": "boolean",
+            "description": "Whether POLICY_APPROVAL_REQUIRED is on."
+          },
+          "approvals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyApproval"
+            }
+          }
+        }
+      },
+      "PolicyApprovalDecision": {
+        "type": "object",
+        "description": "What to do with an approval request.",
+        "additionalProperties": false,
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject",
+              "withdraw"
+            ]
+          }
+        }
+      },
+      "PolicyApprovalFiled": {
+        "type": "object",
+        "description": "The approval request a refused policy change was filed as.",
+        "additionalProperties": false,
+        "required": [
+          "approval_id",
+          "state",
+          "base_etag",
+          "candidate_etag",
+          "expires_at"
+        ],
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "pattern": "^pa_[0-9a-f]{32}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved"
+            ]
+          },
+          "base_etag": {
+            "type": "string"
+          },
+          "candidate_etag": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "An RFC 3339 timestamp."
+          }
+        }
+      },
+      "PolicyApprovalRequired": {
+        "type": "object",
+        "description": "A policy change POLICY_APPROVAL_REQUIRED held for a second person's approval. Nothing was changed. Once the request in `approval` is approved, send the same change again or publish the request.",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "reason",
+          "approval"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "policy_approval_required",
+              "policy_approval_quota_exceeded",
+              "policy_approval_too_large"
+            ]
+          },
+          "approval": {
+            "description": "Null when no request was filed: the caller is not a signed-in person, holds too many open requests, or the policy is too large.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PolicyApprovalFiled"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_open_requests": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_candidate_bytes": {
+            "type": "integer",
+            "minimum": 1
           }
         }
       },

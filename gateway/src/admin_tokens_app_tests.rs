@@ -224,6 +224,65 @@ async fn token_create_allows_scopes_within_creator_roles() {
     );
 }
 
+/// A name is optional, trimmed, returned by the listing, and refused when it
+/// is too long or could read as another name on screen.
+#[tokio::test]
+async fn token_create_takes_an_optional_name() {
+    let token_db = TempDb::new("token-create-name");
+    let policy = TempPolicyFile::new(&token_policy_document_string());
+    let router = token_admin_router(&token_db, &policy, test_audit_log());
+    let create = |name: Value| {
+        router.clone().oneshot(token_admin_request(
+            Method::POST,
+            TOKENS_ADMIN_ROUTE,
+            Some(test_principal(&["tokens-writer", "probe-reader"])),
+            Some(json!({ "scopes": ["probe-reader"], "name": name }).to_string()),
+        ))
+    };
+    let longest = "\u{e9}".repeat(100);
+    for (asked, kept) in [
+        (json!("  Nightly export "), json!("Nightly export")),
+        (json!(longest), json!(longest)),
+        (json!("   "), Value::Null),
+        (Value::Null, Value::Null),
+    ] {
+        let response = create(asked).await.expect("create should complete");
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert_eq!(json_body(response).await["token"]["name"], kept);
+    }
+    for refused in [
+        json!("n".repeat(101)),
+        json!("two\nlines"),
+        json!("reversed\u{202e}txt"),
+        json!("zero\u{200b}width"),
+        json!(7),
+    ] {
+        let response = create(refused.clone())
+            .await
+            .expect("create should complete");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{refused}");
+    }
+    let response = router
+        .clone()
+        .oneshot(token_admin_request(
+            Method::GET,
+            TOKENS_ADMIN_ROUTE,
+            Some(test_principal(&["tokens-reader"])),
+            None,
+        ))
+        .await
+        .expect("list should complete");
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed = json_body(response).await;
+    let names: Vec<_> = listed["tokens"]
+        .as_array()
+        .expect("tokens")
+        .iter()
+        .filter_map(|token| token["name"].as_str())
+        .collect();
+    assert_eq!(names.len(), 2, "{listed}");
+}
+
 /// Exercise the same admin handler against both storage implementations.
 /// Rejected rotation must preserve the record and the original credential.
 async fn assert_token_rotation_delegation_contract(store: Arc<dyn storage::ServiceTokenStore>) {
@@ -277,6 +336,7 @@ async fn assert_token_rotation_delegation_contract(store: Arc<dyn storage::Servi
         let created = store
             .create(
                 auth::tokens::CreateTokenRequest {
+                    name: None,
                     scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
                     created_by: "bootstrap-admin".to_owned(),
                     expires_at: None,
@@ -461,6 +521,7 @@ async fn admin_token_changes_record_the_authenticated_actor(
             store
                 .create(
                     auth::tokens::CreateTokenRequest {
+                        name: None,
                         scopes: vec!["probe-reader".to_owned()],
                         created_by: "bootstrap-admin".to_owned(),
                         expires_at: None,
@@ -992,6 +1053,7 @@ async fn token_rotate_of_a_record_with_scopes_outside_the_role_bounds_is_a_confl
     let created = store
         .create(
             auth::tokens::CreateTokenRequest {
+                name: None,
                 scopes: vec!["probe-reader".to_owned(), String::new()],
                 created_by: "bootstrap-admin".to_owned(),
                 expires_at: None,
@@ -1429,6 +1491,7 @@ async fn token_admin_rotate_returns_new_plaintext_and_invalidates_old_bearer() {
     let created = token_store
         .create(
             auth::tokens::CreateTokenRequest {
+                name: None,
                 scopes: vec!["token-admin".to_owned(), "probe-reader".to_owned()],
                 created_by: "bootstrap-admin".to_owned(),
                 expires_at: None,
@@ -2439,6 +2502,7 @@ fn self_rotating_token(token_db: &TempDb) -> auth::tokens::CreatedToken {
         .expect("token store should open")
         .create(
             auth::tokens::CreateTokenRequest {
+                name: None,
                 scopes: vec!["token-admin".to_owned(), "probe-reader".to_owned()],
                 created_by: "bootstrap-admin".to_owned(),
                 expires_at: None,

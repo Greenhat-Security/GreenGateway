@@ -1231,13 +1231,15 @@ publishes the policy without it.
   `/v1{ADMIN_PREFIX}/policy/rules/{id}`, `PUT /v1{ADMIN_PREFIX}/policy/rules/order`,
   `POST /v1{ADMIN_PREFIX}/suggestions/{id}/accept`,
   `POST /v1{ADMIN_PREFIX}/policy/drafts/{id}/publish`,
+  `POST /v1{ADMIN_PREFIX}/policy/approvals/{id}/publish`,
   `POST /v1{ADMIN_PREFIX}/tools/openapi/register` and
   `PUT /v1{ADMIN_PREFIX}/policy/tests`, each with an optional `Idempotency-Key`.
   They are in `KEYED_ROUTES`. The checker's `QUALIFIED_PATHS` holds one path per
   operation: the policy `PUT` for `policy.publish`, the suggestion route for
   `policy.suggestion.accept`, and each other route for its own operation. A draft
   publication commits `policy.publish`, or `policy.suggestion.accept` when the draft
-  names a suggestion, under the same admission, gate and store contract; its route
+  names a suggestion, under the same admission, gate and store contract, and the
+  publication of an approved policy change commits `policy.publish`; each route
   is in the checker's `SHARED_KEYED_ROUTES`, which names the pairs a route commits
   when it is not a reviewed path's own route, and the checker holds every such pair
   to its reviewed path.

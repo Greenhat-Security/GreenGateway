@@ -3,7 +3,7 @@
 # The upgrade drill's predecessor bootstrap: `gateway migrate up` of the
 # promoted predecessor release, as the migration role, against the scratch
 # database. It builds the predecessor's own schema (for the pair the
-# reference run uses, schema 37); the drill reads the ledger afterwards and
+# reference run uses, schema 38); the drill reads the ledger afterwards and
 # looks the step to the release under test up in
 # docs/deployment/upgrade-support-matrix.json. It is 21-migrate.yaml with the
 # scratch namespace's own Secrets.

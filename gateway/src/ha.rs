@@ -370,6 +370,11 @@ fn insert_policy_publication_settings(input: &mut BTreeMap<String, String>, conf
     if config.policy_tests_required {
         input.insert("policy_tests_required".into(), "true".to_owned());
     }
+    // Nor is one that commits a change its peers would hold for a second
+    // person's approval.
+    if config.policy_approval_required {
+        input.insert("policy_approval_required".into(), "true".to_owned());
+    }
 }
 
 fn insert_rate_limit_settings(input: &mut BTreeMap<String, String>, config: &Config) {
@@ -1645,6 +1650,19 @@ mod tests {
             static_config_fingerprint(&off),
             static_config_fingerprint(&base),
             "off, the default, adds nothing a deployment's fingerprint did not have"
+        );
+    }
+
+    #[test]
+    fn fingerprint_covers_required_policy_approval_only_when_on() {
+        let base = Config::test_defaults();
+        assert!(!base.policy_approval_required);
+        let mut required = base.clone();
+        required.policy_approval_required = true;
+        assert_ne!(
+            static_config_fingerprint(&required),
+            static_config_fingerprint(&base),
+            "a replica that needs a second person's approval must not agree with one that does not"
         );
     }
 

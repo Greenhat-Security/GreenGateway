@@ -7,6 +7,8 @@ import { adminApiUrl } from './config';
 
 export type TokenRecord = {
   id: string;
+  // Absent from a token issued without one.
+  name?: string | null;
   token_prefix: string;
   scopes: string[];
   created_by: string;
@@ -46,11 +48,15 @@ export function fetchTokens(
 }
 
 export async function createToken(
+  name: string,
   scopes: string[],
   expiresAt: string | undefined,
   intent: CallerOperationIntent,
 ): Promise<CreatedToken> {
-  const body: { scopes: string[]; expires_at?: string } = { scopes };
+  const body: { name?: string; scopes: string[]; expires_at?: string } = { scopes };
+  if (name.trim()) {
+    body.name = name.trim();
+  }
   if (expiresAt) {
     body.expires_at = expiresAt;
   }

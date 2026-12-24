@@ -278,10 +278,12 @@ const MALFORMED_KEYS: [&str; 3] = [
 
 /// The members the document marks optional in this family: the code omits
 /// them rather than sending `null`.
-const TOKEN_OPTIONAL_MEMBERS: [(&str, &str); 4] = [
+const TOKEN_OPTIONAL_MEMBERS: [(&str, &str); 6] = [
+    ("ServiceTokenRecord", "name"),
     ("ServiceTokenRecord", "expires_at"),
     ("ServiceTokenRecord", "last_used_at"),
     ("ServiceTokenRecord", "revoked_at"),
+    ("CreateServiceTokenRequest", "name"),
     ("CreateServiceTokenRequest", "expires_at"),
 ];
 
@@ -732,16 +734,20 @@ fn token_list_parameter_names() -> BTreeSet<String> {
 
 /// The members of a create body, held the same way.
 fn create_request_member_names() -> BTreeSet<String> {
-    let CreateTokenAdminRequest { scopes, expires_at } =
-        serde_json::from_value(json!({"scopes": []})).expect("an empty scope list parses");
-    assert!(scopes.is_empty() && expires_at.is_none());
-    names(["scopes", "expires_at"])
+    let CreateTokenAdminRequest {
+        name,
+        scopes,
+        expires_at,
+    } = serde_json::from_value(json!({"scopes": []})).expect("an empty scope list parses");
+    assert!(name.is_none() && scopes.is_empty() && expires_at.is_none());
+    names(["name", "scopes", "expires_at"])
 }
 
 /// A record with every member set.
 fn full_token_record() -> auth::tokens::TokenRecord {
     auth::tokens::TokenRecord {
         id: String::new(),
+        name: Some(String::new()),
         token_prefix: String::new(),
         scopes: Vec::new(),
         created_by: String::new(),
@@ -769,6 +775,7 @@ fn token_record_member_names() -> BTreeSet<String> {
     let record = full_token_record();
     let auth::tokens::TokenRecord {
         id: _,
+        name: _,
         token_prefix: _,
         scopes: _,
         created_by: _,
@@ -779,6 +786,7 @@ fn token_record_member_names() -> BTreeSet<String> {
     } = &record;
     let listed = names([
         "id",
+        "name",
         "token_prefix",
         "scopes",
         "created_by",
@@ -2336,7 +2344,7 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
     // is not to be stored.
     let mut created_ids = Vec::new();
     for request in [
-        json!({"scopes": ["tokens-reader"], "expires_at": "2999-01-01T00:00:00Z"}),
+        json!({"name": "Nightly export", "scopes": ["tokens-reader"], "expires_at": "2999-01-01T00:00:00Z"}),
         json!({"scopes": ["tokens-reader"]}),
     ] {
         assert!(request_schema.is_valid(&request));

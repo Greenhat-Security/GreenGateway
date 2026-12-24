@@ -381,6 +381,8 @@ fn the_config_schemas_type_their_numbers() {
         "ConfigEntryCounts.added",
         "ConfigEntryCounts.changed",
         "ConfigEntryCounts.removed",
+        "ConfigError.max_candidate_bytes",
+        "ConfigError.max_open_requests",
         "ConfigLedger.revisions",
         "ConfigPlan.createdAtMs",
         "ConfigPlan.expiresAtMs",

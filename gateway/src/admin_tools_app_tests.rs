@@ -2088,6 +2088,7 @@ mod cluster_tools_tests {
         let created = storage::ServiceTokenStore::create(
             &*store,
             auth::tokens::CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:tokens:read".to_owned()],
                 created_by: "seed".to_owned(),
                 expires_at: None,

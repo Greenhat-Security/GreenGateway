@@ -11,6 +11,8 @@
         - /url: /admin/policy/studio
       - link "Shadow review":
         - /url: /admin/policy/shadow-review
+      - link "Approvals":
+        - /url: /admin/policy/approvals
       - link "History":
         - /url: /admin/policy/history
     - status
