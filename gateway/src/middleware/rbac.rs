@@ -1651,6 +1651,7 @@ impl RbacPolicyState {
     }
 }
 
+#[cfg(test)]
 pub async fn reload_policy_from_file(
     state: &RbacState,
     path: impl AsRef<Path>,
@@ -1726,7 +1727,69 @@ async fn reload_policy_file_if_admitted(
         );
         return false;
     }
-    reload_policy_from_file(state, policy_file).await.is_ok()
+    reload_policy_file_and_audit(state, policy_file, trigger).await
+}
+
+/// A watched or signalled reload, with its audit record. An edit to the policy
+/// file changes what the gateway enforces without passing through the admin
+/// API, so it leaves no `policy.changed` event and no history version; this
+/// is the only record that it happened. Both the before and the after are
+/// read inside the policy write lane, so the pair is one change and never an
+/// admin write that landed between two reads. The reload that follows an
+/// admin write finds the file already live and records nothing.
+async fn reload_policy_file_and_audit(
+    state: &RbacState,
+    policy_file: &Path,
+    trigger: &'static str,
+) -> bool {
+    let guard = state.policy_write_guard().await;
+    let before = state.current_policy();
+    let outcome = reload_policy_from_file_locked(state, policy_file, &guard);
+    let after = state.current_policy();
+    drop(guard);
+
+    match outcome {
+        Ok(()) => {
+            let before_etag = crate::admin_policy::policy_etag(&before).ok();
+            let after_etag = crate::admin_policy::policy_etag(&after).ok();
+            if before_etag.is_none() || before_etag != after_etag {
+                state.audit.emit(AuditEvent::new(
+                    crate::audit::event::POLICY_FILE_RELOADED,
+                    "policy-file-reload",
+                    "internal",
+                    None,
+                    json!({
+                        "policy_file": policy_file.display().to_string(),
+                        "trigger": trigger,
+                        "outcome": "success",
+                        "previous_etag": before_etag,
+                        "etag": after_etag,
+                        "policy_id": after.id,
+                        "default_action": after.default_action,
+                        "roles": after.roles.len(),
+                        "routes": after.routes.len(),
+                        "rules": after.rules.len(),
+                    }),
+                ));
+            }
+            true
+        }
+        Err(error) => {
+            state.audit.emit(AuditEvent::new(
+                crate::audit::event::POLICY_FILE_RELOAD_FAILED,
+                "policy-file-reload",
+                "internal",
+                None,
+                json!({
+                    "policy_file": policy_file.display().to_string(),
+                    "trigger": trigger,
+                    "outcome": "failure",
+                    "reason": error.to_string(),
+                }),
+            ));
+            false
+        }
+    }
 }
 
 #[cfg(test)]
