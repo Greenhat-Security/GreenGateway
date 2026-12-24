@@ -95,6 +95,9 @@ pub const POLICY_ANALYSIS_SUPPRESSION_WITHDRAWN: &str = "policy.analysis_suppres
 /// expiry window, an ended or changed suppression): the operation, a stable
 /// reason, the finding code and the suppression id when there is one.
 pub const POLICY_ANALYSIS_SUPPRESSION_REFUSED: &str = "policy.analysis_suppression_refused";
+/// An administrator ended every session one person held (`subject`,
+/// `issuer`): how many (`ended`) and the first of their `session_ids`.
+pub const ADMIN_SESSION_ENDED: &str = "admin_session.ended";
 pub const SERVICE_TOKEN_CHANGED: &str = "service_token.changed";
 pub const SERVICE_TOKEN_DELEGATION_REJECTED: &str = "service_token.delegation_rejected";
 /// A policy write the cross-resource checks refused before any authority saw

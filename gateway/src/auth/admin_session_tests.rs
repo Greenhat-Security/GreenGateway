@@ -502,6 +502,68 @@ pub(crate) async fn contract_reauthentication_follows_the_session(
     ));
 }
 
+/// An administrator sees who is signed in and ends every session of one
+/// person on every replica. Another person's sessions, and the same subject
+/// under no issuer, are untouched; the person can sign in again.
+pub(crate) async fn contract_one_persons_sessions_end_together(
+    a: &AdminSessions,
+    b: &AdminSessions,
+    authority: &Authority,
+) {
+    const ISSUER: Option<&str> = Some("https://issuer.example.test");
+    assert!(a.people(10).await.unwrap().is_empty());
+    let first = cookie_headers(&issue_across(a, b, &HeaderMap::new()).await.unwrap());
+    let second = cookie_headers(&issue_across(b, a, &HeaderMap::new()).await.unwrap());
+    let mut ids = vec![
+        read(a, &first).await.unwrap().session_id,
+        read(b, &second).await.unwrap().session_id,
+    ];
+    authority.outcome.store(3, Ordering::SeqCst);
+    let other = cookie_headers(&issue_across(a, a, &HeaderMap::new()).await.unwrap());
+    read(b, &other).await.unwrap();
+
+    let people = b.people(10).await.unwrap();
+    assert_eq!(
+        people
+            .iter()
+            .map(|person| (person.user_id.as_str(), person.sessions))
+            .collect::<Vec<_>>(),
+        [("other", 1), ("operator", 2)],
+        "the last active person first"
+    );
+    for person in &people {
+        assert_eq!(person.issuer.as_deref(), ISSUER);
+        let at = |text: &str| OffsetDateTime::parse(text, &Rfc3339).expect("RFC 3339");
+        assert!(at(&person.signed_in_at) <= at(&person.last_active_at));
+        assert!(at(&person.last_active_at) < at(&person.expires_at));
+    }
+    assert_eq!(a.people(1).await.unwrap(), people[..1]);
+
+    for (user_id, issuer) in [
+        ("operator", None),
+        ("operator", Some("https://elsewhere.example.test")),
+        ("Operator", ISSUER),
+    ] {
+        assert!(a.end_person(user_id, issuer).await.unwrap().is_empty());
+    }
+    let mut ended = b.end_person("operator", ISSUER).await.unwrap();
+    ended.sort();
+    ids.sort();
+    assert_eq!(ended, ids);
+    assert!(a.end_person("operator", ISSUER).await.unwrap().is_empty());
+    read(a, &other).await.unwrap();
+    authority.outcome.store(0, Ordering::SeqCst);
+    for headers in [&first, &second] {
+        assert!(is_invalid(&read(a, headers).await));
+        assert!(is_invalid(&read(b, headers).await));
+    }
+    let again = cookie_headers(&issue_across(a, b, &HeaderMap::new()).await.unwrap());
+    read(b, &again).await.unwrap();
+    a.end_person("operator", ISSUER).await.unwrap();
+    a.end_person("other", ISSUER).await.unwrap();
+    assert!(b.people(10).await.unwrap().is_empty());
+}
+
 /// Every contract case a store with room for at least four sessions must
 /// pass. Capacity is checked separately, with a store of one.
 pub(crate) async fn run_session_contract(
@@ -509,6 +571,7 @@ pub(crate) async fn run_session_contract(
     b: &AdminSessions,
     authority: &Authority,
 ) {
+    contract_one_persons_sessions_end_together(a, b, authority).await;
     contract_sessions_are_shared_and_revalidated(a, b, authority).await;
     contract_reauthentication_follows_the_session(a, b, authority).await;
     contract_outage_preserves_but_rejection_and_identity_change_withdraw(a, b, authority).await;

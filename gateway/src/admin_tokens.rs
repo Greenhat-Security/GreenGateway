@@ -1,12 +1,19 @@
 //! admin tokens boundary extracted from the application composition root.
 use super::*;
 
+const TOKEN_CHANGE_CANCELLED: &str = "service-token state is unavailable";
+
 pub(super) async fn token_create_endpoint(
     State(state): State<TokenAdminState>,
     request: AxumRequest,
 ) -> Response {
     let pins = request.extensions().clone();
-    token_change_to_completion(pins, Box::pin(token_create(state, request))).await
+    change_to_completion(
+        pins,
+        Box::pin(token_create(state, request)),
+        TOKEN_CHANGE_CANCELLED,
+    )
+    .await
 }
 
 /// Runs a service-token issue, rotation or revocation on a task of its own,
@@ -23,9 +30,13 @@ pub(super) async fn token_create_endpoint(
 /// handler had panicked itself. The change arrives boxed: a handler's state
 /// machine is large, and moving it by value through the spawn would grow
 /// every stack it passes through.
-async fn token_change_to_completion(
+///
+/// Ending a person's admin sessions (`admin_sessions`) runs the same way.
+/// `cancelled` is the `503` message when the runtime cancels the task.
+pub(super) async fn change_to_completion(
     pins: http::Extensions,
     change: std::pin::Pin<Box<dyn std::future::Future<Output = Response> + Send>>,
+    cancelled: &'static str,
 ) -> Response {
     use tracing::Instrument as _;
 
@@ -40,8 +51,8 @@ async fn token_change_to_completion(
         Ok(response) => response,
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
         Err(error) => {
-            tracing::error!(error = %error, "a service-token change task was cancelled");
-            service_unavailable("service-token state is unavailable")
+            tracing::error!(error = %error, "an admin change task was cancelled");
+            service_unavailable(cancelled)
         }
     }
 }
@@ -237,7 +248,12 @@ pub(super) async fn token_revoke_endpoint(
     request: AxumRequest,
 ) -> Response {
     let pins = request.extensions().clone();
-    token_change_to_completion(pins, Box::pin(token_revoke(state, token_id, request))).await
+    change_to_completion(
+        pins,
+        Box::pin(token_revoke(state, token_id, request)),
+        TOKEN_CHANGE_CANCELLED,
+    )
+    .await
 }
 
 async fn token_revoke(state: TokenAdminState, token_id: String, request: AxumRequest) -> Response {
@@ -335,7 +351,12 @@ pub(super) async fn token_rotate_endpoint(
     request: AxumRequest,
 ) -> Response {
     let pins = request.extensions().clone();
-    token_change_to_completion(pins, Box::pin(token_rotate(state, token_id, request))).await
+    change_to_completion(
+        pins,
+        Box::pin(token_rotate(state, token_id, request)),
+        TOKEN_CHANGE_CANCELLED,
+    )
+    .await
 }
 
 async fn token_rotate(state: TokenAdminState, token_id: String, request: AxumRequest) -> Response {

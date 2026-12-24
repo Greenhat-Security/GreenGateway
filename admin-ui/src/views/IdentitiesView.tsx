@@ -11,6 +11,7 @@ import {
   fetchPrincipals,
   principalDetailPath,
 } from '../lib/principals';
+import { AdminSessionsPanel } from './AdminSessionsPanel';
 import { FilterBar } from './FilterBar';
 
 type PrincipalLoadError = {
@@ -31,6 +32,7 @@ type PrincipalFilterDraft = {
 
 const PRINCIPAL_PAGE_LIMIT = 50;
 const PRINCIPAL_READ_PERMISSION = 'admin:principals:read';
+const PRINCIPAL_WRITE_PERMISSION = 'admin:principals:write';
 const EMPTY_FILTERS: PrincipalFilterDraft = {
   issuer: '',
   principalType: '',
@@ -318,6 +320,11 @@ export function IdentitiesView() {
           </>
         ) : null}
       </section>
+      {readRequested ? (
+        <AdminSessionsPanel
+          canEnd={hasAdminPermission(capabilities, PRINCIPAL_WRITE_PERMISSION)}
+        />
+      ) : null}
     </main>
   );
 }

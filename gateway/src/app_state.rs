@@ -160,6 +160,8 @@ pub(super) const PRINCIPALS_ADMIN_ROUTE: &str = "/v1/admin/principals";
 pub(super) const PRINCIPAL_ADMIN_ROUTE: &str = "/v1/admin/principal";
 pub(super) const PRINCIPAL_DELEGATED_TOKENS_REVOKE_ADMIN_ROUTE: &str =
     "/v1/admin/principal/delegated-tokens/revoke";
+pub(super) const PRINCIPAL_SESSIONS_ADMIN_ROUTE: &str = "/v1/admin/principals/sessions";
+pub(super) const PRINCIPAL_SESSIONS_END_ADMIN_ROUTE: &str = "/v1/admin/principals/sessions/end";
 pub(super) const ADMIN_AUDIT_READ_PERMISSION: &str = "admin:audit:read";
 pub(super) const ADMIN_AUDIT_STREAM_PERMISSION: &str = "admin:audit:stream";
 pub(super) const ADMIN_STATUS_READ_PERMISSION: &str = "admin:status:read";
@@ -455,6 +457,8 @@ pub(super) struct AdminRoutes {
     pub(super) principals_route: String,
     pub(super) principal_detail_route: String,
     pub(super) principal_delegated_tokens_revoke_route: String,
+    pub(super) principal_sessions_route: String,
+    pub(super) principal_sessions_end_route: String,
 }
 
 impl GatewayRoutes {
@@ -618,6 +622,8 @@ impl AdminRoutes {
             principal_delegated_tokens_revoke_route: format!(
                 "{api_prefix}/principal/delegated-tokens/revoke"
             ),
+            principal_sessions_route: format!("{api_prefix}/principals/sessions"),
+            principal_sessions_end_route: format!("{api_prefix}/principals/sessions/end"),
             api_prefix,
         }
     }
@@ -1009,6 +1015,9 @@ pub(super) struct PrincipalAdminState {
     /// by principal. `None` in cluster mode: each replica caches its own
     /// tokens, and nothing would carry a purge to the others.
     pub(super) delegated_tokens: Option<connections::http::ConnectionHttpRuntime>,
+    /// The sessions the gateway issues. `None` without ADMIN_SESSION_MODE.
+    pub(super) sessions: Option<Arc<auth::admin_session::AdminSessions>>,
+    pub(super) audit: audit::AuditLog,
     pub(super) client_ip_policy: client_ip::ClientIpPolicy,
     pub(super) max_body_size: usize,
 }

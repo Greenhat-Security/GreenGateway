@@ -75,6 +75,8 @@ mod admin_policy_risks;
 use admin_policy_risks::*;
 mod admin_policy_drafts;
 use admin_policy_drafts::*;
+mod admin_sessions;
+use admin_sessions::*;
 mod admin_tokens;
 use admin_tokens::*;
 mod admin_mutation_approvals;

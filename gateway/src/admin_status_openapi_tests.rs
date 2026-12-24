@@ -798,6 +798,8 @@ async fn the_admin_openapi_status_schemas_accept_every_body_the_routes_send() {
                 || super::admin_observability_openapi_tests::OBSERVABILITY_FAMILY_SCHEMAS
                     .contains(&schema_name.as_str())
                 || super::admin_policy_openapi_tests::POLICY_FAMILY_SCHEMAS
+                    .contains(&schema_name.as_str())
+                || super::admin_sessions_tests::SESSION_FAMILY_SCHEMAS
                     .contains(&schema_name.as_str()),
             "{schema_name} belongs to no route family's numeric table"
         );

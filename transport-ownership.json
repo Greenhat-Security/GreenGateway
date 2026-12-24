@@ -7075,7 +7075,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::routing::add_admin_api_routes#1",
-      "sha256": "fcc09d401d3567a253d08f83e3df2aeef573a41604d94084de0c68ec8c44c936",
+      "sha256": "6f4cce940d4cba7448de5253cc615f7d646a4d21b1be87e13dae94076fa7f862",
       "owner": "GreenGateway maintainers",
       "purpose": "Registers authenticated approval, keyed preparation and token revocation routes alongside the owner-scoped policy replay registry."
     },
@@ -7280,6 +7280,16 @@
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     },
     {
+      "file": "gateway/src/admin_sessions.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::admin_sessions::use super :: *#1",
+      "sha256": "5d9f812e6d6973f484fcf6f9205e773ecbb4503112229f85e702d7904367395b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
       "file": "gateway/src/admin_tokens.rs",
       "reasons": [
         "capability-import-or-glob"
@@ -7294,10 +7304,20 @@
       "reasons": [
         "capability-import-or-glob"
       ],
-      "scope": "gateway::admin_tokens::token_change_to_completion#1",
-      "sha256": "b24a1354ee6d3b73904fde6bc4fa4a1aa4514579a384adaf78a69fef4c140002",
+      "scope": "gateway::admin_tokens::change_to_completion#1",
+      "sha256": "f6baf5e85e253a230769e47c4070d7d7e3f34af0fe70e1bd6a64cf947f461fcd",
       "owner": "GreenGateway authority evidence maintainers",
-      "purpose": "Runs a service-token issue, rotation or revocation on its own Tokio task so a client disconnect cannot separate the store commit from its audit event and validator-cache invalidation (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, which holds back a successful answer from a request an abandoned-client test runs, so the test can drop it after its commit; release builds compile no such await."
+      "purpose": "Runs a service-token issue, rotation or revocation, or the ending of one person's admin sessions, on its own Tokio task so a client disconnect cannot separate the store commit from its audit event and validator-cache invalidation (issue #425); re-enters the request pins and span. No outbound transport authority. Test builds also await admin_connections::answer_unless_withheld between the task finishing and the answer, which holds back a successful answer from a request an abandoned-client test runs, so the test can drop it after its commit; release builds compile no such await."
+    },
+    {
+      "file": "gateway/src/main.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::use admin_sessions :: *#1",
+      "sha256": "3667a1352f1f621851fa1a89e1d42e6451b3aec850d117a5e749dc7ab5c99bff",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     },
     {
       "file": "gateway/src/main.rs",
@@ -13312,6 +13332,26 @@
       "sha256": "0d9f3db7b079de6c641960482904400559854d7b3799915079fb6c795dbc5150",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_admin_sessions.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_admin_sessions::impl  PostgresAdminSessionStore::end_person_in#1",
+      "sha256": "3236a6988c85c54c11f80fc69b7d7b32f751d9c01bb1780afb68d42dff50bc17",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Uses the caller's checked-out PostgreSQL client inside its transaction to lock and withdraw one person's admin sessions; opens no connection of its own."
+    },
+    {
+      "file": "gateway/src/storage/postgres_admin_sessions.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_admin_sessions::impl AdminSessionStore PostgresAdminSessionStore::people#1",
+      "sha256": "309731a0ad6850272ae1dc2ce063e26d141e8b24af52f919161363d0ae9ebfe7",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reads who holds a live admin session over a client checked out of the shared PostgreSQL pool; opens no connection of its own."
     },
     {
       "file": "gateway/src/storage/postgres_audit.rs",

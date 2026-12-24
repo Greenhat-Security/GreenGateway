@@ -761,6 +761,71 @@ async fn a_repeated_withdrawal_records_one_withdrawal() {
     );
 }
 
+/// An administrator ends every session of one person in one transaction: one
+/// operation, one evidence row and one journal entry for each, or, when the
+/// evidence cannot be written, no change at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ending_a_persons_sessions_records_every_withdrawal_or_changes_nothing() {
+    let Some((_guard, _database, pool)) = database().await else {
+        eprintln!("skipping: no test database locator; CI runs this test");
+        return;
+    };
+    let authority = Arc::new(Authority::default());
+    let a = replica(&authority, &pool, cluster_config(8), login_keyring());
+    let b = replica(&authority, &pool, cluster_config(8), login_keyring());
+    let issuer = Some("https://issuer.example.test");
+    let mut held = Vec::new();
+    for _ in 0..3 {
+        let headers = cookie_headers(&issue_across(&a, &b, &HeaderMap::new()).await.unwrap());
+        read(&a, &headers).await.unwrap();
+        held.push(headers);
+    }
+
+    execute(
+        &pool,
+        "ALTER TABLE greengateway.admin_session_evidence \
+         ADD CONSTRAINT refuse_logout CHECK (reason <> 'logout') NOT VALID",
+    )
+    .await;
+    assert!(matches!(
+        a.end_person("operator", issuer).await,
+        Err(AuthError::Upstream(_))
+    ));
+    for headers in &held {
+        read(&b, headers).await.unwrap();
+    }
+    execute(
+        &pool,
+        "ALTER TABLE greengateway.admin_session_evidence DROP CONSTRAINT refuse_logout",
+    )
+    .await;
+
+    // Two administrators at once: each session is ended by exactly one.
+    let (from_a, from_b) = tokio::join!(
+        a.end_person("operator", issuer),
+        b.end_person("operator", issuer)
+    );
+    assert_eq!(from_a.unwrap().len() + from_b.unwrap().len(), 3);
+    for headers in &held {
+        assert!(is_invalid(&read(&a, headers).await));
+        assert!(is_invalid(&read(&b, headers).await));
+    }
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM greengateway.admin_session_evidence e \
+             JOIN greengateway.authority_event_journal j \
+               ON j.event_id = e.event_id AND j.source = 'admin_session_evidence' \
+             WHERE e.action = 'admin_session.withdraw' AND e.reason = 'logout' \
+               AND e.user_id = 'operator' AND e.actor_subject IS NULL"
+        )
+        .await,
+        3
+    );
+    let journal = journal_state(&pool).await;
+    assert_eq!((journal.rows, journal.held), (6, 0));
+}
+
 /// The journal's state row as the tests read it: the last position, the
 /// units in use, the units held for withdrawals, and the rows retained.
 #[derive(Debug, PartialEq, Eq)]

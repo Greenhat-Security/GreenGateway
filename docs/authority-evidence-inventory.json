@@ -6180,11 +6180,15 @@
         {
           "path": "gateway/src/admin_identity.rs",
           "anchor": "async fn admin_auth_logout_endpoint("
+        },
+        {
+          "path": "gateway/src/admin_sessions.rs",
+          "anchor": "async fn principal_sessions_end_endpoint("
         }
       ],
-      "boundary": "Only with ADMIN_SESSION_MODE=standalone_memory, which configuration accepts only with STATE_BACKEND=sqlite. AdminSessions::issue validates the provider access token, then MemoryAdminSessionStore::grant admits one capability-digest entry to a bounded process-local map under its mutex; an admitted replacement removes the browser's prior session in the same critical section. Withdrawal is logout (AdminSessions::revoke, then MemoryAdminSessionStore::withdraw under the same mutex), the absolute or idle deadline, an access token the provider now rejects, an identity change, or a process restart, which discards the whole map. No database or file transaction is involved.",
-      "record": "No durable record. The entry (cookie digest, server-held access token, CSRF-token digest, absolute and idle deadlines, subject and issuer, random session ID) exists in memory only. The handler emits an admin_login.transaction audit event (phase, outcome, reason) after a grant or logout through the optional bounded audit sinks; implicit withdrawals emit none.",
-      "actor": "The granted principal's subject and issuer are held in memory only. The admin_login.transaction event carries no actor, session ID or principal, and logout is authentication-exempt and names no actor.",
+      "boundary": "Only with ADMIN_SESSION_MODE=standalone_memory, which configuration accepts only with STATE_BACKEND=sqlite. AdminSessions::issue validates the provider access token, then MemoryAdminSessionStore::grant admits one capability-digest entry to a bounded process-local map under its mutex; an admitted replacement removes the browser's prior session in the same critical section. Withdrawal is logout (AdminSessions::revoke, then MemoryAdminSessionStore::withdraw under the same mutex), an administrator ending every session of one person (MemoryAdminSessionStore::end_person, under it too), the absolute or idle deadline, an access token the provider now rejects, an identity change, or a process restart, which discards the whole map. No database or file transaction is involved.",
+      "record": "No durable record. The entry (cookie digest, server-held access token, CSRF-token digest, absolute and idle deadlines, subject and issuer, random session ID) exists in memory only. The handler emits an admin_login.transaction audit event (phase, outcome, reason) after a grant or logout through the optional bounded audit sinks; ending a person's sessions emits an admin_session.ended audit event and answers 503 when it cannot be confirmed; implicit withdrawals emit none.",
+      "actor": "The granted principal's subject and issuer are held in memory only. The admin_login.transaction event carries no actor, session ID or principal, and logout is authentication-exempt and names no actor. The admin_session.ended event names the administrator and the session IDs.",
       "identity": "A random per-session UUID, exposed to later requests as Principal.session_id; it is not persisted, not on the grant or logout event, and gone after restart. No operation, event or revision identity.",
       "delivery": "post_commit_telemetry",
       "disposition": [
@@ -6366,11 +6370,15 @@
         {
           "path": "gateway/src/admin_identity.rs",
           "anchor": "async fn admin_auth_logout_endpoint("
+        },
+        {
+          "path": "gateway/src/admin_sessions.rs",
+          "anchor": "async fn principal_sessions_end_endpoint("
         }
       ],
-      "boundary": "Only with ADMIN_SESSION_MODE=cluster_postgres, which configuration accepts only with STATE_BACKEND=postgres. Logout (withdraw), a provider rejection or identity change (reject), a replacement inside the new grant's transaction, and expiry (the bounded prune, per admission and in the admin_session_prune maintenance job, each in a transaction) each delete the session row, insert its withdrawal evidence row and journal it in one statement, spending the unit the grant held and checking no capacity, so a full journal never refuses a withdrawal. A failed evidence or journal write rolls the withdrawal back and is answered 503. A logout of a session already withdrawn finds no row and writes nothing.",
+      "boundary": "Only with ADMIN_SESSION_MODE=cluster_postgres, which configuration accepts only with STATE_BACKEND=postgres. Logout (withdraw), an administrator ending every session of one person (end_person, in one transaction), a provider rejection or identity change (reject), a replacement inside the new grant's transaction, and expiry (the bounded prune, per admission and in the admin_session_prune maintenance job, each in a transaction) each delete the session row, insert its withdrawal evidence row and journal it in one statement, spending the unit the grant held and checking no capacity, so a full journal never refuses a withdrawal. A failed evidence or journal write rolls the withdrawal back and is answered 503. A logout of a session already withdrawn finds no row and writes nothing.",
       "record": "admin_session_evidence (migration 19) has no foreign key and outlives the session row: event and operation UUIDs, the random session ID, the action, a reason (logout, replaced, rejected, expired), subject and issuer, the absolute deadline and database-clock committed_at; never the cookie, CSRF token, login binding or access token. Since migration 26 each row is journaled in authority_event_journal (source admin_session_evidence) in the statement that writes it, spending the unit authority_event_state.reserved_withdrawals held for the session. An expiry is committed when the prune removes the row, not at the deadline.",
-      "actor": "Migration 33 records the verified new login on the session a grant replaces, including canonical issuer when present. Expiry and rejection record the fixed system actor. Authentication-exempt logout by cookie or binding and rows committed before migration 33 have no actor metadata. Their delivered reference identifies only the affected session owner.",
+      "actor": "Migration 33 records the verified new login on the session a grant replaces, including canonical issuer when present. Expiry and rejection record the fixed system actor. Authentication-exempt logout by cookie or binding and rows committed before migration 33 have no actor metadata. A session an administrator ended records the reason logout and no actor, because the table's checks allow no other reason for it; the admin_session.ended audit event names the administrator and the same session IDs, and is not written in the withdrawal's transaction. Their delivered reference identifies only the affected session owner.",
       "identity": "Generated event_id per row and operation_id per store call (a replacement's withdrawal and grant share one; a prune step uses one for its batch), the session's random UUID and database-clock committed_at. UNIQUE (session_id, action) allows one withdrawal per session: the session ID is the natural key a repeated withdrawal is reconciled by. No revision axis is stored, and operation_id is not bound to a client idempotency key.",
       "delivery": "journaled_dispatch",
       "disposition": [
@@ -6417,6 +6425,10 @@
         {
           "path": "gateway/src/authority_events/delivery.rs",
           "anchor": "(JournalSource::AdminSession, ACTION_ADMIN_SESSION_WITHDRAW) => Some(ActionShape {"
+        },
+        {
+          "path": "gateway/src/storage/postgres_admin_sessions.rs",
+          "anchor": "const PERSON_SESSIONS_SQL: &str"
         }
       ],
       "tests": [
@@ -6459,6 +6471,10 @@
         {
           "path": "gateway/src/storage/postgres_admin_sessions_tests.rs",
           "anchor": "async fn a_repeated_withdrawal_records_one_withdrawal("
+        },
+        {
+          "path": "gateway/src/storage/postgres_admin_sessions_tests.rs",
+          "anchor": "async fn ending_a_persons_sessions_records_every_withdrawal_or_changes_nothing("
         }
       ],
       "required_durability_supported": false,

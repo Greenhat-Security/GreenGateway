@@ -21,7 +21,7 @@
 //! comparison. A store owns persistence, both deadlines and capacity.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fmt,
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
@@ -29,6 +29,7 @@ use std::{
 
 use http::{header, HeaderMap, HeaderValue, Method};
 use sha2::{Digest, Sha256};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zeroize::Zeroizing;
 
 use super::{AuthError, AuthMethod, Principal, SessionCredential, SessionValidator};
@@ -86,6 +87,22 @@ pub enum GrantOutcome {
     AtCapacity,
 }
 
+/// One person with at least one live session: an identity and what its
+/// sessions amount to, never a session's secret or identifier.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SignedInPerson {
+    pub user_id: String,
+    /// As the provider asserted it, so it names the same sessions when it is
+    /// given back to [`AdminSessionStore::end_person`].
+    pub issuer: Option<String>,
+    pub sessions: u64,
+    /// RFC 3339: when the oldest live session began, when any was last used,
+    /// and when the last one ends at the latest.
+    pub signed_in_at: String,
+    pub last_active_at: String,
+    pub expires_at: String,
+}
+
 /// The storage contract both session stores implement. Every method that
 /// cannot consult its store answers `AuthError::Upstream`, never a verdict.
 #[async_trait::async_trait]
@@ -128,6 +145,17 @@ pub trait AdminSessionStore: Send + Sync {
         key: Option<&SessionDigest>,
         binding: Option<&SessionDigest>,
     ) -> Result<(), AuthError>;
+
+    /// At most `limit` people with a live session, the last active first.
+    async fn people(&self, limit: usize) -> Result<Vec<SignedInPerson>, AuthError>;
+
+    /// Withdraw every live session of one person, all or none, and answer
+    /// their session IDs. A sign-in completed afterwards is a new session.
+    async fn end_person(
+        &self,
+        user_id: &str,
+        issuer: Option<&str>,
+    ) -> Result<Vec<String>, AuthError>;
 }
 
 #[derive(Clone)]
@@ -435,6 +463,23 @@ impl AdminSessions {
         self.store.withdraw(key.as_ref(), binding.as_ref()).await
     }
 
+    /// Who is signed in to the admin console: at most `limit` people.
+    pub async fn people(&self, limit: usize) -> Result<Vec<SignedInPerson>, AuthError> {
+        self.store.people(limit).await
+    }
+
+    /// End every session one person holds. Their next request with any of
+    /// them is refused, on every replica; a request already admitted is not
+    /// recalled. It does not stop them signing in again, which is the
+    /// provider's decision and the policy's.
+    pub async fn end_person(
+        &self,
+        user_id: &str,
+        issuer: Option<&str>,
+    ) -> Result<Vec<String>, AuthError> {
+        self.store.end_person(user_id, issuer).await
+    }
+
     pub fn expired_cookie(&self) -> Result<HeaderValue, AuthError> {
         self.cookie("", 0)
     }
@@ -492,6 +537,9 @@ struct MemoryEntry {
     session: StoredSession,
     expires_at: Instant,
     idle_expires_at: Instant,
+    // The wall clock, for display only: the deadlines above decide.
+    signed_in_at: OffsetDateTime,
+    last_active_at: OffsetDateTime,
 }
 
 impl MemoryEntry {
@@ -593,6 +641,8 @@ impl AdminSessionStore for MemoryAdminSessionStore {
                 session: grant.session,
                 expires_at,
                 idle_expires_at,
+                signed_in_at: OffsetDateTime::now_utc(),
+                last_active_at: OffsetDateTime::now_utc(),
             },
         );
         Ok(GrantOutcome::Granted)
@@ -619,6 +669,7 @@ impl AdminSessionStore for MemoryAdminSessionStore {
             return Ok(false);
         };
         entry.idle_expires_at = idle_deadline.min(entry.expires_at);
+        entry.last_active_at = OffsetDateTime::now_utc();
         attempts.retain(|_, attempt| attempt.issued.as_ref() != Some(key));
         Ok(true)
     }
@@ -659,6 +710,68 @@ impl AdminSessionStore for MemoryAdminSessionStore {
         }
         Ok(())
     }
+
+    async fn people(&self, limit: usize) -> Result<Vec<SignedInPerson>, AuthError> {
+        let state = self.lock()?;
+        let now = Instant::now();
+        let mut people: BTreeMap<_, Vec<&MemoryEntry>> = BTreeMap::new();
+        for entry in state.entries.values().filter(|entry| entry.live(now)) {
+            people
+                .entry((&entry.session.user_id, &entry.session.issuer))
+                .or_default()
+                .push(entry);
+        }
+        let mut people: Vec<_> = people.into_iter().collect();
+        people.sort_by_key(|(_, entries)| {
+            std::cmp::Reverse(entries.iter().map(|entry| entry.last_active_at).max())
+        });
+        people
+            .into_iter()
+            .take(limit)
+            .map(|((user_id, issuer), entries)| {
+                let signed_in = entries.iter().map(|entry| entry.signed_in_at).min();
+                let last_active = entries.iter().map(|entry| entry.last_active_at).max();
+                let expires = entries
+                    .iter()
+                    .map(|entry| entry.signed_in_at + self.config.ttl)
+                    .max();
+                Ok(SignedInPerson {
+                    user_id: user_id.clone(),
+                    issuer: issuer.clone(),
+                    sessions: entries.len() as u64,
+                    signed_in_at: rfc3339(signed_in)?,
+                    last_active_at: rfc3339(last_active)?,
+                    expires_at: rfc3339(expires)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn end_person(
+        &self,
+        user_id: &str,
+        issuer: Option<&str>,
+    ) -> Result<Vec<String>, AuthError> {
+        let mut state = self.lock()?;
+        let now = Instant::now();
+        let MemoryState { entries, attempts } = &mut *state;
+        let mut ended = Vec::new();
+        entries.retain(|_, entry| {
+            let session = &entry.session;
+            let theirs = session.user_id == user_id && session.issuer.as_deref() == issuer;
+            if theirs && entry.live(now) {
+                ended.push(session.id.clone());
+            }
+            !theirs
+        });
+        attempts.retain(|_, attempt| attempt.issued.is_none_or(|key| entries.contains_key(&key)));
+        Ok(ended)
+    }
+}
+
+fn rfc3339(time: Option<OffsetDateTime>) -> Result<String, AuthError> {
+    time.and_then(|time| time.format(&Rfc3339).ok())
+        .ok_or_else(|| AuthError::Upstream(UNAVAILABLE.to_owned()))
 }
 
 #[cfg(test)]

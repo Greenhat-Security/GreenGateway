@@ -335,6 +335,8 @@ async fn principal_delegated_token_revocation_is_refused_where_the_purge_cannot_
         )),
         // What a cluster-mode build with no purge record builds.
         delegated_tokens: None,
+        sessions: None,
+        audit: test_audit_log(),
         client_ip_policy: client_ip::ClientIpPolicy::from_config(&test_config(Vec::new())),
         max_body_size: 1_024,
     };
@@ -410,6 +412,8 @@ async fn principal_delegated_token_revocation_in_cluster_mode_reports_the_record
                     "deploy-endpoint",
                 ),
             ),
+            sessions: None,
+            audit: test_audit_log(),
             client_ip_policy: client_ip::ClientIpPolicy::from_config(&test_config(Vec::new())),
             max_body_size: 1_024,
         }
@@ -10192,6 +10196,8 @@ mod cluster_discovery_tests {
                 discovery_store: read_store(),
                 rbac_state: rbac(&principal_policy_document_string()),
                 delegated_tokens: None,
+                sessions: None,
+                audit: test_audit_log(),
                 client_ip_policy: client_ip::ClientIpPolicy::default(),
                 max_body_size: 64 * 1024,
             });

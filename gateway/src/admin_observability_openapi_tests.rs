@@ -3009,6 +3009,8 @@ fn cluster_purge_state(
         discovery_store: None,
         rbac_state: Some(observability_rbac_state()),
         delegated_tokens,
+        sessions: None,
+        audit: test_audit_log(),
         client_ip_policy: client_ip::ClientIpPolicy::from_config(&test_config(Vec::new())),
         max_body_size: 1_024,
     }

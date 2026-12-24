@@ -73,7 +73,7 @@ use crate::{
     auth::{
         admin_session::{
             AdminSessionConfig, AdminSessionStore, GrantOutcome, SessionDigest, SessionGrant,
-            StoredSession, MAX_ACCESS_TOKEN_BYTES,
+            SignedInPerson, StoredSession, MAX_ACCESS_TOKEN_BYTES,
         },
         principal::MAX_PRINCIPAL_ISSUER_BYTES,
         AuthError,
@@ -95,6 +95,7 @@ const OPERATION_GRANT: &str = "admin_session_grant";
 const OPERATION_LOOKUP: &str = "admin_session_lookup";
 const OPERATION_ADMIT: &str = "admin_session_admit";
 const OPERATION_WITHDRAW: &str = "admin_session_withdraw";
+const OPERATION_PEOPLE: &str = "admin_session_people";
 const OPERATION_PRUNE: &str = "admin_session_prune";
 
 const UNAVAILABLE: &str = "admin session authority is unavailable";
@@ -120,6 +121,31 @@ const LOOKUP_SQL: &str = r#"
     SELECT id::text, csrf_hash, user_id, issuer, key_id, token_nonce, token_ct
     FROM greengateway.admin_sessions
     WHERE session_hash = $1 AND idle_expires_at > clock_timestamp()
+    "#;
+
+const PEOPLE_SQL: &str = r#"
+    SELECT user_id, issuer, count(*),
+           to_char(min(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+           to_char(max(last_seen_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+           to_char(max(expires_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+    FROM greengateway.admin_sessions
+    WHERE idle_expires_at > clock_timestamp()
+    GROUP BY user_id, issuer
+    ORDER BY max(last_seen_at) DESC, user_id, issuer
+    LIMIT $1
+    "#;
+
+/// One person's live sessions, locked in key order so that two
+/// administrators ending the same person's sessions at once cannot deadlock.
+/// A session already past a deadline is left to the prune, whose evidence
+/// says it expired.
+const PERSON_SESSIONS_SQL: &str = r#"
+    SELECT session_hash, id::text
+    FROM greengateway.admin_sessions
+    WHERE user_id = $1 AND issuer IS NOT DISTINCT FROM $2
+      AND idle_expires_at > clock_timestamp()
+    ORDER BY session_hash
+    FOR UPDATE
     "#;
 
 /// The idle deadline moves from this statement's clock and never past the
@@ -684,6 +710,53 @@ impl PostgresAdminSessionStore {
         .await?;
         Ok(())
     }
+
+    /// The evidence of a session an administrator ended says `logout` and
+    /// names no actor, because the schema's checks have no other reason for
+    /// it. The `admin_session.ended` audit event names the administrator and
+    /// the same session IDs.
+    async fn end_person_in(
+        &self,
+        client: &tokio_postgres::Client,
+        user_id: &str,
+        issuer: Option<&str>,
+    ) -> Result<Vec<String>, RepositoryError> {
+        let rows = client
+            .query(PERSON_SESSIONS_SQL, &[&user_id, &issuer])
+            .await
+            .map_err(|error| classify_query(error, OPERATION_WITHDRAW))?;
+        let mut targets: Vec<String> = Vec::with_capacity(rows.len());
+        let mut ended = Vec::with_capacity(rows.len());
+        for row in rows {
+            targets.push(
+                row.try_get(0)
+                    .map_err(|_| invalid_data(OPERATION_WITHDRAW))?,
+            );
+            ended.push(
+                row.try_get(1)
+                    .map_err(|_| invalid_data(OPERATION_WITHDRAW))?,
+            );
+        }
+        if targets.is_empty() {
+            return Ok(ended);
+        }
+        withdraw_statement(
+            client,
+            WITHDRAW_SQL,
+            &[
+                &targets,
+                &uuid::Uuid::new_v4().to_string(),
+                &REASON_LOGOUT,
+                &None::<&str>,
+                &None::<&str>,
+                &None::<&str>,
+                &None::<&str>,
+            ],
+            OPERATION_WITHDRAW,
+        )
+        .await?;
+        Ok(ended)
+    }
 }
 
 #[async_trait]
@@ -790,6 +863,42 @@ impl AdminSessionStore for PostgresAdminSessionStore {
         let client = self.client(OPERATION_WITHDRAW).await?;
         transaction(&client, OPERATION_WITHDRAW, |client| {
             Box::pin(self.withdraw_in(client, key, binding))
+        })
+        .await
+        .map_err(|error| unavailable(OPERATION_WITHDRAW, &error))
+    }
+
+    async fn people(&self, limit: usize) -> Result<Vec<SignedInPerson>, AuthError> {
+        let client = self.client(OPERATION_PEOPLE).await?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = client
+            .query(PEOPLE_SQL, &[&limit])
+            .await
+            .map_err(|error| classify_query(error, OPERATION_PEOPLE))
+            .map_err(|error| unavailable(OPERATION_PEOPLE, &error))?;
+        rows.iter()
+            .map(|row| {
+                Ok(SignedInPerson {
+                    user_id: row.try_get(0)?,
+                    issuer: row.try_get(1)?,
+                    sessions: row.try_get::<_, i64>(2)?.unsigned_abs(),
+                    signed_in_at: row.try_get(3)?,
+                    last_active_at: row.try_get(4)?,
+                    expires_at: row.try_get(5)?,
+                })
+            })
+            .collect::<Result<_, tokio_postgres::Error>>()
+            .map_err(|_| unavailable(OPERATION_PEOPLE, &invalid_data(OPERATION_PEOPLE)))
+    }
+
+    async fn end_person(
+        &self,
+        user_id: &str,
+        issuer: Option<&str>,
+    ) -> Result<Vec<String>, AuthError> {
+        let client = self.client(OPERATION_WITHDRAW).await?;
+        transaction(&client, OPERATION_WITHDRAW, |client| {
+            Box::pin(self.end_person_in(client, user_id, issuer))
         })
         .await
         .map_err(|error| unavailable(OPERATION_WITHDRAW, &error))

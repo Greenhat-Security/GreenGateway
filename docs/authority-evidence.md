@@ -195,7 +195,8 @@ In cluster mode, `ADMIN_SESSION_MODE=cluster_postgres` ([ADR-0009](adr/0009-shar
 is the durable session authority, and it ships with its own transactional
 evidence (migration 19). Every grant writes the session row and an
 `admin_session_evidence` row in one statement inside the grant's transaction;
-every withdrawal (logout by cookie or login binding, replacement by a new
+every withdrawal (logout by cookie or login binding, an administrator ending one
+person's sessions, replacement by a new
 sign-in, a provider rejection or identity change, and expiry when the bounded
 prune removes the row) deletes the row and inserts its evidence in one
 statement. An evidence failure rolls the change back and answers `503`. The
@@ -206,6 +207,14 @@ delivers it ([Admin session withdrawals and journal capacity](#admin-session-wit
 Migration 33 records and delivers the acting login for a grant or replacement
 and the system actor for expiry or rejection. The row stays incomplete while
 the operation ID lacks caller binding and delivery omits the withdrawal reason.
+
+An administrator who ends one person's sessions
+(`POST /v1{ADMIN_PREFIX}/principals/sessions/end`) withdraws them all in one
+transaction. The table's checks have no reason of their own for it, so those rows
+say `logout` and name no actor. The `admin_session.ended` audit event names the
+administrator and the same session IDs in both modes. It is recorded after the
+withdrawal, not in its transaction, and the route answers `503` when it cannot be
+stored.
 
 ## Authority event v1
 

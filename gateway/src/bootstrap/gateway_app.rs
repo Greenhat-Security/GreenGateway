@@ -1449,6 +1449,10 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
         delegated_tokens: (config.state_backend == config::StateBackend::Sqlite
             || delegated_token_purges_applied)
             .then(|| connection_http_runtime.clone()),
+        sessions: admin_auth_state
+            .as_ref()
+            .and_then(|state| state.sessions.clone()),
+        audit: audit_log.clone(),
         client_ip_policy: client_ip_policy.clone(),
         max_body_size: config.max_body_size,
     };

@@ -781,6 +781,14 @@ fn admin_routes_keep_default_api_prefix_and_remap_custom_api_under_v1() {
         default_routes.principal_delegated_tokens_revoke_route,
         PRINCIPAL_DELEGATED_TOKENS_REVOKE_ADMIN_ROUTE
     );
+    assert_eq!(
+        default_routes.principal_sessions_route,
+        PRINCIPAL_SESSIONS_ADMIN_ROUTE
+    );
+    assert_eq!(
+        default_routes.principal_sessions_end_route,
+        PRINCIPAL_SESSIONS_END_ADMIN_ROUTE
+    );
 
     let custom_routes = AdminRoutes::from_prefix("/ops");
     assert_eq!(custom_routes.ui_prefix, "/ops");
@@ -954,6 +962,14 @@ fn admin_routes_keep_default_api_prefix_and_remap_custom_api_under_v1() {
     assert_eq!(
         custom_routes.principal_delegated_tokens_revoke_route,
         "/v1/ops/principal/delegated-tokens/revoke"
+    );
+    assert_eq!(
+        custom_routes.principal_sessions_route,
+        "/v1/ops/principals/sessions"
+    );
+    assert_eq!(
+        custom_routes.principal_sessions_end_route,
+        "/v1/ops/principals/sessions/end"
     );
 }
 

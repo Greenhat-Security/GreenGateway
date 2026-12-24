@@ -76,6 +76,9 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
         "/v1{ADMIN_PREFIX}/principal/delegated-tokens/revoke",
         Documented,
     ),
+    // Who is signed in to the admin console, and ending their sessions.
+    ("/v1{ADMIN_PREFIX}/principals/sessions", Documented),
+    ("/v1{ADMIN_PREFIX}/principals/sessions/end", Documented),
     // Admin sign-in.
     ("/v1{ADMIN_PREFIX}/auth/login", Documented),
     ("/v1{ADMIN_PREFIX}/auth/callback", Documented),
@@ -348,6 +351,8 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         principals_route,
         principal_detail_route,
         principal_delegated_tokens_revoke_route,
+        principal_sessions_route,
+        principal_sessions_end_route,
     } = AdminRoutes::from_prefix(config::DEFAULT_ADMIN_PREFIX);
 
     let not_api = vec![
@@ -489,6 +494,8 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
             "principal_delegated_tokens_revoke_route",
             principal_delegated_tokens_revoke_route,
         ),
+        ("principal_sessions_route", principal_sessions_route),
+        ("principal_sessions_end_route", principal_sessions_end_route),
     ];
     (not_api, api)
 }
@@ -1170,15 +1177,16 @@ const MUTATION_SECURITY: &str =
 /// The tags whose mutations must set `MUTATION_SECURITY`: the service-token
 /// routes, the legacy tool-registration routes (spec s19f, owner decision
 /// 2), the observability routes (spec s19g, owner decision 2), the
-/// configuration routes and the policy routes. Every other operation, the
+/// configuration routes, the policy routes and the signed-in people. Every other operation, the
 /// reads under these tags included, inherits the document's security. A later
 /// family with mutations adds its own narrow exception.
-const MUTATION_SECURITY_TAGS: [&str; 5] = [
+const MUTATION_SECURITY_TAGS: [&str; 6] = [
     "Tokens",
     "ToolsImport",
     "Observability",
     "Configuration",
     "Policy",
+    "Sessions",
 ];
 
 /// The methods that change state, and so need the CSRF schemes when a
