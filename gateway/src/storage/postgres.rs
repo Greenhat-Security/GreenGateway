@@ -2057,11 +2057,13 @@ mod tests {
     /// against a real PostgreSQL.
     #[tokio::test]
     async fn refused_and_unverifiable_connections_are_unavailable_not_internal() {
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("ephemeral listener should bind");
+        // Bound and never listening: it refuses connections, and keeps its
+        // port from a test that runs beside this one.
+        let closed = tokio::net::TcpSocket::new_v4().expect("socket");
+        closed
+            .bind(([127, 0, 0, 1], 0).into())
+            .expect("socket should bind");
         let port = closed.local_addr().expect("local address").port();
-        drop(closed);
         let mut pg_config = validated_dsn_config(&format!(
             "postgres://{CANARY_USER}@127.0.0.1:{port}/{CANARY_DB}"
         ))

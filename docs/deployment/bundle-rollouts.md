@@ -115,8 +115,11 @@ patches:
                   - {name: database-ca, mountPath: /etc/greengateway/database-ca, readOnly: true}
             volumes:
               - name: database-ca
-                configMap: {name: database-ca}
+                projected:
+                  sources: [{configMap: {name: database-ca}}]
 ```
+
+Mount it as a projected volume, as here. The kubelet makes the root of a plain ConfigMap volume writable by every account, and the gateway refuses a file in such a directory.
 
 ## Start, ready, stop
 

@@ -239,7 +239,8 @@ database_ca() {
                   - {name: database-ca, mountPath: /etc/greengateway/database-ca, readOnly: true}
             volumes:
               - name: database-ca
-                configMap: {name: rendered-database-ca}
+                projected:
+                  sources: [{configMap: {name: rendered-database-ca}}]
 YAML
 }
 for bundle in cluster cluster-changed; do
@@ -276,7 +277,8 @@ patches:
                   - {name: standalone, mountPath: /standalone, readOnly: true}
             volumes:
               - name: standalone
-                configMap: {name: rendered-standalone}
+                projected:
+                  sources: [{configMap: {name: rendered-standalone}}]
 YAML
 
 # job SITE: runs its one Job, which tries once, to the end.
