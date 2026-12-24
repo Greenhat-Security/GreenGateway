@@ -376,7 +376,7 @@ async function studio(browser: Browser, token: string): Promise<{ page: Page; cl
   const context = await browser.newContext({ timezoneId: 'UTC' });
   const page = await context.newPage();
   await page.goto(STUDIO_URL);
-  await expect(page.getByRole('status').filter({ hasText: 'Session ended. Sign in again.' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Not signed in.' })).toBeVisible();
   await page.getByLabel('Token', { exact: true }).fill(token);
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(

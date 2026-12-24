@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 
 import { AdminApiError, CallerOperationIntent } from '../lib/api';
+import { utcTime } from './EventTime';
 import {
   ConnectionContractError,
   type ConnectionAuthenticationKind,
@@ -440,7 +441,7 @@ function ConnectionSummary({ detail }: { detail: ConnectionDetailData }) {
         />
         <SpecRow
           label="Observed"
-          value={detail.status.observed_at ?? 'Not observed yet'}
+          value={detail.status.observed_at ? utcTime(detail.status.observed_at) : 'Not observed yet'}
         />
         <SpecRow
           label="Latency"
@@ -452,11 +453,11 @@ function ConnectionSummary({ detail }: { detail: ConnectionDetailData }) {
         />
         <SpecRow
           label="Created"
-          value={detail.created_at ?? 'Legacy projection'}
+          value={detail.created_at ? utcTime(detail.created_at) : 'Legacy projection'}
         />
         <SpecRow
           label="Updated"
-          value={detail.updated_at ?? 'Legacy projection'}
+          value={detail.updated_at ? utcTime(detail.updated_at) : 'Legacy projection'}
         />
       </dl>
     </section>

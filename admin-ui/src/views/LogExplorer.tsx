@@ -11,6 +11,8 @@ import {
 import { FilterBar } from './FilterBar';
 import { Icon } from '../navigation';
 import { EventTime } from './EventTime';
+import { GatewayTrafficToggle } from './GatewayTrafficToggle';
+import { withoutRoutineGatewayEvents } from '../lib/gatewayTraffic';
 
 type AuditLoadError = {
   kind:
@@ -38,6 +40,11 @@ export function LogExplorer() {
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState<AuditLoadError | null>(null);
+  const [showGateway, setShowGateway] = useState(false);
+  // A search is never narrowed: only the unfiltered log leaves anything out.
+  const unfiltered = Object.values(appliedFilters).every((value) => value.trim() === '');
+  const quiet = unfiltered ? withoutRoutineGatewayEvents(events) : events;
+  const visible = showGateway ? events : quiet;
 
   useEffect(() => {
     let isCurrent = true;
@@ -130,7 +137,7 @@ export function LogExplorer() {
           <div>
             <h2 id="logs-heading">Log explorer</h2>
           </div>
-          <span className="result-count">{events.length} events</span>
+          <span className="result-count">{visible.length} events</span>
         </div>
 
         <FilterBar applied={appliedFilters} onSubmit={applyFilters}>
@@ -209,6 +216,9 @@ export function LogExplorer() {
           </div>
         </FilterBar>
 
+        {unfiltered ? (
+          <GatewayTrafficToggle hidden={events.length - quiet.length} shown={showGateway} noun="requests" onChange={setShowGateway} />
+        ) : null}
         {error ? <AuditErrorMessage error={error} /> : null}
 
         {isLoading ? (
@@ -239,7 +249,7 @@ export function LogExplorer() {
                   </tr>
                 </thead>
                 <tbody>
-                  {events.map((event, index) => {
+                  {visible.map((event, index) => {
                     const isExpanded = expandedEventIds.has(event.event_id);
                     return (
                       <Fragment key={event.event_id}>

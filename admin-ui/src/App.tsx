@@ -19,6 +19,8 @@ import {
   isBearerSelected,
   selectBearerMode,
   setMemoryToken,
+  getSignOutReason,
+  type SignOutReason,
 } from './lib/auth';
 import { adminApiUrl, adminBasePath } from './lib/config';
 import { useKeepFocus } from './lib/keepFocus';
@@ -74,10 +76,30 @@ export function App() {
   );
 }
 
+/** What the console says when the gateway will not accept it. */
+const SIGN_OUT: Record<SignOutReason, { heading: string; message: string; status: string }> = {
+  'signed-out': {
+    heading: 'Sign in to continue',
+    message: 'You are not signed in. A pasted bearer token is forgotten when the page is reloaded.',
+    status: 'Not signed in.',
+  },
+  expired: {
+    heading: 'Admin session expired',
+    message: 'Sign in again to continue. Previous session data has been cleared.',
+    status: 'Session ended. Sign in again.',
+  },
+  rejected: {
+    heading: 'Token not accepted',
+    message: 'The gateway did not accept that token. It may be mistyped or expired.',
+    status: 'The gateway did not accept that token. It may be mistyped or expired.',
+  },
+};
+
 function AdminSessionExpired() {
   const alertRef = useRef<HTMLDivElement>(null);
   const [checking, setChecking] = useState(false);
-  const [message, setMessage] = useState('Sign in again to continue. Previous session data has been cleared.');
+  const [message, setMessage] = useState(() => SIGN_OUT[getSignOutReason()].message);
+  const [reason] = useState(getSignOutReason);
   const holdsPolicyEdits = useHoldsPolicyEdits();
   useEffect(() => { alertRef.current?.focus(); }, []);
 
@@ -99,7 +121,7 @@ function AdminSessionExpired() {
 
   return <main className="panel">
     <div className="error-panel alert warning" role="alert" tabIndex={-1} ref={alertRef}>
-      <h2>Admin session expired</h2>
+      <h2>{SIGN_OUT[reason].heading}</h2>
       <p>{message}</p>
       {holdsPolicyEdits ? (
         <p>
@@ -110,10 +132,12 @@ function AdminSessionExpired() {
         </p>
       ) : null}
     </div>
-    <Link to="/">Sign in</Link>
-    <button type="button" disabled={checking} onClick={() => { void checkSession(); }}>
-      {checking ? 'Checking session' : 'Check session'}
-    </button>
+    <div className="session-actions">
+      <Link className="primary-button" to="/">Sign in</Link>
+      <button type="button" className="secondary-button" disabled={checking} onClick={() => { void checkSession(); }}>
+        {checking ? 'Checking session' : 'Check session'}
+      </button>
+    </div>
   </main>;
 }
 
@@ -438,7 +462,7 @@ function TokenPanel({
     setVisible(false);
     setHasToken(getMemoryToken() !== null);
     setBearerSelected(isBearerSelected());
-    setStatus(event.kind === 'unauthenticated' ? 'Session ended. Sign in again.' : null);
+    setStatus(event.kind === 'unauthenticated' ? SIGN_OUT[getSignOutReason()].status : null);
   }), []);
 
   useEffect(() => {

@@ -189,7 +189,7 @@ async function setupCenter(browser: Browser, token: string, use: (page: Page) =>
     const page = await context.newPage();
     await page.goto(`${GATEWAY}/admin/`);
     // The page's own first request ends the anonymous session and clears the field.
-    await expect(page.getByRole('status').filter({ hasText: 'Session ended. Sign in again.' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Not signed in.' })).toBeVisible();
     await page.getByLabel('Token', { exact: true }).fill(token);
     await page.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Token active in this tab' })).toBeVisible();

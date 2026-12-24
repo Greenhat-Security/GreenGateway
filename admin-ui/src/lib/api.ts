@@ -1,4 +1,4 @@
-import { adminAuthenticationSucceeded, adminAuthorizationFailed, adminIdentityChanged, adminPolicyChanged, getAdminIdentityVersion } from './adminSession';
+import { adminAuthenticationSucceeded, adminAuthorizationFailed, adminIdentityChanged, adminPolicyChanged, adminRequestSucceeded, getAdminIdentityVersion } from './adminSession';
 import { authHeaders, adminRequestCredentials, assertAdminRequestOrigin, clearMemoryToken } from './auth';
 import { adminApiUrl } from './config';
 
@@ -396,6 +396,7 @@ export async function adminFetchResponse<T>(
     adminAuthorizationFailed(response.status, requestIdentity, input === adminApiUrl('/capabilities'));
     throw adminApiError(body, response);
   }
+  if (response.ok) adminRequestSucceeded(requestIdentity);
   if (idempotencyKey !== undefined && response.status === 200) {
     const receipt = callerOperationReceipt(body, idempotencyKey);
     if (receipt !== null) {

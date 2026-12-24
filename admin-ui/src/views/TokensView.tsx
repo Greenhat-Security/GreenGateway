@@ -391,7 +391,10 @@ export function TokensView() {
                             confirmingRevokeId={confirmingRevokeId}
                             isMutating={mutatingTokenId === token.id}
                             isMutationBusy={isMutationBusy}
-                            onConfirmingChange={setConfirmingRevokeId}
+                            onConfirmingChange={(id) => {
+                              setConfirmingRevokeId(id);
+                              if (id !== null) setConfirmingRotateId(null);
+                            }}
                             onRevoke={() => {
                               void revokeExistingToken(token);
                             }}
@@ -402,7 +405,10 @@ export function TokensView() {
                             confirmingRotateId={confirmingRotateId}
                             isMutating={mutatingTokenId === token.id}
                             isMutationBusy={isMutationBusy}
-                            onConfirmingChange={setConfirmingRotateId}
+                            onConfirmingChange={(id) => {
+                              setConfirmingRotateId(id);
+                              if (id !== null) setConfirmingRevokeId(null);
+                            }}
                             onRotate={() => {
                               void rotateExistingToken(token);
                             }}
@@ -528,7 +534,7 @@ function TokenRevokeControl({
           disabled={!canWriteTokens || isMutationBusy}
           onClick={onRevoke}
         >
-          {isMutating ? 'Revoking' : 'Confirm'}
+          {isMutating ? 'Revoking' : 'Confirm revoke'}
         </button>
         <button
           type="button"
@@ -583,7 +589,7 @@ function TokenRotateControl({
           disabled={!canWriteTokens || isMutationBusy}
           onClick={onRotate}
         >
-          {isMutating ? 'Rotating' : 'Confirm'}
+          {isMutating ? 'Rotating' : 'Confirm rotate'}
         </button>
         <button
           type="button"

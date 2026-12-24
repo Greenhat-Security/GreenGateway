@@ -134,7 +134,7 @@ test.describe.serial('Issue #240 live admin acceptance', () => {
     ]);
     expect(response.status()).toBe(401);
     expect(await response.request().headerValue('authorization')).toBeNull();
-    await expect(page.getByRole('alert').filter({ hasText: 'Admin session expired' })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'Sign in to continue' })).toBeVisible();
     expect(await page.evaluate(() => sessionStorage.getItem('greengateway_admin_token') === null)).toBe(true);
   });
 
@@ -461,6 +461,8 @@ test.describe.serial('Issue #240 live admin acceptance', () => {
       }),
     ).toBeFocused();
 
+    // The refused edit is still in the form, so leaving asks first.
+    page.once('dialog', (dialog) => { void dialog.accept(); });
     await page.getByRole('link', { name: 'Connections', exact: true }).click();
     await page.getByRole('button', { name: 'Add connection', exact: true }).click();
     await expect(
@@ -590,7 +592,7 @@ async function saveBearerToken(page: Page, token: string) {
   await page.goto('/admin/');
   await expectTokenStatus(
     page,
-    'Session ended. Sign in again.',
+    'Not signed in.',
     'The anonymous session did not end',
     rejectedAdminRequests,
   );
