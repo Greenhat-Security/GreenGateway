@@ -984,6 +984,17 @@ impl AuditEventStore for PostgresAuditEventStore {
             params.push(Box::new(event_type.to_owned()));
             clauses.push(format!("event_type = ${}", params.len()));
         }
+        if let Some(request_id) = filters.request_id.as_deref() {
+            params.push(Box::new(request_id.to_owned()));
+            // The length bound is a partial index's: every request ID the
+            // gateway accepts or generates is within it, and so is the one
+            // the admin API passes here.
+            clauses.push(format!(
+                "request_id = ${} AND octet_length(request_id) <= {}",
+                params.len(),
+                crate::MAX_REQUEST_ID_BYTES
+            ));
+        }
         if let Some(reason) = filters.reason.as_deref() {
             params.push(Box::new(reason.to_owned()));
             clauses.push(format!(

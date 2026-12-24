@@ -1793,6 +1793,15 @@
             }
           },
           {
+            "name": "request_id",
+            "in": "query",
+            "description": "Only events recorded for exactly this request ID, the value of the response's X-Request-Id header. Every event of one request shares it. 1 to 128 characters, each a letter, a digit or one of -_.:/+=, with + written as %2B.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:/+=-]{1,128}$"
+            }
+          },
+          {
             "name": "status",
             "in": "query",
             "description": "Any 64-bit integer; matches the payload's status.",

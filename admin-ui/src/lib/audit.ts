@@ -5,6 +5,7 @@ export type JsonObject = Record<string, unknown>;
 
 export type AuditActor = {
   user_id: string;
+  issuer?: string | null;
   roles: string[] | null;
   auth_mode: string;
 };
@@ -33,6 +34,7 @@ export type AuditFilters = {
   actor: string;
   path: string;
   status: string;
+  requestId: string;
 };
 
 export function emptyAuditFilters(): AuditFilters {
@@ -43,6 +45,7 @@ export function emptyAuditFilters(): AuditFilters {
     actor: '',
     path: '',
     status: '',
+    requestId: '',
   };
 }
 
@@ -58,6 +61,7 @@ export function buildAuditQueryParams(
   appendTrimmed(params, 'actor', filters.actor);
   appendTrimmed(params, 'path', filters.path);
   appendTrimmed(params, 'status', filters.status);
+  appendTrimmed(params, 'request_id', filters.requestId);
 
   if (beforeId !== undefined && beforeId !== null) {
     params.set('before_id', String(beforeId));
@@ -75,12 +79,16 @@ export function datetimeLocalToRfc3339(value: string): string {
 export function fetchAuditEvents(
   filters: AuditFilters,
   beforeId?: number | null,
+  options: { limit?: number; signal?: AbortSignal } = {},
 ): Promise<AuditQueryResponse> {
   const params = buildAuditQueryParams(filters, beforeId);
+  if (options.limit !== undefined) {
+    params.set('limit', String(options.limit));
+  }
   const query = params.toString();
   const path = query.length > 0 ? `/audit?${query}` : '/audit';
 
-  return adminFetchJson<AuditQueryResponse>(adminApiUrl(path));
+  return adminFetchJson<AuditQueryResponse>(adminApiUrl(path), { signal: options.signal });
 }
 
 function appendTrimmed(

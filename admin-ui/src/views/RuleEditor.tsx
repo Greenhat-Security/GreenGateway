@@ -31,6 +31,8 @@ import {
   fetchTrafficEndpoints,
 } from '../lib/traffic';
 import { useUnsavedChanges } from '../lib/unsavedChanges';
+import { pathCaseGap } from '../lib/pathCase';
+import { PathCaseWarning } from './PathCaseWarning';
 import { RuleWorkspaceNav } from './RuleWorkspaceNav';
 import { EventTime } from './EventTime';
 
@@ -131,6 +133,7 @@ export function RuleEditor() {
     ...(requestedRuleId === null ? formFromPrefillParams(searchParams) : {}),
   }));
   const [policyEtag, setPolicyEtag] = useState<string | null>(null);
+  const [policy, setPolicy] = useState<PolicyDocument | null>(null);
   const [roleOptions, setRoleOptions] = useState<string[]>([]);
   const [endpointTemplates, setEndpointTemplates] = useState<string[]>([]);
   const [loadState, setLoadState] = useState<LoadState>({ kind: 'loading' });
@@ -172,6 +175,7 @@ export function RuleEditor() {
         }
 
         setPolicyEtag(response.etag);
+        setPolicy(response.policy);
         setCanWrite(response.canWrite);
         setRoleOptions(policyRoleNames(response.policy));
         markSaved();
@@ -249,6 +253,15 @@ export function RuleEditor() {
       form.conditions,
     ],
   );
+  // Judged where the rule stands in the policy, or last for a new rule.
+  const caseGap = useMemo(() => {
+    if (!policy) return null;
+    const position = policy.rules.findIndex((rule) => rule.id === requestedRuleId);
+    const rules = [...policy.rules];
+    const index = position === -1 ? rules.length : position;
+    rules[index] = { enabled: rules[index]?.enabled, ...candidateRule };
+    return pathCaseGap({ ...policy, rules }, index);
+  }, [candidateRule, policy, requestedRuleId]);
   const candidateKey = useMemo(
     () => JSON.stringify(candidateRule),
     [candidateRule],
@@ -794,6 +807,8 @@ export function RuleEditor() {
                   </div>
                 </fieldset>
               </section>
+
+              {caseGap ? <PathCaseWarning gap={caseGap} /> : null}
 
               <RuleLogicSummary rule={candidateRule} />
               {candidateRule.conditions != null && requestedRuleId !== null ? (

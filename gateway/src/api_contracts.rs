@@ -139,6 +139,7 @@ pub(super) struct AuditQueryParams {
     pub(super) to: Option<String>,
     pub(super) event_type: Option<String>,
     pub(super) reason: Option<String>,
+    pub(super) request_id: Option<String>,
     pub(super) actor: Option<String>,
     pub(super) path: Option<String>,
     pub(super) status: Option<String>,
@@ -1872,12 +1873,20 @@ impl AuditQueryParams {
         }) {
             return Err("reason");
         }
+        if self
+            .request_id
+            .as_deref()
+            .is_some_and(|request_id| !is_request_id(request_id.as_bytes()))
+        {
+            return Err("request_id");
+        }
 
         Ok(audit::query::AuditQueryFilters {
             from,
             to,
             event_type: self.event_type,
             reason: self.reason,
+            request_id: self.request_id,
             actor: self.actor,
             actor_issuer: None,
             actor_auth_mode: None,

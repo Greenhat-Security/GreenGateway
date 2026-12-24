@@ -58,6 +58,18 @@ export type PolicyDocument = {
   [key: string]: unknown;
 };
 
+/** One entry of the policy's `routes`: a path prefix and what it requires. */
+export type PolicyRoute = {
+  /** Its place in the policy; the gateway asks routes in this order. */
+  index: number;
+  id: string | null;
+  path_prefix: string;
+  methods: string[];
+  hosts: string[];
+  permission: string;
+  enforcement_mode: 'enforce' | 'shadow' | null;
+};
+
 export type PolicyReadResult = {
   canWrite: boolean;
   policy: PolicyDocument;
@@ -401,6 +413,33 @@ function unavailablePolicyEvidence(error: unknown): {
   throw error;
 }
 
+/** The policy's routes, leaving out any entry this page cannot read. */
+export function policyRoutes(policy: PolicyDocument): PolicyRoute[] {
+  return (Array.isArray(policy.routes) ? policy.routes : []).flatMap((value, index) => {
+    if (!isRecord(value) || typeof value.path_prefix !== 'string' || typeof value.permission !== 'string') {
+      return [];
+    }
+    const mode = value.enforcement_mode;
+    return [{
+      index,
+      id: typeof value.id === 'string' ? value.id : null,
+      path_prefix: value.path_prefix,
+      methods: stringList(value.methods),
+      hosts: stringList(value.hosts),
+      permission: value.permission,
+      enforcement_mode: mode === 'enforce' || mode === 'shadow' ? mode : null,
+    }];
+  });
+}
+
+/** The roles whose permissions include `permission`, by name or by `*`. */
+export function rolesGranting(policy: PolicyDocument, permission: string): string[] {
+  return Object.entries(policy.roles ?? {}).flatMap(([name, role]) => {
+    const grants = isRecord(role) ? stringList(role.permissions) : [];
+    return grants.includes('*') || grants.includes(permission) ? [name] : [];
+  });
+}
+
 export function policyRuleId(rule: PolicyRule, index: number): string {
   return rule.id ?? String(index);
 }
@@ -427,6 +466,14 @@ export function isAuthMethodName(value: string): value is AuthMethodName {
 
 export function isPolicyRuleAction(value: string): value is PolicyRuleAction {
   return value === 'allow' || value === 'deny' || value === 'shadow';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
 function normalizePolicy(policy: PolicyDocument): PolicyDocument {

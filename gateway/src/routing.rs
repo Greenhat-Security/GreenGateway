@@ -1121,7 +1121,7 @@ pub(super) fn apply_middleware(
 /// Drops a caller's `x-request-id` that the gateway will not record, so
 /// `SetRequestIdLayer` generates one instead. The value is copied into every
 /// audit record, log line and response of the request, so only one short
-/// identifier is taken: 1 to 128 letters, digits and `-_.:/+=`.
+/// identifier is taken ([`is_request_id`]).
 pub(super) async fn discard_unusable_request_id(
     mut request: AxumRequest,
     next: axum::middleware::Next,
@@ -1129,13 +1129,7 @@ pub(super) async fn discard_unusable_request_id(
     let mut values = request.headers().get_all(REQUEST_ID_HEADER).iter();
     let usable = match (values.next(), values.next()) {
         (None, _) => true,
-        (Some(value), None) => {
-            let value = value.as_bytes();
-            (1..=MAX_REQUEST_ID_BYTES).contains(&value.len())
-                && value
-                    .iter()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:/+=".contains(byte))
-        }
+        (Some(value), None) => is_request_id(value.as_bytes()),
         (Some(_), Some(_)) => false,
     };
     if !usable {
