@@ -74,6 +74,15 @@ use crate::{
 
 /// How often, in comparisons, the deadline is read.
 const DEADLINE_CHECK_INTERVAL: usize = 1024;
+/// How many element pairs one comparison pays for. A comparison of long path
+/// patterns or long lists costs one more for each further batch, so the budget
+/// and the deadline bound the work and not only how often it starts.
+const PAIRS_PER_COMPARISON: usize = 4096;
+/// Most element pairs a single comparison may hold. Comparing two path
+/// patterns keeps a table of this size, and nothing else bounds how many
+/// segments a pattern has; no request path has enough segments for a pattern
+/// this long to matter.
+const MAX_PAIRS_PER_COMPARISON: usize = 16 * 1024 * 1024;
 /// The subject of a witness principal whose matcher names no principal id.
 const WITNESS_SUBJECT: &str = "analysis-witness";
 /// The upstream origin of a witness for a route-bound rule, which matches on
@@ -165,6 +174,7 @@ pub(crate) fn analyze(
         resource_view: resources.resource_view,
         deadline,
         comparisons: 0,
+        next_deadline_check: std::cell::Cell::new(0),
         stopped: None,
         resources_unavailable: false,
         covered_rules: BTreeSet::new(),
@@ -202,6 +212,8 @@ struct Run<'a> {
     resource_view: &'a PolicyResourceView,
     deadline: Instant,
     comparisons: usize,
+    /// The number of comparisons at which the deadline is read next.
+    next_deadline_check: std::cell::Cell<usize>,
     stopped: Option<AnalysisLimitation>,
     /// A check did not run because a resource it needs was not read.
     resources_unavailable: bool,
@@ -217,24 +229,41 @@ impl Run<'_> {
     /// Spend one comparison. `false` once the budget, the deadline or the
     /// findings cap has stopped the analysis; nothing further is compared.
     fn spend(&mut self) -> bool {
+        self.spend_for(0)
+    }
+
+    /// Spend what comparing `pairs` pairs of elements costs, before comparing
+    /// them.
+    fn spend_for(&mut self, pairs: usize) -> bool {
         if self.stopped.is_some() {
             return false;
         }
-        if self.comparisons >= MAX_COMPARISONS {
+        if self.comparisons >= MAX_COMPARISONS || pairs > MAX_PAIRS_PER_COMPARISON {
             self.stopped = Some(AnalysisLimitation::ComparisonBudgetExhausted);
             return false;
         }
-        if self.comparisons.is_multiple_of(DEADLINE_CHECK_INTERVAL)
-            && Instant::now() >= self.deadline
-        {
-            self.stopped = Some(AnalysisLimitation::DeadlineExceeded);
-            return false;
+        if self.comparisons >= self.next_deadline_check.get() {
+            if Instant::now() >= self.deadline {
+                self.stopped = Some(AnalysisLimitation::DeadlineExceeded);
+                return false;
+            }
+            self.next_deadline_check
+                .set(self.comparisons + DEADLINE_CHECK_INTERVAL);
         }
-        self.comparisons += 1;
+        self.comparisons =
+            (self.comparisons + 1 + pairs / PAIRS_PER_COMPARISON).min(MAX_COMPARISONS);
         true
     }
 
+    /// Read the deadline before the next comparison. Asking the evaluator
+    /// compiles and evaluates a policy, which costs far more than a
+    /// comparison, so its cost is not left to the interval.
+    fn check_deadline_next(&self) {
+        self.next_deadline_check.set(0);
+    }
+
     fn push(&mut self, finding: Finding) {
+        self.check_deadline_next();
         if self.findings.len() >= MAX_FINDINGS {
             self.stopped
                 .get_or_insert(AnalysisLimitation::FindingsTruncated);
@@ -453,7 +482,12 @@ impl Run<'_> {
                 if !is_http_rule(earlier) {
                     continue;
                 }
-                if !self.spend() {
+                if !self.spend_for(rule_pairs(
+                    earlier,
+                    &patterns[earlier_position],
+                    rule,
+                    &patterns[position],
+                )) {
                     return Ok(());
                 }
                 if !http_rule_covers(
@@ -476,7 +510,12 @@ impl Run<'_> {
             if let Some(earlier_position) = at_least_as_restrictive {
                 let earlier = &rules[earlier_position];
                 let duplicate = earlier.action == rule.action
-                    && self.spend()
+                    && self.spend_for(rule_pairs(
+                        rule,
+                        &patterns[position],
+                        earlier,
+                        &patterns[earlier_position],
+                    ))
                     && http_rule_covers(
                         rule,
                         &patterns[position],
@@ -536,7 +575,7 @@ impl Run<'_> {
                 if !earlier.enabled || earlier.tool_name.as_deref() != Some(tool_name) {
                     continue;
                 }
-                if !self.spend() {
+                if !self.spend_for(principal_pairs(&earlier.principal, &rule.principal)) {
                     return Ok(());
                 }
                 if unconditional(earlier) && principal_covers(&earlier.principal, &rule.principal) {
@@ -596,7 +635,10 @@ impl Run<'_> {
                     {
                         continue;
                     }
-                    if !self.spend() {
+                    if !self.spend_for(
+                        pattern_pairs(&rule_patterns[rule_position], &route_segments)
+                            .saturating_add(list_pairs(&rule.methods, &route.methods)),
+                    ) {
                         return Ok(());
                     }
                     if methods_cover(&rule.methods, &route.methods)
@@ -657,7 +699,10 @@ impl Run<'_> {
 
             let mut covering = None;
             for (earlier_position, earlier) in routes[..position].iter().enumerate() {
-                if !self.spend() {
+                if !self.spend_for(
+                    list_pairs(&earlier.methods, &route.methods)
+                        .saturating_add(list_pairs(&earlier.hosts, &route.hosts)),
+                ) {
                     return Ok(());
                 }
                 if route_covers(earlier, route) && self.alias_cannot_select(earlier, route) {
@@ -769,7 +814,11 @@ impl Run<'_> {
         for (position, limit) in limits.iter().enumerate() {
             let mut covering = None;
             for (earlier_position, earlier) in limits[..position].iter().enumerate() {
-                if !self.spend() {
+                if !self.spend_for(
+                    pattern_pairs(&patterns[earlier_position], &patterns[position])
+                        .saturating_add(list_pairs(&earlier.methods, &limit.methods))
+                        .saturating_add(principal_pairs(&earlier.principal, &limit.principal)),
+                ) {
                     return Ok(());
                 }
                 if rate_covers(
@@ -1016,6 +1065,7 @@ impl Run<'_> {
         rule: &Rule,
         principal: &SyntheticPrincipal,
     ) -> Result<bool, AnalysisError> {
+        self.check_deadline_next();
         let alone = rule_alone(self.policy, rule);
         let answer = match rule.tool_name.as_deref() {
             Some(tool_name) => alone.match_tool_rules(tool_name, &principal_fact_of(principal)),
@@ -1061,6 +1111,7 @@ impl Run<'_> {
         tool_name: &str,
         principal: &SyntheticPrincipal,
     ) -> Result<Option<ToolReason>, AnalysisError> {
+        self.check_deadline_next();
         let context = tool_context(
             self.compiled.snapshot(),
             ToolOperation::Invocation,
@@ -1087,7 +1138,13 @@ impl Run<'_> {
             if !rule.enabled {
                 continue;
             }
-            if !self.spend() {
+            let pairs = policy.tools.get(tool_name).map_or(0, |entry| {
+                list_pairs(&entry.issuers, &rule.principal.issuers).saturating_add(list_pairs(
+                    &entry.auth_methods,
+                    &rule.principal.auth_methods,
+                ))
+            });
+            if !self.spend_for(pairs) {
                 return Ok(());
             }
             let reason = match policy.tools.get(tool_name) {
@@ -1218,6 +1275,7 @@ impl Run<'_> {
         limit: &RateLimitRule,
         method: &Method,
     ) -> Result<bool, AnalysisError> {
+        self.check_deadline_next();
         let (Some(path), Some(identity)) = (
             match limit.path.as_deref() {
                 Some(pattern) => segments(pattern).as_deref().map(witness_path),
@@ -1409,7 +1467,12 @@ impl Run<'_> {
                 {
                     continue;
                 }
-                if !self.spend() {
+                if !self.spend_for(rule_pairs(
+                    earlier,
+                    &patterns[earlier_position],
+                    rule,
+                    &patterns[position],
+                )) {
                     return Ok(());
                 }
                 let Some(witness) = overlap_witness(
@@ -1466,6 +1529,7 @@ impl Run<'_> {
         rule: &Rule,
         (request, principal): &(HttpRequest, SyntheticPrincipal),
     ) -> Result<Option<usize>, AnalysisError> {
+        self.check_deadline_next();
         let alone = rule_alone(self.policy, rule);
         let own = alone.match_direct_rules(&http_context(alone.snapshot(), request, principal));
         let whole = self.compiled.match_direct_rules(&http_context(
@@ -1538,7 +1602,10 @@ impl Run<'_> {
                     {
                         continue;
                     }
-                    if !self.spend() {
+                    if !self.spend_for(
+                        list_pairs(&rule.methods, &later.methods)
+                            .saturating_add(principal_pairs(&rule.principal, &later.principal)),
+                    ) {
                         return Ok(());
                     }
                     if !matches_alias_identity(later, alias) {
@@ -1604,6 +1671,7 @@ impl Run<'_> {
         request: &HttpRequest,
         principal: &SyntheticPrincipal,
     ) -> Result<Option<usize>, AnalysisError> {
+        self.check_deadline_next();
         let alone = rule_alone(self.policy, rule);
         let own = alone.evaluate(&http_context(alone.snapshot(), request, principal));
         if answered(own)?.and_then(|evaluation| evaluation.matched())
@@ -1813,7 +1881,11 @@ impl Run<'_> {
             }
             let rule_pattern = segments(&rule.path);
             for (route_position, route, route_pattern) in &host_routes {
-                if !self.spend() {
+                let route_segments = segments(route_pattern);
+                if !self.spend_for(
+                    pattern_pairs(&rule_pattern, &route_segments)
+                        .saturating_add(list_pairs(&rule.methods, &route.methods)),
+                ) {
                     return Ok(());
                 }
                 let (Some(method), Some(principal), Some(host)) = (
@@ -1824,7 +1896,7 @@ impl Run<'_> {
                     continue;
                 };
                 let Some(path) =
-                    pattern_intersection(&rule_pattern, &segments(route_pattern), WITNESS_SEGMENT)
+                    pattern_intersection(&rule_pattern, &route_segments, WITNESS_SEGMENT)
                         .map(|segments| joined_path(&segments))
                 else {
                     continue;
@@ -1868,6 +1940,7 @@ impl Run<'_> {
         host: &str,
         principal: &SyntheticPrincipal,
     ) -> Result<bool, AnalysisError> {
+        self.check_deadline_next();
         let addressed = HttpRequest {
             method: method.clone(),
             path: path.to_owned(),
@@ -1907,6 +1980,7 @@ impl Run<'_> {
     /// The witness for `rule` matches the rule alone, and over the whole
     /// policy an earlier rule decides it in the first-match lane.
     fn confirm_rule(&self, position: usize, rule: &Rule) -> Result<bool, AnalysisError> {
+        self.check_deadline_next();
         let Some((request, principal)) = http_rule_witness(rule) else {
             return Ok(false);
         };
@@ -1932,6 +2006,7 @@ impl Run<'_> {
         rule: &Rule,
         tool_name: &str,
     ) -> Result<bool, AnalysisError> {
+        self.check_deadline_next();
         let Some(principal) = witness_principal(&rule.principal) else {
             return Ok(false);
         };
@@ -2003,6 +2078,7 @@ impl Run<'_> {
     /// The witness for `limit` selects the override alone, and over the whole
     /// policy an earlier override is selected for it.
     fn confirm_rate(&self, position: usize, limit: &RateLimitRule) -> Result<bool, AnalysisError> {
+        self.check_deadline_next();
         let (Some(method), Some(path), Some(identity)) = (
             witness_method(&limit.methods),
             match limit.path.as_deref() {
@@ -2714,6 +2790,41 @@ fn action_str(action: &RuleAction) -> &'static str {
         RuleAction::Shadow => "shadow",
         RuleAction::Deny => "deny",
     }
+}
+
+/// The pairs comparing two lists of names may look at.
+fn list_pairs(left: &[String], right: &[String]) -> usize {
+    left.len().saturating_mul(right.len())
+}
+
+/// The cells of the table that compares two path patterns.
+fn pattern_pairs(left: &Segments<'_>, right: &Segments<'_>) -> usize {
+    match (left, right) {
+        (Some(left), Some(right)) => (left.len() + 1).saturating_mul(right.len() + 1),
+        _ => 0,
+    }
+}
+
+fn principal_pairs(left: &PrincipalMatcher, right: &PrincipalMatcher) -> usize {
+    [
+        list_pairs(&left.roles, &right.roles),
+        list_pairs(&left.issuers, &right.issuers),
+        list_pairs(&left.auth_methods, &right.auth_methods),
+        list_pairs(&left.principal_ids, &right.principal_ids),
+    ]
+    .into_iter()
+    .fold(0, usize::saturating_add)
+}
+
+fn rule_pairs(
+    left: &Rule,
+    left_path: &Segments<'_>,
+    right: &Rule,
+    right_path: &Segments<'_>,
+) -> usize {
+    pattern_pairs(left_path, right_path)
+        .saturating_add(list_pairs(&left.methods, &right.methods))
+        .saturating_add(principal_pairs(&left.principal, &right.principal))
 }
 
 /// Whether `covering` matches every HTTP request `covered` matches: no

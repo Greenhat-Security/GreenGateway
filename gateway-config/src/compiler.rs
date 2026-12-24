@@ -1985,8 +1985,8 @@ where
     let value = match value {
         Ok(value) => value,
         Err(VarError::NotPresent) => return default,
-        Err(VarError::NotUnicode(value)) => {
-            problems.push(format!("{name} must be valid Unicode, got {value:?}"));
+        Err(VarError::NotUnicode(_)) => {
+            problems.push(format!("{name} must be valid Unicode"));
             return default;
         }
     };
@@ -2010,8 +2010,8 @@ fn parse_optional_string(
     let value = match value {
         Ok(value) => value,
         Err(VarError::NotPresent) => return None,
-        Err(VarError::NotUnicode(value)) => {
-            problems.push(format!("{name} must be valid Unicode, got {value:?}"));
+        Err(VarError::NotUnicode(_)) => {
+            problems.push(format!("{name} must be valid Unicode"));
             return None;
         }
     };
@@ -2032,8 +2032,8 @@ fn parse_auth_providers(
     let value = match value {
         Ok(value) => value,
         Err(VarError::NotPresent) => return None,
-        Err(VarError::NotUnicode(value)) => {
-            problems.push(format!("{name} must be valid Unicode, got {value:?}"));
+        Err(VarError::NotUnicode(_)) => {
+            problems.push(format!("{name} must be valid Unicode"));
             return Some(Vec::new());
         }
     };
@@ -2047,7 +2047,8 @@ fn parse_auth_providers(
         Ok(providers) => providers,
         Err(err) => {
             problems.push(format!(
-                "{name} must be a JSON array of auth provider objects with name, type, and provider-specific fields: jwt uses jwks_url or issuer; cookie_session uses introspection_url and user_id_claim: {err}"
+                "{name} must be a JSON array of auth provider objects with name, type, and provider-specific fields: jwt uses jwks_url or issuer; cookie_session uses introspection_url and user_id_claim: {}",
+                json_problem(&err)
             ));
             return Some(Vec::new());
         }
@@ -2593,8 +2594,8 @@ where
     let value = match value {
         Ok(value) => value,
         Err(VarError::NotPresent) => return None,
-        Err(VarError::NotUnicode(value)) => {
-            problems.push(format!("{name} must be valid Unicode, got {value:?}"));
+        Err(VarError::NotUnicode(_)) => {
+            problems.push(format!("{name} must be valid Unicode"));
             return None;
         }
     };
@@ -2622,8 +2623,8 @@ fn parse_optional_socket_addr(
     let value = match value {
         Ok(value) => value,
         Err(VarError::NotPresent) => return None,
-        Err(VarError::NotUnicode(value)) => {
-            problems.push(format!("{name} must be valid Unicode, got {value:?}"));
+        Err(VarError::NotUnicode(_)) => {
+            problems.push(format!("{name} must be valid Unicode"));
             return None;
         }
     };
@@ -2691,8 +2692,8 @@ fn parse_comma_separated_header_values(
         Err(VarError::NotPresent) => {
             return default.iter().map(|value| (*value).to_owned()).collect()
         }
-        Err(VarError::NotUnicode(value)) => {
-            problems.push(format!("{name} must be valid Unicode, got {value:?}"));
+        Err(VarError::NotUnicode(_)) => {
+            problems.push(format!("{name} must be valid Unicode"));
             return default.iter().map(|value| (*value).to_owned()).collect();
         }
     };
@@ -2751,8 +2752,8 @@ fn parse_comma_separated_hostnames(
     let value = match value {
         Ok(value) => value,
         Err(VarError::NotPresent) => return Vec::new(),
-        Err(VarError::NotUnicode(value)) => {
-            problems.push(format!("{name} must be valid Unicode, got {value:?}"));
+        Err(VarError::NotUnicode(_)) => {
+            problems.push(format!("{name} must be valid Unicode"));
             return Vec::new();
         }
     };
@@ -2786,8 +2787,8 @@ fn parse_comma_separated_cidrs(
     let value = match value {
         Ok(value) => value,
         Err(VarError::NotPresent) => return Vec::new(),
-        Err(VarError::NotUnicode(value)) => {
-            problems.push(format!("{name} must be valid Unicode, got {value:?}"));
+        Err(VarError::NotUnicode(_)) => {
+            problems.push(format!("{name} must be valid Unicode"));
             return Vec::new();
         }
     };
@@ -2822,8 +2823,8 @@ fn parse_nat64_prefixes(
     let value = match value {
         Ok(value) => value,
         Err(VarError::NotPresent) => return Vec::new(),
-        Err(VarError::NotUnicode(value)) => {
-            problems.push(format!("{name} must be valid Unicode, got {value:?}"));
+        Err(VarError::NotUnicode(_)) => {
+            problems.push(format!("{name} must be valid Unicode"));
             return Vec::new();
         }
     };
@@ -2945,8 +2946,8 @@ fn parse_optional_cookie_domain(
     let value = match value {
         Ok(value) => value,
         Err(VarError::NotPresent) => return None,
-        Err(VarError::NotUnicode(value)) => {
-            problems.push(format!("{name} must be valid Unicode, got {value:?}"));
+        Err(VarError::NotUnicode(_)) => {
+            problems.push(format!("{name} must be valid Unicode"));
             return None;
         }
     };
@@ -2974,8 +2975,8 @@ fn parse_optional_upstream_url(
     let value = match value {
         Ok(value) => value,
         Err(VarError::NotPresent) => return None,
-        Err(VarError::NotUnicode(value)) => {
-            problems.push(format!("{name} must be valid Unicode, got {value:?}"));
+        Err(VarError::NotUnicode(_)) => {
+            problems.push(format!("{name} must be valid Unicode"));
             return None;
         }
     };
@@ -3311,8 +3312,8 @@ fn parse_upstream_routes(
     let value = match value {
         Ok(value) => value,
         Err(VarError::NotPresent) => return Vec::new(),
-        Err(VarError::NotUnicode(value)) => {
-            problems.push(format!("{name} must be valid Unicode, got {value:?}"));
+        Err(VarError::NotUnicode(_)) => {
+            problems.push(format!("{name} must be valid Unicode"));
             return Vec::new();
         }
     };
@@ -3326,7 +3327,8 @@ fn parse_upstream_routes(
         Ok(routes) => routes,
         Err(err) => {
             problems.push(format!(
-                "{name} must be a JSON array of route objects with optional path_prefix/host and exactly one of upstream_url or upstreams: {err}"
+                "{name} must be a JSON array of route objects with optional path_prefix/host and exactly one of upstream_url or upstreams: {}",
+                json_problem(&err)
             ));
             return Vec::new();
         }
@@ -3344,8 +3346,8 @@ fn parse_mcp_upstream_servers(
     let value = match value {
         Ok(value) => value,
         Err(VarError::NotPresent) => return Vec::new(),
-        Err(VarError::NotUnicode(value)) => {
-            problems.push(format!("{name} must be valid Unicode, got {value:?}"));
+        Err(VarError::NotUnicode(_)) => {
+            problems.push(format!("{name} must be valid Unicode"));
             return Vec::new();
         }
     };
@@ -3359,7 +3361,8 @@ fn parse_mcp_upstream_servers(
         Ok(servers) => servers,
         Err(err) => {
             problems.push(format!(
-                "{name} must be a JSON array of MCP upstream server objects with required name and url fields plus optional timeout_ms, response_idle_timeout_ms, and connect_timeout_ms: {err}"
+                "{name} must be a JSON array of MCP upstream server objects with required name and url fields plus optional timeout_ms, response_idle_timeout_ms, and connect_timeout_ms: {}",
+                json_problem(&err)
             ));
             return Vec::new();
         }
@@ -4452,6 +4455,33 @@ fn normalize_route_host(
     }
 }
 
+/// `, got '<url>'` for a refused URL. One that may carry a password is left
+/// out: a password with a `/` or `#` in it makes the URL invalid, and the
+/// problem it is reported in goes to the log.
+fn quoted_url(value: &str) -> String {
+    if value.contains('@') {
+        String::new()
+    } else {
+        format!(", got '{value}'")
+    }
+}
+
+/// What is wrong with a JSON setting. The parser quotes a value of the wrong
+/// type, which in these settings may be a client secret or a header value, so
+/// for those only the place is given.
+fn json_problem(error: &serde_json::Error) -> String {
+    let problem = error.to_string();
+    if problem.starts_with("invalid type") || problem.starts_with("invalid value") {
+        format!(
+            "a value has the wrong type at line {} column {}",
+            error.line(),
+            error.column()
+        )
+    } else {
+        problem
+    }
+}
+
 fn validate_upstream_url(name: &str, value: &str, problems: &mut Vec<String>) -> Option<String> {
     let value = value.trim();
     if value.is_empty() {
@@ -4474,7 +4504,8 @@ fn validate_upstream_url(name: &str, value: &str, problems: &mut Vec<String>) ->
         Ok(parsed) => parsed,
         Err(err) => {
             problems.push(format!(
-                "{name} must be a valid http or https URL, got '{value}': {err}"
+                "{name} must be a valid http or https URL{}: {err}",
+                quoted_url(value)
             ));
             return None;
         }
@@ -4482,7 +4513,8 @@ fn validate_upstream_url(name: &str, value: &str, problems: &mut Vec<String>) ->
 
     if parsed.host_str().is_none() {
         problems.push(format!(
-            "{name} must be a valid http or https URL with a host, got '{value}'"
+            "{name} must be a valid http or https URL with a host{}",
+            quoted_url(value)
         ));
         return None;
     }
@@ -4514,8 +4546,8 @@ fn parse_comma_separated_paths(
     let value = match value {
         Ok(value) => value,
         Err(VarError::NotPresent) => return default.to_owned(),
-        Err(VarError::NotUnicode(value)) => {
-            problems.push(format!("{name} must be valid Unicode, got {value:?}"));
+        Err(VarError::NotUnicode(_)) => {
+            problems.push(format!("{name} must be valid Unicode"));
             return default.to_owned();
         }
     };
