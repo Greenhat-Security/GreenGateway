@@ -339,6 +339,8 @@ export async function adminFetchJsonResponse<T>(
   return adminFetchResponse(input, options, async response => await parseJsonBody(response) as T);
 }
 
+const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
+
 // Canonical downloads read the original bytes. All readers go through the
 // same origin and CSRF checks and are checked for identity changes after
 // the entire body is read.
@@ -369,6 +371,16 @@ export async function adminFetchResponse<T>(
   callerHeaders.forEach((value, name) => {
     headers.set(name, value);
   });
+  // The gateway refuses a POST, PUT or PATCH that names no media type, even
+  // one with no body (rollback, token rotation). A caller that sends a body
+  // names its own type, so only the bodiless writes are filled in here.
+  if (
+    BODY_METHODS.has(method) &&
+    (requestOptions.body === undefined || requestOptions.body === null) &&
+    !headers.has('Content-Type')
+  ) {
+    headers.set('Content-Type', 'application/json');
+  }
   addCsrfHeader(headers, requestOptions.method);
   if (idempotencyKey !== undefined) {
     headers.set('Idempotency-Key', idempotencyKey);

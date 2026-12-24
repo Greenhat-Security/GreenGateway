@@ -172,6 +172,14 @@ export function OpenApiToolsView() {
           <span className="result-count">{resultCount}</span>
         </div>
 
+        <p className="rule-hint" id="openapi-tools-upstream-hint">
+          Tools registered here call the gateway&apos;s configured upstream
+          (<code>UPSTREAM_URL</code>). The document&apos;s <code>servers</code>{' '}
+          list is not used, and a new tool can be called by nobody until the
+          policy names it. To call a different service, add it under
+          Connections.
+        </p>
+
         <form className="filter-form" onSubmit={submitPreview}>
           <label htmlFor="openapi-tools-spec">
             OpenAPI spec

@@ -2163,6 +2163,78 @@ async fn required_authority_evidence_refuses_a_policy_file_reload_and_keeps_the_
     assert_eq!(state.current_policy().default_action, DefaultAction::Deny);
 }
 
+/// An edit to the policy file bypasses the admin API and its
+/// `policy.changed` record, so the reload itself is audited: once per real
+/// change with both ETags, never for a reload that finds the file already
+/// live, and with a failure record when the file is refused.
+#[tokio::test]
+async fn a_policy_file_reload_that_changes_the_live_policy_is_audited() {
+    let file = TempPolicyFile::new(&default_policy_document("deny"));
+    let initial_policy =
+        Policy::from_file(file.path()).expect("initial policy should parse before test");
+    let deny_etag = crate::admin_policy::policy_etag(&initial_policy).expect("etag");
+    let (state, capture) = test_state(initial_policy, &[]);
+    let of_type = |event_type: &'static str| {
+        capture
+            .events()
+            .into_iter()
+            .filter(|event| event.event_type == event_type)
+            .collect::<Vec<_>>()
+    };
+    let wait_for = |event_type: &'static str, count: usize| {
+        let capture = capture.clone();
+        async move {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let seen = capture
+                    .events()
+                    .into_iter()
+                    .filter(|event| event.event_type == event_type)
+                    .count();
+                if seen >= count {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "{event_type} is audited");
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+    };
+
+    // Unchanged file: the reload an admin write triggers. Nothing to record.
+    assert!(reload_policy_file_if_admitted(&state, file.path(), None, "file_watch").await);
+
+    file.write(&default_policy_document("allow"));
+    assert!(reload_policy_file_if_admitted(&state, file.path(), None, "file_watch").await);
+    assert_eq!(state.current_policy().default_action, DefaultAction::Allow);
+    wait_for(crate::audit::event::POLICY_FILE_RELOADED, 1).await;
+    let allow_etag = crate::admin_policy::policy_etag(&state.current_policy()).expect("etag");
+    let reloaded = of_type(crate::audit::event::POLICY_FILE_RELOADED);
+    assert_eq!(reloaded.len(), 1, "the unchanged reload recorded nothing");
+    let payload = &reloaded[0].payload;
+    assert_eq!(payload["trigger"], json!("file_watch"));
+    assert_eq!(payload["outcome"], json!("success"));
+    assert_eq!(payload["previous_etag"], json!(deny_etag));
+    assert_eq!(payload["etag"], json!(allow_etag));
+    assert_ne!(payload["previous_etag"], payload["etag"]);
+    assert_eq!(payload["default_action"], json!("allow"));
+    assert_eq!(
+        payload["policy_file"],
+        json!(file.path().display().to_string())
+    );
+    assert!(reloaded[0].actor.is_none());
+
+    file.write("{ not a policy");
+    assert!(!reload_policy_file_if_admitted(&state, file.path(), None, "signal").await);
+    assert_eq!(state.current_policy().default_action, DefaultAction::Allow);
+    wait_for(crate::audit::event::POLICY_FILE_RELOAD_FAILED, 1).await;
+    let failed = of_type(crate::audit::event::POLICY_FILE_RELOAD_FAILED);
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].payload["trigger"], json!("signal"));
+    assert_eq!(failed[0].payload["outcome"], json!("failure"));
+    assert!(failed[0].payload["reason"].is_string());
+    assert_eq!(of_type(crate::audit::event::POLICY_FILE_RELOADED).len(), 1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_requests_complete_during_policy_swaps() {
     let old_policy = swap_policy_document("old:read");
