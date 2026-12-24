@@ -230,6 +230,62 @@ describe('RuleEditor', () => {
     });
   });
 
+  it('turns an MCP tool observation into a tool-name rule, which is the only kind that blocks a tool call', async () => {
+    const fetchMock = policyBackedFetch(policyFixture(), 'W/"policy-1"');
+    vi.stubGlobal('fetch', fetchMock);
+
+    // What Live tail and Signals send for the event `MCP /mcp/tools/<name>`.
+    renderRuleEditor(
+      '/policy/rules/editor?prefill_method=MCP&prefill_path=%2Fmcp%2Ftools%2Ftickets%3Aget_issue&prefill_principal_id=claude-desktop-bob&prefill_action=deny',
+    );
+
+    expect(await screen.findByDisplayValue('tickets:get_issue')).toBeTruthy();
+    expect(
+      (screen.getByLabelText('MCP tool') as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(screen.queryByLabelText('Path pattern')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+
+    expect(await screen.findByText('Rule saved.')).toBeTruthy();
+    const createCall = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        String(input).endsWith('/policy/rules') && init?.method === 'POST',
+    );
+    expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({
+      methods: [],
+      tool_name: 'tickets:get_issue',
+      principal: {
+        roles: [],
+        issuers: [],
+        auth_methods: [],
+        principal_ids: ['claude-desktop-bob'],
+      },
+      action: 'deny',
+    });
+  });
+
+  it('refuses to save an HTTP path rule whose method is the MCP observation label', async () => {
+    const fetchMock = policyBackedFetch(policyFixture(), 'W/"policy-1"');
+    vi.stubGlobal('fetch', fetchMock);
+
+    // Not a tool observation path, so it stays a path rule and keeps the label.
+    renderRuleEditor(
+      '/policy/rules/editor?prefill_method=MCP&prefill_path=%2Fmcp%2Ftools%2Fa%2Fb&prefill_action=deny',
+    );
+
+    expect(await screen.findByDisplayValue('/mcp/tools/a/b')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+
+    expect(await screen.findByText(/MCP is not an HTTP method/)).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.some(
+        ([input, init]) =>
+          String(input).endsWith('/policy/rules') && init?.method === 'POST',
+      ),
+    ).toBe(false);
+  });
+
   it('ignores invalid prefill auth method and action values', async () => {
     vi.stubGlobal('fetch', policyBackedFetch(policyFixture(), 'W/"policy-1"'));
 
