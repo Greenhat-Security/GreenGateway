@@ -25,6 +25,7 @@ type TokensViewError = {
 };
 
 const TOKEN_PAGE_LIMIT = 50;
+const TOKEN_NAME_MAX_LENGTH = 100;
 const TOKEN_WRITE_PERMISSION = 'admin:tokens:write';
 
 export function TokensView() {
@@ -43,6 +44,7 @@ export function TokensView() {
   const capabilities = useAdminCapabilities();
   const [writeRejected, setWriteRejected] = useState(false);
   const canWriteTokens = !writeRejected && hasAdminPermission(capabilities, TOKEN_WRITE_PERMISSION);
+  const [nameDraft, setNameDraft] = useState('');
   const [scopeDraft, setScopeDraft] = useState('');
   const [expiresDate, setExpiresDate] = useState('');
   const [isCreating, setIsCreating] = useState(false);
@@ -162,8 +164,14 @@ export function TokensView() {
     setSelectionStatus(null);
 
     try {
-      const created = await createToken(scopes, expiresAt, createIntent.current);
+      const created = await createToken(
+        nameDraft,
+        scopes,
+        expiresAt,
+        createIntent.current,
+      );
       setOneTimeToken(created);
+      setNameDraft('');
       setScopeDraft('');
       setExpiresDate('');
     } catch (error) {
@@ -289,6 +297,17 @@ export function TokensView() {
             <h3 id="token-create-heading">Create token</h3>
           </div>
           <div className="filter-grid signal-filter-grid">
+            <label htmlFor="token-name">
+              Name
+              <input
+                id="token-name"
+                type="text"
+                value={nameDraft}
+                maxLength={TOKEN_NAME_MAX_LENGTH}
+                placeholder="What will use this token"
+                onChange={(event) => setNameDraft(event.target.value)}
+              />
+            </label>
             <label htmlFor="token-scopes">
               Scopes
               <input
@@ -362,6 +381,7 @@ export function TokensView() {
                     >
                       <td data-label="Token">
                         <div className="traffic-endpoint-cell">
+                          {token.name ? <strong>{token.name}</strong> : null}
                           <span>{token.id}</span>
                           <code className="endpoint-template">
                             {token.token_prefix}
@@ -459,7 +479,11 @@ function OneTimeTokenPanel({
 }) {
   return (
     <div className="error-panel alert warning" role="status">
-      <h3>Save this token now</h3>
+      <h3>
+        {created.token.name
+          ? `Save the token ${created.token.name} now`
+          : 'Save this token now'}
+      </h3>
       <p>{created.plaintext_token_notice}</p>
       <div className="token-row">
         <input
@@ -492,7 +516,7 @@ function ScopeList({ token }: { token: TokenRecord }) {
   }
 
   return (
-    <div className="rule-method-list" role="group" aria-label={`Scopes for ${token.id}`}>
+    <div className="rule-method-list" role="group" aria-label={`Scopes for ${tokenLabel(token)}`}>
       {token.scopes.map((scope) => (
         <span className="badge neutral" key={scope}>
           {scope}
@@ -530,7 +554,7 @@ function TokenRevokeControl({
         <button
           type="button"
           className="rule-danger-button row-action-button"
-          aria-label={`Confirm revoke token ${token.id}`}
+          aria-label={`Confirm revoke token ${tokenLabel(token)}`}
           disabled={!canWriteTokens || isMutationBusy}
           onClick={onRevoke}
         >
@@ -552,7 +576,7 @@ function TokenRevokeControl({
     <button
       type="button"
       className="secondary-button row-action-button"
-      aria-label={`Revoke token ${token.id}`}
+      aria-label={`Revoke token ${tokenLabel(token)}`}
       title={canWriteTokens ? undefined : 'Requires admin:tokens:write'}
       disabled={!canWriteTokens || isMutationBusy}
       onClick={() => onConfirmingChange(token.id)}
@@ -585,7 +609,7 @@ function TokenRotateControl({
         <button
           type="button"
           className="primary-button row-action-button"
-          aria-label={`Confirm rotate token ${token.id}`}
+          aria-label={`Confirm rotate token ${tokenLabel(token)}`}
           disabled={!canWriteTokens || isMutationBusy}
           onClick={onRotate}
         >
@@ -607,7 +631,7 @@ function TokenRotateControl({
     <button
       type="button"
       className="secondary-button row-action-button"
-      aria-label={`Rotate token ${token.id}`}
+      aria-label={`Rotate token ${tokenLabel(token)}`}
       title={canWriteTokens ? undefined : 'Requires admin:tokens:write'}
       disabled={!canWriteTokens || isMutationBusy}
       onClick={() => onConfirmingChange(token.id)}
@@ -682,6 +706,11 @@ function TokensMutationErrorMessage({ error }: { error: TokensViewError }) {
       <p>{error.message}</p>
     </div>
   );
+}
+
+// Names need not be unique, so a label a control is found by has the ID too.
+function tokenLabel(token: TokenRecord): string {
+  return token.name ? `${token.name} (${token.id})` : token.id;
 }
 
 function normalizeScopes(value: string): string[] {

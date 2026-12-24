@@ -211,6 +211,7 @@ fn change_a_token(tokens: &SqliteTokenStore, revoke_id: Option<uuid::Uuid>) -> S
     let created = tokens
         .create(
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:connections:read".to_owned()],
                 created_by: ACTOR_MARKER.to_owned(),
                 expires_at: None,
@@ -767,6 +768,7 @@ async fn a_keyed_token_change_is_redelivered_identically_after_a_crash_before_th
     let created = match tokens
         .create_with_operation(
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:connections:read".to_owned()],
                 created_by: ACTOR_MARKER.to_owned(),
                 expires_at: None,

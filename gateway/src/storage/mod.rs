@@ -42,6 +42,7 @@ pub(crate) mod contraction;
 pub mod migrations;
 /// Server-side policy drafts (issue #243, slice 9): the owner-scoped,
 /// expiring candidate workspace and its standalone SQLite adapter.
+pub mod policy_approvals;
 pub mod policy_drafts;
 pub mod policy_evidence_runs;
 mod policy_history;
@@ -90,6 +91,8 @@ pub mod postgres_pending_logins;
 #[cfg(feature = "postgres")]
 pub mod postgres_policy;
 #[cfg(feature = "postgres")]
+pub mod postgres_policy_approvals;
+#[cfg(feature = "postgres")]
 pub mod postgres_policy_drafts;
 #[cfg(feature = "postgres")]
 pub mod postgres_policy_evidence_runs;
@@ -123,6 +126,7 @@ pub use audit::{AuditEventStore, SqliteAuditEventStore};
 pub use change_evidence::DocumentAction;
 #[cfg(feature = "postgres")]
 pub use change_evidence::DocumentChange;
+pub use policy_approvals::{PolicyApprovalStore, SqlitePolicyApprovalStore};
 pub use policy_drafts::{PolicyDraftStore, SqlitePolicyDraftStore};
 pub use policy_evidence_runs::{PolicyEvidenceRunStore, SqlitePolicyEvidenceRunStore};
 #[cfg(feature = "postgres")]

@@ -188,9 +188,14 @@ async fn a_reader_sees_who_is_signed_in_and_only_a_writer_ends_their_sessions() 
     let (status, body) = ask(&app, Some(writer()), Some(&end)).await;
     assert_eq!((status, body), (StatusCode::OK, json!({"ended": 0})));
 
-    // The audit writer runs on its own thread, so the answer can come first.
-    wait_for_delivered_audit_events(&capture, "both ended events", |events| events.len() >= 2)
-        .await;
+    // The audit log hands events to its sink after the request was answered.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while capture.len() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("both requests should be recorded");
     let events = capture.events();
     assert_eq!(events.len(), 2, "one event for each accepted request");
     let event = serde_json::to_value(&events[0]).unwrap();

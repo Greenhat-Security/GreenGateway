@@ -75,10 +75,10 @@ use super::{
     MAX_READINESS_PROBE_CACHE_MS, MIN_CLUSTER_HEARTBEAT_MS, MIN_CLUSTER_MAINTENANCE_INTERVAL_MS,
     MIN_CLUSTER_MAINTENANCE_LEASE_TTL_MS, MIN_CLUSTER_STALE_HEARTBEATS,
     MIN_DISCOVERY_PROJECTOR_LEASE_TTL_MS, MIN_DISCOVERY_PROJECTOR_POLL_MS, MIN_TOOL_LEASE_TTL_MS,
-    OPENAPI_SPEC_PATH, PAYLOAD_CAPTURE_ENABLED, POLICY_EVIDENCE_SIGNING_KEY_ALIAS, POLICY_FILE,
-    POLICY_HISTORY_SQLITE_PATH, POLICY_TESTS_REQUIRED, PRINCIPAL_SQLITE_PATH, RATE_LIMIT_KEYRING,
-    READINESS_PROBE_CACHE_MS, SERVICE_TOKEN_SQLITE_PATH, STATE_BACKEND, TOOLS_FILE,
-    TOOL_LEASE_TTL_MS,
+    OPENAPI_SPEC_PATH, PAYLOAD_CAPTURE_ENABLED, POLICY_APPROVAL_REQUIRED,
+    POLICY_EVIDENCE_SIGNING_KEY_ALIAS, POLICY_FILE, POLICY_HISTORY_SQLITE_PATH,
+    POLICY_TESTS_REQUIRED, PRINCIPAL_SQLITE_PATH, RATE_LIMIT_KEYRING, READINESS_PROBE_CACHE_MS,
+    SERVICE_TOKEN_SQLITE_PATH, STATE_BACKEND, TOOLS_FILE, TOOL_LEASE_TTL_MS,
 };
 use crate::auth::AdminSessionStorage;
 use crate::connections::MAX_SECRET_ID_BYTES;
@@ -346,6 +346,7 @@ pub(super) struct DocumentInputs {
     tools_file: RawInput,
     policy_history_sqlite_path: RawInput,
     policy_tests_required: RawInput,
+    policy_approval_required: RawInput,
     policy_evidence_signing_key_alias: RawInput,
 }
 
@@ -364,6 +365,10 @@ impl DocumentInputs {
                 POLICY_TESTS_REQUIRED,
                 get_var(POLICY_TESTS_REQUIRED),
             ),
+            policy_approval_required: RawInput::new(
+                POLICY_APPROVAL_REQUIRED,
+                get_var(POLICY_APPROVAL_REQUIRED),
+            ),
             policy_evidence_signing_key_alias: RawInput::new(
                 POLICY_EVIDENCE_SIGNING_KEY_ALIAS,
                 get_var(POLICY_EVIDENCE_SIGNING_KEY_ALIAS),
@@ -379,6 +384,7 @@ pub(super) struct Documents {
     tools_file: Option<String>,
     policy_history_sqlite_path: Option<String>,
     policy_tests_required: bool,
+    policy_approval_required: bool,
     policy_evidence_signing_key_alias: Option<String>,
     provenance: Vec<Provenance>,
 }
@@ -422,6 +428,15 @@ pub(super) fn compile_documents(inputs: DocumentInputs) -> Checked<Documents> {
             problems,
         )
     });
+    let policy_approval_required = findings.input(POLICY_APPROVAL_REQUIRED, |problems| {
+        parse_var(
+            POLICY_APPROVAL_REQUIRED,
+            inputs.policy_approval_required.value(),
+            false,
+            "boolean",
+            problems,
+        )
+    });
     let policy_evidence_signing_key_alias =
         findings.input(POLICY_EVIDENCE_SIGNING_KEY_ALIAS, |problems| {
             parse_optional_string(
@@ -449,6 +464,7 @@ pub(super) fn compile_documents(inputs: DocumentInputs) -> Checked<Documents> {
             tools_file,
             policy_history_sqlite_path,
             policy_tests_required,
+            policy_approval_required,
             policy_evidence_signing_key_alias,
             provenance: vec![
                 inputs.openapi_spec_path.provenance(),
@@ -456,6 +472,7 @@ pub(super) fn compile_documents(inputs: DocumentInputs) -> Checked<Documents> {
                 inputs.tools_file.provenance(),
                 inputs.policy_history_sqlite_path.provenance(),
                 inputs.policy_tests_required.provenance(),
+                inputs.policy_approval_required.provenance(),
                 inputs.policy_evidence_signing_key_alias.provenance(),
             ],
         },
@@ -938,6 +955,7 @@ pub struct StoragePlan {
     pub tools_file: Option<String>,
     pub policy_history_sqlite_path: Option<String>,
     pub policy_tests_required: bool,
+    pub policy_approval_required: bool,
     pub policy_evidence_signing_key_alias: Option<String>,
     pub tool_lease_ttl_ms: u64,
     pub cluster_heartbeat_ms: u64,
@@ -1281,6 +1299,7 @@ pub(super) fn compile(
             tools_file: documents.tools_file,
             policy_history_sqlite_path: documents.policy_history_sqlite_path,
             policy_tests_required: documents.policy_tests_required,
+            policy_approval_required: documents.policy_approval_required,
             policy_evidence_signing_key_alias: documents.policy_evidence_signing_key_alias,
             tool_lease_ttl_ms: cluster.tool_lease_ttl_ms,
             cluster_heartbeat_ms: cluster.cluster_heartbeat_ms,

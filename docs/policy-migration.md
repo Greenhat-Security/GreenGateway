@@ -227,7 +227,7 @@ binaries first therefore takes the gateway down.
    build cannot read stay unreadable to it.
 
 Keep the 0.x source document for this (ADR-0004). A binary downgrade across
-database migrations (migrations 37 and 38 are coordinated upgrades) is
+database migrations (migrations 37, 38 and 39 are coordinated upgrades) is
 governed by [the PostgreSQL deployment guide](deployment/postgres.md#schema-migrations);
 this guide neither promises nor tests one.
 

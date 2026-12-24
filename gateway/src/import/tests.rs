@@ -1148,6 +1148,7 @@ mod database {
         let live = TokenStore::create(
             &token_store,
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["tools:invoke".to_owned()],
                 created_by: "operator@example.test".to_owned(),
                 expires_at: None,
@@ -1158,6 +1159,7 @@ mod database {
         let revoked = TokenStore::create(
             &token_store,
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:read".to_owned()],
                 created_by: "operator@example.test".to_owned(),
                 expires_at: None,
@@ -2798,6 +2800,7 @@ mod database {
             "admin_session_logins",
             "admin_sessions",
             "jwt_revocations",
+            "policy_approvals",
             "policy_drafts",
             "policy_replay_jobs",
             "policy_analysis_suppressions",

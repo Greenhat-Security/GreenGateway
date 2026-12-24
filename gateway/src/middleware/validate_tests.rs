@@ -159,6 +159,7 @@ fn test_config(max_body_size: usize, validation_allowed_content_types: Vec<&str>
         host_inputs: Default::default(),
         policy_history_sqlite_path: None,
         policy_tests_required: false,
+        policy_approval_required: false,
         policy_evidence_signing_key_alias: None,
         cors_allow_origins: Vec::new(),
         max_body_size,

@@ -125,8 +125,12 @@ pub const ADMIN_POLICY_WRITE: &str = "admin:policy:write";
 pub const ADMIN_TOOLS_WRITE: &str = "admin:tools:write";
 
 /// Risk codes ADR-0008 does not let an online request acknowledge: the
-/// deployment channel is the remedy.
-const NOT_ACKNOWLEDGEABLE_ONLINE: &[RiskCode] = &[RiskCode::AdminAccessPathRemoved];
+/// deployment channel is the remedy. No longer needing a second person's
+/// approval is one of them, or one person could turn the rule off alone.
+const NOT_ACKNOWLEDGEABLE_ONLINE: &[RiskCode] = &[
+    RiskCode::AdminAccessPathRemoved,
+    RiskCode::PolicyApprovalNotRequired,
+];
 
 /// The media type a candidate's semantic digest frames its normalized form
 /// under.

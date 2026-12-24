@@ -7122,7 +7122,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::routing::add_admin_api_routes#1",
-      "sha256": "6f4cce940d4cba7448de5253cc615f7d646a4d21b1be87e13dae94076fa7f862",
+      "sha256": "68bba25b9e7821c59fe09ab725b14ce31df4f019567edb4a06f143638b8d545b",
       "owner": "GreenGateway maintainers",
       "purpose": "Registers authenticated approval, keyed preparation and token revocation routes alongside the owner-scoped policy replay registry."
     },
@@ -8372,7 +8372,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::auth::tokens::impl  RawTokenRecord::from_row#1",
-      "sha256": "6b75782bce5ecec1695899617c787e722eb1fd0dc71f377fd68f2ff359ce922a",
+      "sha256": "c445eee95f5f6a149a1539d69bd6d334205c2ab144b17b338544f07bb8ba6d31",
       "owner": "GreenGateway maintainers",
       "purpose": "Authentication state or protocol handling; network requests consume the checked EgressClient API."
     },
@@ -15158,7 +15158,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_service_tokens::impl  RawRow::from_row#1",
-      "sha256": "a6fdc39133e8f598a6b8fb70126523d09cc4636fbb6395e60352f3ba29d61445",
+      "sha256": "b7bf04982aed80e388b614ff305a92e0da60ae153031965a3dbec3906a03484b",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
@@ -15308,7 +15308,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_service_tokens::import_service_tokens_in#1",
-      "sha256": "8b61d4907f7c346ed12486d54ed280073751aec1476e9375a24bd70a04df861d",
+      "sha256": "716e39f2ce9ebbc10a3f6c8ff46c5b09692a55e3314e1fb3a009797279a14e8e",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
@@ -15318,7 +15318,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_service_tokens::exported_tokens#1",
-      "sha256": "9de7fea7707d8a80d4fe7a898159763064ec36d3c8f122f72bfde53365bfa5f4",
+      "sha256": "6f50eb24892be5e89aaadee3798613efb0f8cd49071bc687b688bb885ec3143a",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
@@ -17660,6 +17660,96 @@
       "sha256": "dc3c80789beb5e691c10c4bf9e26c4cf4b5c4a0c182074da11c63770ce46df00",
       "owner": "GreenGateway maintainers",
       "purpose": "Database outage wait: probes the operator-configured PostgreSQL pool with one bounded checkout to learn whether it answers again; opens no other destination and takes no caller-selected authority."
+    },
+    {
+      "file": "gateway/src/admin_policy_approvals.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::admin_policy_approvals::use super :: *#1",
+      "sha256": "5d9f812e6d6973f484fcf6f9205e773ecbb4503112229f85e702d7904367395b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/main.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::use admin_policy_approvals :: *#1",
+      "sha256": "886555bea95808e461c5c67e9f9bcf688533b760014dbdcf1982d6e9d285945b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/storage/policy_approvals.rs",
+      "reasons": [
+        "unexpanded-macro"
+      ],
+      "scope": "gateway::storage::policy_approvals::impl  SqlitePolicyApprovalStore::connection_guard#1",
+      "sha256": "9fdfbd27ff8d8924693e379d4fcba735a1cc6dedbdf42dc0004d621dbf7c8221",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Lock-poison recovery counter for the standalone policy approval SQLite connection; metrics instrumentation only, no network, process or HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/policy_approvals.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::policy_approvals::impl  StoredSummary::from_row#1",
+      "sha256": "b7ce89a5f9c7e50f12ee528369b65a1d7be34b8166391b0e98e824f380c0ccad",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Decodes one standalone policy approval SQLite row; no network, process or HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_approvals.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_approvals::PostgresPolicyApprovalStore#1",
+      "sha256": "13af30a2d79bf82a5499c53ec3444ed515eb7cd2d2748fda09d3aa37427bba40",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_approvals.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_approvals::impl  PostgresPolicyApprovalStore::new#1",
+      "sha256": "e75fcb8841a1f5dfa1620d57bff9ef823d08786f7fa2a8197ef5fda177aa638c",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_approvals.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_approvals::summary_from_row#1",
+      "sha256": "2c794e6ffd3cc2eb9715f192b3324e1e69dfe84698c70cf6fe523fbb26ae2c28",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_approvals.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_approvals::column#1",
+      "sha256": "01f21a88d0c66853dd8659d141554cf059a980103cec3eadbbc52eae9fc2e4df",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/storage/postgres_policy_approvals.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_policy_approvals::classify_query#1",
+      "sha256": "b9618bf4127da4a3c48146f04769b3bf1026ac7481910dafc4f502dbfdacaf3b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     }
   ]
 }

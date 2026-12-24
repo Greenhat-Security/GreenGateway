@@ -296,19 +296,24 @@ test("a mutation endpoint in the policy draft, policy test and observability han
 // A route the router honours that is not a reviewed path's own route commits
 // only pairs that have one, under the same action, gate and key binding
 // (issue #425): draft publication commits policy.publish, or
-// policy.suggestion.accept when the draft names a suggestion.
+// policy.suggestion.accept when the draft names a suggestion, and publishing
+// an approved change commits policy.publish.
 test("a keyed route shared by reviewed paths names only pairs that have one", () => {
   const DRAFT_PUBLISH = "POST /v1{ADMIN_PREFIX}/policy/drafts/{id}/publish";
-  assert.deepEqual(SHARED_KEYED_ROUTES, { [DRAFT_PUBLISH]: ["policy.publish/postgres", "policy.suggestion.accept/postgres"] });
+  const APPROVAL_PUBLISH = "POST /v1{ADMIN_PREFIX}/policy/approvals/{id}/publish";
+  assert.deepEqual(SHARED_KEYED_ROUTES, {
+    [DRAFT_PUBLISH]: ["policy.publish/postgres", "policy.suggestion.accept/postgres"],
+    [APPROVAL_PUBLISH]: ["policy.publish/postgres"],
+  });
   const sharing = (routes) => () => validateInventory(inventory(), undefined, QUALIFIED_PATHS, routes);
   // Without its entry the honoured draft route has no reviewed path.
-  assert.throws(sharing({}), /honours POST \/v1\{ADMIN_PREFIX\}\/policy\/drafts\/\{id\}\/publish, which no reviewed qualified path names/);
+  assert.throws(sharing({ [APPROVAL_PUBLISH]: ["policy.publish/postgres"] }), /honours POST \/v1\{ADMIN_PREFIX\}\/policy\/drafts\/\{id\}\/publish, which no reviewed qualified path names/);
   // An entry the router does not honour is stale.
   assert.throws(sharing({ ...SHARED_KEYED_ROUTES, "POST /v1{ADMIN_PREFIX}/policy/drafts": ["policy.publish/postgres"] }),
     /shared keyed route POST \/v1\{ADMIN_PREFIX\}\/policy\/drafts is not honoured by KEYED_ROUTES/);
   // It names at least one pair, and only pairs with a reviewed path.
-  assert.throws(sharing({ [DRAFT_PUBLISH]: [] }), /shared keyed route POST \/v1\{ADMIN_PREFIX\}\/policy\/drafts\/\{id\}\/publish names no pair/);
-  assert.throws(sharing({ [DRAFT_PUBLISH]: ["policy.publish/standalone"] }),
+  assert.throws(sharing({ ...SHARED_KEYED_ROUTES, [DRAFT_PUBLISH]: [] }), /shared keyed route POST \/v1\{ADMIN_PREFIX\}\/policy\/drafts\/\{id\}\/publish names no pair/);
+  assert.throws(sharing({ ...SHARED_KEYED_ROUTES, [DRAFT_PUBLISH]: ["policy.publish/standalone"] }),
     /shared keyed route POST \/v1\{ADMIN_PREFIX\}\/policy\/drafts\/\{id\}\/publish names policy\.publish\/standalone, which has no reviewed qualified path/);
   // A reviewed path's own route is not shared.
   assert.throws(sharing({ ...SHARED_KEYED_ROUTES, "PUT /v1{ADMIN_PREFIX}/policy": ["policy.publish/postgres"] }),

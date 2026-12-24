@@ -47,6 +47,8 @@ import { LiveTail } from './views/LiveTail';
 import { LogExplorer } from './views/LogExplorer';
 import { McpClientsView } from './views/McpClientsView';
 import { OpenApiToolsView } from './views/OpenApiToolsView';
+import { FiledApprovalNotice } from './views/FiledApprovalNotice';
+import { PolicyApprovalsView } from './views/PolicyApprovalsView';
 import { PolicyHistoryView } from './views/PolicyHistoryView';
 import { PolicyStudioView } from './views/PolicyStudioView';
 import { releaseHeldPolicyEdits, useHoldsPolicyEdits } from './views/policy-studio/heldEdits';
@@ -325,6 +327,7 @@ export function AdminShell() {
         </header>
 
         <div className="main-content" id="content" tabIndex={-1} ref={contentRef}>
+        <FiledApprovalNotice />
         {unauthenticated && location.pathname !== '/' ? <AdminSessionExpired /> : (
         <Routes key={location.pathname === '/' ? 'dashboard' : identityVersion}>
           <Route
@@ -354,6 +357,7 @@ export function AdminShell() {
           <Route path="/identities" element={<IdentitiesView />} />
           <Route path="/identities/detail" element={<PrincipalDetail />} />
           <Route path="/policy/history" element={<PolicyHistoryView />} />
+          <Route path="/policy/approvals" element={<PolicyApprovalsView />} />
           <Route path="/policy/shadow-review" element={<ShadowReviewView />} />
           <Route path="/signals" element={<SignalsView />} />
           <Route path="/policy/rules/editor" element={<RuleEditor />} />

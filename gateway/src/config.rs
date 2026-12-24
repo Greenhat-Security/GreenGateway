@@ -173,6 +173,9 @@ pub struct Config {
     /// test suite (issue #243). Off by default; on, a publication with no
     /// stored suite, or one the suite does not pass, is refused.
     pub policy_tests_required: bool,
+    /// Whether a policy change is committed only once a second person has
+    /// approved it. Off by default.
+    pub policy_approval_required: bool,
     /// The secret alias of the key evidence packages are signed with (issue
     /// #243). Names the key, never its material; unset signs nothing.
     pub policy_evidence_signing_key_alias: Option<String>,
@@ -566,6 +569,7 @@ pub(crate) fn into_config(plan: ConfigPlan) -> Config {
         tools_file,
         policy_history_sqlite_path,
         policy_tests_required,
+        policy_approval_required,
         policy_evidence_signing_key_alias,
         tool_lease_ttl_ms,
         cluster_heartbeat_ms,
@@ -696,6 +700,7 @@ pub(crate) fn into_config(plan: ConfigPlan) -> Config {
         tools_file,
         policy_history_sqlite_path,
         policy_tests_required,
+        policy_approval_required,
         policy_evidence_signing_key_alias,
         cors_allow_origins,
         max_body_size,

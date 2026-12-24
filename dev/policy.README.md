@@ -17,6 +17,7 @@ It is intentionally small. Most routes cover GreenGateway's own control-plane su
 - `/v1/admin/policy/analyses`
 - `/v1/admin/policy/rules`
 - `/v1/admin/policy/drafts`
+- `/v1/admin/policy/approvals`
 - `/v1/admin/traffic`
 
 The dev compose stack also starts an internal-only echo upstream and points `UPSTREAM_URL` at it. The `/__dev-echo` route is a narrow allowance for authenticated proxy smoke-test traffic to reach that upstream while the policy remains `default_action: "deny"`.
@@ -38,3 +39,5 @@ Health, version, metrics, and `/admin` remain exempt through the compose environ
 `POST /v1/admin/policy/evidence` assembles an evidence package for one policy history version (see `docs/policy-evidence.md`). Its route grants `admin:policy:evidence:read` ahead of the same catch-all, because the request that stores a run stays under `admin:policy:evidence:read` (the owner's ruling for #243 item 20), and the handler additionally requires `admin:policy:read`, plus `admin:policy:simulate` for a package that runs a suite or cases and `admin:audit:read` for one that binds a replay job. The package is stored as a run its owner fetches again with `GET /v1/admin/policy/evidence/{id}`, which falls under the `admin:policy:read` route; that handler requires the same permissions plus those of each section the stored package holds. `GET /v1/admin/policy/evidence` lists the caller's own stored runs; it also falls under the `admin:policy:read` route, and its handler also requires `admin:policy:evidence:read`. The evidence entry in `policy.json` is POST only, so it is unchanged. The same prefix covers `POST /v1/admin/policy/evidence/{id}/attestation`, whose handler also requires `admin:policy:evidence:export`.
 
 `POST /v1/admin/policy/analyses` runs the structural policy analyzer over the active policy or a candidate (see `docs/policy-analysis.md`). Its route grants `admin:policy:analyze` ahead of the same catch-all, because an analysis writes nothing and applies none of the patches it suggests, and the handler additionally requires `admin:policy:read`.
+
+`POST /v1/admin/policy/approvals/{id}/decision` approves, rejects or withdraws a request for a second person's approval, and `POST /v1/admin/policy/approvals/{id}/publish` publishes an approved one (see `POLICY_APPROVAL_REQUIRED` in `docs/configuration.md`). Their route grants `admin:policy:read` ahead of the same catch-all, so that a person who may approve but not write a policy can reach the decision; the handlers additionally require `admin:policy:approve` to approve or reject and `admin:policy:write` to publish. The list and one request fall under the `admin:policy:read` route.

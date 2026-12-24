@@ -147,6 +147,10 @@ describe('PolicyHistoryView', () => {
     renderPolicyHistoryView();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Rollback to version 4' }));
+    // Nothing is sent before the changes were shown and confirmed.
+    expect(await screen.findByText('Role auditor')).toBeTruthy();
+    expect(fetcher.rollbackHeaders).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm rollback' }));
 
     await waitFor(() => {
       expect(fetcher.rollbackHeaders).toEqual(['"etag-current"']);
@@ -195,6 +199,7 @@ describe('PolicyHistoryView', () => {
     renderPolicyHistoryView();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Rollback to version 2' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm rollback' }));
 
     expect(
       await screen.findByText(
@@ -230,10 +235,47 @@ describe('PolicyHistoryView', () => {
     renderPolicyHistoryView();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Rollback to version 1' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm rollback' }));
 
     expect(
       await screen.findByText('Policy changed since this page loaded — refresh and retry.'),
     ).toBeTruthy();
+  });
+
+  it('cancels a rollback without sending it, and says when one waits for approval', async () => {
+    const fetcher = policyHistoryFetchMock({
+      policy: policyDocument(),
+      pages: [
+        {
+          versions: [
+            historyVersion(2, { action: 'policy_draft_published' }),
+            historyVersion(1, { action: 'policy_approval_published' }),
+          ],
+          next_cursor: null,
+        },
+      ],
+      rollbackStatus: 409,
+      rollbackBody: {
+        error: 'policy change needs approval',
+        reason: 'policy_approval_required',
+        approval: { approval_id: `pa_${'a'.repeat(32)}`, state: 'pending' },
+      },
+    });
+    vi.stubGlobal('fetch', fetcher.fetch);
+
+    renderPolicyHistoryView();
+
+    expect(await screen.findByText('Draft published')).toBeTruthy();
+    expect(screen.getByText('Approved change published')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Rollback to version 1' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('button', { name: 'Confirm rollback' })).toBeNull();
+    expect(fetcher.rollbackHeaders).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rollback to version 1' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm rollback' }));
+    expect(await screen.findByText('Not rolled back yet')).toBeTruthy();
+    expect(screen.queryByText('Rollback applied.')).toBeNull();
   });
 
   it('renders read-only principals without enabled rollback controls', async () => {
@@ -296,6 +338,7 @@ function policyHistoryFetchMock({
   pages,
   policyEtags = ['"etag-initial"'],
   rollbackStatus = 200,
+  rollbackBody = { error: 'If-Match does not match the current policy ETag' },
   rollbackWarning = false,
 }: {
   canWrite?: boolean;
@@ -303,6 +346,7 @@ function policyHistoryFetchMock({
   pages: PolicyHistoryPageFixture[];
   policyEtags?: string[];
   rollbackStatus?: number;
+  rollbackBody?: unknown;
   rollbackWarning?: boolean;
 }) {
   let policyRequestCount = 0;
@@ -321,6 +365,23 @@ function policyHistoryFetchMock({
     }
 
     if (url.pathname === '/v1/admin/policy/history') {
+      if (url.searchParams.get('include_policy') === 'true') {
+        const version = Number(url.searchParams.get('cursor')) - 1;
+        return Promise.resolve(
+          jsonResponse(200, {
+            versions: [
+              {
+                ...historyVersion(version, { action: 'policy_replaced' }),
+                policy: {
+                  ...policy,
+                  roles: { ...policy.roles, auditor: { permissions: ['admin:audit:read'] } },
+                },
+              },
+            ],
+            next_cursor: null,
+          }),
+        );
+      }
       historyQueries.push(url.searchParams.toString());
       if (url.searchParams.has('cursor')) {
         return Promise.resolve(jsonResponse(200, pages[1]));
@@ -337,11 +398,7 @@ function policyHistoryFetchMock({
     ) {
       rollbackHeaders.push(requestHeader(init.headers, 'If-Match'));
       if (rollbackStatus !== 200) {
-        return Promise.resolve(
-          jsonResponse(rollbackStatus, {
-            error: 'If-Match does not match the current policy ETag',
-          }),
-        );
+        return Promise.resolve(jsonResponse(rollbackStatus, rollbackBody));
       }
 
       return Promise.resolve(

@@ -56,6 +56,7 @@ describe('tokens API client', () => {
         'application/json',
       );
       expect(JSON.parse(String(init?.body))).toEqual({
+        name: 'nightly export',
         scopes: ['admin:tokens:read', 'admin:tokens:write'],
         expires_at: '2026-12-31T00:00:00.000Z',
       });
@@ -72,6 +73,7 @@ describe('tokens API client', () => {
     vi.stubGlobal('fetch', fetch);
 
     const created = await createToken(
+      ' nightly export ',
       ['admin:tokens:read', 'admin:tokens:write'],
       '2026-12-31T00:00:00.000Z',
       new CallerOperationIntent(),
@@ -170,14 +172,14 @@ describe('tokens API client', () => {
     vi.stubGlobal('fetch', fetch);
 
     const issue = new CallerOperationIntent();
-    await createToken(['admin:tokens:read'], undefined, issue);
+    await createToken('', ['admin:tokens:read'], undefined, issue);
     answer = 'unavailable';
-    await expect(createToken(['admin:tokens:read'], undefined, issue)).rejects.toMatchObject({
+    await expect(createToken('', ['admin:tokens:read'], undefined, issue)).rejects.toMatchObject({
       status: 503,
     });
     // The identical request resubmitted after the 5xx keeps its key.
     answer = 'receipt';
-    const issueReplay = await createToken(['admin:tokens:read'], undefined, issue).catch(
+    const issueReplay = await createToken('', ['admin:tokens:read'], undefined, issue).catch(
       (error: unknown) => error,
     );
     expect(issueReplay).toBeInstanceOf(AdminOperationReplayedError);

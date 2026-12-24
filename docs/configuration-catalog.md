@@ -118,6 +118,7 @@ One row per field, in the order the compiler reads them.
 | [`TOOLS_FILE`](configuration.md#tools_file) | restart | bundle resource or fixed file beneath `GATEWAY_STATE_DIR` | refused | forwarded |
 | [`POLICY_HISTORY_SQLITE_PATH`](configuration.md#policy_history_sqlite_path) | restart | bundle resource or fixed file beneath `GATEWAY_STATE_DIR` | refused | forwarded |
 | [`POLICY_TESTS_REQUIRED`](configuration.md#policy_tests_required) | restart | `spec.policy_tests.required` | refused | forwarded |
+| [`POLICY_APPROVAL_REQUIRED`](configuration.md#policy_approval_required) | restart | `spec.policy_approval.required` | refused | forwarded |
 | [`POLICY_EVIDENCE_SIGNING_KEY_ALIAS`](configuration.md#policy_evidence_signing_key_alias) | restart | `spec.policy_evidence.signing_key_alias` | refused | forwarded |
 | [`CORS_ALLOW_ORIGINS`](configuration.md#cors_allow_origins) | restart | `spec.cors.allowed_origins` | refused | forwarded |
 | [`MAX_BODY_SIZE`](configuration.md#max_body_size) | restart | `spec.limits.max_body_bytes` | refused | forwarded |

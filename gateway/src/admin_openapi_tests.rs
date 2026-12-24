@@ -120,6 +120,16 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     ("/v1{ADMIN_PREFIX}/policy/drafts", Documented),
     ("/v1{ADMIN_PREFIX}/policy/drafts/{id}", Documented),
     ("/v1{ADMIN_PREFIX}/policy/drafts/{id}/publish", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/approvals", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/approvals/{id}", Documented),
+    (
+        "/v1{ADMIN_PREFIX}/policy/approvals/{id}/decision",
+        Documented,
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/policy/approvals/{id}/publish",
+        Documented,
+    ),
     ("/v1{ADMIN_PREFIX}/suggestions", Documented),
     ("/v1{ADMIN_PREFIX}/suggestions/generate", Documented),
     ("/v1{ADMIN_PREFIX}/suggestions/{id}/accept", Documented),
@@ -318,6 +328,10 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         policy_drafts_route,
         policy_draft_route,
         policy_draft_publish_route,
+        policy_approvals_route,
+        policy_approval_route,
+        policy_approval_decision_route,
+        policy_approval_publish_route,
         tokens_route,
         token_route,
         token_keyed_revoke_route,
@@ -431,6 +445,16 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         ("policy_drafts_route", policy_drafts_route),
         ("policy_draft_route", policy_draft_route),
         ("policy_draft_publish_route", policy_draft_publish_route),
+        ("policy_approvals_route", policy_approvals_route),
+        ("policy_approval_route", policy_approval_route),
+        (
+            "policy_approval_decision_route",
+            policy_approval_decision_route,
+        ),
+        (
+            "policy_approval_publish_route",
+            policy_approval_publish_route,
+        ),
         ("tokens_route", tokens_route),
         ("token_route", token_route),
         ("token_keyed_revoke_route", token_keyed_revoke_route),
@@ -1291,6 +1315,9 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
     // Only an invalid candidate has diagnostics.
     ("#/components/schemas/ConfigError", "diagnostics"),
     ("#/components/schemas/ConfigError", "checks"),
+    ("#/components/schemas/ConfigError", "approval"),
+    ("#/components/schemas/ConfigError", "max_open_requests"),
+    ("#/components/schemas/ConfigError", "max_candidate_bytes"),
     ("#/components/schemas/ConfigStageRequest", "stageOnly"),
     ("#/components/schemas/ConfigRollbackRequest", "stageOnly"),
     // Absent when no login provider is set, so only a pasted token begins a
@@ -1300,7 +1327,20 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
     // Optional in the request, defaulting to a plain export.
     ("#/components/schemas/ConfigExportRequest", "template"),
     ("#/components/schemas/DiagnosticsRequest", "checks"),
+    // Only a single request carries its candidate; a listing does not.
+    ("#/components/schemas/PolicyApproval", "policy"),
+    // Each quota refusal names its own bound.
+    (
+        "#/components/schemas/PolicyApprovalRequired",
+        "max_open_requests",
+    ),
+    (
+        "#/components/schemas/PolicyApprovalRequired",
+        "max_candidate_bytes",
+    ),
+    ("#/components/schemas/ServiceTokenRecord", "name"),
     ("#/components/schemas/ServiceTokenRecord", "expires_at"),
+    ("#/components/schemas/CreateServiceTokenRequest", "name"),
     ("#/components/schemas/ServiceTokenRecord", "last_used_at"),
     ("#/components/schemas/ServiceTokenRecord", "revoked_at"),
     (

@@ -434,6 +434,13 @@ static MANIFEST: LazyLock<Vec<Migration>> = LazyLock::new(|| {
         )
         .finalize()
         .with_pinned_checksum("87529c2816ce9f46dd1434388d537293de75f267a5be207e5fe03400fa0b7e85"),
+        Migration::new(
+            39,
+            "policy_approvals_and_token_names",
+            include_str!("migrations/0039_policy_approvals_and_token_names.sql"),
+        )
+        .finalize()
+        .with_pinned_checksum("d57e1046e8d3360493efcee9d59036382bd2fc90e666ad033fa5dde1857ddc9a"),
     ]
 });
 
@@ -466,7 +473,14 @@ impl SchemaCompatibility {
     }
 }
 
-// This build serves exactly schema 38. The move from 37 to 38 (stored,
+// This build serves exactly schema 39. The move from 38 to 39 (requests for a
+// second person's approval of a policy change, service-token names and the
+// audit request-ID index) is coordinated: no release approved migration 39's
+// checksum before a build applied it, so no schema-38 build has an overlap
+// window across it. A schema-38 binary left serving after migration 39 would
+// commit policy changes without asking for the approval a schema-39 one
+// requires, and issue tokens without their names.
+// The move from 37 to 38 (stored,
 // owner-scoped policy evidence runs, #243 item 20, and nullable
 // resource-snapshot pin columns on drafts and replay jobs, #243 items 8 and
 // 9) is coordinated: no release approved migration 38's checksum before a
@@ -538,7 +552,7 @@ impl SchemaCompatibility {
 // the same explicit column list (`connections::pg_store::
 // record_catalog_change_evidence`). This build is not that successor: it
 // carries migration 25 byte for byte, so its migrator records the approved
-// checksum, but it serves only schema 38, so from a prepared fleet it is a
+// checksum, but it serves only schema 39, so from a prepared fleet it is a
 // coordinated drain/migrate/restart like every other step.
 // That shared column list left out the three columns; this build's catalog
 // writer records all three.
@@ -558,7 +572,7 @@ impl SchemaCompatibility {
 // in the authority-event journal, with capacity held for every session's
 // withdrawal, #425), from 26 to 27 (service-token issue evidence, #425),
 // from 27 to 28, from 28 to 29, from 29 to 30, from 30 to 31, from 31 to
-// 32, from 36 to 37 and from 37 to 38. A schema-26 binary left serving after migration 27 would issue tokens
+// 32, from 36 to 37, from 37 to 38 and from 38 to 39. A schema-26 binary left serving after migration 27 would issue tokens
 // without their evidence, and a schema-25 binary left serving after
 // migration 26 would grant and withdraw admin sessions without journaling
 // their evidence. A schema-23 binary must not keep writing evidence after
@@ -569,8 +583,8 @@ impl SchemaCompatibility {
 // covering every binary that can serve this database: none that predates it
 // accepts this ledger either.
 const BINARY_SCHEMA_COMPATIBILITY: SchemaCompatibility = SchemaCompatibility {
-    read: (38, 38),
-    write: (38, 38),
+    read: (39, 39),
+    write: (39, 39),
     approved_extensions: &[],
 };
 
@@ -605,7 +619,7 @@ const APPROVED_EXTENSION_SOURCES: &[ExtensionSource] = &[];
 /// The intersection of the explicit read/write contracts, advertised to the
 /// roster. This is a summary, not proof of ledger integrity, permission to
 /// write a gated operation (`storage/compatibility.rs`), or permission to
-/// contract the schema. The shipped contract accepts only schema 38.
+/// contract the schema. The shipped contract accepts only schema 39.
 pub(crate) fn schema_version_range() -> (i32, i32) {
     BINARY_SCHEMA_COMPATIBILITY.serving_range()
 }
@@ -1544,18 +1558,18 @@ mod tests {
     fn the_shipped_contract_has_no_unproved_overlap() {
         assert_eq!(
             MANIFEST.len(),
-            38,
+            39,
             "review the compatibility contract when adding SQL"
         );
-        assert_eq!(BINARY_SCHEMA_COMPATIBILITY.read, (38, 38));
-        assert_eq!(BINARY_SCHEMA_COMPATIBILITY.write, (38, 38));
-        assert_eq!(schema_version_range(), (38, 38));
+        assert_eq!(BINARY_SCHEMA_COMPATIBILITY.read, (39, 39));
+        assert_eq!(BINARY_SCHEMA_COMPATIBILITY.write, (39, 39));
+        assert_eq!(schema_version_range(), (39, 39));
         assert!(
             BINARY_SCHEMA_COMPATIBILITY.approved_extensions.is_empty(),
             "this build approves no migration above its manifest"
         );
         // Readiness samples the manifest and one row more.
-        assert_eq!(runtime_ledger_row_limit(), 39);
+        assert_eq!(runtime_ledger_row_limit(), 40);
         assert_eq!(
             validate_runtime_ledger(&ledger_for(&MANIFEST, MANIFEST.len(), "")),
             Ok(SchemaStatus::Current)
@@ -2767,6 +2781,9 @@ mod tests {
                  DROP TABLE greengateway.authority_caller_operation_ids; \
                  DROP TABLE greengateway.connection_mutation_approvals; \
                  DROP TABLE greengateway.policy_evidence_runs; \
+                 DROP TABLE greengateway.policy_approvals; \
+                 DROP INDEX greengateway.idx_ggw_audit_request_id; \
+                 ALTER TABLE greengateway.service_tokens DROP COLUMN name; \
                  ALTER TABLE greengateway.discovery_rule_suggestions \
                      DROP COLUMN generator_version, DROP COLUMN evidence_schema_version, \
                      DROP COLUMN evidence_cutoff, DROP COLUMN evidence_digest, \
@@ -3064,7 +3081,16 @@ mod tests {
                     .collect::<Vec<_>>()
             }
         };
-        let tokens_before = snapshot("service_tokens").await;
+        // Migration 39 later gives every row an empty name.
+        let tokens_before = snapshot("service_tokens")
+            .await
+            .into_iter()
+            .map(|row| {
+                row.strip_suffix('}')
+                    .map(|row| format!("{row},\"name\":null}}"))
+                    .expect("a JSON object")
+            })
+            .collect::<Vec<_>>();
         let revocations_before = snapshot("jwt_revocations").await;
         drop(client);
 
@@ -3547,6 +3573,7 @@ mod tests {
         let token = store
             .create(
                 crate::auth::tokens::CreateTokenRequest {
+                    name: None,
                     scopes: vec!["admin:tokens:read".to_owned()],
                     created_by: "schema-21-admin".to_owned(),
                     expires_at: None,
@@ -4327,6 +4354,7 @@ mod tests {
         let created = store
             .create(
                 crate::auth::tokens::CreateTokenRequest {
+                    name: None,
                     scopes: vec!["admin:tokens:read".to_owned()],
                     created_by: "schema-27-admin".to_owned(),
                     expires_at: None,
@@ -5300,6 +5328,85 @@ mod tests {
         clean_database(foundation.pool()).await;
     }
 
+    /// Migration 39 leaves the tokens of a schema-38 database without a name,
+    /// adds an empty approval table, indexes audit request IDs even where an
+    /// older release stored one too long for an index, and refuses an
+    /// approval by the person who asked.
+    #[tokio::test]
+    async fn migration_thirty_nine_adds_approvals_and_names_and_changes_no_row() {
+        let Some(dsn) = real_dsn() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let _guard = REAL_DATABASE.lock().await;
+        let dsn_file = write_dsn_file(&dsn);
+        let config = migration_config(&dsn_file);
+        let foundation = establish(&config).await;
+        clean_database(foundation.pool()).await;
+        let client = foundation.pool().get().await.expect("checkout");
+        bootstrap_ledger(&client).await.expect("ledger");
+        for migration in MANIFEST.iter().take_while(|m| m.version <= 38) {
+            apply_one(&client, migration, &test_settings())
+                .await
+                .expect("apply schema 38");
+        }
+        // Hexadecimal digests do not compress into an index row.
+        client
+            .batch_execute(
+                "INSERT INTO greengateway.audit_events \
+                     (event_id, schema_version, event_type, occurred_at, request_id, source_ip, payload_json) \
+                 SELECT gen_random_uuid()::text, '0.2.0', 'authz.allowed', now(), \
+                        (SELECT string_agg(encode(sha256(n::text::bytea), 'hex'), '') \
+                         FROM generate_series(1, 400) n), \
+                        '192.0.2.1', '{}'::jsonb",
+            )
+            .await
+            .expect("an audit event with a very long request ID");
+        apply_one(&client, &MANIFEST[38], &test_settings())
+            .await
+            .expect("apply schema 39");
+
+        let (approvals, name): (i64, Option<String>) = {
+            let row = client
+                .query_one(
+                    "SELECT (SELECT count(*) FROM greengateway.policy_approvals)::bigint, \
+                            (SELECT data_type::text FROM information_schema.columns \
+                             WHERE table_schema = 'greengateway' AND table_name = 'service_tokens' \
+                               AND column_name = 'name' AND is_nullable = 'YES')",
+                    &[],
+                )
+                .await
+                .expect("the new schema");
+            (row.get(0), row.get(1))
+        };
+        assert_eq!((approvals, name.as_deref()), (0, Some("text")));
+        let insert = |approver: &str| {
+            format!(
+                "INSERT INTO greengateway.policy_approvals \
+                     (approval_id, state, requested_by_issuer, requested_by_subject, action, \
+                      base_etag, candidate_etag, decided_by_issuer, decided_by_subject, \
+                      decided_at, created_at, expires_at, candidate_json) \
+                 VALUES ('pa_{}', 'approved', 'https://idp.example.test', 'asker', \
+                         'policy_replaced', '\"sha256:{}\"', '\"sha256:{}\"', \
+                         'https://idp.example.test', '{approver}', now(), now(), \
+                         now() + interval '1 hour', '{{}}')",
+                "a".repeat(32),
+                "b".repeat(64),
+                "c".repeat(64),
+            )
+        };
+        assert!(
+            client.batch_execute(&insert("asker")).await.is_err(),
+            "nobody approves their own change"
+        );
+        client
+            .batch_execute(&insert("approver"))
+            .await
+            .expect("another person approves it");
+        drop(client);
+        clean_database(foundation.pool()).await;
+    }
+
     /// Migration 38 also adds resource-snapshot pin columns (issue #243,
     /// items 8 and 9) to populated schema-37 draft and replay job tables:
     /// every existing row is kept exactly as it was and gains no pin, every
@@ -6232,7 +6339,7 @@ mod tests {
     /// refuses naming the missing migrations and readiness reports the schema
     /// incompatible, so a replica of it started before the migration stalls
     /// the rollout rather than serving. Its `migrate check` reports exactly
-    /// migrations 25 through 38 unapplied, and its `migrate up` applies them
+    /// migrations 25 through 39 unapplied, and its `migrate up` applies them
     /// and nothing else, recording for migration 25 exactly the checksum the
     /// prepared release approved. From then on it serves, with and without
     /// development auto-migration, and its migrator has nothing left to do.
@@ -6289,7 +6396,7 @@ mod tests {
 
         // The prepared release's schema: not served here.
         let missing = MANIFEST.len() - through_v24;
-        assert_eq!(missing, 14, "migrations 25 through 38");
+        assert_eq!(missing, 15, "migrations 25 through 39");
         let authority = PostgresReadinessAuthority::new(pool.clone());
         assert_eq!(
             read_and_validate_runtime(pool).await,
@@ -6322,7 +6429,7 @@ mod tests {
             })
         );
 
-        // The migration role's `migrate up`: migrations 25 through 38 and
+        // The migration role's `migrate up`: migrations 25 through 39 and
         // nothing else, migration 25 under the approved checksum.
         assert_eq!(
             execute(&strict, false).await,
@@ -6352,7 +6459,7 @@ mod tests {
         }
         assert_eq!(
             authority.observe().await,
-            AuthorityObservation::Writable { schema_version: 38 }
+            AuthorityObservation::Writable { schema_version: 39 }
         );
         assert_eq!(
             execute(&strict, true).await,
@@ -6392,7 +6499,7 @@ mod tests {
         }
         assert_eq!(
             authority.observe().await,
-            AuthorityObservation::IncompatibleSchema { schema_version: 38 }
+            AuthorityObservation::IncompatibleSchema { schema_version: 39 }
         );
         drop(client);
         clean_database(pool).await;

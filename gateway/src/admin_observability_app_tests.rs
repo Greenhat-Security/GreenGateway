@@ -4641,6 +4641,8 @@ async fn suggestions_admin_without_engine_answers_not_configured() {
                 evidence_signer: None,
                 test_suite_store: None,
                 analysis_suppression_store: None,
+                approval_store: None,
+                policy_approval_required: false,
                 policy_tests_required: false,
                 #[cfg(feature = "postgres")]
                 control_plane: None,
@@ -6246,6 +6248,95 @@ async fn a_suggestion_acceptance_must_pass_the_required_policy_tests() {
         assert_eq!(refusal["action"], json!("rule_created"));
         assert_eq!(refusal["codes"], json!(["policy_tests_required_failed"]));
     }
+}
+
+/// With `POLICY_APPROVAL_REQUIRED` on, a standalone acceptance waits for a
+/// second person: until then the suggestion stays open and the policy stays
+/// as it is, and the same acceptance commits both once somebody approved it.
+#[tokio::test]
+async fn a_suggestion_acceptance_waits_for_a_second_person() {
+    let discovery_db = TempDb::new("suggestion-approval");
+    create_rule_suggestion_schema(&discovery_db.path);
+    insert_rule_suggestion(
+        &discovery_db.path,
+        RuleSuggestionSeed {
+            id: "sug-approved",
+            suggestion_type: "baseline_allow",
+            method: "GET",
+            path_pattern: "/accepted/{id}",
+            role: Some("accepted-reader"),
+            action: "allow",
+            rationale: "Observed accepted-reader calls to GET /accepted/{id}.",
+            evidence: json!({ "observation_count": 4 }),
+            state: "open",
+            created_at: "2024-06-01T00:00:00Z",
+            transitioned_at: None,
+            transitioned_by: None,
+            source_signal_id: None,
+        },
+    );
+    let policy = TempPolicyFile::new(&suggestions_policy_document_string());
+    let mut config = suggestions_admin_config(Some(&discovery_db.path), None, &policy);
+    config.policy_approval_required = true;
+    let history = policy_history_sqlite_path(&config).expect("a history database");
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let router = app(
+        config,
+        recorder.handle(),
+        test_audit_log(),
+        test_audit_event_sender(),
+    )
+    .expect("app should build");
+    bind_seeded_suggestions(&router, &discovery_db.path).await;
+    let etag = suggestions_policy_etag(&router).await;
+    let accept = || {
+        let mut principal = test_principal(&["suggestions-policy-writer"]);
+        principal.issuer = Some("https://idp.example.test".to_owned());
+        router.clone().oneshot(suggestions_admin_request(
+            Method::POST,
+            "/v1/admin/suggestions/sug-approved/accept",
+            Some(principal),
+            None,
+            Some(&etag),
+        ))
+    };
+    let open = || async {
+        let page = suggestions_json(
+            &router,
+            "/v1/admin/suggestions?state=open",
+            Some(test_principal(&["suggestions-reader"])),
+        )
+        .await;
+        suggestion_ids(&page)
+    };
+
+    let refused = accept().await.expect("accept request should complete");
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let refused = json_body(refused).await;
+    assert_eq!(refused["reason"], json!("policy_approval_required"));
+    assert_eq!(suggestions_policy_etag(&router).await, etag);
+    assert_eq!(open().await, vec!["sug-approved".to_owned()]);
+
+    let approvals =
+        storage::SqlitePolicyApprovalStore::open(history).expect("the store should open");
+    storage::PolicyApprovalStore::decide(
+        &approvals,
+        refused["approval"]["approval_id"]
+            .as_str()
+            .expect("a filed request"),
+        &storage::policy_approvals::PolicyApprovalPerson {
+            issuer: "https://idp.example.test".to_owned(),
+            subject: "approver".to_owned(),
+        },
+        storage::policy_approvals::PolicyApprovalDecision::Approve,
+    )
+    .await
+    .expect("the approval should record")
+    .expect("another person approves");
+    let accepted = accept().await.expect("accept request should complete");
+    assert_eq!(accepted.status(), StatusCode::CREATED);
+    assert_ne!(suggestions_policy_etag(&router).await, etag);
+    assert_eq!(open().await, Vec::<String>::new());
 }
 
 /// Standalone acceptance and a concurrent dismissal of the same
@@ -9168,6 +9259,7 @@ mod cluster_discovery_tests {
             pool,
             audit_store,
             policy_tests_required,
+            false,
             authority_events::required::AuthorityEvidenceGate::best_effort(),
         )
         .await
@@ -9182,6 +9274,7 @@ mod cluster_discovery_tests {
         pool: &deadpool_postgres::Pool,
         audit_store: Arc<PostgresAuditEventStore>,
         policy_tests_required: bool,
+        policy_approval_required: bool,
         authority_evidence: authority_events::required::AuthorityEvidenceGate,
     ) -> ClusterSuggestionsHarness {
         let policy = parse_policy_body(&axum::body::Bytes::from(
@@ -9270,6 +9363,9 @@ mod cluster_discovery_tests {
                         Arc::new(policy_store.test_suite_store())
                             as Arc<dyn storage::PolicyTestSuiteStore>
                     }),
+                    approval_store: Some(Arc::new(policy_store.approval_store())
+                        as Arc<dyn storage::PolicyApprovalStore>),
+                    policy_approval_required,
                     policy_tests_required,
                     control_plane: Some(
                         policy_store.clone() as Arc<dyn storage::PolicyControlPlane>
@@ -10735,6 +10831,105 @@ mod cluster_discovery_tests {
         );
     }
 
+    /// With `POLICY_APPROVAL_REQUIRED` on, a cluster acceptance waits for a
+    /// second person before its one transaction runs: until then neither the
+    /// rule nor the transition is written, an acceptance the authority
+    /// refuses gives its approval back, and one that commits uses it up.
+    #[tokio::test]
+    async fn a_cluster_acceptance_waits_for_a_second_person() {
+        use crate::storage::{
+            policy_approvals::{PolicyApprovalDecision, PolicyApprovalPerson, PolicyApprovalState},
+            PolicyApprovalStore as _,
+        };
+
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let database = create_test_database(&admin_dsn).await;
+        let pool = migrated_pool(&database.dsn).await;
+        let audit_store = cluster_audit_store(&pool).await;
+        seed_baseline_generation_fixture(&pool, &audit_store).await;
+        let harness = cluster_suggestions_harness_gated(
+            &pool,
+            audit_store,
+            false,
+            true,
+            authority_events::required::AuthorityEvidenceGate::best_effort(),
+        )
+        .await;
+        let id = generate_one_suggestion(&harness.router).await;
+        let approvals = harness.policy_store.approval_store();
+        let before = acceptance_footprint(&harness.policy_store, &pool, &id).await;
+        let accept = || {
+            let mut request = accept_request(&id, Some(&before.active_etag), Some("1"));
+            let mut principal = test_principal(&["suggestions-policy-writer"]);
+            principal.issuer = Some("https://idp.example.test".to_owned());
+            request.extensions_mut().insert(principal);
+            harness.router.clone().oneshot(request)
+        };
+
+        let refused = accept().await.expect("accept request should complete");
+        assert_eq!(refused.status(), StatusCode::CONFLICT);
+        let refused = json_body(refused).await;
+        assert_eq!(refused["reason"], json!("policy_approval_required"));
+        let approval_id = refused["approval"]["approval_id"]
+            .as_str()
+            .expect("a filed request")
+            .to_owned();
+        assert_eq!(
+            acceptance_footprint(&harness.policy_store, &pool, &id).await,
+            before,
+            "an acceptance nobody approved must write nothing"
+        );
+        let approver = PolicyApprovalPerson {
+            issuer: "https://idp.example.test".to_owned(),
+            subject: "approver".to_owned(),
+        };
+        approvals
+            .decide(&approval_id, &approver, PolicyApprovalDecision::Approve)
+            .await
+            .expect("the approval should record")
+            .expect("another person approves");
+        let state = || async {
+            approvals
+                .get(&approval_id)
+                .await
+                .expect("approval read")
+                .expect("the request")
+                .summary
+                .state
+        };
+
+        // The transaction fails: nothing is written, and the approval stands.
+        let client = pool.get().await.expect("client");
+        client
+            .batch_execute(
+                "ALTER TABLE greengateway.policy_documents
+                 ADD CONSTRAINT refuse_new_versions CHECK (false) NOT VALID",
+            )
+            .await
+            .expect("a constraint no new version satisfies");
+        let failed = accept().await.expect("accept request should complete");
+        assert!(!failed.status().is_success(), "{}", failed.status());
+        assert_eq!(state().await, PolicyApprovalState::Approved);
+        client
+            .batch_execute(
+                "ALTER TABLE greengateway.policy_documents DROP CONSTRAINT refuse_new_versions",
+            )
+            .await
+            .expect("the constraint should drop");
+        drop(client);
+
+        let accepted = accept().await.expect("accept request should complete");
+        assert_eq!(accepted.status(), StatusCode::CREATED);
+        assert_eq!(state().await, PolicyApprovalState::Published);
+        assert_ne!(
+            acceptance_footprint(&harness.policy_store, &pool, &id).await,
+            before
+        );
+    }
+
     /// With `POLICY_TESTS_REQUIRED` on, a cluster acceptance must pass the
     /// cluster's stored suite before its one transaction runs (issue #243):
     /// with no suite, or one the candidate fails, neither the rule nor the
@@ -11900,6 +12095,7 @@ mod cluster_discovery_tests {
         let harness = cluster_suggestions_harness_gated(
             &pool,
             audit_store,
+            false,
             false,
             authority_events::required::AuthorityEvidenceGate::new(
                 config::AuthorityEvidenceDurability::Required,

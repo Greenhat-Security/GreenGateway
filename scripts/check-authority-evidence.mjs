@@ -73,7 +73,7 @@ const WITHDRAWAL_PAIRS = new Set(["service_token.revoke/postgres", "service_toke
 const ADMITTED_UNQUALIFIED = { no_caller_key: NO_CALLER_KEY_PAIRS, withdrawal_admitted: WITHDRAWAL_PAIRS };
 // The admin handler files whose mutation endpoints must each be an inventory
 // entry point or a reviewed exclusion.
-const ADMIN_FILES = ["admin_policy.rs", "admin_policy_drafts.rs", "admin_policy_tests.rs", "admin_observability.rs", "admin_tools.rs", "admin_mutation_approvals.rs", "admin_connections.rs", "admin_tokens.rs", "admin_config_changes.rs"];
+const ADMIN_FILES = ["admin_policy.rs", "admin_policy_drafts.rs", "admin_policy_approvals.rs", "admin_policy_tests.rs", "admin_observability.rs", "admin_tools.rs", "admin_mutation_approvals.rs", "admin_connections.rs", "admin_tokens.rs", "admin_config_changes.rs"];
 const MUTATION_ENDPOINT = /(?:create|put|post|patch|delete|rollback|register|rotate|revoke|refresh|accept|publish|stage)_endpoint$/;
 // Endpoints the scan finds that are not authority changes, each with the
 // reason it is outside the inventory. An exclusion must name an endpoint
@@ -417,6 +417,7 @@ export const QUALIFIED_PATHS = Object.freeze({
 // route commits it under that path's action, gate and key binding, so it
 // needs no path of its own (one path per pair).
 export const SHARED_KEYED_ROUTES = Object.freeze({
+  "POST /v1{ADMIN_PREFIX}/policy/approvals/{id}/publish": Object.freeze(["policy.publish/postgres"]),
   "POST /v1{ADMIN_PREFIX}/policy/drafts/{id}/publish": Object.freeze(["policy.publish/postgres", "policy.suggestion.accept/postgres"]),
 });
 // Routes whose key the configuration ledger keeps in the revision it records,

@@ -147,6 +147,11 @@ const SERVICE_TOKEN_REVISION_COLUMNS: [(&str, &str); 1] = [(
     "INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1)",
 )];
 
+/// The token's optional display name. Added on open like the revision: an
+/// older binary inserts by an explicit column list and never reads it, so
+/// its rows have none.
+const SERVICE_TOKEN_NAME_COLUMNS: [(&str, &str); 1] = [("name", "TEXT")];
+
 /// The revisions a change's evidence records (issue #425, plan P5), and the
 /// per-row marker `revised` that says whether the row's writer records them.
 /// Added on open after the actor columns, so an older table and a fresh one
@@ -341,8 +346,38 @@ pub const MAX_SERVICE_TOKEN_SCOPES_JSON_BYTES: usize = 65_536;
 /// is the caller's error rather than the column's check constraint.
 pub const MAX_SERVICE_TOKEN_CREATED_BY_BYTES: usize = 512;
 
+/// The longest service-token name, in characters. PostgreSQL migration 39
+/// bounds the column at the UTF-8 bytes that many characters can take.
+pub const MAX_SERVICE_TOKEN_NAME_CHARS: usize = 100;
+
+/// A requested token name as it is stored: surrounding whitespace removed,
+/// and `None` when nothing is left. `Err` for a name that is too long or
+/// holds a character that could make one name read as another on screen or
+/// in a log line: a control character or a bidirectional formatting one.
+pub fn normalize_token_name(name: Option<&str>) -> Result<Option<String>, &'static str> {
+    let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
+        return Ok(None);
+    };
+    if name.chars().count() > MAX_SERVICE_TOKEN_NAME_CHARS {
+        return Err("service-token name must be at most 100 characters");
+    }
+    let hidden = |character: char| {
+        character.is_control()
+            || matches!(character, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{2069}' | '\u{feff}')
+    };
+    if name.chars().any(hidden) {
+        return Err("service-token name must not contain control or invisible characters");
+    }
+    Ok(Some(name.to_owned()))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreateTokenRequest {
+    /// The operator's label for the token, already normalized by
+    /// [`normalize_token_name`]. It identifies nothing: two tokens may share
+    /// one, and authentication never reads it.
+    pub name: Option<String>,
     pub scopes: Vec<String>,
     pub created_by: String,
     pub expires_at: Option<String>,
@@ -351,6 +386,10 @@ pub struct CreateTokenRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TokenRecord {
     pub id: String,
+    /// Absent for a token issued without one, and for every token issued
+    /// before names existed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub token_prefix: String,
     pub scopes: Vec<String>,
     pub created_by: String,
@@ -392,6 +431,7 @@ impl fmt::Debug for CreatedToken {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExportedServiceToken {
     pub id: String,
+    pub name: Option<String>,
     /// SHA-256 of the plaintext, hex-encoded: a verifier, not a credential.
     pub token_hash: String,
     pub token_prefix: String,
@@ -553,7 +593,7 @@ impl SqliteTokenStore {
             .prepare(
                 r#"
                 SELECT id, token_hash, token_prefix, scopes_json, created_by, created_at,
-                       expires_at, last_used_at, revoked_at
+                       expires_at, last_used_at, revoked_at, name
                 FROM service_tokens
                 ORDER BY id
                 "#,
@@ -571,6 +611,7 @@ impl SqliteTokenStore {
                     expires_at: row.get(6)?,
                     last_used_at: row.get(7)?,
                     revoked_at: row.get(8)?,
+                    name: row.get(9)?,
                 })
             })
             .map_err(|source| store_failure(&self.path, source))?
@@ -825,8 +866,9 @@ impl TokenStore for SqliteTokenStore {
                     expires_at,
                     last_used_at,
                     revoked_at,
-                    revision
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, 1)
+                    revision,
+                    name
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, 1, ?8)
                 "#,
                 params![
                     id.as_str(),
@@ -836,6 +878,7 @@ impl TokenStore for SqliteTokenStore {
                     request.created_by.as_str(),
                     created_at.as_str(),
                     request.expires_at.as_deref(),
+                    request.name.as_deref(),
                 ],
             )
             .map_err(|source| self.sqlite_error(source))?;
@@ -863,6 +906,7 @@ impl TokenStore for SqliteTokenStore {
         Ok(CallerOutcome::Committed(CreatedToken {
             record: TokenRecord {
                 id,
+                name: request.name,
                 token_prefix,
                 scopes: request.scopes,
                 created_by: request.created_by,
@@ -1353,6 +1397,7 @@ struct RawTokenRecord {
     expires_at: Option<String>,
     last_used_at: Option<String>,
     revoked_at: Option<String>,
+    name: Option<String>,
 }
 
 impl RawTokenRecord {
@@ -1366,6 +1411,7 @@ impl RawTokenRecord {
             expires_at: row.get(5)?,
             last_used_at: row.get(6)?,
             revoked_at: row.get(7)?,
+            name: row.get(8)?,
         })
     }
 
@@ -1379,6 +1425,7 @@ impl RawTokenRecord {
 
         Ok(TokenRecord {
             id: self.id,
+            name: self.name,
             token_prefix: self.token_prefix,
             scopes,
             created_by: self.created_by,
@@ -1497,6 +1544,7 @@ pub fn configure_connection(connection: &Connection) -> rusqlite::Result<()> {
         "service_tokens",
         &SERVICE_TOKEN_REVISION_COLUMNS,
     )?;
+    add_missing_columns(connection, "service_tokens", &SERVICE_TOKEN_NAME_COLUMNS)?;
     add_missing_columns(
         connection,
         "service_token_change_evidence",
@@ -1742,7 +1790,8 @@ fn load_record_by_id(
                 created_at,
                 expires_at,
                 last_used_at,
-                revoked_at
+                revoked_at,
+                name
             FROM service_tokens
             WHERE id = ?1
             "#,
@@ -1771,7 +1820,8 @@ fn load_record_by_hash(
                 created_at,
                 expires_at,
                 last_used_at,
-                revoked_at
+                revoked_at,
+                name
             FROM service_tokens
             WHERE token_hash = ?1
             "#,
@@ -1798,7 +1848,8 @@ fn build_token_list_query(
             created_at,
             expires_at,
             last_used_at,
-            revoked_at
+            revoked_at,
+            name
         FROM service_tokens
         "#,
     );
@@ -3161,6 +3212,7 @@ mod tests {
         expires_at: Option<String>,
     ) -> CreateTokenRequest {
         CreateTokenRequest {
+            name: None,
             scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
             created_by: created_by.to_owned(),
             expires_at,

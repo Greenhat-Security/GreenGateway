@@ -521,6 +521,7 @@ fn a_keyed_principal_revoke_with_null_revisions_stays_a_legacy_record_under_qual
     let created = tokens
         .create(
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:connections:read".to_owned()],
                 created_by: ACTOR_MARKER.to_owned(),
                 expires_at: None,
@@ -805,6 +806,7 @@ fn a_row_an_older_build_writes_after_the_upgrade_stays_a_legacy_record() {
         tokens
             .create(
                 CreateTokenRequest {
+                    name: None,
                     scopes: vec!["admin:tokens:read".to_owned()],
                     created_by: ACTOR_MARKER.to_owned(),
                     expires_at: None,
