@@ -216,7 +216,7 @@ const REQUIRED_MODES = new Set(["admitted", "caller_key_required", "refused", "r
 const REFUSING_MODES = new Set(["refused", "refused_at_startup"]);
 
 // Serving startup refuses required mode until a configuration activation can
-// be proven durably recorded. The proof type has no value until #242 gives it
+// be proven durably recorded. The proof type has no value until #1007 gives it
 // one; while it has none, every row holding configuration.activate stays
 // refused at startup and anchors on the type and on the place serving startup
 // asks, so making it inhabited, or moving the check, breaks an anchor and the
@@ -371,7 +371,7 @@ export const QUALIFIED_PATHS = Object.freeze({
     route: "/v1{ADMIN_PREFIX}/connection-secrets/{id}", ...KEYED_DELIVERY,
   },
   // Keyed policy, tools and policy test changes in PostgreSQL (issue #425);
-  // standalone mode refuses the key and stays refused (#242). A draft
+  // standalone mode refuses the key and stays refused (#1007). A draft
   // publication commits policy.publish, or policy.suggestion.accept when
   // the draft names a suggestion, under the same action and gate: its route
   // is in SHARED_KEYED_ROUTES.
@@ -480,7 +480,7 @@ export function summary(result) {
     + ` Qualified in required mode: ${list(result.qualifiedPairs)}.`
     + ` Admitted withdrawals with a reviewed keyed path: ${list(result.keyedWithdrawalPairs)}.`
     + " Qualified rows are proven by tests that build the application directly."
-    + (result.activationRefusedAtStartup ? " Required mode refuses to start until #242 provides activation evidence." : "");
+    + (result.activationRefusedAtStartup ? " Required mode refuses to start until #1007 provides activation evidence." : "");
 }
 
 export function validateInventory(inventory, readSource = (path) => readFileSync(resolve(ROOT, path), "utf8"), qualifiedPaths = QUALIFIED_PATHS, sharedRoutes = SHARED_KEYED_ROUTES, ledgerRoutes = LEDGER_KEYED_ROUTES) {

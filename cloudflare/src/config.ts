@@ -184,7 +184,7 @@ export function buildGreenGatewayContainerEnv(
     }
   }
   // The gateway refuses to start under required authority evidence until a
-  // configuration activation can be evidenced (issue #242). Refuse it here,
+  // configuration activation can be evidenced (issue #1007). Refuse it here,
   // where the operator sees it, rather than start a container that exits.
   if (bindings.AUTHORITY_EVIDENCE_DURABILITY === "required") {
     throw new Error(

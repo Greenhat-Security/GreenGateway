@@ -67,7 +67,7 @@ const KEYED_CATALOG_OPERATIONS: [AuthorityOperation; 4] = [
 
 /// The policy, tools and policy test changes cluster mode admits only in
 /// their keyed form; standalone mode records no evidence of them (issue
-/// #425; the standalone rows belong to #242).
+/// #425; the standalone rows belong to #1007).
 const KEYED_DOCUMENT_OPERATIONS: [AuthorityOperation; 9] = [
     AuthorityOperation::PolicyPublish,
     AuthorityOperation::PolicyRollback,
@@ -723,7 +723,7 @@ fn the_gate_enforces_exactly_what_the_evidence_inventory_says() {
     }
     // The policy, tools and policy test changes bind caller keys in the
     // PostgreSQL document commit (issue #425); standalone mode records no
-    // evidence of them and stays refused (#242).
+    // evidence of them and stays refused (#1007).
     for operation in KEYED_DOCUMENT_OPERATIONS {
         let code = operation.code();
         assert_eq!(
@@ -1050,7 +1050,7 @@ fn catalog_publication_and_overlay_changes_admit_only_their_keyed_issuer_bound_f
 /// every start in both modes (owner decision 2 of issue #425, 2026-11-19).
 /// This asserts a constant on purpose: the evidence inventory's checker is
 /// what stops the proof type from gaining a value without the inventory row
-/// and this hook changing with it (issue #242).
+/// and this hook changing with it (issue #1007).
 #[test]
 fn no_activation_proof_exists_for_any_candidate() {
     for backend in [StateBackend::Sqlite, StateBackend::Postgres] {
@@ -1063,7 +1063,7 @@ fn no_activation_proof_exists_for_any_candidate() {
         assert_eq!(
             refusal.message(),
             format!(
-                "authority_evidence_activation_unevidenced: AUTHORITY_EVIDENCE_DURABILITY=required refuses configuration.activate: {} mode records no durable evidence of the configuration it would activate (issue #242); nothing was activated",
+                "authority_evidence_activation_unevidenced: AUTHORITY_EVIDENCE_DURABILITY=required refuses configuration.activate: {} mode records no durable evidence of the configuration it would activate (issue #1007); nothing was activated",
                 mode_name(backend)
             )
         );

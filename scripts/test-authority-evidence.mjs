@@ -329,7 +329,7 @@ test("the summary line is computed from the inventory", () => {
   assert.match(line, new RegExp(`^Authority evidence inventory valid: ${inventory().groups.length} rows, ${OPERATIONS.length * 2} operation/mode pairs, \\d+ source references\\.`));
   // The end state of issue #425, counted from the rows rather than stated.
   assert.match(line, / Required mode: 13 qualified rows; 9 admitted rows, none qualified \(5 withdrawal_admitted, 4 no_caller_key\); 7 refused, 2 refused at startup, 5 unavailable, 1 outside the gateway\./);
-  assert.ok(line.endsWith(" Qualified rows are proven by tests that build the application directly. Required mode refuses to start until #242 provides activation evidence."), line);
+  assert.ok(line.endsWith(" Qualified rows are proven by tests that build the application directly. Required mode refuses to start until #1007 provides activation evidence."), line);
   assert.match(line, / Qualified in required mode: catalog\.mcp\.publish\/postgres, .*, connection\.create\/postgres, .*, mutation_approval\.prepare\/postgres, policy\.publish\/postgres, .*, policy_tests\.publish\/postgres, secret\.create\/standalone, secret\.rotate\/standalone, service_token\.issue\/postgres, .*, service_token\.rotate\/standalone, tools\.publish\/postgres\./);
   assert.match(line, / Admitted withdrawals with a reviewed keyed path: connection\.delete\/postgres, connection\.delete\/standalone, secret\.delete\/standalone, service_token\.revoke\/postgres, service_token\.revoke\/standalone\./);
   const counted = {
@@ -341,7 +341,7 @@ test("the summary line is computed from the inventory", () => {
     "Authority evidence inventory valid: 1 rows, 2 operation/mode pairs, 3 source references."
     + " Required mode: 0 qualified rows; 0 admitted rows, none qualified (0 withdrawal_admitted, 0 no_caller_key); 1 refused, 0 refused at startup, 0 unavailable, 0 outside the gateway."
     + " Qualified in required mode: none. Admitted withdrawals with a reviewed keyed path: none."
-    + " Qualified rows are proven by tests that build the application directly. Required mode refuses to start until #242 provides activation evidence.");
+    + " Qualified rows are proven by tests that build the application directly. Required mode refuses to start until #1007 provides activation evidence.");
   // The startup sentence is the checker's reading of the proof type, not prose.
   assert.ok(!summary({ ...counted, activationRefusedAtStartup: false }).includes("refuses to start"));
 });
@@ -374,11 +374,11 @@ test("no admitted row is left with missing metadata", () => {
   assert.doesNotThrow(() => validateInventory(startup));
 });
 
-// Section 6 of the #425 plan: six rows stay with #242 by owner decision, and
+// Section 6 of the #425 plan: six rows stay with #1007 by owner decision, and
 // each says so in the same words.
-test("the rows handed to #242 carry the owner's hand-off wording", () => {
-  const handOff = (state) => "Not part of #425 by owner decision, recorded 2026-11-19; tracked in #242."
-    + ` Required mode keeps this row ${state} until #242 demonstrates, with tests:`;
+test("the rows handed to #1007 carry the owner's hand-off wording", () => {
+  const handOff = (state) => "Not part of #425 by owner decision, recorded 2026-11-19; tracked in #1007, moved from #242."
+    + ` Required mode keeps this row ${state} until #1007 demonstrates, with tests:`;
   const rows = { policy_standalone: "refused", policy_reload: "refused", tools_standalone: "refused", policy_tests_standalone: "refused", configuration_activation: "refused at startup", configuration_export: "unavailable" };
   for (const [id, state] of Object.entries(rows)) {
     const group = groupOf(inventory(), id);
@@ -721,7 +721,7 @@ test("configuration activation stays refused at startup while the activation pro
   activation(moved).modes = ["postgres"];
   moved.groups.push(split);
   assert.throws(() => validateInventory(moved), /configuration_activation_standalone: configuration activation stays refused at startup/);
-  // Giving the proof a value (issue #242) breaks the row's anchor, so the
+  // Giving the proof a value (issue #1007) breaks the row's anchor, so the
   // type, the startup check and this row change in one reviewed change.
   const inhabited = (path) => source(path).replace(PROOF.anchor, "pub(crate) struct ActivationProof { _ledger: () }");
   assert.throws(() => validateInventory(inventory(), inhabited), /stale source anchor: gateway\/src\/authority_events\/required\.rs :: pub\(crate\) enum ActivationProof \{\}/);

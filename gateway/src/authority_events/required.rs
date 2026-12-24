@@ -17,7 +17,7 @@
 //!   configuration compiler (`config::authority_events`, `config::storage`).
 //!   A configuration the compiler accepts is then refused by serving startup
 //!   before preflight ([`startup_refusal`]): nothing records the activation
-//!   of the configuration itself until issue #242, so required mode refuses
+//!   of the configuration itself until issue #1007, so required mode refuses
 //!   to start in either deployment mode.
 //! - **Requests.** Every admin endpoint that makes one of the changes below
 //!   asks [`AuthorityEvidenceGate::admit`] once the caller is authorized and
@@ -270,7 +270,7 @@ impl AuthorityOperation {
     /// policy test suite's versions name only the writer's subject. In
     /// PostgreSQL the policy, tools and policy test changes bind a caller
     /// key in the document commit's transaction (issue #425), so only their
-    /// keyed form is admitted; the standalone rows stay refused (#242). The
+    /// keyed form is admitted; the standalone rows stay refused (#1007). The
     /// offline import is refused in cluster mode because it records evidence
     /// for only two of its sections. Connection create and replace, and
     /// managed catalog publication and overlay changes, bind a caller key in
@@ -715,7 +715,7 @@ impl AuthorityEvidenceGate {
 
 /// What serving startup is about to activate. Today this is the
 /// environment-compiled configuration, which has no revision identity.
-/// Issue #242 adds the ledger revision and the safe manifest digest of the
+/// Issue #1007 adds the ledger revision and the safe manifest digest of the
 /// plan or bundle.
 pub(crate) struct ActivationCandidate {
     pub(crate) backend: StateBackend,
@@ -723,7 +723,7 @@ pub(crate) struct ActivationCandidate {
 
 /// Proof that the activation of exactly this candidate is durably recorded.
 ///
-/// Uninhabited on purpose: no value can exist until issue #242 adds a
+/// Uninhabited on purpose: no value can exist until issue #1007 adds a
 /// constructor that reads a ledger or activation record matching this
 /// candidate (same digest, same revision), inside the activation stage and
 /// atomically with it. A value granted to a whole backend, or one computed
@@ -760,7 +760,7 @@ impl StartupEvidenceRefusal {
     /// and the deployment mode, and nothing read from the environment.
     pub(crate) fn message(&self) -> String {
         format!(
-            "{}: AUTHORITY_EVIDENCE_DURABILITY=required refuses configuration.activate: {} mode records no durable evidence of the configuration it would activate (issue #242); nothing was activated",
+            "{}: AUTHORITY_EVIDENCE_DURABILITY=required refuses configuration.activate: {} mode records no durable evidence of the configuration it would activate (issue #1007); nothing was activated",
             self.code(),
             mode_name(self.backend),
         )

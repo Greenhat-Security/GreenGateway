@@ -2,12 +2,12 @@
   "schema": 1,
   "issue": 426,
   "prepared": {
-    "commit": "9dffe96f31d8230fd2a3e89477e700be8d0cf4e2",
-    "describes": "The 2.0.0-rc.1 release (#1001), the first release that can join a PostgreSQL deployment. Its manifest ends at migration 38 and it serves exactly schema 38."
+    "commit": "f505d474ca775fe1f55c542ac97d5c8ca892a02e",
+    "describes": "The 2.0.0-rc.2 release (#1010). Its manifest ends at migration 38 and it serves exactly schema 38."
   },
   "successor": {
-    "commit": "bdcd1b897c51f00dcc8598d0aa9b0b1da8d3772a",
-    "describes": "The commit of main that 2.0.0-rc.2 is prepared from (#1009): the security fixes of #1008, the wait through a database restart of #1003 and the redesigned admin UI. It adds no migration, registers no operation and serves exactly schema 38."
+    "commit": "4b92434286c067c5ed114fd13931bd6efb0bdb57",
+    "describes": "The first commit after the release: it moves references to #1007. It adds no migration, registers no operation and serves exactly schema 38."
   },
   "schema_version": 38,
   "schema_step": null,
