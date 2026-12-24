@@ -60,7 +60,8 @@ use crate::auth::{change_actor::ChangeActor, AuthError, RevocationStore};
 
 use super::{
     log_classified,
-    postgres::{checkout, timed_operation, CheckoutClass},
+    postgres::{checkout, CheckoutClass},
+    postgres_answered::autocommit_operation,
     postgres_outage::{DatabaseOutage, OutageRetry},
     RepositoryError, RepositoryErrorKind,
 };
@@ -452,7 +453,7 @@ impl RevocationStore for PostgresJwtRevocationStore {
 impl PostgresJwtRevocationStore {
     async fn look_up(&self, digest: &str) -> Result<bool, RepositoryError> {
         let client = checkout(&self.pool, CheckoutClass::CredentialCheck).await?;
-        timed_operation(OPERATION_LOOKUP, async {
+        autocommit_operation(OPERATION_LOOKUP, &client, async {
             let lookup = client
                 .prepare_cached(LOOKUP_SQL)
                 .await

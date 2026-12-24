@@ -59,11 +59,19 @@ pub trait AuditSink: Send + Sync {
     /// be. Called on the audit writer thread, so it must not block on I/O
     /// beyond what [`Self::emit`] already does. A sink that is not a store of
     /// record emits and reports `not_stored`; it can never be the one a
-    /// waiter relies on.
+    /// waiter relies on. A sink that commits on this thread may hold the
+    /// record until [`Self::commit_waiting`], so that records queued behind
+    /// it share its transaction.
     fn emit_durable(&self, event: &AuditEvent, ack: DurableAck) {
         self.emit(event);
         ack.not_stored();
     }
+
+    /// Commit every record [`Self::emit_durable`] is still holding and
+    /// report its outcome. The audit writer calls this as soon as nothing
+    /// more is queued, and within [`crate::audit::MAX_COMMIT_HOLD`] when the
+    /// queue does not run dry. A sink that holds nothing has nothing to do.
+    fn commit_waiting(&self) {}
 
     /// Finish any sink-owned background work and durably flush accepted events.
     ///
@@ -436,6 +444,12 @@ impl AuditSink for CompositeSink {
         }
         if let Some(ack) = ack {
             ack.not_stored();
+        }
+    }
+
+    fn commit_waiting(&self) {
+        for sink in &self.sinks {
+            sink.commit_waiting();
         }
     }
 

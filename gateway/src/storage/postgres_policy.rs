@@ -70,6 +70,7 @@ use super::{
         ActivePolicy, PolicyCommitError, PolicyCommitRequest, PolicyControlPlane, PolicyHistory,
     },
     postgres::{checkout, timed_operation, CheckoutClass},
+    postgres_answered::autocommit_operation,
     postgres_documents::{self, DocumentResource},
     postgres_outage::{DatabaseOutage, OutageRetry},
     RepositoryError, RepositoryErrorKind,
@@ -180,7 +181,7 @@ impl SecurityRevisionSource {
 
     async fn read(&self) -> Result<i64, RepositoryError> {
         let client = checkout(&self.pool, CheckoutClass::RevisionCheck).await?;
-        timed_operation(OPERATION_REVISION, async {
+        autocommit_operation(OPERATION_REVISION, &client, async {
             let read = client
                 .prepare_cached(
                     "SELECT last_revision FROM greengateway.security_revision_state WHERE singleton",

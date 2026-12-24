@@ -45,7 +45,10 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions as CapabilityOpenOptions},
 };
-use deadpool_postgres::{Manager, ManagerConfig, Pool, PoolConfig, RecyclingMethod, Runtime};
+use deadpool_postgres::{
+    ClientWrapper, Hook, HookError, Manager, ManagerConfig, Pool, PoolConfig, RecyclingMethod,
+    Runtime,
+};
 use tokio_postgres::{
     config::{Host, SslMode},
     tls::MakeTlsConnect,
@@ -784,7 +787,7 @@ fn apply_session_settings(config: &mut PgConfig, settings: &DatabaseSettings) {
     config.connect_timeout(Duration::from_millis(settings.connect_timeout_ms));
 }
 
-/// What a pooled connection runs before each checkout, in one round trip.
+/// What a pooled connection runs before a checkout, in one round trip.
 ///
 /// `ROLLBACK` alone would do, but outside a transaction, which is nearly
 /// every checkout, PostgreSQL answers it with a warning that both the
@@ -794,6 +797,32 @@ fn apply_session_settings(config: &mut PgConfig, settings: &DatabaseSettings) {
 /// it; on one left inside a failed transaction `BEGIN` is refused, and the
 /// pool replaces the connection.
 pub(crate) const RECYCLE_STATEMENT: &str = "BEGIN; ROLLBACK";
+
+/// Run [`RECYCLE_STATEMENT`] on a connection about to be handed out, unless
+/// [`super::postgres_answered`] vouches for it. An error makes the pool replace
+/// the connection.
+async fn check_before_reuse(
+    client: &mut ClientWrapper,
+    timeout: Duration,
+) -> Result<(), HookError> {
+    if super::postgres_answered::take_answer(client) {
+        return Ok(());
+    }
+    match tokio::time::timeout(timeout, client.simple_query(RECYCLE_STATEMENT)).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(error)) => {
+            tracing::warn!(
+                kind = ?classify_postgres_error(&error),
+                "a pooled database connection could not be reused; replacing it"
+            );
+            Err(HookError::Backend(error))
+        }
+        Err(_) => {
+            tracing::warn!("a pooled database connection stopped answering; replacing it");
+            Err(HookError::message("the connection stopped answering"))
+        }
+    }
+}
 
 fn build_pool<T>(
     pg_config: PgConfig,
@@ -820,22 +849,33 @@ where
     // snapshot -- including the capacity counts the connection store's
     // mutation lock exists to make authoritative.
     //
-    // The cost is one round trip per checkout. `Clean` (`DISCARD ALL`) would
-    // also do it, but it throws away the prepared-statement cache that makes
-    // the pool worth having.
+    // The cost is one round trip per checkout, except for a connection
+    // `postgres_answered` vouches for. `Clean` (`DISCARD ALL`) would also do
+    // it, but it throws away the prepared-statement cache that makes the pool
+    // worth having.
     let manager = Manager::from_config(
         pg_config,
         tls,
         ManagerConfig {
-            recycling_method: RecyclingMethod::Custom(RECYCLE_STATEMENT.to_owned()),
+            // `is_closed()` only; `check_before_reuse` does the rest.
+            recycling_method: RecyclingMethod::Fast,
         },
     );
     let mut pool_config = PoolConfig::new(settings.pool_max);
     pool_config.timeouts.create = Some(Duration::from_millis(settings.connect_timeout_ms));
     pool_config.timeouts.wait = Some(Duration::from_millis(settings.acquire_timeout_ms));
     pool_config.timeouts.recycle = Some(Duration::from_millis(settings.connect_timeout_ms));
+    let check_timeout = Duration::from_millis(settings.connect_timeout_ms);
+    let call_limit = check_timeout + Duration::from_millis(settings.statement_timeout_ms);
     let pool = Pool::builder(manager)
         .config(pool_config)
+        .post_create(Hook::sync_fn(move |client, _| {
+            super::postgres_answered::register(client, call_limit);
+            Ok(())
+        }))
+        .post_recycle(Hook::async_fn(move |client, _| {
+            Box::pin(check_before_reuse(client, check_timeout))
+        }))
         .runtime(Runtime::Tokio1)
         .build()
         .map_err(|_| PostgresFoundationError::PoolUnbuildable)?;

@@ -56,6 +56,8 @@ pub mod postgres_admin_sessions;
 #[cfg(feature = "postgres")]
 pub mod postgres_analysis_suppressions;
 #[cfg(feature = "postgres")]
+pub(crate) mod postgres_answered;
+#[cfg(feature = "postgres")]
 pub mod postgres_audit;
 /// The cluster audit stream as a historical policy replay source (issue
 /// #243): the PostgreSQL reader behind the replay job engine's source trait.

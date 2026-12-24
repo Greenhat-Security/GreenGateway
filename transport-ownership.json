@@ -7945,7 +7945,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::audit::sink::AuditSink#1",
-      "sha256": "7b48927f214602ffd437c2b9db7989276ec1c3a30a2f097c32a0bb5fb5ee8636",
+      "sha256": "c377b2ebccaf73930491d575f11e1959c0b2f77a1d4d3e9be568778a336530e0",
       "owner": "GreenGateway maintainers",
       "purpose": "Audit/storage operations and instrumentation with existing shared backend authority."
     },
@@ -8035,9 +8035,19 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::audit::sqlite_sink::impl  SqliteSinkShared::flush_buffer#1",
-      "sha256": "3b74751c8bed19f099656d42df1cdaedd45ada4343c984e57e5691a814666449",
+      "sha256": "b44b2f91e8b70d379d700caf964ec7282b8ebc11a7098317bfe08705585e14b2",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed standalone reliability changes: process-local readiness state, fixed-label metrics and exact audit loss accounting. No new outbound transport authority; SQLite probes use configured local paths and observation filtering preserves security findings."
+    },
+    {
+      "file": "gateway/src/audit/sqlite_sink.rs",
+      "reasons": [
+        "unexpanded-macro"
+      ],
+      "scope": "gateway::audit::sqlite_sink::impl  SqliteSinkShared::record_lost_events#1",
+      "sha256": "5412ae37fe9c771c7793c5e6cb82f1c83348df9468c154ca4e674c4591321baa",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
     {
       "file": "gateway/src/audit/sqlite_sink.rs",
@@ -12897,8 +12907,8 @@
       "reasons": [
         "capability-import-or-glob"
       ],
-      "scope": "gateway::storage::postgres::use deadpool_postgres :: { Manager , ManagerConfig , Pool , PoolConfig , RecyclingMethod , Runtime }#1",
-      "sha256": "4e498414534a2344f9812cd55d28c7658bb61be0a98e97ab694dd6fab87cf0c0",
+      "scope": "gateway::storage::postgres::use deadpool_postgres :: { ClientWrapper , Hook , HookError , Manager , ManagerConfig , Pool , PoolConfig , RecyclingMethod , Runtime , }#1",
+      "sha256": "f850dcdae4bcc8f755cbb3535d8366c604d640b97334da3a46c94fb8466f1dd0",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     },
@@ -13017,8 +13027,18 @@
       "reasons": [
         "network-or-process-reference"
       ],
+      "scope": "gateway::storage::postgres::check_before_reuse#1",
+      "sha256": "ed5854d9146200eac82c46f8c5a2a65243b65ceb5124a49823191136ae80aad9",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Runs the recycle statement on a connection the owned PostgreSQL pool already holds; opens no connection of its own."
+    },
+    {
+      "file": "gateway/src/storage/postgres.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
       "scope": "gateway::storage::postgres::build_pool#1",
-      "sha256": "e5dd29d5b8a49b96218cb5ea1f6a4713831a4ef9cbe7a7a1f31953b98a5f0098",
+      "sha256": "452234b3aebfd8cfab359688c2371c9d8c9ff55d8fe0e4a3de4ee26bc2066261",
       "owner": "GreenGateway maintainers",
       "purpose": "Operator-configured PostgreSQL foundation: verified connector, bounded shared pool and connection lifecycle."
     },
@@ -14756,6 +14776,66 @@
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
     {
+      "file": "gateway/src/storage/postgres_answered.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::storage::postgres_answered::use deadpool_postgres :: { ClientWrapper , StatementCache }#1",
+      "sha256": "b19e17c00b1e40cab9067554f5e31af4c96449b21825bf72a7b5ef654a9f9470",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/storage/postgres_answered.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_answered::Connection#1",
+      "sha256": "8954f4ff1fc1d0709a24bd94eee524ca9d22a0568a3b770acd992d0c8ed8ff33",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Notes which connections of the owned PostgreSQL pool answered their last call; opens no connection of its own."
+    },
+    {
+      "file": "gateway/src/storage/postgres_answered.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_answered::key#1",
+      "sha256": "fe26366b9a2aadcd9fe56c758f978012e625f5ed5cf345aaba6daf6b92f21a3a",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Notes which connections of the owned PostgreSQL pool answered their last call; opens no connection of its own."
+    },
+    {
+      "file": "gateway/src/storage/postgres_answered.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_answered::register#1",
+      "sha256": "3f87896d9a008287ae490bdd10e98a2d0b786665915a03f1703d34e4a747cda8",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Notes which connections of the owned PostgreSQL pool answered their last call; opens no connection of its own."
+    },
+    {
+      "file": "gateway/src/storage/postgres_answered.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_answered::take_answer#1",
+      "sha256": "f12508d635f127f3e91188bc450004fc42a8008c81524690f65af87eb6c4353b",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Notes which connections of the owned PostgreSQL pool answered their last call; opens no connection of its own."
+    },
+    {
+      "file": "gateway/src/storage/postgres_answered.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_answered::autocommit_operation#1",
+      "sha256": "b40243727d01fffd25f26ec011d17c7a359cde004f477d6e3712fb95320da7bd",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Notes which connections of the owned PostgreSQL pool answered their last call; opens no connection of its own."
+    },
+    {
       "file": "gateway/src/storage/postgres_policy_replays.rs",
       "reasons": [
         "capability-import-or-glob"
@@ -14891,7 +14971,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_rate_limits::impl  PostgresRateLimitStore::evict_oldest#1",
-      "sha256": "06aeca465b9d6bd180b176ba36b606f7ce483bda5e3c1d85b2f52098e6fe9202",
+      "sha256": "55a3afa0c753c21aec4afb1bc46982adcf5d00224148839d04f194bc62cfdd97",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
