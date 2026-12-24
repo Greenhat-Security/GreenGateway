@@ -229,6 +229,12 @@ fn unkeyed_case(
                 (POLICY_DRAFT_ETAG_HEADER, "\"keyed-route-draft\"".to_owned()),
             ],
         ),
+        ("POST", "/policy/approvals/{id}/publish") => (
+            Unkeyed::Refused("policy.publish"),
+            uri("/policy/approvals/approval-missing/publish"),
+            None,
+            Vec::new(),
+        ),
         ("POST", "/tools/openapi/register") => (
             Unkeyed::Refused("tools.publish"),
             uri("/tools/openapi/register"),

@@ -414,6 +414,7 @@ async fn keyed_prepare_evidence_survives_retries_failures_and_occurrence_cleanup
     let token = tokens
         .create(
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:tokens:read".into()],
                 created_by: actor.subject().into(),
                 expires_at: None,
@@ -552,6 +553,7 @@ async fn a_key_reserved_for_a_bound_action_refuses_the_keyed_revoke_and_prepare(
     let token = tokens
         .create(
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:tokens:read".into()],
                 created_by: actor.subject().into(),
                 expires_at: None,

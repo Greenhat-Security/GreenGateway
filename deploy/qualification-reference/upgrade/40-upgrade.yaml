@@ -12,7 +12,7 @@
 #
 # The runtime role's grants need no re-run: 22-grants.yaml sets default
 # privileges for the migration role, which cover a table a migration adds
-# (the schema 37 to 38 note of docs/deployment/postgres.md), and the drill
+# (the schema 38 to 39 note of docs/deployment/postgres.md), and the drill
 # checks every table afterwards.
 #
 # The image is the placeholder of 31-gateway.yaml, which the drill replaces

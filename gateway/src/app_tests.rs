@@ -190,6 +190,7 @@ fn test_config(cors_allow_origins: Vec<&str>) -> config::Config {
         host_inputs: Default::default(),
         policy_history_sqlite_path: None,
         policy_tests_required: false,
+        policy_approval_required: false,
         policy_evidence_signing_key_alias: None,
         cors_allow_origins: cors_allow_origins.into_iter().map(str::to_owned).collect(),
         max_body_size: 1_048_576,
@@ -2748,6 +2749,7 @@ fn create_service_token(store: &auth::SqliteTokenStore, roles: &[&str]) -> Strin
     store
         .create(
             auth::tokens::CreateTokenRequest {
+                name: None,
                 scopes: roles.iter().map(|role| (*role).to_owned()).collect(),
                 created_by: "mcp-test-bootstrap".to_owned(),
                 expires_at: None,
@@ -3793,6 +3795,9 @@ mod issue_757_mutation_approvals;
 
 #[path = "admin_policy_test_runs_tests.rs"]
 mod admin_policy_test_runs_tests;
+
+#[path = "admin_policy_approvals_tests.rs"]
+mod admin_policy_approvals_tests;
 
 #[path = "admin_policy_test_gate_tests.rs"]
 mod admin_policy_test_gate_tests;

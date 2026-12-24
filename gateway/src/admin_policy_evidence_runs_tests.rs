@@ -137,6 +137,8 @@ pub(super) async fn runs_harness_with(
         evidence_signer,
         test_suite_store: None,
         analysis_suppression_store: None,
+        approval_store: None,
+        policy_approval_required: false,
         policy_tests_required: false,
         #[cfg(feature = "postgres")]
         control_plane: None,

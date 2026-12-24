@@ -594,6 +594,14 @@ The stored policy test suite as a gate on policy changes.
 | --- | --- | --- | --- |
 | `policy_tests.required` | `true` or `false` | `false` | [`POLICY_TESTS_REQUIRED`](configuration.md#policy_tests_required) |
 
+#### `spec.policy_approval`
+
+A second person's approval as a gate on policy changes.
+
+| Member | Value | Default | Environment mode |
+| --- | --- | --- | --- |
+| `policy_approval.required` | `true` or `false` | `false` | [`POLICY_APPROVAL_REQUIRED`](configuration.md#policy_approval_required) |
+
 #### `spec.policy_evidence`
 
 Signing policy evidence packages.

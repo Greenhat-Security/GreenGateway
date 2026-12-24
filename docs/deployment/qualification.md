@@ -823,23 +823,24 @@ driver's four `--upgrade-from-*` arguments. Without one it is not selected, and
 its evidence entry stays `not_run` and says why.
 
 The pair the reference run uses: the predecessor
-`ffa32b34b6151cf1fb4955514fdfaab9727ef40d` (the merge of #875), which main's CI
-run 46284363581 built and promoted as
-`ghcr.io/greenhat-security/greengateway@sha256:dc030f1f97ff8d033593c436e45be3caa14cd7654788f3d3c912da9b9e43afc5`,
-at schema 37, upgraded to a promoted release at schema 38, the schema this
+`f505d474ca775fe1f55c542ac97d5c8ca892a02e` (the tag `v2.0.0-rc.2`), which CI
+run 51515987609 built and promoted as
+`ghcr.io/greenhat-security/greengateway@sha256:cd6239f5307386d123beb98a6fc1ee8765b087133e2bb97d6ff1027b9a27ba7f`,
+at schema 38, upgraded to a promoted release at schema 39, the schema this
 checkout's `docs/deployment/upgrade-support-matrix.json` names as this build's.
-The matrix lists the step from 37 to 38 (`policy_evidence_runs`) as
+The matrix lists the step from 38 to 39
+(`policy_approvals_and_token_names`) as
 coordinated, which is the procedure the drill implements. The predecessor's
 `image-evidence` artifact, which the workflow downloads to verify it, expires on
-27 February 2027; after that, or once this build's schema moves on, the pair
+24 March 2027; after that, or once this build's schema moves on, the pair
 must be replaced by a newer promoted predecessor whose schema has a coordinated
 step to this build's.
 
 ```sh
 gh workflow run qualification-reference.yml --repo Greenhat-Security/GreenGateway --ref main \
   -f release-digest=sha256:<index-digest> -f source-sha=<source-sha> -f source-ref=refs/heads/main \
-  -f upgrade-from-digest=sha256:dc030f1f97ff8d033593c436e45be3caa14cd7654788f3d3c912da9b9e43afc5 \
-  -f upgrade-from-sha=ffa32b34b6151cf1fb4955514fdfaab9727ef40d -f upgrade-from-ref=refs/heads/main
+  -f upgrade-from-digest=sha256:cd6239f5307386d123beb98a6fc1ee8765b087133e2bb97d6ff1027b9a27ba7f \
+  -f upgrade-from-sha=f505d474ca775fe1f55c542ac97d5c8ca892a02e -f upgrade-from-ref=refs/tags/v2.0.0-rc.2
 ```
 
 The driver:
@@ -922,7 +923,7 @@ Every step prints one line saying what it did, the sub-command's lines start
 step, the procedure and the measured window.
 
 - **The reference drill proves:** on the reference cluster, one coordinated
-  upgrade of one promoted pair, schema 37 to 38, on one node, by the procedure
+  upgrade of one promoted pair, schema 38 to 39, on one node, by the procedure
   the matrix lists for that step: the predecessor verified before anything ran
   it, every old replica gone before the release's migration, the release's
   `migrate up` and `migrate check` before any new replica, and the deployment

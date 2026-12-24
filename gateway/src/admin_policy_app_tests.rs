@@ -5965,17 +5965,20 @@ mod cluster_policy_tests {
             membership,
             audit,
             policy_tests_required,
+            false,
         )
     }
 
     /// [`cluster_policy_router_configured`] with the draft store given, so a
-    /// test can wrap the deployment's own (`store.draft_store()`).
+    /// test can wrap the deployment's own (`store.draft_store()`), and with
+    /// `POLICY_APPROVAL_REQUIRED` on or off.
     fn cluster_policy_router_with_draft_store(
         store: Arc<PostgresPolicyStore>,
         draft_store: Arc<dyn storage::PolicyDraftStore>,
         membership: Option<Arc<cluster_membership::ClusterMembership>>,
         audit: audit::AuditLog,
         policy_tests_required: bool,
+        policy_approval_required: bool,
     ) -> (Router, middleware::rbac::RbacState) {
         let rbac_state = middleware::rbac::RbacState::new(
             cluster_policy("router-seed"),
@@ -6001,6 +6004,10 @@ mod cluster_policy_tests {
                 Arc::new(store.test_suite_store()) as Arc<dyn storage::PolicyTestSuiteStore>
             ),
             analysis_suppression_store: None,
+            approval_store: Some(
+                Arc::new(store.approval_store()) as Arc<dyn storage::PolicyApprovalStore>
+            ),
+            policy_approval_required,
             policy_tests_required,
             control_plane: Some(store as Arc<dyn storage::PolicyControlPlane>),
             membership,
@@ -6030,6 +6037,18 @@ mod cluster_policy_tests {
                 get(policy_draft_get_endpoint)
                     .patch(policy_draft_patch_endpoint)
                     .delete(policy_draft_delete_endpoint),
+            )
+            .route(
+                POLICY_APPROVALS_ADMIN_ROUTE,
+                get(policy_approvals_list_endpoint),
+            )
+            .route(
+                POLICY_APPROVAL_DECISION_ADMIN_ROUTE,
+                post(policy_approval_decision_endpoint),
+            )
+            .route(
+                POLICY_APPROVAL_PUBLISH_ADMIN_ROUTE,
+                post(policy_approval_publish_endpoint),
             )
             .route(
                 POLICY_SIMULATIONS_ADMIN_ROUTE,
@@ -8290,6 +8309,7 @@ mod cluster_policy_tests {
             None,
             test_audit_log(),
             false,
+            false,
         );
         rbac_state
             .install_revision_snapshot(active.policy.clone(), active.security_revision)
@@ -9003,6 +9023,131 @@ mod cluster_policy_tests {
                 ),
             ]
         );
+    }
+
+    /// `POLICY_APPROVAL_REQUIRED` in cluster mode: the request, the approval
+    /// and the publication may each reach another replica, one approval
+    /// admits one commit however many replicas race for it, and a refused
+    /// publication writes nothing to the authority.
+    #[tokio::test]
+    async fn cluster_publication_waits_for_a_second_person_on_any_replica() {
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let database = create_test_database(&admin_dsn).await;
+        let (store, pool) = migrated_policy_foundation(&database.dsn).await;
+        let document = |id: &str| {
+            json!({
+                "schema_version": "0.1.0",
+                "id": id,
+                "default_action": "deny",
+                "roles": { "owner": { "permissions": [
+                    "admin:policy:read", "admin:policy:write", "admin:policy:approve"
+                ] } }
+            })
+            .to_string()
+        };
+        let seed = parse_policy_body(&Bytes::from(document("approval-seed")))
+            .expect("the seed policy parses");
+        let active = PolicyControlPlane::commit(
+            store.as_ref(),
+            PolicyCommitRequest {
+                precondition: PolicyCommitPrecondition::Initialize,
+                candidate: &seed,
+                change: crate::storage::DocumentChange::test_policy("seed"),
+                diff_summary: &DIFF,
+            },
+        )
+        .await
+        .expect("deployment should initialize");
+        let mut replicas = Vec::new();
+        for _ in 0..2 {
+            let (router, rbac_state) = cluster_policy_router_with_draft_store(
+                store.clone(),
+                Arc::new(store.draft_store()),
+                None,
+                test_audit_log(),
+                false,
+                true,
+            );
+            rbac_state
+                .install_revision_snapshot(active.policy.clone(), active.security_revision)
+                .await
+                .expect("the authority's revision should install");
+            replicas.push(router);
+        }
+        let call = |replica: usize, who: &str, method: Method, uri: String, body: String| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(header::IF_MATCH, &active.etag)
+                .body(Body::from(body))
+                .expect("request should build");
+            let mut principal = test_principal(&["owner"]);
+            principal.user_id = who.to_owned();
+            principal.issuer = Some("https://idp.example.test".to_owned());
+            request.extensions_mut().insert(principal);
+            let router = replicas[replica].clone();
+            async move { refusal_of(router.oneshot(request).await.expect("a response")).await }
+        };
+        let put = |replica, who, id: &str| {
+            call(
+                replica,
+                who,
+                Method::PUT,
+                POLICY_ADMIN_ROUTE.to_owned(),
+                document(id),
+            )
+        };
+        let decide = |replica, who, id: &str| {
+            call(
+                replica,
+                who,
+                Method::POST,
+                POLICY_APPROVAL_DECISION_ADMIN_ROUTE.replace("{id}", id),
+                json!({ "decision": "approve" }).to_string(),
+            )
+        };
+        let versions = policy_version_count(&pool).await;
+
+        let (status, asked) = put(0, "alice", "approved").await;
+        assert_eq!(status, StatusCode::CONFLICT, "{asked}");
+        assert_eq!(asked["reason"], "policy_approval_required");
+        let id = asked["approval"]["approval_id"]
+            .as_str()
+            .expect("a request")
+            .to_owned();
+        // The other replica answers with the same request.
+        let (_, again) = put(1, "alice", "approved").await;
+        assert_eq!(again["approval"]["approval_id"], json!(id));
+        let (status, body) = decide(1, "alice", &id).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        let (status, body) = decide(1, "bob", &id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(policy_version_count(&pool).await, versions);
+
+        let publish = |replica| {
+            call(
+                replica,
+                "alice",
+                Method::POST,
+                POLICY_APPROVAL_PUBLISH_ADMIN_ROUTE.replace("{id}", &id),
+                String::new(),
+            )
+        };
+        let (first, second) = tokio::join!(publish(0), publish(1));
+        let committed = [&first, &second]
+            .iter()
+            .filter(|(status, _)| *status == StatusCode::OK)
+            .count();
+        assert_eq!(committed, 1, "{first:?} {second:?}");
+        assert_eq!(policy_version_count(&pool).await, versions + 1);
+        let live = PolicyControlPlane::active(store.as_ref())
+            .await
+            .expect("active read")
+            .expect("active row");
+        assert_eq!(live.policy.id.as_deref(), Some("approved"));
     }
 
     /// `POLICY_TESTS_REQUIRED` in cluster mode (issue #243): the gate reads

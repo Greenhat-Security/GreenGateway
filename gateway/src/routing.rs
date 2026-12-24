@@ -564,6 +564,22 @@ pub(super) fn add_admin_api_routes(
                         .patch(policy_draft_patch_endpoint)
                         .delete(policy_draft_delete_endpoint),
                 )
+                .route(
+                    routes.admin.policy_approvals_route.as_str(),
+                    get(policy_approvals_list_endpoint),
+                )
+                .route(
+                    routes.admin.policy_approval_route.as_str(),
+                    get(policy_approval_get_endpoint),
+                )
+                .route(
+                    routes.admin.policy_approval_decision_route.as_str(),
+                    post(policy_approval_decision_endpoint),
+                )
+                .route(
+                    routes.admin.policy_approval_publish_route.as_str(),
+                    post(policy_approval_publish_endpoint),
+                )
                 .with_state(admin_api_states.policy),
         )
         .merge(
@@ -878,6 +894,10 @@ pub(super) const KEYED_ROUTES: &[KeyedRoute] = &[
     KeyedRoute {
         method: "POST",
         route: "/v1{ADMIN_PREFIX}/policy/drafts/{id}/publish",
+    },
+    KeyedRoute {
+        method: "POST",
+        route: "/v1{ADMIN_PREFIX}/policy/approvals/{id}/publish",
     },
     KeyedRoute {
         method: "POST",

@@ -574,6 +574,7 @@ pub(super) fn service_tokens_export(tokens: &[ExportedServiceToken]) -> Value {
         .map(|token| {
             json!({
                 "id": token.id,
+                "name": token.name,
                 "token_hash": token.token_hash,
                 "token_prefix": token.token_prefix,
                 "scopes": serde_json::from_str::<Value>(&token.scopes_json)

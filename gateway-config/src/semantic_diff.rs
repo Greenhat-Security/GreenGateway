@@ -95,6 +95,7 @@ pub enum RiskCode {
     LimitsLoosened,
     ListenerExposed,
     PlaintextTransport,
+    PolicyApprovalNotRequired,
     PolicyBroadened,
     PolicyDefaultAllow,
     PolicyTestsNotRequired,
@@ -128,6 +129,7 @@ impl RiskCode {
         Self::LimitsLoosened,
         Self::ListenerExposed,
         Self::PlaintextTransport,
+        Self::PolicyApprovalNotRequired,
         Self::PolicyBroadened,
         Self::PolicyDefaultAllow,
         Self::PolicyTestsNotRequired,
@@ -160,6 +162,7 @@ impl RiskCode {
             Self::LimitsLoosened => "risk.limits_loosened",
             Self::ListenerExposed => "risk.listener_exposed",
             Self::PlaintextTransport => "risk.plaintext_transport",
+            Self::PolicyApprovalNotRequired => "risk.policy_approval_not_required",
             Self::PolicyBroadened => "risk.policy_broadened",
             Self::PolicyDefaultAllow => "risk.policy_default_allow",
             Self::PolicyTestsNotRequired => "risk.policy_tests_not_required",
@@ -192,6 +195,7 @@ impl RiskCode {
             | Self::ExemptionsBroadened
             | Self::ListenerExposed
             | Self::PlaintextTransport
+            | Self::PolicyApprovalNotRequired
             | Self::PolicyBroadened
             | Self::PolicyDefaultAllow
             | Self::PolicyTestsNotRequired
@@ -250,6 +254,9 @@ impl RiskCode {
                 "a listener is reachable beyond loopback, or another listener was opened"
             }
             Self::PlaintextTransport => "a connection that used TLS no longer does",
+            Self::PolicyApprovalNotRequired => {
+                "a policy change may be activated without a second person's approval"
+            }
             Self::PolicyBroadened => "a policy role or tool entry grants more or restricts less",
             Self::PolicyDefaultAllow => {
                 "requests no policy rule matches are allowed, or no policy is enforced at all"

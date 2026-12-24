@@ -360,6 +360,17 @@
             }
           }
         },
+        "policy_approval": {
+          "description": "A second person's approval as a gate on policy changes.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "required": {
+              "description": "POLICY_APPROVAL_REQUIRED in environment mode: docs/configuration.md#policy_approval_required.",
+              "type": "boolean"
+            }
+          }
+        },
         "policy_evidence": {
           "description": "Signing policy evidence packages.",
           "type": "object",

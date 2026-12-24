@@ -691,6 +691,22 @@ fn admin_routes_keep_default_api_prefix_and_remap_custom_api_under_v1() {
         POLICY_DRAFT_PUBLISH_ADMIN_ROUTE
     );
     assert_eq!(
+        default_routes.policy_approvals_route,
+        POLICY_APPROVALS_ADMIN_ROUTE
+    );
+    assert_eq!(
+        default_routes.policy_approval_route,
+        POLICY_APPROVAL_ADMIN_ROUTE
+    );
+    assert_eq!(
+        default_routes.policy_approval_decision_route,
+        POLICY_APPROVAL_DECISION_ADMIN_ROUTE
+    );
+    assert_eq!(
+        default_routes.policy_approval_publish_route,
+        POLICY_APPROVAL_PUBLISH_ADMIN_ROUTE
+    );
+    assert_eq!(
         default_routes.policy_evidence_run_route,
         POLICY_EVIDENCE_RUN_ADMIN_ROUTE
     );
@@ -869,6 +885,22 @@ fn admin_routes_keep_default_api_prefix_and_remap_custom_api_under_v1() {
     assert_eq!(
         custom_routes.policy_draft_publish_route,
         "/v1/ops/policy/drafts/{id}/publish"
+    );
+    assert_eq!(
+        custom_routes.policy_approvals_route,
+        "/v1/ops/policy/approvals"
+    );
+    assert_eq!(
+        custom_routes.policy_approval_route,
+        "/v1/ops/policy/approvals/{id}"
+    );
+    assert_eq!(
+        custom_routes.policy_approval_decision_route,
+        "/v1/ops/policy/approvals/{id}/decision"
+    );
+    assert_eq!(
+        custom_routes.policy_approval_publish_route,
+        "/v1/ops/policy/approvals/{id}/publish"
     );
     assert_eq!(
         custom_routes.policy_evidence_run_route,

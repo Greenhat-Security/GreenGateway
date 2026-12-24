@@ -114,6 +114,33 @@ Candidate policies saved on the server
 
 **Verified by:** `gateway/src/admin_policy_drafts_tests.rs#an_expired_draft_is_gone_for_every_route`; `gateway/src/admin_policy_drafts_tests.rs#policy_drafts_belong_to_their_owner_alone`; `gateway/src/admin_policy_drafts_tests.rs#an_owner_holds_a_bounded_number_of_drafts_and_deleting_frees_one`; `gateway/src/storage/contract_tests.rs#sqlite_policy_drafts_share_the_history_database_and_survive_reopen`
 
+## Requests for approval
+
+Policy changes held for a second person when
+[`POLICY_APPROVAL_REQUIRED`](configuration.md#policy_approval_required) is on.
+
+**Retained**
+- The candidate policy, its ETag and the live ETag it was asked against, the
+  kind of change, and the canonical issuer and subject of who asked and who
+  decided: standalone in the `policy_approvals` table of the policy history
+  database, cluster in `greengateway.policy_approvals`.
+- 72 hours from when it was asked for, whatever its state. A lapsed request
+  answers `404` at once; its row stays until a later request is filed.
+- At most 16 open requests per person and 128 per deployment, each candidate
+  at most 1 MiB.
+
+**Projected**
+- Everyone with `admin:policy:read` reads every request, its candidate and
+  both people, because whoever approves has to see what they approve.
+- `policy.approval_requested`, `policy.approval_approved`,
+  `policy.approval_rejected` and `policy.approval_withdrawn` carry the request
+  ID, the person who asked, the kind of change and both ETags.
+
+**Excluded**
+- Those audit events carry no policy content.
+
+**Verified by:** `gateway/src/admin_policy_approvals_tests.rs#every_publication_path_waits_for_a_second_person`; `gateway/src/admin_policy_approvals_tests.rs#only_an_approved_and_current_request_is_published`; `gateway/src/storage/contract_tests.rs#sqlite_policy_approval_store_satisfies_the_contract`
+
 ## Live policy and version history
 
 **Retained**

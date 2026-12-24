@@ -145,6 +145,7 @@ async fn real_service_token_authenticates_through_full_stack() {
     let created = token_store
         .create(
             auth::tokens::CreateTokenRequest {
+                name: None,
                 scopes: vec!["probe-reader".to_owned()],
                 created_by: "bootstrap-admin".to_owned(),
                 expires_at: None,
@@ -1090,6 +1091,7 @@ async fn studio_capabilities_are_the_same_for_a_jwt_a_service_token_and_a_cookie
     let created = token_store
         .create(
             auth::tokens::CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin".to_owned(), "member".to_owned()],
                 created_by: "bootstrap-admin".to_owned(),
                 expires_at: None,

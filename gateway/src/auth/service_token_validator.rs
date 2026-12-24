@@ -690,6 +690,7 @@ mod tests {
         let created = store
             .create(
                 CreateTokenRequest {
+                    name: None,
                     scopes: scopes.clone(),
                     created_by: "creator".to_owned(),
                     expires_at: None,
@@ -727,6 +728,7 @@ mod tests {
             let created = store
                 .create(
                     CreateTokenRequest {
+                        name: None,
                         scopes,
                         created_by: "creator".to_owned(),
                         expires_at: None,
@@ -751,6 +753,7 @@ mod tests {
 
     fn create_request(scopes: &[&str]) -> CreateTokenRequest {
         CreateTokenRequest {
+            name: None,
             scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
             created_by: "creator".to_owned(),
             expires_at: None,

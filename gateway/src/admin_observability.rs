@@ -1690,18 +1690,7 @@ pub(super) async fn commit_suggestion_acceptance_in_cluster(
         review.resource_snapshot_digest.as_deref(),
     )
     .await
-    .map_err(|failure| match failure {
-        PolicyMutationFailure::Refused(refusal, response) => SuggestionAcceptanceFailure::Refused {
-            reason: commit_refusal_reason(refusal),
-            response,
-        },
-        PolicyMutationFailure::Incomplete(response) => {
-            SuggestionAcceptanceFailure::Incomplete(response)
-        }
-        PolicyMutationFailure::Replayed(response) => {
-            SuggestionAcceptanceFailure::Replayed(response)
-        }
-    })?;
+    .map_err(acceptance_failure)?;
     // [`admit_policy_document`] in its two halves, so a refusal says which
     // one refused: the format, then the operation gate (a role description
     // already in the document is written again, so the gate is asked
@@ -1718,6 +1707,15 @@ pub(super) async fn commit_suggestion_acceptance_in_cluster(
             reason: commit_refusal_reason(PolicyCommitRefusal::OperationRefused),
             response,
         })?;
+    review.approval = admit_policy_approval(
+        publication,
+        current_etag,
+        candidate,
+        &diff_summary,
+        review.resource_snapshot_digest.as_deref(),
+    )
+    .await
+    .map_err(acceptance_failure)?;
 
     let accepted = engine
         .suggestion_store()
@@ -1754,7 +1752,12 @@ pub(super) async fn commit_suggestion_acceptance_in_cluster(
                 operation_receipt(&receipt),
             )));
         }
-        Err(refused) => return Err(suggestion_acceptance_refused(origin, refused)),
+        Err(refused) => {
+            if let Some(approval) = &review.approval {
+                release_policy_approval(&state.policy, approval).await;
+            }
+            return Err(suggestion_acceptance_refused(origin, refused));
+        }
     };
     if crashes_at(&suggestion.id, AcceptanceBoundary::PolicyCommitted) {
         return Err(SuggestionAcceptanceFailure::Incomplete(Box::new(
@@ -1798,6 +1801,23 @@ pub(super) async fn commit_suggestion_acceptance_in_cluster(
         suggestion: accepted.suggestion,
         history_append_failed: false,
     })
+}
+
+/// What a check shared with the policy commits says of an acceptance.
+#[cfg(feature = "postgres")]
+fn acceptance_failure(failure: PolicyMutationFailure) -> SuggestionAcceptanceFailure {
+    match failure {
+        PolicyMutationFailure::Refused(refusal, response) => SuggestionAcceptanceFailure::Refused {
+            reason: commit_refusal_reason(refusal),
+            response,
+        },
+        PolicyMutationFailure::Incomplete(response) => {
+            SuggestionAcceptanceFailure::Incomplete(response)
+        }
+        PolicyMutationFailure::Replayed(response) => {
+            SuggestionAcceptanceFailure::Replayed(response)
+        }
+    }
 }
 
 /// Every way an atomic acceptance can decline, answered as the standalone

@@ -1479,6 +1479,8 @@ fn direct_draft_router(
         evidence_signer: None,
         test_suite_store: None,
         analysis_suppression_store: None,
+        approval_store: None,
+        policy_approval_required: false,
         policy_tests_required: false,
         #[cfg(feature = "postgres")]
         control_plane: None,

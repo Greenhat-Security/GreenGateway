@@ -540,6 +540,8 @@ pub(super) struct ShadowReviewBinding {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CreateTokenAdminRequest {
+    #[serde(default)]
+    pub(super) name: Option<String>,
     pub(super) scopes: Vec<String>,
     pub(super) expires_at: Option<String>,
 }

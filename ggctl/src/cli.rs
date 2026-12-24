@@ -151,6 +151,7 @@ pub(crate) const RISK_CODES: &[&str] = &[
     "risk.limits_loosened",
     "risk.listener_exposed",
     "risk.plaintext_transport",
+    "risk.policy_approval_not_required",
     "risk.policy_broadened",
     "risk.policy_default_allow",
     "risk.policy_tests_not_required",

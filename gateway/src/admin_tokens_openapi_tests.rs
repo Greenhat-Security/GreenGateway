@@ -732,16 +732,20 @@ fn token_list_parameter_names() -> BTreeSet<String> {
 
 /// The members of a create body, held the same way.
 fn create_request_member_names() -> BTreeSet<String> {
-    let CreateTokenAdminRequest { scopes, expires_at } =
-        serde_json::from_value(json!({"scopes": []})).expect("an empty scope list parses");
-    assert!(scopes.is_empty() && expires_at.is_none());
-    names(["scopes", "expires_at"])
+    let CreateTokenAdminRequest {
+        name,
+        scopes,
+        expires_at,
+    } = serde_json::from_value(json!({"scopes": []})).expect("an empty scope list parses");
+    assert!(name.is_none() && scopes.is_empty() && expires_at.is_none());
+    names(["name", "scopes", "expires_at"])
 }
 
 /// A record with every member set.
 fn full_token_record() -> auth::tokens::TokenRecord {
     auth::tokens::TokenRecord {
         id: String::new(),
+        name: Some(String::new()),
         token_prefix: String::new(),
         scopes: Vec::new(),
         created_by: String::new(),
@@ -769,6 +773,7 @@ fn token_record_member_names() -> BTreeSet<String> {
     let record = full_token_record();
     let auth::tokens::TokenRecord {
         id: _,
+        name: _,
         token_prefix: _,
         scopes: _,
         created_by: _,
@@ -779,6 +784,7 @@ fn token_record_member_names() -> BTreeSet<String> {
     } = &record;
     let listed = names([
         "id",
+        "name",
         "token_prefix",
         "scopes",
         "created_by",

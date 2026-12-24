@@ -47,14 +47,20 @@ use crate::storage::{
         AnalysisSuppressionCreated, AnalysisSuppressionLimits, NewAnalysisSuppression,
         ANALYSIS_SUPPRESSION_ID_PREFIX,
     },
+    policy_approvals::{
+        is_policy_approval_id, NewPolicyApproval, PolicyApprovalDecision, PolicyApprovalLimits,
+        PolicyApprovalPerson, PolicyApprovalRequested, PolicyApprovalState, PolicyApprovalSummary,
+        POLICY_APPROVAL_CLOSED_KEPT, POLICY_APPROVAL_ID_PREFIX,
+    },
     policy_drafts::{
         is_policy_draft_id, NewPolicyDraft, PolicyDraftChange, PolicyDraftCreated,
         PolicyDraftLimits, PolicyDraftOwner, PolicyResourcePin, MAX_POLICY_RESOURCE_SNAPSHOT_BYTES,
         POLICY_DRAFT_ID_PREFIX,
     },
-    AnalysisSuppressionStore, AuditEventStore, PolicyDraftStore, PolicyHistory,
-    PrincipalDirectoryStore, RepositoryError, RepositoryErrorKind, ServiceTokenStore,
-    SqliteAnalysisSuppressionStore, SqliteAuditEventStore, SqlitePolicyDraftStore,
+    AnalysisSuppressionStore, AuditEventStore, PolicyApprovalStore, PolicyDraftStore,
+    PolicyHistory, PrincipalDirectoryStore, RepositoryError, RepositoryErrorKind,
+    ServiceTokenStore, SqliteAnalysisSuppressionStore, SqliteAuditEventStore,
+    SqlitePolicyApprovalStore, SqlitePolicyDraftStore,
 };
 
 // ---------------------------------------------------------------------------
@@ -477,9 +483,46 @@ async fn sqlite_audit_event_store_classifies_a_non_database_file_as_unavailable(
 /// Assert the service-token contract: create/verify/revoke/rotate lifecycle
 /// with revocation that is idempotent, monotonic, and never resurrected.
 async fn service_token_store_contract(store: &dyn ServiceTokenStore) {
+    // A name is kept through a listing and a rotation, and is not unique.
+    let mut named = Vec::new();
+    for _ in 0..2 {
+        let created = store
+            .create(
+                CreateTokenRequest {
+                    name: Some("Nightly \u{e9}xport".to_owned()),
+                    scopes: vec!["admin:tokens:read".to_owned()],
+                    created_by: "contract-actor".to_owned(),
+                    expires_at: None,
+                },
+                &ChangeActor::for_test("creating-admin"),
+            )
+            .await
+            .expect("a named token should create");
+        assert_eq!(created.record.name.as_deref(), Some("Nightly \u{e9}xport"));
+        named.push(created.record.id);
+    }
+    let rotated = store
+        .rotate(&named[0], &ChangeActor::for_test("rotating-admin"))
+        .await
+        .expect("rotation should answer")
+        .expect("the token exists");
+    assert_eq!(rotated.record.name.as_deref(), Some("Nightly \u{e9}xport"));
+    let listed = store
+        .list(&TokenListFilters {
+            limit: 100,
+            cursor: None,
+        })
+        .await
+        .expect("list")
+        .tokens;
+    assert!(named.iter().all(|id| listed.iter().any(|record| {
+        &record.id == id && record.name.as_deref() == Some("Nightly \u{e9}xport")
+    })));
+
     let created = store
         .create(
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:tokens:read".to_owned()],
                 created_by: "contract-actor".to_owned(),
                 expires_at: None,
@@ -576,6 +619,7 @@ async fn service_token_store_contract(store: &dyn ServiceTokenStore) {
     let live = store
         .create(
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:tokens:read".to_owned(), "mcp:tools".to_owned()],
                 created_by: "contract-actor".to_owned(),
                 expires_at: Some("2999-01-01T00:00:00Z".to_owned()),
@@ -757,6 +801,7 @@ async fn service_token_change_evidence_contract(
     let created = store
         .create(
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:tokens:read".to_owned()],
                 created_by: "creating-admin".to_owned(),
                 expires_at: None,
@@ -907,6 +952,7 @@ async fn service_token_change_evidence_contract(
     let live = store
         .create(
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:tokens:read".to_owned()],
                 created_by: "creating-admin".to_owned(),
                 expires_at: None,
@@ -951,6 +997,7 @@ async fn service_token_change_evidence_contract(
         let issue_error = match store
             .create(
                 CreateTokenRequest {
+                    name: None,
                     scopes: vec!["admin:tokens:read".to_owned()],
                     created_by: "creating-admin".to_owned(),
                     expires_at: None,
@@ -1067,6 +1114,7 @@ async fn caller_bound_revocation_contract(
     let issue = || {
         store.create(
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["read".to_owned()],
                 created_by: owner.subject().to_owned(),
                 expires_at: None,
@@ -1320,6 +1368,7 @@ fn token_operation(
 
 fn keyed_token_request(scopes: &[&str]) -> CreateTokenRequest {
     CreateTokenRequest {
+        name: None,
         scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
         created_by: "operator".to_owned(),
         expires_at: None,
@@ -2580,6 +2629,7 @@ fn sqlite_a_key_used_by_a_revoke_cannot_be_reserved_by_another_action() {
         TokenStore::create(
             &tokens,
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["read".to_owned()],
                 created_by: "operator".to_owned(),
                 expires_at: None,
@@ -2703,6 +2753,7 @@ async fn service_token_issue_evidence_contract(
 
     const SCOPE_MARKER: &str = "issue-evidence-scope-marker";
     let request = || CreateTokenRequest {
+        name: None,
         scopes: vec![SCOPE_MARKER.to_owned()],
         created_by: "issuing-admin".to_owned(),
         expires_at: None,
@@ -3011,6 +3062,7 @@ async fn sqlite_change_evidence_survives_token_deletion_and_restart() {
     let created = store
         .create(
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:tokens:read".to_owned()],
                 created_by: "creating-admin".to_owned(),
                 expires_at: None,
@@ -3083,6 +3135,7 @@ async fn sqlite_failed_evidence_insert_rolls_back_rotate_and_revoke() {
     let created = store
         .create(
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:tokens:read".to_owned()],
                 created_by: "creating-admin".to_owned(),
                 expires_at: None,
@@ -3209,6 +3262,7 @@ fn sqlite_rotate_and_revoke_race_records_exactly_the_committed_changes() {
         let created = TokenStore::create(
             &revoker,
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:tokens:read".to_owned()],
                 created_by: "creating-admin".to_owned(),
                 expires_at: None,
@@ -3347,6 +3401,7 @@ fn sqlite_token_changes_commit_while_another_connection_reads() {
         .expect("journal mode should read");
     assert_eq!(journal_mode, "wal");
     let request = || CreateTokenRequest {
+        name: None,
         scopes: vec!["admin:tokens:read".to_owned()],
         created_by: "creating-admin".to_owned(),
         expires_at: None,
@@ -3447,6 +3502,7 @@ fn sqlite_token_rotate_waits_for_a_concurrent_writer_and_judges_its_commit() {
     let created = TokenStore::create(
         &store,
         CreateTokenRequest {
+            name: None,
             scopes: vec!["admin:tokens:read".to_owned()],
             created_by: "creating-admin".to_owned(),
             expires_at: None,
@@ -3519,6 +3575,7 @@ async fn sqlite_token_change_blocked_past_its_budget_is_refused_and_writes_nothi
     let created = TokenStore::create(
         &store,
         CreateTokenRequest {
+            name: None,
             scopes: vec!["admin:tokens:read".to_owned()],
             created_by: "creating-admin".to_owned(),
             expires_at: None,
@@ -3613,6 +3670,7 @@ async fn sqlite_store_adds_change_evidence_to_a_database_written_without_it() {
         store
             .create(
                 CreateTokenRequest {
+                    name: None,
                     scopes: vec!["admin:tokens:read".to_owned()],
                     created_by: "creating-admin".to_owned(),
                     expires_at: None,
@@ -4436,6 +4494,354 @@ fn policy_draft_ids_have_one_exact_shape() {
         "../pd_0123456789abcdef0123456789abcd",
     ] {
         assert!(!is_policy_draft_id(invalid), "{invalid:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Policy change approvals
+// ---------------------------------------------------------------------------
+
+/// What an approval contract test needs from an adapter beyond the trait.
+#[async_trait::async_trait]
+pub(crate) trait PolicyApprovalBackdoor: Sync {
+    /// Move the request's creation and expiry into the past on the adapter's
+    /// clock.
+    async fn expire(&self, approval_id: &str);
+    /// Replace the stored candidate with another valid policy, leaving its
+    /// recorded ETag.
+    async fn tamper(&self, approval_id: &str);
+}
+
+/// Small bounds, so the quotas are reachable.
+pub(crate) const CONTRACT_APPROVAL_LIMITS: PolicyApprovalLimits = PolicyApprovalLimits {
+    ttl_secs: 3_600,
+    max_per_person: 2,
+    max_total: 3,
+};
+
+fn contract_approval_id(index: u32) -> String {
+    format!("{POLICY_APPROVAL_ID_PREFIX}{:032x}", index + 0xa990)
+}
+
+fn contract_person(subject: &str) -> PolicyApprovalPerson {
+    PolicyApprovalPerson {
+        issuer: "https://idp.example.test".to_owned(),
+        subject: subject.to_owned(),
+    }
+}
+
+async fn request_contract_approval(
+    store: &dyn PolicyApprovalStore,
+    index: u32,
+    person: &PolicyApprovalPerson,
+    base_etag: &str,
+    candidate: &Policy,
+) -> PolicyApprovalRequested {
+    store
+        .request(NewPolicyApproval {
+            approval_id: &contract_approval_id(index),
+            requested_by: person,
+            action: "policy_replaced",
+            base_etag,
+            candidate,
+        })
+        .await
+        .expect("an approval request should not fail")
+}
+
+fn created_approval(requested: PolicyApprovalRequested) -> PolicyApprovalSummary {
+    match requested {
+        PolicyApprovalRequested::Created(summary) => summary,
+        other => panic!("a new request should be created, got {other:?}"),
+    }
+}
+
+/// Assert the approval contract: one open request for one change by one
+/// person, no approval by the person who asked, one claim per approval and
+/// only of exactly what was approved, quotas, expiry on the store's clock,
+/// and fail-closed reads of a candidate that does not reproduce its ETag.
+pub(crate) async fn policy_approval_store_contract(
+    store: &dyn PolicyApprovalStore,
+    backdoor: &dyn PolicyApprovalBackdoor,
+) {
+    use PolicyApprovalDecision::{Approve, Reject, Withdraw};
+
+    let (alice, bob, carol) = (
+        contract_person("alice"),
+        contract_person("bob"),
+        contract_person("carol"),
+    );
+    let base = contract_etag(&contract_policy("approval-base"));
+    let candidate = contract_policy("approval-candidate");
+    let etag = contract_etag(&candidate);
+    let id = contract_approval_id(1);
+    let decide = |id: String, person: PolicyApprovalPerson, decision| async move {
+        store
+            .decide(&id, &person, decision)
+            .await
+            .expect("a decision should not fail")
+    };
+    let claim = |base: String, candidate: String| async move {
+        store
+            .claim(&base, &candidate)
+            .await
+            .expect("a claim should not fail")
+    };
+
+    // A new request is pending, and asking again answers it.
+    let created =
+        created_approval(request_contract_approval(store, 1, &alice, &base, &candidate).await);
+    assert_eq!(
+        (created.approval_id.as_str(), created.state, created.expired),
+        (id.as_str(), PolicyApprovalState::Pending, false)
+    );
+    assert_eq!(
+        (
+            &created.requested_by,
+            &created.base_etag,
+            &created.candidate_etag
+        ),
+        (&alice, &base, &etag)
+    );
+    assert_eq!((&created.decided_by, created.decided_at), (&None, None));
+    assert_eq!(created.expires_at - created.created_at, 3_600);
+    assert_eq!(
+        request_contract_approval(store, 2, &alice, &base, &candidate).await,
+        PolicyApprovalRequested::Existing(created.clone())
+    );
+    let read = store
+        .get(&id)
+        .await
+        .expect("read")
+        .expect("the request exists");
+    assert_eq!((&read.summary, &read.candidate), (&created, &candidate));
+    assert!(store
+        .get(&contract_approval_id(2))
+        .await
+        .expect("read")
+        .is_none());
+
+    // Nothing is claimed before it is approved, and never by the person who
+    // asked.
+    assert_eq!(claim(base.clone(), etag.clone()).await, None);
+    for decision in [Approve, Reject] {
+        assert_eq!(decide(id.clone(), alice.clone(), decision).await, None);
+    }
+    assert_eq!(decide(id.clone(), bob.clone(), Withdraw).await, None);
+    let approved = decide(id.clone(), bob.clone(), Approve)
+        .await
+        .expect("another person approves");
+    assert_eq!(
+        (approved.state, &approved.decided_by),
+        (PolicyApprovalState::Approved, &Some(bob.clone()))
+    );
+    assert_eq!(decide(id.clone(), carol.clone(), Approve).await, None);
+
+    // The same subject at another issuer is another person.
+    let elsewhere = PolicyApprovalPerson {
+        issuer: "https://other.example.test".to_owned(),
+        ..alice.clone()
+    };
+    let other = contract_policy("approval-other");
+    created_approval(request_contract_approval(store, 3, &alice, &base, &other).await);
+    assert!(decide(contract_approval_id(3), elsewhere, Approve)
+        .await
+        .is_some());
+    assert!(decide(contract_approval_id(3), bob.clone(), Reject)
+        .await
+        .is_some_and(|rejected| rejected.state == PolicyApprovalState::Rejected));
+
+    // An approval is for its exact pair, is claimed once however many ask at
+    // the same time, and is usable again when released.
+    let other_etag = contract_etag(&other);
+    for (wrong_base, wrong_candidate) in [
+        (&etag, &etag),
+        (&base, &base),
+        (&base, &other_etag),
+        (&etag, &base),
+    ] {
+        assert_eq!(
+            claim(wrong_base.clone(), wrong_candidate.clone()).await,
+            None
+        );
+    }
+    let claims =
+        futures_util::future::join_all((0..4).map(|_| claim(base.clone(), etag.clone()))).await;
+    let taken: Vec<_> = claims.into_iter().flatten().collect();
+    assert_eq!(taken.len(), 1, "one approval admits one commit");
+    assert_eq!(taken[0].state, PolicyApprovalState::Published);
+    assert!(taken[0].published_at.is_some());
+    for (person, decision) in [(&bob, Reject), (&alice, Withdraw)] {
+        assert_eq!(decide(id.clone(), person.clone(), decision).await, None);
+    }
+    store.release(&id).await.expect("release");
+    assert!(claim(base.clone(), etag.clone()).await.is_some());
+    assert_eq!(claim(base.clone(), etag.clone()).await, None);
+    // Releasing what was never claimed approves nothing.
+    store
+        .release(&contract_approval_id(3))
+        .await
+        .expect("release");
+    assert_eq!(claim(base.clone(), other_etag).await, None);
+
+    // Quotas count open requests only.
+    let numbered = |index: u32| contract_policy(&format!("approval-{index}"));
+    for index in [10, 11] {
+        created_approval(
+            request_contract_approval(store, index, &alice, &base, &numbered(index)).await,
+        );
+    }
+    assert_eq!(
+        request_contract_approval(store, 12, &alice, &base, &numbered(12)).await,
+        PolicyApprovalRequested::PersonQuotaExceeded
+    );
+    created_approval(request_contract_approval(store, 13, &bob, &base, &numbered(13)).await);
+    assert_eq!(
+        request_contract_approval(store, 14, &carol, &base, &numbered(14)).await,
+        PolicyApprovalRequested::DeploymentQuotaExceeded
+    );
+    assert!(decide(contract_approval_id(10), alice.clone(), Withdraw)
+        .await
+        .is_some());
+    created_approval(request_contract_approval(store, 14, &carol, &base, &numbered(14)).await);
+
+    // An approval lapses: it admits nothing, is not listed, and its slot is
+    // free again.
+    assert!(decide(contract_approval_id(11), bob.clone(), Approve)
+        .await
+        .is_some());
+    backdoor.expire(&contract_approval_id(11)).await;
+    assert_eq!(
+        claim(base.clone(), contract_etag(&numbered(11))).await,
+        None
+    );
+    assert!(store
+        .get(&contract_approval_id(11))
+        .await
+        .expect("read")
+        .is_none_or(|record| record.summary.expired));
+    let listed = store.list().await.expect("list");
+    assert!(listed
+        .iter()
+        .all(|summary| summary.approval_id != contract_approval_id(11)));
+    created_approval(request_contract_approval(store, 15, &alice, &base, &numbered(15)).await);
+    backdoor.expire(&contract_approval_id(15)).await;
+    assert_eq!(
+        decide(contract_approval_id(15), bob.clone(), Approve).await,
+        None
+    );
+
+    // Closed requests are pruned to a bound, whatever happens to open ones.
+    let kept = u32::try_from(POLICY_APPROVAL_CLOSED_KEPT).expect("a small bound");
+    for index in 100..(100 + kept + 5) {
+        created_approval(request_contract_approval(store, index, &alice, &base, &candidate).await);
+        assert!(decide(contract_approval_id(index), alice.clone(), Withdraw)
+            .await
+            .is_some());
+    }
+    created_approval(request_contract_approval(store, 99, &alice, &base, &candidate).await);
+    let listed = store.list().await.expect("list");
+    let closed = listed
+        .iter()
+        .filter(|summary| {
+            !matches!(
+                summary.state,
+                PolicyApprovalState::Pending | PolicyApprovalState::Approved
+            )
+        })
+        .count();
+    assert_eq!(closed, kept as usize);
+    assert!(listed
+        .iter()
+        .any(|summary| summary.approval_id == contract_approval_id(13)));
+
+    // A stored candidate that is not what its ETag names is never served.
+    backdoor.tamper(&contract_approval_id(99)).await;
+    assert_eq!(
+        store
+            .get(&contract_approval_id(99))
+            .await
+            .expect_err("a tampered candidate fails closed")
+            .kind(),
+        RepositoryErrorKind::InvalidData
+    );
+}
+
+struct SqliteApprovalBackdoor {
+    path: PathBuf,
+}
+
+#[async_trait::async_trait]
+impl PolicyApprovalBackdoor for SqliteApprovalBackdoor {
+    async fn expire(&self, approval_id: &str) {
+        let changed = rusqlite::Connection::open(&self.path)
+            .and_then(|db| {
+                db.execute(
+                    "UPDATE policy_approvals
+                     SET created_at = created_at - 7200, expires_at = expires_at - 7200
+                     WHERE approval_id = ?1",
+                    [approval_id],
+                )
+            })
+            .expect("expire");
+        assert_eq!(changed, 1);
+    }
+
+    async fn tamper(&self, approval_id: &str) {
+        let other = serde_json::to_string(&contract_policy("tampered")).expect("JSON");
+        let changed = rusqlite::Connection::open(&self.path)
+            .and_then(|db| {
+                db.execute(
+                    "UPDATE policy_approvals SET candidate_json = ?2 WHERE approval_id = ?1",
+                    [approval_id, &other],
+                )
+            })
+            .expect("tamper");
+        assert_eq!(changed, 1);
+    }
+}
+
+#[tokio::test]
+async fn sqlite_policy_approval_store_satisfies_the_contract() {
+    let db = TempDb::new("approval-contract");
+    let store = SqlitePolicyApprovalStore::open(&db.path)
+        .expect("approval store should open")
+        .with_limits(CONTRACT_APPROVAL_LIMITS);
+    policy_approval_store_contract(
+        &store,
+        &SqliteApprovalBackdoor {
+            path: db.path.clone(),
+        },
+    )
+    .await;
+
+    // The table itself refuses an approval by the person who asked, for a
+    // writer that is not this store.
+    let refused = rusqlite::Connection::open(&db.path)
+        .expect("open")
+        .execute(
+            "UPDATE policy_approvals
+             SET state = 'approved', decided_by_issuer = requested_by_issuer,
+                 decided_by_subject = requested_by_subject, decided_at = 1
+             WHERE approval_id = ?1",
+            [contract_approval_id(99)],
+        )
+        .expect_err("the table should refuse it");
+    assert!(refused.to_string().contains("CHECK"), "{refused}");
+}
+
+#[test]
+fn policy_approval_ids_have_one_exact_shape() {
+    assert!(is_policy_approval_id(&contract_approval_id(1)));
+    for invalid in [
+        "",
+        "pa_",
+        "pa_0123456789abcdef0123456789abcde",
+        "pa_0123456789ABCDEF0123456789ABCDEF",
+        "pd_0123456789abcdef0123456789abcdef",
+        "pa_0123456789abcdef0123456789abcdeg",
+    ] {
+        assert!(!is_policy_approval_id(invalid), "{invalid:?}");
     }
 }
 
@@ -6138,6 +6544,7 @@ pub(crate) mod postgres_audit_tests {
 
     fn token_request(scopes: &[&str]) -> CreateTokenRequest {
         CreateTokenRequest {
+            name: None,
             scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
             created_by: "contract-actor".to_owned(),
             expires_at: None,
@@ -7870,6 +8277,7 @@ pub(crate) mod postgres_audit_tests {
         let refused = store
             .create(
                 CreateTokenRequest {
+                    name: None,
                     scopes: vec!["admin:tokens:read".to_owned()],
                     created_by: "x".repeat(600),
                     expires_at: None,
@@ -10501,6 +10909,7 @@ pub(crate) mod postgres_audit_tests {
         let expired = store
             .create(
                 CreateTokenRequest {
+                    name: None,
                     expires_at: Some("2000-01-01T00:00:00Z".to_owned()),
                     ..token_request(&["a"])
                 },
@@ -10930,6 +11339,83 @@ pub(crate) mod postgres_audit_tests {
             )),
             "store errors classify without leaking query values: {commit_error}"
         );
+    }
+
+    // ------------------------------------------------------------------
+    // Policy change approvals
+    // ------------------------------------------------------------------
+
+    struct PostgresApprovalBackdoor {
+        pool: deadpool_postgres::Pool,
+    }
+
+    #[async_trait::async_trait]
+    impl super::PolicyApprovalBackdoor for PostgresApprovalBackdoor {
+        async fn expire(&self, approval_id: &str) {
+            let changed = self
+                .pool
+                .get()
+                .await
+                .expect("backdoor checkout")
+                .execute(
+                    "UPDATE greengateway.policy_approvals
+                     SET created_at = created_at - interval '2 hours',
+                         expires_at = expires_at - interval '2 hours'
+                     WHERE approval_id = $1",
+                    &[&approval_id],
+                )
+                .await
+                .expect("expire");
+            assert_eq!(changed, 1);
+        }
+
+        async fn tamper(&self, approval_id: &str) {
+            let other = serde_json::to_string(&super::contract_policy("tampered")).expect("JSON");
+            let changed = self
+                .pool
+                .get()
+                .await
+                .expect("backdoor checkout")
+                .execute(
+                    "UPDATE greengateway.policy_approvals SET candidate_json = $2
+                     WHERE approval_id = $1",
+                    &[&approval_id, &other],
+                )
+                .await
+                .expect("tamper");
+            assert_eq!(changed, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn postgres_policy_approval_store_satisfies_the_contract() {
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let _guard = DATABASE.lock().await;
+        let database = create_test_database(&admin_dsn).await;
+        let (store, pool) = migrated_policy_store(&database).await;
+        let approvals = store
+            .approval_store()
+            .with_limits(super::CONTRACT_APPROVAL_LIMITS);
+        super::policy_approval_store_contract(
+            &approvals,
+            &PostgresApprovalBackdoor { pool: pool.clone() },
+        )
+        .await;
+
+        // An approval is not authority: nothing above advanced the security
+        // revision or wrote the outbox.
+        assert_eq!(
+            store
+                .revision_source()
+                .current()
+                .await
+                .expect("revision read"),
+            0
+        );
+        assert_eq!(count_rows(&pool, "security_outbox").await, 0);
     }
 
     // ------------------------------------------------------------------

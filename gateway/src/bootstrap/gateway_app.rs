@@ -339,6 +339,25 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
             .map(storage::SqlitePolicyEvidenceRunStore::open)
             .transpose()?
             .map(|store| Arc::new(store) as Arc<dyn storage::PolicyEvidenceRunStore>);
+    // Requests for a second person's approval of a policy change live beside
+    // the history the same way: migration 39's table in cluster mode, and a
+    // `policy_approvals` table in the history database standalone. A database
+    // that cannot be opened fails startup.
+    #[cfg(feature = "postgres")]
+    let policy_approval_store: Option<Arc<dyn storage::PolicyApprovalStore>> =
+        match build_overrides.pg_policy.as_ref() {
+            Some(seed) => Some(Arc::new(seed.store.approval_store())),
+            None => policy_history_sqlite_path(&config)
+                .map(storage::SqlitePolicyApprovalStore::open)
+                .transpose()?
+                .map(|store| Arc::new(store) as Arc<dyn storage::PolicyApprovalStore>),
+        };
+    #[cfg(not(feature = "postgres"))]
+    let policy_approval_store: Option<Arc<dyn storage::PolicyApprovalStore>> =
+        policy_history_sqlite_path(&config)
+            .map(storage::SqlitePolicyApprovalStore::open)
+            .transpose()?
+            .map(|store| Arc::new(store) as Arc<dyn storage::PolicyApprovalStore>);
     // The stored policy test suite (issue #243) lives beside the policy
     // history the same way: migration 29's tables in cluster mode, and a
     // `policy_test_suite_versions` table in the history database standalone.
@@ -1264,6 +1283,8 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
         ),
         test_suite_store: policy_test_suite_store,
         analysis_suppression_store,
+        approval_store: policy_approval_store,
+        policy_approval_required: config.policy_approval_required,
         policy_tests_required: config.policy_tests_required,
         #[cfg(feature = "postgres")]
         control_plane: policy_control_plane,

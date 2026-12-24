@@ -252,6 +252,7 @@ impl Producers {
         self.tokens
             .create(
                 CreateTokenRequest {
+                    name: None,
                     scopes: vec!["admin:tokens:read".to_owned()],
                     created_by: "creating-admin".to_owned(),
                     expires_at: None,
@@ -883,6 +884,7 @@ async fn a_keyed_token_change_is_redelivered_identically_after_a_crash_before_th
         .tokens
         .create_with_operation(
             CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:tokens:read".to_owned()],
                 created_by: "keyed-token-admin".to_owned(),
                 expires_at: None,
@@ -1303,6 +1305,7 @@ async fn capacity_exhaustion_refuses_the_mutation_and_commits_nothing() {
     let store = Arc::new(PostgresAuthorityEventStore::new(pool.clone()));
     store.configure_capacity(3).await.expect("capacity applies");
     let request = || CreateTokenRequest {
+        name: None,
         scopes: vec!["admin:tokens:read".to_owned()],
         created_by: "creating-admin".to_owned(),
         expires_at: None,
@@ -1705,6 +1708,7 @@ async fn a_refused_evidence_write_rolls_the_mutation_back_and_is_counted_once() 
     let editing = ChangeActor::for_test("editing-admin");
     let command = ChangeActor::system("operator:revoke-jwt");
     let request = || CreateTokenRequest {
+        name: None,
         scopes: vec!["admin:tokens:read".to_owned()],
         created_by: "creating-admin".to_owned(),
         expires_at: None,

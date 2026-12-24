@@ -294,7 +294,7 @@ fn new_policy_draft_id() -> Option<String> {
     Some(format!("{POLICY_DRAFT_ID_PREFIX}{}", hex::encode(random)))
 }
 
-fn rfc3339_from_unix(seconds: i64) -> Option<String> {
+pub(super) fn rfc3339_from_unix(seconds: i64) -> Option<String> {
     OffsetDateTime::from_unix_timestamp(seconds)
         .ok()?
         .format(&Rfc3339)
@@ -567,6 +567,8 @@ pub(super) fn commit_refusal_reason(refusal: PolicyCommitRefusal) -> &'static st
         }
         PolicyCommitRefusal::RequiredTestsFailed => POLICY_TESTS_REQUIRED_FAILED_REASON,
         PolicyCommitRefusal::RequiredTestsUnavailable => POLICY_TESTS_UNAVAILABLE_REASON,
+        PolicyCommitRefusal::ApprovalRequired => POLICY_APPROVAL_REQUIRED_REASON,
+        PolicyCommitRefusal::ApprovalsUnavailable => POLICY_APPROVALS_UNAVAILABLE_REASON,
         PolicyCommitRefusal::Failed => "policy_commit_failed",
     }
 }
@@ -602,7 +604,7 @@ fn within_candidate_bound(candidate: &rbac::Policy) -> ResponseResult<()> {
     }
 }
 
-fn emit_policy_draft_event(
+pub(super) fn emit_policy_draft_event(
     state: &PolicyAdminState,
     parts: &http::request::Parts,
     principal: &auth::Principal,
