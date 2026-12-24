@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+// Print a bearer token for the local development stack (docker-compose.dev.yml).
+// It is signed with the key scripts/init-dev-jwks.mjs generated on this machine,
+// so no gateway but that stack accepts it.
+import { randomUUID, sign } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { parseArgs } from 'node:util';
+
+const USAGE = `Usage: node scripts/dev-token.mjs [--role admin|reader] [--hours N]
+
+Prints a token for the local development stack: paste it into the admin UI, or
+send it as "Authorization: Bearer <token>". Run scripts/init-dev-jwks.mjs first.
+
+  --role   Role in dev/policy.json. Default: admin
+  --hours  Hours until the token expires, 1 to 24. Default: 8`;
+
+function fail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+let options;
+try {
+  options = parseArgs({
+    options: {
+      role: { type: 'string', default: 'admin' },
+      hours: { type: 'string', default: '8' },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+  }).values;
+} catch (error) {
+  fail(`${error.message}\n\n${USAGE}`);
+}
+if (options.help) {
+  console.log(USAGE);
+  process.exit(0);
+}
+const hours = Number(options.hours);
+if (!Number.isInteger(hours) || hours < 1 || hours > 24) fail('--hours must be a whole number from 1 to 24.');
+if (!['admin', 'reader'].includes(options.role)) fail('--role must be admin or reader.');
+
+const key = await readFile(new URL('../dev/jwks/generated/dev-signing-key.pem', import.meta.url)).catch(() =>
+  fail('No development signing key yet. Run: node scripts/init-dev-jwks.mjs'));
+
+const now = Math.floor(Date.now() / 1000);
+const subject = `${options.role}-dev-user`;
+const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+const input = [
+  encode({ alg: 'RS256', typ: 'JWT', kid: 'greengateway-dev-jwks-2026-07-03' }),
+  encode({
+    iss: 'https://greengateway.dev.local',
+    aud: 'greengateway-dev',
+    sub: subject,
+    email: `${subject}@greengateway.dev.local`,
+    iat: now,
+    exp: now + hours * 3600,
+    jti: randomUUID(),
+    roles: [options.role],
+  }),
+].join('.');
+console.log(`${input}.${sign('RSA-SHA256', Buffer.from(input), key).toString('base64url')}`);

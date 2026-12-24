@@ -65,7 +65,7 @@ async fn admin_session_oidc_contract_preserves_csrf_origins_prefix_and_listener_
         if split {
             config.admin_listen_addr = Some("127.0.0.1:0".parse().unwrap());
         }
-        for route in ["login", "callback", "logout", "config"] {
+        for route in ["login", "callback", "logout", "config", "session"] {
             config
                 .auth_exempt_paths
                 .push(format!("{PREFIX}/auth/{route}"));
@@ -112,6 +112,7 @@ async fn admin_session_oidc_contract_preserves_csrf_origins_prefix_and_listener_
                     "storage":"standalone_memory", "completion_mode":"cookie",
                     "login_url":format!("{PREFIX}/auth/login"),
                     "completion_url":format!("{PREFIX}/auth/callback"),
+                    "token_url":format!("{PREFIX}/auth/session"),
                     "logout_url":format!("{PREFIX}/auth/logout"),
                     "max_age_seconds":60
                 }
@@ -571,7 +572,7 @@ async fn the_admin_session_routes_refuse_an_idempotency_key_and_change_nothing()
     config.csrf_cookie_name = "ops_csrf".to_owned();
     config.csrf_header_name = "x-ops-csrf".to_owned();
     config.egress_deny_private_ips = false;
-    for route in ["login", "callback", "logout", "config"] {
+    for route in ["login", "callback", "logout", "config", "session"] {
         config
             .auth_exempt_paths
             .push(format!("{PREFIX}/auth/{route}"));
@@ -710,4 +711,222 @@ async fn the_admin_session_routes_refuse_an_idempotency_key_and_change_nothing()
     assert_eq!(read.status(), StatusCode::UNAUTHORIZED);
     oidc.finish();
     token_endpoint.abort();
+}
+
+/// Without a login provider a pasted token begins the session. The token
+/// stays on the server, the exchange needs the exact origin and the CSRF pair
+/// even with a valid token, and a refused token gets nothing.
+#[tokio::test]
+async fn a_pasted_token_begins_a_session_without_a_login_provider() {
+    const LOCAL_ORIGIN: &str = "http://localhost:8080";
+    const CSRF: &str = "fixture-csrf-token";
+    let policy = TempPolicyFile::new(
+        &json!({
+            "schema_version":"0.1.0", "default_action":"deny",
+            "roles":{"admin":{"permissions":["admin:status:read"]}},
+            "routes":[
+                {"methods":["GET"], "path_prefix":"/v1/admin/status", "permission":"admin:status:read"}
+            ]
+        })
+        .to_string(),
+    );
+    let mut config = test_config(Vec::new());
+    configure_test_jwt_provider(&mut config, spawn_test_jwks_server().await);
+    config.egress_deny_private_ips = false;
+    config.policy_file = Some(policy.path.to_string_lossy().into_owned());
+    config.gateway_public_url = Some(format!("{LOCAL_ORIGIN}/"));
+    config.admin_session = Some(auth::admin_session::AdminSessionConfig {
+        storage: auth::admin_session::AdminSessionStorage::StandaloneMemory,
+        ttl: Duration::from_secs(60),
+        idle_timeout: Duration::from_secs(60),
+        max_entries: 8,
+    });
+    for route in ["logout", "config", "session"] {
+        let path = format!("/v1/admin/auth/{route}");
+        config.auth_exempt_paths.push(path.clone());
+        config.rbac_exempt_paths.push(path);
+    }
+    let capture = audit::sink::tests::CaptureSink::new();
+    let apps = gateway_app_with_process_started_at(
+        config,
+        PrometheusBuilder::new().build_recorder().handle(),
+        audit::AuditLog::new(Arc::new(capture.clone()) as Arc<dyn audit::AuditSink>),
+        test_audit_event_sender(),
+        Instant::now(),
+    )
+    .expect("sessions for pasted tokens need no login provider");
+    let GatewayApp::Unified(router) = apps.http else {
+        panic!("the app should be unified");
+    };
+
+    let get = |path: &str, cookies: &str| {
+        router.clone().oneshot(
+            Request::builder()
+                .uri(path)
+                .header(header::COOKIE, cookies)
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let version = get("/version", "").await.unwrap();
+    let version: Value =
+        serde_json::from_slice(&to_bytes(version.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(version["admin_login_configured"], false);
+    assert_eq!(
+        version["admin_session"],
+        json!({
+            "storage":"standalone_memory", "completion_mode":"cookie",
+            "token_url":"/v1/admin/auth/session",
+            "logout_url":"/v1/admin/auth/logout",
+            "max_age_seconds":60
+        })
+    );
+    // The login pair is neither served nor exempt.
+    let login = get("/v1/admin/auth/login", "").await.unwrap();
+    assert_eq!(login.status(), StatusCode::UNAUTHORIZED);
+
+    let token = signed_token("admin-operator", &["admin"]);
+    let exchange = |token: Option<&str>, origin: &str, csrf: Option<&str>| {
+        let mut builder = Request::builder()
+            .method(Method::POST)
+            .uri("/v1/admin/auth/session")
+            .header(header::COOKIE, format!("csrf_token={CSRF}"))
+            .header(header::ORIGIN, origin)
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(token) = token {
+            builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        if let Some(csrf) = csrf {
+            builder = builder.header("x-csrf-token", csrf);
+        }
+        router
+            .clone()
+            .oneshot(builder.body(Body::from("{}")).unwrap())
+    };
+    for (token, origin, csrf, expected) in [
+        (
+            Some(token.as_str()),
+            "http://127.0.0.1:8080",
+            Some(CSRF),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            Some(token.as_str()),
+            LOCAL_ORIGIN,
+            None,
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            Some(token.as_str()),
+            LOCAL_ORIGIN,
+            Some("other"),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            Some("not-a-token"),
+            LOCAL_ORIGIN,
+            Some(CSRF),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (None, LOCAL_ORIGIN, Some(CSRF), StatusCode::UNAUTHORIZED),
+    ] {
+        let refused = exchange(token, origin, csrf).await.unwrap();
+        assert_eq!(refused.status(), expected, "{origin} {csrf:?}");
+        assert!(refused
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .all(|cookie| !cookie.to_str().unwrap().contains("session")));
+    }
+
+    let issued = exchange(Some(&token), LOCAL_ORIGIN, Some(CSRF))
+        .await
+        .unwrap();
+    assert_eq!(issued.status(), StatusCode::OK);
+    assert_eq!(issued.headers()[header::CACHE_CONTROL], "no-store");
+    let session = issued
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|cookie| cookie.to_str().unwrap().to_owned())
+        .find(|cookie| cookie.starts_with("__Host-ggw-admin-session-"))
+        .expect("a session cookie");
+    for attribute in ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"] {
+        assert!(session.contains(attribute), "{attribute}");
+    }
+    assert!(!session.contains(&token));
+    let body = to_bytes(issued.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({"authenticated": true, "expires_in": 60})
+    );
+
+    // The cookie alone now signs in, as after a reload.
+    let cookies = format!("{}; csrf_token={CSRF}", session.split(';').next().unwrap());
+    let status = get("/v1/admin/status", &cookies).await.unwrap();
+    assert_eq!(status.status(), StatusCode::OK);
+
+    assert_eventually(Duration::from_secs(1), || {
+        let reasons: Vec<_> = capture
+            .events()
+            .into_iter()
+            .filter(|event| event.payload["phase"] == "token_session")
+            .map(|event| event.payload["reason"].as_str().unwrap().to_owned())
+            .collect();
+        reasons
+            == [
+                "invalid_origin_or_csrf",
+                "invalid_origin_or_csrf",
+                "invalid_origin_or_csrf",
+                "access_token_rejected",
+                "missing_token",
+                "session_issued",
+            ]
+    });
+    for event in capture.events() {
+        assert!(!serde_json::to_string(&event).unwrap().contains(&token));
+    }
+
+    let logout = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/v1/admin/auth/logout")
+                .header(header::COOKIE, &cookies)
+                .header("x-csrf-token", CSRF)
+                .header(header::ORIGIN, LOCAL_ORIGIN)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+    let status = get("/v1/admin/status", &cookies).await.unwrap();
+    assert_eq!(status.status(), StatusCode::UNAUTHORIZED);
+}
+
+/// The compiler refuses this configuration first; the composition root does
+/// not rely on it.
+#[tokio::test]
+async fn sessions_for_pasted_tokens_refuse_to_start_without_an_origin() {
+    let mut config = test_config(Vec::new());
+    configure_test_jwt_provider(&mut config, spawn_test_jwks_server().await);
+    config.egress_deny_private_ips = false;
+    config.admin_session = Some(auth::admin_session::AdminSessionConfig {
+        storage: auth::admin_session::AdminSessionStorage::StandaloneMemory,
+        ttl: Duration::from_secs(60),
+        idle_timeout: Duration::from_secs(60),
+        max_entries: 8,
+    });
+    let error = gateway_app_with_process_started_at(
+        config,
+        PrometheusBuilder::new().build_recorder().handle(),
+        test_audit_log(),
+        test_audit_event_sender(),
+        Instant::now(),
+    )
+    .err()
+    .expect("no origin, no sessions");
+    assert!(error.to_string().contains("GATEWAY_PUBLIC_URL"));
 }

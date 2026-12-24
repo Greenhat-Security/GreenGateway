@@ -37,6 +37,16 @@ describe('pathCaseGap', () => {
       .toBe('/api/Admin/users');
   });
 
+  it.each([
+    ['/admin', '/ADMIN', '/admin', '/ADMIN'],
+    ['/admin/**', '/ADMIN/keys', '/admin/keys', '/ADMIN/keys'],
+    ['/admin/*', '/**/keys', '/admin/keys', '/Admin/keys'],
+    ['/admin/**', '/*/{id}/keys', '/admin/example/keys', '/Admin/example/keys'],
+  ])('gives a path that the allow rule does match: %s and %s', (path, allowed, denied, passes) => {
+    expect(pathCaseGap(policy([deny(path), allow(allowed)]), 0))
+      .toEqual({ denied, passes, through: { kind: 'rule', id: 'allow' } });
+  });
+
   it('names a route above the denied path, and not one beside it', () => {
     const routes = [{ path_prefix: '/orders', permission: 'o' }, { path_prefix: '/api/', permission: 'api:read' }];
     expect(pathCaseGap(policy([deny('/api/admin/**')], { routes }), 0)).toEqual({

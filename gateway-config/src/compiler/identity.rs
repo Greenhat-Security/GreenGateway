@@ -39,7 +39,7 @@ use super::{
     parse_optional_string, parse_optional_var, parse_var,
     stage::{Checked, Findings, Provenance, RawInput},
     validate_admin_login_provider, validate_jwks_max_key_age, validate_positive_bounded_u64,
-    validate_positive_u64, validate_positive_usize, AuthMode, AuthProviderConfig,
+    validate_positive_u64, validate_positive_usize, AuthMode, AuthProviderConfig, AuthProviderType,
     ADMIN_LOGIN_PENDING_MAX_ENTRIES, ADMIN_LOGIN_PENDING_MAX_PER_IP, ADMIN_LOGIN_PENDING_TTL_SECS,
     ADMIN_LOGIN_PROVIDER, ADMIN_PREFIX, ADMIN_SESSION_IDLE_TIMEOUT_SECS, ADMIN_SESSION_MAX_ENTRIES,
     ADMIN_SESSION_MODE, ADMIN_SESSION_TTL_SECS, AUTH_COOKIE_NAME, AUTH_ENABLED, AUTH_EXEMPT_PATHS,
@@ -862,7 +862,17 @@ fn validate(
         .as_ref()
         .map(|session| session.storage.as_str())
     {
-        if admin_login_provider.is_none()
+        // Without a login provider only a pasted token can begin a session.
+        // It then needs a JWT provider to judge the token, and a public URL
+        // to name the one origin a session is issued to.
+        let begins_from_pasted_tokens = admin_session
+            .as_ref()
+            .is_some_and(|session| session.storage == AdminSessionStorage::StandaloneMemory)
+            && gateway_public_url.is_some()
+            && auth_providers
+                .iter()
+                .any(|provider| provider.provider_type == AuthProviderType::Jwt);
+        if (admin_login_provider.is_none() && !begins_from_pasted_tokens)
             || !auth_enabled
             || auth_mode != AuthMode::Required
             || !csrf_enabled
@@ -870,7 +880,7 @@ fn validate(
             findings.refuse(
                 CSRF_EXEMPT_PATHS,
                 ConfigRule::AdminSessionRequirements,
-                format!("{ADMIN_SESSION_MODE}={mode} requires {ADMIN_LOGIN_PROVIDER}, {AUTH_ENABLED}=true, {AUTH_MODE}=required and {CSRF_ENABLED}=true"),
+                format!("{ADMIN_SESSION_MODE}={mode} requires {ADMIN_LOGIN_PROVIDER} (or, with standalone_memory, a JWT provider and {GATEWAY_PUBLIC_URL}), {AUTH_ENABLED}=true, {AUTH_MODE}=required and {CSRF_ENABLED}=true"),
             );
         }
         if let Some(provider) = auth_providers

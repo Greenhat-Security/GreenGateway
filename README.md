@@ -119,6 +119,14 @@ Open the admin UI:
 http://localhost:8080/admin
 ```
 
+Sign in by pasting a token. This prints one for the local stack, with the admin role:
+
+```sh
+node scripts/dev-token.mjs
+```
+
+[Your first sign-in token](docs/first-token.md) covers other setups.
+
 Generate sample authenticated traffic:
 
 ```sh

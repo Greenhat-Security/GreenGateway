@@ -30,12 +30,13 @@ import {
   AdminAuthDiscoverySource,
   AdminSessionOffer,
   createAdminAuthDiscovery,
-  isJsonRecord,
 } from './lib/adminAuthDiscovery';
+import { beginTokenSession, isSessionIssued, revokeAdminSession, type TokenSessionOutcome } from './lib/tokenSession';
 import {
   CapabilityDetail,
   CapabilityInventoryView,
 } from './views/CapabilityInventoryView';
+import { FirstTokenHelp } from './views/FirstTokenHelp';
 import { DASHBOARD, Icon, NAV_GROUPS, pageForPath, type NavItem } from './navigation';
 import { ClusterView } from './views/ClusterView';
 import { ConnectionDetail } from './views/ConnectionDetail';
@@ -95,6 +96,16 @@ const SIGN_OUT: Record<SignOutReason, { heading: string; message: string; status
     message: 'The gateway did not accept that token. It may be mistyped or expired.',
     status: 'The gateway did not accept that token. It may be mistyped or expired.',
   },
+};
+
+const IN_THIS_TAB = 'The token is active in this tab until reload.';
+
+/** Why a pasted token could not be kept for after a reload. */
+const NOT_KEPT: Record<Exclude<TokenSessionOutcome, 'kept'>, string> = {
+  refused: `${IN_THIS_TAB} The gateway keeps no session for it.`,
+  origin: `${IN_THIS_TAB} To stay signed in after one, open this console at the gateway’s configured public address.`,
+  'no-cookie': `${IN_THIS_TAB} This browser did not keep the session cookie, which needs HTTPS.`,
+  unavailable: `${IN_THIS_TAB} The gateway could not start a session; save the token again to retry.`,
 };
 
 function AdminSessionExpired() {
@@ -400,6 +411,7 @@ function Dashboard({
       authRefreshKey={authRefreshKey}
       authCompletionStatus={authCompletionStatus}
       authDiscovery={authDiscovery}
+      signedIn={signedIn}
     />
   );
 
@@ -436,10 +448,12 @@ function TokenPanel({
   authRefreshKey,
   authCompletionStatus,
   authDiscovery,
+  signedIn,
 }: {
   authRefreshKey: number;
   authCompletionStatus: string | null;
   authDiscovery: AdminAuthDiscoverySource;
+  signedIn: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [hasToken, setHasToken] = useState(() => getMemoryToken() !== null);
@@ -449,6 +463,9 @@ function TokenPanel({
   const [discovery, setDiscovery] = useState<AdminAuthDiscovery | null>(null);
   const [discoveryAttempt, setDiscoveryAttempt] = useState(0);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [keepSignedIn, setKeepSignedIn] = useState(true);
+  const [starting, setStarting] = useState(false);
+  const busy = loggingOut || starting;
   const session = discovery?.kind === 'cookie' ? discovery.session : null;
   const ssoConfigured = discovery?.kind === 'bearer' && discovery.loginConfigured;
   // Without an answer, a session cookie may still authenticate this tab, so
@@ -459,6 +476,10 @@ function TokenPanel({
   // An offered cookie session is the default; bearer mode is entered only by
   // an explicit switch or by saving a token.
   const cookieMode = session !== null && !bearerSelected;
+  const sso = session?.sso ?? null;
+  // Without SSO a pasted token begins the session, so the form stays until
+  // there is one.
+  const showTokenForm = !cookieMode || (sso === null && !signedIn);
 
   useEffect(() => subscribeAdminSession((event) => {
     if (event.kind !== 'identity' && event.kind !== 'unauthenticated') return;
@@ -496,12 +517,43 @@ function TokenPanel({
     setStatus(authCompletionStatus);
   }, [authRefreshKey, authCompletionStatus]);
 
+  async function startSession(value: string, tokenUrl: string) {
+    const selection = getCredentialSelection();
+    // Hiding the page drops credentials, and this one with them.
+    let hidden = false;
+    const hide = () => { hidden = true; };
+    window.addEventListener('pagehide', hide);
+    setStarting(true);
+    setStatus('Signing in');
+    try {
+      const outcome = await beginTokenSession(value, tokenUrl);
+      if (hidden || selection !== getCredentialSelection()) return;
+      if (outcome === 'kept') {
+        clearMemoryToken();
+        setHasToken(false);
+        setStatus('Signed in. You stay signed in after a reload until you log out or the session expires.');
+      } else {
+        setMemoryToken(value);
+        setHasToken(true);
+        setStatus(NOT_KEPT[outcome]);
+      }
+    } finally {
+      window.removeEventListener('pagehide', hide);
+      setStarting(false);
+    }
+  }
+
   function saveToken(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = inputRef.current?.value.trim() ?? '';
     // Keep the input uncontrolled: a credential must never become a value
     // attribute or be repopulated from the active in-memory credential.
     if (inputRef.current) inputRef.current.value = '';
+    if (value && keepSignedIn && session?.tokenUrl) {
+      setVisible(false);
+      void startSession(value, session.tokenUrl);
+      return;
+    }
     // An empty save in explicit bearer mode must not resume the cookie session.
     if (value || session === null) {
       setMemoryToken(value);
@@ -568,7 +620,7 @@ function TokenPanel({
     <button
       type="button"
       className="secondary-button"
-      disabled={loggingOut}
+      disabled={busy}
       onClick={() => { void logOut(); }}
     >
       {loggingOut ? 'Logging out' : 'Log out'}
@@ -578,9 +630,17 @@ function TokenPanel({
   return (
     <section className="panel token-panel" aria-labelledby="token-heading">
       <div className="section-heading">
-        <h2 id="token-heading">{cookieMode ? 'SSO session' : 'Bearer token'}</h2>
+        <h2 id="token-heading">
+          {!cookieMode ? 'Bearer token' : sso ? 'SSO session' : signedIn ? 'Admin session' : 'Sign in with a token'}
+        </h2>
       </div>
-      {cookieMode ? (
+      {cookieMode && !sso ? (
+        <p className="body-copy">
+          {signedIn
+            ? 'You are signed in with a session cookie that page scripts cannot read. It lasts across reloads until you log out or it expires.'
+            : 'Paste a bearer token to sign in. The gateway can swap it for a session cookie, so the token is never stored in this browser.'}
+        </p>
+      ) : cookieMode ? (
         <p className="body-copy">
           Sign in with SSO to use an HttpOnly session cookie that page scripts
           cannot read. It lasts across reloads until logout or session expiry.
@@ -588,14 +648,17 @@ function TokenPanel({
       ) : (
         <p className="body-copy">
           Paste a bearer token for this tab. It stays in memory and is lost on
-          reload, navigation away, or session expiry. Admin requests send it as an Authorization header.
+          reload, navigation away, or session expiry{session?.tokenUrl ? ', unless you stay signed in' : ''}.
+          Admin requests send it as an Authorization header.
         </p>
       )}
 
-      {session ? (
+      {session && !sso ? (
+        cookieMode && signedIn ? <div className="sso-login-row">{logOutButton}</div> : null
+      ) : sso ? (
         <div className="sso-login-row">
           {cookieMode ? (
-            <a className="secondary-button" href={session.loginUrl}>
+            <a className="secondary-button" href={sso.loginUrl}>
               Log in with SSO
             </a>
           ) : null}
@@ -603,7 +666,7 @@ function TokenPanel({
           <button
             type="button"
             className="secondary-button"
-            disabled={loggingOut}
+            disabled={busy}
             onClick={switchCredentialMode}
           >
             {cookieMode ? 'Use bearer token' : 'Use SSO session'}
@@ -611,7 +674,7 @@ function TokenPanel({
         </div>
       ) : discoveryUnavailable ? (
         <div className="sso-login-row">
-          <button type="button" className="secondary-button" disabled={loggingOut} onClick={retryDiscovery}>
+          <button type="button" className="secondary-button" disabled={busy} onClick={retryDiscovery}>
             Retry sign-in options
           </button>
           {bearerSelected ? null : logOutButton}
@@ -624,7 +687,7 @@ function TokenPanel({
         </div>
       ) : null}
 
-      {cookieMode ? null : (
+      {showTokenForm ? (
         <form className="token-form" onSubmit={saveToken}>
           <label htmlFor="admin-token" className="field-label">
             Token
@@ -643,26 +706,39 @@ function TokenPanel({
               aria-controls="admin-token" onClick={() => setVisible(!visible)}>
               {visible ? 'Hide token' : 'Show token'}
             </button>
-            <button type="submit" className="primary-button" disabled={loggingOut}>
+            <button type="submit" className="primary-button" disabled={busy}>
               Save
             </button>
             <button
               type="button"
               className="secondary-button"
-              disabled={loggingOut}
+              disabled={busy}
               onClick={clearToken}
             >
               Clear
             </button>
           </div>
+          {session?.tokenUrl ? (
+            <label className="token-keep">
+              <input
+                type="checkbox"
+                checked={keepSignedIn}
+                disabled={busy}
+                onChange={(event) => setKeepSignedIn(event.target.checked)}
+              />
+              <span>Keep me signed in after a reload</span>
+            </label>
+          ) : null}
         </form>
-      )}
+      ) : null}
 
       <div className="token-state" role="status" aria-live="polite">
         <span className={hasToken ? 'state-dot saved' : 'state-dot'} />
         <span>
           {status ??
-            (cookieMode
+            (cookieMode && !sso
+              ? signedIn ? 'Admin requests use the session cookie.' : 'You are not signed in.'
+              : cookieMode
               ? 'Admin requests use the SSO session cookie when signed in.'
               : hasToken
                 ? 'A token is active in this tab until reload.'
@@ -671,6 +747,9 @@ function TokenPanel({
                   : 'No bearer token is active in this tab.')}
         </span>
       </div>
+      {showTokenForm && !signedIn && !hasToken ? (
+        <FirstTokenHelp sessions={discovery === null || discoveryUnavailable ? null : Boolean(session?.tokenUrl)} />
+      ) : null}
     </section>
   );
 }
@@ -730,7 +809,9 @@ async function completeAuthFromFragment(
         Accept: 'application/json',
       });
       addCsrfHeader(headers, 'POST');
-      const url = session?.completionUrl ?? adminApiUrl('/auth/callback');
+      // A session without SSO has no completion; the gateway would answer 404.
+      if (session && !session.sso) throw new Error('SSO completion failed');
+      const url = session?.sso?.completionUrl ?? adminApiUrl('/auth/callback');
       assertAdminRequestOrigin(url);
       const response = await fetch(url, {
         method: 'POST',
@@ -805,7 +886,7 @@ async function applyCookieCompletion(
     // An unreadable success may still have set the cookie.
   }
   // This body carries no credential, and no token field is read from it.
-  const completed = isCookieCompletionResponse(body);
+  const completed = isSessionIssued(body);
   if (completed && selection === getCredentialSelection()) {
     adminIdentityChanged();
     return { status: 'Signed in with SSO. The session cookie lasts until logout or session expiry.' };
@@ -823,39 +904,6 @@ async function applyCookieCompletion(
   return completed
     ? { status: 'SSO completion discarded because the session changed. Start sign-in again.' }
     : { status: 'SSO sign-in did not complete. Start sign-in again.' };
-}
-
-/**
- * Ends the gateway session this browser holds whatever the tab's credential
- * mode: same-origin cookies and the CSRF header, never an Authorization
- * header, and no change to the tab's memory credentials.
- */
-async function revokeAdminSession(logoutUrl: string): Promise<boolean> {
-  try {
-    assertAdminRequestOrigin(logoutUrl);
-    const headers = new Headers({ Accept: 'application/json' });
-    addCsrfHeader(headers, 'POST');
-    const response = await fetch(logoutUrl, {
-      method: 'POST',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      redirect: 'error',
-      headers,
-    });
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
-
-function isCookieCompletionResponse(value: unknown): boolean {
-  return (
-    isJsonRecord(value) &&
-    value.authenticated === true &&
-    typeof value.expires_in === 'number' &&
-    Number.isSafeInteger(value.expires_in) &&
-    value.expires_in > 0
-  );
 }
 
 function NotFoundPage() {

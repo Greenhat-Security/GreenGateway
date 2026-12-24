@@ -70,8 +70,14 @@ pub(super) struct VersionResponse {
 pub(super) struct AdminSessionCapabilities {
     pub(super) storage: &'static str,
     pub(super) completion_mode: &'static str,
-    pub(super) login_url: String,
-    pub(super) completion_url: String,
+    /// Both absent without `ADMIN_LOGIN_PROVIDER`: only a pasted token can
+    /// begin a session then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) login_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) completion_url: Option<String>,
+    /// Exchanges a pasted bearer token for a session.
+    pub(super) token_url: String,
     pub(super) logout_url: String,
     pub(super) max_age_seconds: u64,
 }

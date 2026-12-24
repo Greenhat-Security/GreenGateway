@@ -840,7 +840,9 @@ fn admin_session_requires_https_bounded_config_and_exact_origin() {
         CSRF_HEADER
     )
     .is_ok());
-    assert!(build(valid.clone(), "http://localhost", CSRF_HEADER).is_err());
+    assert!(build(valid.clone(), "http://management.example.test", CSRF_HEADER).is_err());
+    // A loopback host is a secure context without TLS.
+    assert!(build(valid.clone(), "http://localhost:8080", CSRF_HEADER).is_ok());
     assert!(build(valid.clone(), "https://management.example.test", "").is_err());
     let mut longer_idle = valid.clone();
     longer_idle.idle_timeout = valid.ttl + Duration::from_secs(1);

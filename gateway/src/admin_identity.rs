@@ -23,6 +23,8 @@ pub(super) async fn admin_session_csrf_audit_middleware(
         Some("completion")
     } else if path == format!("/v1{}/auth/logout", config.admin_prefix) {
         Some("logout")
+    } else if path == format!("/v1{}/auth/session", config.admin_prefix) {
+        Some("token_session")
     } else {
         None
     };
@@ -56,7 +58,7 @@ pub(super) async fn admin_session_csrf_audit_middleware(
 /// active identity, credentials, cookie values or identity-provider addresses.
 pub(super) async fn admin_auth_config_endpoint(State(state): State<AdminAuthState>) -> Response {
     record_request("/v1/admin/auth/config");
-    Json(json!({"bearer_completion": true, "admin_session": state.session_capabilities()}))
+    Json(json!({"bearer_completion": state.login.is_some(), "admin_session": state.session_capabilities()}))
         .into_response()
 }
 
@@ -65,12 +67,14 @@ pub(super) async fn admin_auth_login_endpoint(
     request: AxumRequest,
 ) -> Response {
     record_request(ADMIN_AUTH_LOGIN_ROUTE);
+    let Some(login) = &state.login else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let (parts, _) = request.into_parts();
     let source_ip =
         client_ip::canonical_client_ip(&parts.headers, &parts.extensions, &state.client_ip_policy);
 
-    match state
-        .login
+    match login
         .begin_login(&client_ip::client_limit_key(&source_ip))
         .await
     {
@@ -173,6 +177,9 @@ pub(super) async fn admin_auth_completion_endpoint(
     Json(params): Json<AdminAuthCompletionParams>,
 ) -> Response {
     record_request(ADMIN_AUTH_CALLBACK_ROUTE);
+    let Some(login) = &state.login else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     // The double-submit token a cookie completion binds its session to, and
     // the CSRF cookie it sets again so the token lives as long as the
     // session. Both are settled before anything is consumed or issued.
@@ -186,13 +193,7 @@ pub(super) async fn admin_auth_completion_endpoint(
             )
                 .into_response();
         };
-        session_csrf = middleware::csrf::admin_session_csrf_token(&state.csrf, &parts.headers)
-            .filter(|token| middleware::auth::safe_cookie_value(token))
-            .and_then(|token| {
-                middleware::csrf::session_bound_cookie(&state.csrf, token, sessions.ttl_seconds())
-                    .ok()
-                    .map(|cookie| (token.to_owned(), cookie))
-            });
+        session_csrf = session_csrf_binding(&state, sessions, &parts.headers);
         if !sessions.origin_matches(&parts.headers) || session_csrf.is_none() {
             state.record(&parts, "session", "denied", "invalid_origin_or_csrf");
             return (
@@ -202,7 +203,7 @@ pub(super) async fn admin_auth_completion_endpoint(
                 .into_response();
         }
     }
-    let origin = state.login.redirect_origin();
+    let origin = login.redirect_origin();
     if origin.is_empty()
         || parts
             .headers
@@ -235,8 +236,7 @@ pub(super) async fn admin_auth_completion_endpoint(
             .into_response();
     }
 
-    let mut response = match state
-        .login
+    let mut response = match login
         .exchange_code(&params.code, &params.state, &binding)
         .await
     {
@@ -248,16 +248,7 @@ pub(super) async fn admin_auth_completion_endpoint(
                 {
                     Ok(issued) => {
                         state.record(&parts, "session", "accepted", "session_issued");
-                        let mut response =
-                            Json(json!({"authenticated": true, "expires_in": issued.expires_in}))
-                                .into_response();
-                        response
-                            .headers_mut()
-                            .append(header::SET_COOKIE, issued.cookie);
-                        response
-                            .headers_mut()
-                            .append(header::SET_COOKIE, csrf_cookie);
-                        response
+                        session_issued_response(issued, csrf_cookie)
                     }
                     Err(auth::AuthError::InvalidSession(_)) => {
                         state.record(&parts, "session", "denied", "access_token_rejected");
@@ -310,6 +301,85 @@ pub(super) async fn admin_auth_completion_endpoint(
     };
     state.set_browser_cookie(&mut response, "", 0);
     response
+}
+
+/// The double-submit token a new session binds to, and the CSRF cookie set
+/// again so the token lives as long as the session. `None` when the request
+/// does not present exactly one matching pair.
+fn session_csrf_binding(
+    state: &AdminAuthState,
+    sessions: &auth::admin_session::AdminSessions,
+    headers: &HeaderMap,
+) -> Option<(String, HeaderValue)> {
+    let token = middleware::csrf::admin_session_csrf_token(&state.csrf, headers)
+        .filter(|token| middleware::auth::safe_cookie_value(token))?;
+    let cookie =
+        middleware::csrf::session_bound_cookie(&state.csrf, token, sessions.ttl_seconds()).ok()?;
+    Some((token.to_owned(), cookie))
+}
+
+fn session_issued_response(
+    issued: auth::admin_session::IssuedSession,
+    csrf_cookie: HeaderValue,
+) -> Response {
+    let mut response =
+        Json(json!({"authenticated": true, "expires_in": issued.expires_in})).into_response();
+    let headers = response.headers_mut();
+    headers.append(header::SET_COOKIE, issued.cookie);
+    headers.append(header::SET_COOKIE, csrf_cookie);
+    response
+}
+
+/// Exchange a pasted bearer token for a session, so a reload keeps the
+/// operator signed in while the token itself stays out of browser storage.
+/// The route is authentication-exempt because the session's own authority
+/// judges the token here, and every later request judges it again; it
+/// enforces the same exact Origin and CSRF pair as a cookie completion.
+pub(super) async fn admin_auth_token_session_endpoint(
+    State(state): State<AdminAuthState>,
+    parts: http::request::Parts,
+) -> Response {
+    const PHASE: &str = "token_session";
+    record_request("/v1/admin/auth/session");
+    let Some(sessions) = &state.sessions else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some((csrf, csrf_cookie)) = session_csrf_binding(&state, sessions, &parts.headers)
+        .filter(|_| sessions.origin_matches(&parts.headers))
+    else {
+        state.record(&parts, PHASE, "denied", "invalid_origin_or_csrf");
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "invalid_origin_or_csrf"})),
+        )
+            .into_response();
+    };
+    let Some(token) = middleware::bearer::bearer_token(&parts.headers) else {
+        state.record(&parts, PHASE, "denied", "missing_token");
+        return unauthorized();
+    };
+    match sessions
+        .issue_for_presented_token(token.to_owned(), &parts.headers, &csrf)
+        .await
+    {
+        Ok(issued) => {
+            state.record(&parts, PHASE, "accepted", "session_issued");
+            session_issued_response(issued, csrf_cookie)
+        }
+        Err(auth::AuthError::InvalidSession(_)) => {
+            state.record(&parts, PHASE, "denied", "access_token_rejected");
+            unauthorized()
+        }
+        Err(auth::AuthError::Upstream(_)) => {
+            state.record(
+                &parts,
+                PHASE,
+                "unavailable",
+                "session_authority_unavailable",
+            );
+            service_unavailable("admin session authority is unavailable")
+        }
+    }
 }
 
 /// Idempotent local session termination. This route is authentication-exempt

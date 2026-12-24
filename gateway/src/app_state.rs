@@ -872,7 +872,8 @@ pub(super) struct ToolAdminState {
 
 #[derive(Clone)]
 pub(super) struct AdminAuthState {
-    pub(super) login: auth::OidcLoginState,
+    /// Absent when sessions are issued for pasted tokens only.
+    pub(super) login: Option<auth::OidcLoginState>,
     pub(super) sessions: Option<Arc<auth::admin_session::AdminSessions>>,
     pub(super) csrf: middleware::csrf::CsrfConfig,
     pub(super) audit: audit::AuditLog,
@@ -888,8 +889,15 @@ impl AdminAuthState {
             .map(|sessions| AdminSessionCapabilities {
                 storage: sessions.storage().as_str(),
                 completion_mode: "cookie",
-                login_url: format!("{}auth/login", sessions.api_prefix),
-                completion_url: format!("{}auth/callback", sessions.api_prefix),
+                login_url: self
+                    .login
+                    .as_ref()
+                    .map(|_| format!("{}auth/login", sessions.api_prefix)),
+                completion_url: self
+                    .login
+                    .as_ref()
+                    .map(|_| format!("{}auth/callback", sessions.api_prefix)),
+                token_url: format!("{}auth/session", sessions.api_prefix),
                 logout_url: format!("{}auth/logout", sessions.api_prefix),
                 max_age_seconds: sessions.ttl_seconds(),
             })
@@ -915,8 +923,14 @@ impl AdminAuthState {
         ));
     }
 
+    fn uses_secure_cookie(&self) -> bool {
+        self.login
+            .as_ref()
+            .is_none_or(auth::OidcLoginState::uses_secure_cookie)
+    }
+
     pub(super) fn cookie_name(&self) -> String {
-        let prefix = if self.login.uses_secure_cookie() {
+        let prefix = if self.uses_secure_cookie() {
             "__Host-"
         } else {
             ""
@@ -946,7 +960,7 @@ impl AdminAuthState {
     pub(super) fn set_browser_cookie(&self, response: &mut Response, value: &str, max_age: u64) {
         // Host-only and prefix-isolated; HTTPS uses __Host- to prevent cookie
         // injection from sibling subdomains. HTTP is for local development.
-        let secure = if self.login.uses_secure_cookie() {
+        let secure = if self.uses_secure_cookie() {
             "; Secure"
         } else {
             ""

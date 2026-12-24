@@ -48,40 +48,73 @@ function patternLiterals(prefix: string): Segment[] | null {
 
 const foldCase = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
+/** The first letter of `text` in the other case. */
+const respelled = (text: string) => text.replace(/[A-Za-z]/, (letter) =>
+  letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase());
+
+/** One segment of the example: as `denied` has it, and as `admitting` takes it. */
+type Step = { denied: string; passes: string; respell: boolean };
+
 /**
- * Whether some path matches `admitting` and matches `denied` only once letter
- * case is ignored. Walks both patterns together; `differs` records that a
- * literal of `denied` was spelled another way.
+ * An example of a path that matches `admitting`, and matches `denied` only
+ * once letter case is ignored; null when there is none. Walks both patterns
+ * together, shortest first; `differs` records that a literal of `denied` is or
+ * can be spelled another way.
  */
-function admitsAnotherSpelling(denied: Segment[], admitting: Segment[]): boolean {
+function anotherSpelling(denied: Segment[], admitting: Segment[]): { denied: string; passes: string } | null {
   const seen = new Set<string>();
-  const pending: Array<[number, number, boolean]> = [[0, 0, false]];
-  while (pending.length > 0) {
-    const [d, a, differs] = pending.pop()!;
+  const pending: Array<{ d: number; a: number; differs: boolean; steps: Step[] }> =
+    [{ d: 0, a: 0, differs: false, steps: [] }];
+  for (const { d, a, differs, steps } of pending) {
     const key = `${d}/${a}/${differs}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const from = denied[d];
     const to = admitting[a];
     if (from === undefined && to === undefined) {
-      if (differs) return true;
+      if (differs) return spell(steps);
       continue;
     }
+    // Both take anything from here on.
+    if (differs && from?.kind === 'any' && to?.kind === 'any'
+      && d === denied.length - 1 && a === admitting.length - 1) {
+      return spell([...steps, { denied: '…', passes: '…', respell: false }]);
+    }
     // `**` may match no further segment.
-    if (from?.kind === 'any') pending.push([d + 1, a, differs]);
-    if (to?.kind === 'any') pending.push([d, a + 1, differs]);
+    if (from?.kind === 'any') pending.push({ d: d + 1, a, differs, steps });
+    if (to?.kind === 'any') pending.push({ d, a: a + 1, differs, steps });
     if (!from || !to || from.kind === 'never' || to.kind === 'never') continue;
     // Both take one path segment; `**` stays where it is.
-    const next = [d + (from.kind === 'any' ? 0 : 1), a + (to.kind === 'any' ? 0 : 1)] as const;
+    const take = (step: Step, changes: boolean) => pending.push({
+      d: d + (from.kind === 'any' ? 0 : 1),
+      a: a + (to.kind === 'any' ? 0 : 1),
+      differs: differs || changes,
+      steps: [...steps, step],
+    });
     if (from.kind !== 'literal') {
-      if (from.kind !== 'any' || to.kind !== 'any') pending.push([...next, differs]);
+      const word = to.kind === 'literal' ? to.text : 'example';
+      if (from.kind !== 'any' || to.kind !== 'any') take({ denied: word, passes: word, respell: false }, false);
     } else if (to.kind === 'literal') {
-      if (foldCase(from.text) === foldCase(to.text)) pending.push([...next, differs || from.text !== to.text]);
+      if (foldCase(from.text) === foldCase(to.text)) {
+        take({ denied: from.text, passes: to.text, respell: false }, from.text !== to.text);
+      }
     } else {
-      pending.push([...next, differs || /[A-Za-z]/.test(from.text)]);
+      const respell = /[A-Za-z]/.test(from.text);
+      take({ denied: from.text, passes: from.text, respell }, respell);
     }
   }
-  return false;
+  return null;
+}
+
+/** Both spellings, changing one letter unless a literal already differs. */
+function spell(steps: Step[]): { denied: string; passes: string } {
+  const target = steps.some((step) => step.denied !== step.passes)
+    ? -1
+    : steps.map((step) => step.respell).lastIndexOf(true);
+  return {
+    denied: `/${steps.map((step) => step.denied).join('/')}`,
+    passes: `/${steps.map((step, index) => index === target ? respelled(step.passes) : step.passes).join('/')}`,
+  };
 }
 
 /** A rule that applies to every caller and every path `denied` can match. */
@@ -104,21 +137,6 @@ function methodsOverlap(left: string[], right: string[]): boolean {
   return right.some((method) => names.has(method.trim().toUpperCase()));
 }
 
-/** An example path, and the same path with one letter's case changed. */
-function exampleSpellings(denied: Segment[], keep: Segment[]): [string, string] {
-  const words = denied.map((segment) =>
-    segment.kind === 'literal' ? segment.text : segment.kind === 'any' ? '…' : 'example');
-  // Change the last literal the admitting pattern does not itself spell out.
-  const spelled = new Set(keep.flatMap((segment) => segment.kind === 'literal' ? [segment.text] : []));
-  const literals = denied.flatMap((segment, index) =>
-    segment.kind === 'literal' && /[A-Za-z]/.test(segment.text) ? [index] : []);
-  const target = literals.filter((index) => !spelled.has(words[index])).at(-1) ?? literals.at(-1)!;
-  const changed = words.map((word, index) => index !== target ? word
-    : word.replace(/[A-Za-z]/, (letter) =>
-      letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase()));
-  return [`/${words.join('/')}`, `/${changed.join('/')}`];
-}
-
 /**
  * The first thing in `policy` that lets another spelling of a path past the
  * deny rule at `index`, in the order the gateway asks: rules, routes, default.
@@ -134,11 +152,6 @@ export function pathCaseGap(policy: PolicyDocument, index: number): PathCaseGap 
   if (rule.path === adminApi || rule.path.startsWith(`${adminApi}/`)) return null;
   const methods = rule.methods ?? [];
 
-  const gap = (keep: Segment[], through: PathCaseGap['through']): PathCaseGap => {
-    const [example, passes] = exampleSpellings(denied, keep);
-    return { denied: example, passes, through };
-  };
-
   for (const [position, other] of policy.rules.entries()) {
     if (position === index || other.enabled === false || other.tool_name || !other.path) continue;
     const segments = patternSegments(other.path);
@@ -151,17 +164,17 @@ export function pathCaseGap(policy: PolicyDocument, index: number): PathCaseGap 
       }
       continue;
     }
-    if (methodsOverlap(methods, other.methods ?? []) && admitsAnotherSpelling(denied, segments)) {
-      return gap(segments, { kind: 'rule', id: policyRuleId(other, position) });
-    }
+    const example = methodsOverlap(methods, other.methods ?? []) && anotherSpelling(denied, segments);
+    if (example) return { ...example, through: { kind: 'rule', id: policyRuleId(other, position) } };
   }
   for (const route of policyRoutes(policy)) {
     const segments = prefixSegments(route.path_prefix);
-    if (segments && methodsOverlap(methods, route.methods) && admitsAnotherSpelling(denied, segments)) {
-      return gap(segments, { kind: 'route', pathPrefix: route.path_prefix, permission: route.permission });
+    const example = segments && methodsOverlap(methods, route.methods) && anotherSpelling(denied, segments);
+    if (example) {
+      return { ...example, through: { kind: 'route', pathPrefix: route.path_prefix, permission: route.permission } };
     }
   }
-  return policy.default_action === 'allow' || policy.enforcement_mode === 'shadow'
-    ? gap([], { kind: 'default' })
-    : null;
+  const example = (policy.default_action === 'allow' || policy.enforcement_mode === 'shadow')
+    && anotherSpelling(denied, [{ kind: 'any' }]);
+  return example ? { ...example, through: { kind: 'default' } } : null;
 }

@@ -381,6 +381,33 @@ input[type="radio"] {
   background: var(--gh-sys-danger-subtle);
 }
 
+.token-form .token-keep {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+}
+
+.token-help {
+  margin-top: 16px;
+  color: var(--gh-sys-fg-muted);
+  font-size: var(--gh-type-body-sm);
+}
+
+.token-help summary {
+  width: fit-content;
+  color: var(--gh-sys-fg);
+  cursor: pointer;
+}
+
+.token-help ul {
+  display: grid;
+  gap: 8px;
+  max-width: 72ch;
+  margin: 12px 0;
+  padding-left: 20px;
+}
+
 .token-state {
   display: flex;
   min-height: 24px;

@@ -40,6 +40,10 @@ const UNAVAILABLE: &str = "admin session authority is unavailable";
 /// The largest access token a session holds, in bytes.
 pub const MAX_ACCESS_TOKEN_BYTES: usize = 32_768;
 
+/// How long the login a pasted token is exchanged under may stay pending. The
+/// exchange grants it in the same request.
+const PRESENTED_TOKEN_LOGIN_TTL: Duration = Duration::from_secs(30);
+
 const PURPOSE_SESSION: &str = "session";
 const PURPOSE_BINDING: &str = "binding";
 const PURPOSE_CSRF: &str = "csrf";
@@ -195,10 +199,25 @@ impl fmt::Debug for IssuedSession {
     }
 }
 
+/// 256 random bits, hex-encoded and wiped on drop.
+fn random_secret() -> Result<Zeroizing<String>, AuthError> {
+    let mut random = Zeroizing::new([0u8; 32]);
+    getrandom::fill(random.as_mut_slice())
+        .map_err(|_| AuthError::Upstream(UNAVAILABLE.to_owned()))?;
+    Ok(Zeroizing::new(hex::encode(*random)))
+}
+
 /// Methods that change nothing: they need no exact origin and no CSRF
 /// binding.
 pub fn is_safe_method(method: &Method) -> bool {
     matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+}
+
+/// An HTTPS origin, or a loopback origin for local use: browsers treat a
+/// loopback host as a secure context, and the cookie is `Secure` either way,
+/// so one that does not simply never stores the session.
+fn session_origin_allowed(origin: &str) -> bool {
+    gateway_config::compiler::identity_endpoint_allowed(origin, true)
 }
 
 impl AdminSessions {
@@ -211,7 +230,7 @@ impl AdminSessions {
         csrf_header: &str,
     ) -> Result<Self, AuthError> {
         if !config.is_valid()
-            || !origin.starts_with("https://")
+            || !session_origin_allowed(&origin)
             || !authority.supports_bearer()
             || csrf_header.is_empty()
         {
@@ -280,6 +299,33 @@ impl AdminSessions {
         binding: &str,
         csrf: &str,
     ) -> Result<IssuedSession, AuthError> {
+        let (token, principal) = self.accepted(token, csrf).await?;
+        self.grant(token, principal, headers, binding, csrf).await
+    }
+
+    /// Issue a session for a bearer token the operator pasted. There is no
+    /// login transaction to bind it to, so this makes one that only this
+    /// request knows. The authority judges the token first: a refused token
+    /// takes no place in the bounded login registry.
+    pub async fn issue_for_presented_token(
+        &self,
+        token: String,
+        headers: &HeaderMap,
+        csrf: &str,
+    ) -> Result<IssuedSession, AuthError> {
+        let (token, principal) = self.accepted(token, csrf).await?;
+        let binding = random_secret()?;
+        self.begin_login(&binding, PRESENTED_TOKEN_LOGIN_TTL, headers)
+            .await?;
+        self.grant(token, principal, headers, &binding, csrf).await
+    }
+
+    /// The identity the authority reads from `token`, before any session.
+    async fn accepted(
+        &self,
+        token: String,
+        csrf: &str,
+    ) -> Result<(Zeroizing<String>, Principal), AuthError> {
         let token = Zeroizing::new(token);
         if token.is_empty() || token.len() > MAX_ACCESS_TOKEN_BYTES || csrf.is_empty() {
             return Err(AuthError::InvalidSession(INVALID.to_owned()));
@@ -288,9 +334,18 @@ impl AdminSessions {
             .authority
             .validate_session(&SessionCredential::Bearer(token.to_string()))
             .await?;
-        let mut random = [0u8; 32];
-        getrandom::fill(&mut random).map_err(|_| AuthError::Upstream(UNAVAILABLE.to_owned()))?;
-        let value = Zeroizing::new(hex::encode(random));
+        Ok((token, principal))
+    }
+
+    async fn grant(
+        &self,
+        token: Zeroizing<String>,
+        principal: Principal,
+        headers: &HeaderMap,
+        binding: &str,
+        csrf: &str,
+    ) -> Result<IssuedSession, AuthError> {
+        let value = random_secret()?;
         let cookie = self.cookie(&value, self.ttl_seconds())?;
         let grant = SessionGrant {
             #[cfg(feature = "postgres")]
