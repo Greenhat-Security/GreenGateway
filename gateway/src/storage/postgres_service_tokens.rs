@@ -67,6 +67,7 @@ use crate::authority_events::caller_operation::{
 use super::{
     log_classified,
     postgres::{checkout, timed_operation, CheckoutClass},
+    postgres_answered::autocommit_operation,
     postgres_outage::{DatabaseOutage, OutageRetry},
     postgres_policy::SecurityRevisionSource,
     RepositoryError, RepositoryErrorKind, ServiceTokenStore,
@@ -186,7 +187,7 @@ impl PostgresServiceTokenStore {
 
     async fn verify_hash(&self, token_hash: &str) -> Result<TokenVerification, RepositoryError> {
         let client = checkout(&self.pool, CheckoutClass::CredentialCheck).await?;
-        timed_operation(OPERATION_VERIFY, async {
+        autocommit_operation(OPERATION_VERIFY, &client, async {
             // One statement decides validity and records use. The guard is
             // in the WHERE, so a revoke that committed first leaves nothing
             // for this to touch: the revoked row can never be "resurrected"
