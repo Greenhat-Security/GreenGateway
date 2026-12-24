@@ -65,6 +65,52 @@ test('defaults to an advertised cookie session and keeps bearer mode explicit', 
   expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: [], session: [] });
 });
 
+test('swaps a pasted token for a session that a reload keeps', async ({ page }) => {
+  const token = `test-${randomUUID()}`;
+  const session = `test-${randomUUID()}`;
+  const { login_url: _login, completion_url: _completion, ...withoutSso } = ADMIN_SESSION;
+  await page.route('**/version', (route) => route.fulfill({ json: {
+    admin_login_configured: false,
+    admin_session: { ...withoutSso, token_url: '/v1/admin/auth/session' },
+  } }));
+  const authorizations: (string | undefined)[] = [];
+  await page.route('**/v1/admin/**', async (route) => {
+    const headers = await route.request().allHeaders();
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/v1/admin/auth/session') {
+      return route.fulfill({
+        status: headers.authorization === `Bearer ${token}` ? 200 : 401,
+        json: { authenticated: true, expires_in: 3600 },
+        headers: { 'set-cookie': `gg_test_session=${session}; Path=/; HttpOnly; SameSite=Lax` },
+      });
+    }
+    authorizations.push(headers.authorization);
+    if (!headers.cookie?.includes(`gg_test_session=${session}`)) {
+      return route.fulfill({ status: 401, json: { error: 'unauthorized' } });
+    }
+    return route.fulfill({ json: path === '/v1/admin/capabilities'
+      ? { permissions: ['admin:traffic:read'] }
+      : { endpoints: [], next_cursor: null } });
+  });
+  await page.goto('/admin/');
+  await page.getByText('Where do I get a token?', { exact: true }).click();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await expect(page.getByLabel('Keep me signed in after a reload')).toBeChecked();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: path.join('.screenshots', `admin-token-session-${width}.png`), fullPage: true });
+  }
+  await page.getByLabel('Token', { exact: true }).fill(token);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 2, name: 'Admin session' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 2, name: 'Admin session' })).toBeVisible();
+  // The token went to the exchange only, and nowhere the page can read.
+  expect(authorizations.every((value) => value === undefined)).toBe(true);
+  expect((await page.content()).includes(token)).toBe(false);
+  expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: [], session: [] });
+});
+
 test('keeps a cookie sign-in whose completion answers after the first permissions rejection', async ({ page }) => {
   await page.route('**/version', (route) => route.fulfill({ json: { admin_login_configured: true, admin_session: ADMIN_SESSION } }));
   const session = `test-${randomUUID()}`;
