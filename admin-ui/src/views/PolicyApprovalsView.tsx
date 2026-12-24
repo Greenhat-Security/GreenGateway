@@ -169,13 +169,11 @@ export function PolicyApprovalsView() {
             <p>{listError}</p>
           </div>
         ) : null}
-        <div role="status">
-          {notice ? (
-            <div className="error-panel alert success">
-              <p>{notice}</p>
-            </div>
-          ) : null}
-        </div>
+        {notice ? (
+          <div className="error-panel alert success" role="status">
+            <p>{notice}</p>
+          </div>
+        ) : null}
         {actError ? (
           <div className="error-panel alert error" role="alert">
             <h3>That did not go through</h3>
