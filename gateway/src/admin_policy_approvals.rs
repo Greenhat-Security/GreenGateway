@@ -256,13 +256,20 @@ pub(super) async fn admit_policy_approval(
         tracing::error!("policy approval is required, but no approval store is configured");
         return Err(unavailable(PolicyApprovalRefusal::Unavailable.response()));
     };
-    match store.claim(live_etag, &candidate_etag).await {
+    let required = |response| refuse(PolicyCommitRefusal::ApprovalRequired, response);
+    match store
+        .claim(live_etag, &candidate_etag, request.approval_id)
+        .await
+    {
         Ok(Some(approval)) => return Ok(Some(approval)),
+        // The named request was settled since it was read.
+        Ok(None) if request.approval_id.is_some() => {
+            return Err(required(PolicyApprovalRefusal::Closed.response()))
+        }
         Ok(None) => {}
         Err(error) => return Err(unavailable(store_failed(&error))),
     }
 
-    let required = |response| refuse(PolicyCommitRefusal::ApprovalRequired, response);
     let Some(person) = approval_person(request.principal) else {
         return Err(required(approval_required_response(
             "this deployment requires a second person's approval of a policy change, and only a signed-in person can ask for it; nothing was written",
@@ -753,6 +760,7 @@ async fn policy_approval_publish(
             principal: &principal,
             caller: caller.as_ref(),
             planned: None,
+            approval_id: Some(&approval_id),
         },
         storage::DocumentAction::PolicyPublish,
         &live_policy,

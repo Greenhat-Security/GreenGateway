@@ -979,6 +979,9 @@ pub(super) struct PolicyMutationCommitContext<'a, 'guard> {
     /// The configuration change whose policy this is, when the ledger records
     /// a planned change instead of an edit (issue #242).
     pub(super) planned: Option<&'a PlannedActivation>,
+    /// The approved request this commit publishes, when it was named. Any
+    /// other commit uses whichever approval covers its change.
+    pub(super) approval_id: Option<&'a str>,
 }
 
 pub(super) enum PolicyAdminAuthzError {

@@ -4627,7 +4627,7 @@ pub(crate) async fn policy_approval_store_contract(
     };
     let claim = |base: String, candidate: String| async move {
         store
-            .claim(&base, &candidate)
+            .claim(&base, &candidate, None)
             .await
             .expect("a claim should not fail")
     };
@@ -4727,6 +4727,26 @@ pub(crate) async fn policy_approval_store_contract(
         .await
         .expect("release");
     assert_eq!(claim(base.clone(), other_etag).await, None);
+
+    // Of two approvals of one change, the named one is taken, or the oldest.
+    let shared = contract_policy("approval-shared");
+    let shared_etag = contract_etag(&shared);
+    for (index, person) in [(4, &alice), (5, &bob)] {
+        created_approval(request_contract_approval(store, index, person, &base, &shared).await);
+        assert!(decide(contract_approval_id(index), carol.clone(), Approve)
+            .await
+            .is_some());
+    }
+    for (named, taken) in [(1, None), (5, Some(5)), (5, None), (4, Some(4))] {
+        let claimed = store
+            .claim(&base, &shared_etag, Some(&contract_approval_id(named)))
+            .await
+            .expect("a claim should not fail");
+        assert_eq!(
+            claimed.map(|summary| summary.approval_id),
+            taken.map(contract_approval_id)
+        );
+    }
 
     // Quotas count open requests only.
     let numbered = |index: u32| contract_policy(&format!("approval-{index}"));

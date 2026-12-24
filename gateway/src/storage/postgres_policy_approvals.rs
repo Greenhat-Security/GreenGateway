@@ -297,6 +297,7 @@ impl PolicyApprovalStore for PostgresPolicyApprovalStore {
         &self,
         base_etag: &str,
         candidate_etag: &str,
+        approval_id: Option<&str>,
     ) -> Result<Option<PolicyApprovalSummary>, RepositoryError> {
         let client = checkout(&self.pool, CheckoutClass::ControlPlaneWrite).await?;
         timed_operation(OPERATION_CLAIM, async {
@@ -312,13 +313,14 @@ impl PolicyApprovalStore for PostgresPolicyApprovalStore {
                             SELECT approval_id FROM greengateway.policy_approvals
                             WHERE state = 'approved' AND expires_at > clock_timestamp()
                               AND base_etag = $1 AND candidate_etag = $2
+                              AND ($3::text IS NULL OR approval_id = $3)
                             ORDER BY created_at, approval_id LIMIT 1
                             FOR UPDATE
                         )
                         RETURNING {SUMMARY_COLUMNS}
                         "#
                     ),
-                    &[&base_etag, &candidate_etag],
+                    &[&base_etag, &candidate_etag, &approval_id],
                 )
                 .await
                 .map_err(|error| classify_query(error, OPERATION_CLAIM))?

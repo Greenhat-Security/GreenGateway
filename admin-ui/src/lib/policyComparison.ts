@@ -130,7 +130,11 @@ const SECTIONS: ReadonlyArray<{
     member: 'roles',
     label: 'Roles',
     absent: {},
-    compare: compareMap('Role', (role) => `Grants ${listText(role.permissions, 'nothing')}`),
+    compare: compareMap(
+      'Role',
+      (role) => `Grants ${listText(role.permissions, 'nothing')}`,
+      ['permissions'],
+    ),
   },
   {
     member: 'identity_mappings',
@@ -145,11 +149,15 @@ const SECTIONS: ReadonlyArray<{
     compare: compareMap(
       'Tool',
       (tool) =>
-        `${tool.enabled === false ? 'Turned off, ' : ''}allowed for ${
-          tool.allowed_roles === undefined
-            ? 'any role'
-            : `roles ${listText(tool.allowed_roles, 'none')}`
-        }`,
+        `May be called${principalText({
+          roles: tool.allowed_roles,
+          issuers: tool.issuers,
+          auth_methods: tool.auth_methods,
+        }).replace(', for', ' by')}${tool.enabled === false ? ', but is turned off' : ''}`,
+      // An empty list lets anyone call the tool, so only the whole sentence
+      // says what emptying one does.
+      ['enabled', 'allowed_roles', 'issuers', 'auth_methods'],
+      true,
     ),
   },
   {
@@ -315,7 +323,14 @@ function undescribed(element: JsonObject, kind: ListKind): string[] {
 }
 
 // Objects keyed by a name, whose order means nothing.
-function compareMap(noun: string, describe: (element: JsonObject) => string): Compare {
+function compareMap(
+  noun: string,
+  describe: (element: JsonObject) => string,
+  // The members `describe` speaks of.
+  described: readonly string[],
+  // Whether a change is told by its two sentences, not member by member.
+  inFull = false,
+): Compare {
   return (beforeValue, afterValue) => {
     if (sameJson(beforeValue, afterValue)) {
       return [];
@@ -328,21 +343,25 @@ function compareMap(noun: string, describe: (element: JsonObject) => string): Co
         const name = `${noun} ${visible(key)}`;
         const [had, has] = [Object.hasOwn(before, key), Object.hasOwn(after, key)];
         if (had && has) {
-          return sameJson(before[key], after[key])
-            ? []
-            : [
-                {
-                  kind: 'changed',
-                  name,
-                  before: null,
-                  after: null,
-                  details: memberDetails(asObject(before[key]), asObject(after[key]), new Set()),
-                },
-              ];
+          if (sameJson(before[key], after[key])) {
+            return [];
+          }
+          const [old, next] = [asObject(before[key]), asObject(after[key])];
+          const [was, now] = [describe(old), describe(next)];
+          const told = inFull && was !== now;
+          return [
+            {
+              kind: 'changed',
+              name,
+              before: told ? was : null,
+              after: told ? now : null,
+              details: memberDetails(old, next, new Set(told ? described : [])),
+            },
+          ];
         }
         const element = asObject(had ? before[key] : after[key]);
         const details = Object.keys(element)
-          .filter((member) => !['permissions', 'allowed_roles', 'enabled'].includes(member))
+          .filter((member) => !described.includes(member))
           .map((member) => `${memberLabel(member)}: ${jsonText(element[member])}`);
         return [
           {

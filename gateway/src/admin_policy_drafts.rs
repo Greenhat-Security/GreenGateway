@@ -1540,6 +1540,7 @@ async fn policy_draft_publish(
                     principal: &principal,
                     caller: caller.as_ref(),
                     planned: None,
+                    approval_id: None,
                 },
                 storage::DocumentAction::PolicyPublish,
                 &live_policy,

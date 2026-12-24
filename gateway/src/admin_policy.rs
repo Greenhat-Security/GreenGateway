@@ -152,6 +152,7 @@ async fn policy_put(state: PolicyAdminState, request: AxumRequest) -> Response {
             principal: &principal,
             caller: caller.as_ref(),
             planned: None,
+            approval_id: None,
         },
         storage::DocumentAction::PolicyPublish,
         &before_policy,
@@ -301,6 +302,7 @@ async fn policy_rollback(
             principal: &principal,
             caller: caller.as_ref(),
             planned: None,
+            approval_id: None,
         },
         storage::DocumentAction::PolicyRollback,
         &before_policy,
@@ -749,6 +751,7 @@ async fn policy_rule_patch(
             principal: &principal,
             caller: caller.as_ref(),
             planned: None,
+            approval_id: None,
         },
         storage::DocumentAction::PolicyRuleUpdate,
         &before_policy,
@@ -850,6 +853,7 @@ async fn policy_rule_delete(
             principal: &principal,
             caller: caller.as_ref(),
             planned: None,
+            approval_id: None,
         },
         storage::DocumentAction::PolicyRuleDelete,
         &before_policy,
@@ -949,6 +953,7 @@ async fn policy_rules_order_put(state: PolicyAdminState, request: AxumRequest) -
             principal: &principal,
             caller: caller.as_ref(),
             planned: None,
+            approval_id: None,
         },
         storage::DocumentAction::PolicyRuleReorder,
         &before_policy,
@@ -2411,6 +2416,7 @@ pub(super) async fn create_policy_rule(
             principal,
             caller,
             planned: None,
+            approval_id: None,
         },
         storage::DocumentAction::PolicyRuleCreate,
         &prepared.before_policy,
@@ -2488,6 +2494,8 @@ pub(super) struct PublicationRequest<'a> {
     pub(super) rbac_state: &'a middleware::rbac::RbacState,
     pub(super) parts: &'a http::request::Parts,
     pub(super) principal: &'a auth::Principal,
+    /// See [`PolicyMutationCommitContext::approval_id`].
+    pub(super) approval_id: Option<&'a str>,
 }
 
 /// What the cross-resource checks said about a publication that went
@@ -3069,6 +3077,7 @@ async fn commit_admitted_policy_mutation(
         rbac_state: context.rbac_state,
         parts: context.parts,
         principal: context.principal,
+        approval_id: context.approval_id,
     };
     let mut review = admit_policy_resources(
         publication,

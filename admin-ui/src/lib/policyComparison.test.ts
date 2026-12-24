@@ -92,6 +92,30 @@ describe('comparePolicies', () => {
     ]);
   });
 
+  it('says that a tool with an empty role list is open to anyone', () => {
+    const tool = { allowed_roles: ['ops'], issuers: [], max_calls: 1 };
+    const [section] = comparePolicies(
+      { tools: { deploy: tool } },
+      { tools: { deploy: { ...tool, allowed_roles: [], max_calls: 2 }, extra: { enabled: false } } },
+    );
+    expect(section.changes).toEqual([
+      {
+        kind: 'changed',
+        name: 'Tool deploy',
+        before: 'May be called by role ops',
+        after: 'May be called by anyone',
+        details: ['Max calls: was 1, now 2'],
+      },
+      {
+        kind: 'added',
+        name: 'Tool extra',
+        before: null,
+        after: 'May be called by anyone, but is turned off',
+        details: [],
+      },
+    ]);
+  });
+
   it('says where roles come from when identity mappings appear', () => {
     const mapping = { id: 'staff', issuer: 'https://idp.example', grant_roles: ['admin'] };
     const [section] = comparePolicies({}, { identity_mappings: [mapping] });

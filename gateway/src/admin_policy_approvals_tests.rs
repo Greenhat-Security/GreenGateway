@@ -477,6 +477,25 @@ async fn an_approval_is_used_once() {
     assert_eq!(states, ["pending", "published", "published"]);
 }
 
+/// When two people asked for the same change, publishing one request uses
+/// that one's approval and not the other's.
+#[tokio::test]
+async fn publishing_a_request_uses_its_own_approval() {
+    let harness = harness(true);
+    let rules = json!([rule("health", "allow")]);
+    let first = harness.ask(rules.clone()).await;
+    let (_, body) = harness.put(person("carol", "writer"), rules).await;
+    let second = filed(&body);
+    assert_ne!(first, second);
+    for id in [&first, &second] {
+        assert_eq!(harness.decide(bob(), id, "approve").await.0, StatusCode::OK);
+    }
+    assert_eq!(harness.publish(alice(), &second).await.0, StatusCode::OK);
+    for (id, state) in [(&first, "approved"), (&second, "published")] {
+        assert_eq!(harness.approval(bob(), id).await.1["state"], state);
+    }
+}
+
 /// The publish route commits what was approved, for any writer, and nothing
 /// that is not approved or no longer applies to the live policy.
 #[tokio::test]

@@ -1186,6 +1186,7 @@ async fn commit_suggestion_acceptance_standalone(
             principal,
             caller,
             planned: None,
+            approval_id: None,
         },
         storage::DocumentAction::PolicySuggestionAccept,
         acceptance.before_policy,
@@ -1670,6 +1671,7 @@ pub(super) async fn commit_suggestion_acceptance_in_cluster(
         rbac_state,
         parts,
         principal,
+        approval_id: None,
     };
     let mut review = admit_policy_resources(
         publication,

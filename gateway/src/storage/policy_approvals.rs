@@ -213,11 +213,13 @@ pub trait PolicyApprovalStore: Send + Sync {
     ) -> Result<Option<PolicyApprovalSummary>, RepositoryError>;
 
     /// Take one approved, unexpired request for exactly this replacement and
-    /// mark it published. `None` means there is none.
+    /// mark it published: the one `approval_id` names, or else the oldest.
+    /// `None` means there is none.
     async fn claim(
         &self,
         base_etag: &str,
         candidate_etag: &str,
+        approval_id: Option<&str>,
     ) -> Result<Option<PolicyApprovalSummary>, RepositoryError>;
 
     /// Put a claimed request back to approved, for a commit that wrote
@@ -557,6 +559,7 @@ impl SqlitePolicyApprovalStore {
         &self,
         base_etag: &str,
         candidate_etag: &str,
+        approval_id: Option<&str>,
     ) -> Result<Option<PolicyApprovalSummary>, RepositoryError> {
         let now = now_unix();
         self.connection_guard()
@@ -567,11 +570,12 @@ impl SqlitePolicyApprovalStore {
                          SELECT approval_id FROM policy_approvals
                          WHERE state = 'approved' AND expires_at > ?1
                            AND base_etag = ?2 AND candidate_etag = ?3
+                           AND (?4 IS NULL OR approval_id = ?4)
                          ORDER BY created_at, approval_id LIMIT 1
                      )
                      RETURNING {SUMMARY_COLUMNS}"
                 ),
-                params![now, base_etag, candidate_etag],
+                params![now, base_etag, candidate_etag, approval_id],
                 StoredSummary::from_row,
             )
             .optional()
@@ -660,13 +664,15 @@ impl PolicyApprovalStore for SqlitePolicyApprovalStore {
         &self,
         base_etag: &str,
         candidate_etag: &str,
+        approval_id: Option<&str>,
     ) -> Result<Option<PolicyApprovalSummary>, RepositoryError> {
-        let (store, base, candidate) = (
+        let (store, base, candidate, id) = (
             self.clone(),
             base_etag.to_owned(),
             candidate_etag.to_owned(),
+            approval_id.map(str::to_owned),
         );
-        run_blocking(move || store.claim_blocking(&base, &candidate)).await
+        run_blocking(move || store.claim_blocking(&base, &candidate, id.as_deref())).await
     }
 
     async fn release(&self, approval_id: &str) -> Result<(), RepositoryError> {
