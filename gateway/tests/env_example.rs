@@ -102,9 +102,10 @@ fn env_example_exempt_paths_are_not_hardcoded() {
 /// `/v1{ADMIN_PREFIX}/auth/login` and `/v1{ADMIN_PREFIX}/auth/callback` stay
 /// exempt even for an operator who supplied an explicit list. Enabling either
 /// session mode (`ADMIN_SESSION_MODE=standalone_memory` or `cluster_postgres`)
-/// also appends `/v1{ADMIN_PREFIX}/auth/config` and `/v1{ADMIN_PREFIX}/auth/logout`
-/// for pre-login discovery and logout after session expiry. Logout still
-/// enforces its own exact-origin and CSRF checks. These deliberate exceptions
+/// also appends `/v1{ADMIN_PREFIX}/auth/config`, `/v1{ADMIN_PREFIX}/auth/logout`
+/// and `/v1{ADMIN_PREFIX}/auth/session` for pre-login discovery, logout after
+/// session expiry and the exchange of a pasted token. The last two still
+/// enforce their own exact-origin and CSRF checks. These deliberate exceptions
 /// must remain visible in the operator contract.
 #[test]
 fn exempt_path_replacement_claims_disclose_the_forced_admin_auth_routes() {
@@ -152,7 +153,7 @@ fn exempt_path_replacement_claims_disclose_the_forced_admin_auth_routes() {
                  append_admin_login_exempt_paths in gateway-config/src/compiler.rs to match the claim.\n\n{block}",
                 path.display()
             );
-            for route in ["login", "callback", "config", "logout"] {
+            for route in ["login", "callback", "config", "logout", "session"] {
                 assert!(
                     block.contains(&format!("/v1{{ADMIN_PREFIX}}/auth/{route}")),
                     "{} should name the appended admin auth route {route}:\n\n{block}",

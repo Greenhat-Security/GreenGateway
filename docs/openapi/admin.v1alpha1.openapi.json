@@ -4011,6 +4011,93 @@
         }
       }
     },
+    "/v1/admin/auth/session": {
+      "post": {
+        "operationId": "beginAdminSessionWithToken",
+        "tags": [
+          "SignIn"
+        ],
+        "summary": "Exchange a bearer token for an admin session",
+        "description": "Requires no authenticated principal and no permission. Issues an admin session cookie for the bearer token in the `Authorization` header, so a browser stays signed in across a reload without storing the token. The gateway keeps the token on the server and checks it again on every request, so the session ends when the token does. The path is auth- and RBAC-exempt, so the authentication and RBAC layers do not read or verify a credential on it; ADMIN_SESSION_MODE requires AUTH_ENABLED=true. The handler verifies the token itself, with the login provider's validator, or with any JWT provider without ADMIN_LOGIN_PROVIDER; a service token is refused. The checks run in order: exactly one Origin header equal to the session origin (the origin of the login provider's redirect_uri, or of GATEWAY_PUBLIC_URL without ADMIN_LOGIN_PROVIDER) and exactly one CSRF cookie and one CSRF header with the same non-empty value (403 `invalid_origin_or_csrf`), then the token (401 `unauthorized`). The body is not read. A session named by an admin session cookie sent with the request is revoked when the new one is issued. An Idempotency-Key header is refused with 400 `idempotency_key_unsupported` before the handler. Mounted only when ADMIN_SESSION_MODE is set; cluster mode answers the same. When not mounted, the path is an unmatched admin path: a POST without an allowed Content-Type (an empty body without one included) is answered 415 by the pipeline first; then, when CSRF_ENABLED is true, a POST with neither a bearer credential nor the CSRF pair is refused with 403 `csrf token missing or invalid`; any other POST is answered 404 with AUTH_ENABLED=false; with AUTH_MODE=required, the authentication layer answers a request without a valid credential with 401 `unauthorized`.",
+        "x-greengateway-permission": null,
+        "security": [
+          {
+            "bearerAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session was issued.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The admin session cookie `__Host-ggw-admin-session-<16>=<value>; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=<ADMIN_SESSION_TTL_SECS>`, where `<16>` is the first 16 lowercase hex characters of SHA-256 of ADMIN_PREFIX and `<value>` is 64 lowercase hex characters, and the CSRF cookie set again with the request's token, `<CSRF_COOKIE_NAME>=<value>; Path=/; SameSite=Lax; Secure; Max-Age=<ADMIN_SESSION_TTL_SECS>` (with `; Domain=<CSRF_COOKIE_DOMAIN>` before `; Secure` when CSRF_COOKIE_DOMAIN is set). They come as two Set-Cookie headers. No cookie value is shown.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Pragma": {
+                "$ref": "#/components/headers/PragmaNoCache"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSessionIssued"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/SignInIdempotencyKeyUnsupported"
+          },
+          "401": {
+            "description": "No bearer token was sent, or the session's validator rejected it, or it exceeded 32768 bytes; no session was issued.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge (`Bearer`).",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^Bearer"
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Pragma": {
+                "$ref": "#/components/headers/PragmaNoCache"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/NoReferrer"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                "example": {
+                  "error": "unauthorized"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/SignInForbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/SignInUnavailable"
+          }
+        }
+      }
+    },
     "/v1/admin/auth/logout": {
       "post": {
         "operationId": "endAdminSession",
@@ -4018,7 +4105,7 @@
           "SignIn"
         ],
         "summary": "End the admin session",
-        "description": "Requires no authenticated principal and no permission. Ends this browser's admin session, so an expired or revoked session can still be cleared. The path is auth- and RBAC-exempt, so the authentication and RBAC layers do not read or verify a credential on it; ADMIN_SESSION_MODE requires AUTH_ENABLED=true. The body is not read, and an empty body needs no Content-Type. Exactly one Origin header equal to the origin of the login provider's redirect_uri, and exactly one CSRF cookie and one CSRF header with the same non-empty value, are required even with an `Authorization` header: a bearer credential satisfies only the global CSRF layer, not this check (403 `invalid_origin_or_csrf`). The session named by the admin session cookie is revoked, and the sign-in attempt bound to the binding cookie is withdrawn, so a later completion of that attempt is refused. An Idempotency-Key header is refused with 400 `idempotency_key_unsupported` before the handler. Mounted only when ADMIN_SESSION_MODE is set (which requires ADMIN_LOGIN_PROVIDER); cluster mode answers the same. When not mounted, the path is an unmatched admin path: a POST without an allowed Content-Type (an empty body without one included) is answered 415 by the pipeline first; then, when CSRF_ENABLED is true, a POST with neither a bearer credential nor the CSRF pair is refused with 403 `csrf token missing or invalid`; any other POST is answered 404 with AUTH_ENABLED=false; with AUTH_MODE=required, the authentication layer answers a request without a valid credential with 401 `unauthorized`.",
+        "description": "Requires no authenticated principal and no permission. Ends this browser's admin session, so an expired or revoked session can still be cleared. The path is auth- and RBAC-exempt, so the authentication and RBAC layers do not read or verify a credential on it; ADMIN_SESSION_MODE requires AUTH_ENABLED=true. The body is not read, and an empty body needs no Content-Type. Exactly one Origin header equal to the session origin (the origin of the login provider's redirect_uri, or of GATEWAY_PUBLIC_URL without ADMIN_LOGIN_PROVIDER), and exactly one CSRF cookie and one CSRF header with the same non-empty value, are required even with an `Authorization` header: a bearer credential satisfies only the global CSRF layer, not this check (403 `invalid_origin_or_csrf`). The session named by the admin session cookie is revoked, and the sign-in attempt bound to the binding cookie is withdrawn, so a later completion of that attempt is refused. An Idempotency-Key header is refused with 400 `idempotency_key_unsupported` before the handler. Mounted only when ADMIN_SESSION_MODE is set; cluster mode answers the same. When not mounted, the path is an unmatched admin path: a POST without an allowed Content-Type (an empty body without one included) is answered 415 by the pipeline first; then, when CSRF_ENABLED is true, a POST with neither a bearer credential nor the CSRF pair is refused with 403 `csrf token missing or invalid`; any other POST is answered 404 with AUTH_ENABLED=false; with AUTH_MODE=required, the authentication layer answers a request without a valid credential with 401 `unauthorized`.",
         "x-greengateway-permission": null,
         "security": [
           {
@@ -4069,7 +4156,7 @@
           "SignIn"
         ],
         "summary": "Get how the admin UI may complete a sign-in",
-        "description": "Requires no authenticated principal and no permission. Reports how the admin UI may complete a sign-in: a bearer completion is always offered, and `admin_session` describes the cookie session. The path is auth- and RBAC-exempt, so the authentication and RBAC layers do not read or verify a credential on it; ADMIN_SESSION_MODE requires AUTH_ENABLED=true. The handler reads no credential, and a GET needs no CSRF pair. Mounted only when ADMIN_SESSION_MODE is set (which requires ADMIN_LOGIN_PROVIDER); cluster mode answers the same, except that `storage` is `cluster_postgres`. When not mounted, the path is an unmatched admin path: 404 with AUTH_ENABLED=false; with AUTH_MODE=required, the authentication layer answers a request without a valid credential with 401 `unauthorized`.",
+        "description": "Requires no authenticated principal and no permission. Reports how the admin UI may complete a sign-in: `bearer_completion` says whether a login provider can return an access token, and `admin_session` describes the cookie session, whose `login_url` and `completion_url` are left out without ADMIN_LOGIN_PROVIDER. The path is auth- and RBAC-exempt, so the authentication and RBAC layers do not read or verify a credential on it; ADMIN_SESSION_MODE requires AUTH_ENABLED=true. The handler reads no credential, and a GET needs no CSRF pair. Mounted only when ADMIN_SESSION_MODE is set; cluster mode answers the same, except that `storage` is `cluster_postgres`. When not mounted, the path is an unmatched admin path: 404 with AUTH_ENABLED=false; with AUTH_MODE=required, the authentication layer answers a request without a valid credential with 401 `unauthorized`.",
         "x-greengateway-permission": null,
         "security": [],
         "responses": {
@@ -4104,6 +4191,7 @@
                     "completion_mode": "cookie",
                     "login_url": "/v1/admin/auth/login",
                     "completion_url": "/v1/admin/auth/callback",
+                    "token_url": "/v1/admin/auth/session",
                     "logout_url": "/v1/admin/auth/logout",
                     "max_age_seconds": 3600
                   }
@@ -10219,7 +10307,7 @@
         }
       },
       "SignInForbidden": {
-        "description": "The request is forbidden: `invalid_origin_or_csrf` (POST /auth/logout, or POST /auth/callback in cookie mode, without exactly one Origin equal to the redirect_uri origin and exactly one matching CSRF cookie and header), `invalid_origin` (POST /auth/callback with an Origin not equal to the redirect_uri origin), or `csrf token missing or invalid` (the global CSRF layer, on either POST, refused a request with neither a bearer credential nor the matching CSRF cookie and header). The CSRF layer's 403 and the Idempotency-Key 400 are answered outside the sign-in handlers and may lack Pragma, while `Referrer-Policy: no-referrer` is on every response.",
+        "description": "The request is forbidden: `invalid_origin_or_csrf` (POST /auth/logout or /auth/session, or POST /auth/callback in cookie mode, without exactly one Origin equal to the session origin and exactly one matching CSRF cookie and header), `invalid_origin` (POST /auth/callback with an Origin not equal to the redirect_uri origin), or `csrf token missing or invalid` (the global CSRF layer, on any of the POSTs, refused a request with neither a bearer credential nor the matching CSRF cookie and header). The CSRF layer's 403 and the Idempotency-Key 400 are answered outside the sign-in handlers and may lack Pragma, while `Referrer-Policy: no-referrer` is on every response.",
         "headers": {
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
@@ -12689,7 +12777,7 @@
         "properties": {
           "bearer_completion": {
             "type": "boolean",
-            "const": true
+            "description": "Whether ADMIN_LOGIN_PROVIDER is set."
           },
           "admin_session": {
             "$ref": "#/components/schemas/AdminSessionOffer"
@@ -12703,8 +12791,7 @@
         "required": [
           "storage",
           "completion_mode",
-          "login_url",
-          "completion_url",
+          "token_url",
           "logout_url",
           "max_age_seconds"
         ],
@@ -12723,11 +12810,15 @@
           },
           "login_url": {
             "type": "string",
-            "description": "`/v1{ADMIN_PREFIX}/auth/login`."
+            "description": "`/v1{ADMIN_PREFIX}/auth/login`. Absent without ADMIN_LOGIN_PROVIDER."
           },
           "completion_url": {
             "type": "string",
-            "description": "`/v1{ADMIN_PREFIX}/auth/callback`."
+            "description": "`/v1{ADMIN_PREFIX}/auth/callback`. Absent without ADMIN_LOGIN_PROVIDER."
+          },
+          "token_url": {
+            "type": "string",
+            "description": "`/v1{ADMIN_PREFIX}/auth/session`, which exchanges a pasted bearer token for a session."
           },
           "logout_url": {
             "type": "string",

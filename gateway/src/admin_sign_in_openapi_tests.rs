@@ -1,6 +1,6 @@
 //! The admin OpenAPI document's sign-in operations (issue #242, PR 12):
 //! `GET /v1{ADMIN_PREFIX}/auth/login`, `GET`/`POST .../auth/callback`,
-//! `POST .../auth/logout` and `GET .../auth/config`. The ledger and the
+//! `POST .../auth/session`, `POST .../auth/logout` and `GET .../auth/config`. The ledger and the
 //! document's own shape are held in `admin_openapi_tests.rs`; the tests below
 //! hold what the document claims about these routes.
 use super::admin_identity_app_tests::UnavailablePendingLoginBackend;
@@ -22,10 +22,11 @@ pub(super) const SIGN_IN_FAMILY_SCHEMAS: [&str; 5] = [
     "AdminSessionIssued",
 ];
 
-/// The four paths this family documents, spelled with `ADMIN_PREFIX=/admin`.
-const SIGN_IN_FAMILY_PATHS: [&str; 4] = [
+/// The five paths this family documents, spelled with `ADMIN_PREFIX=/admin`.
+const SIGN_IN_FAMILY_PATHS: [&str; 5] = [
     "/v1/admin/auth/login",
     "/v1/admin/auth/callback",
+    "/v1/admin/auth/session",
     "/v1/admin/auth/logout",
     "/v1/admin/auth/config",
 ];
@@ -33,7 +34,7 @@ const SIGN_IN_FAMILY_PATHS: [&str; 4] = [
 /// The documents' spelling of the admin API prefix.
 const DOCUMENTED_API_PREFIX: &str = "/v1/admin";
 
-/// The five sign-in operations, as `(path, method, operation)`.
+/// The six sign-in operations, as `(path, method, operation)`.
 fn sign_in_operations(document: &Value) -> Vec<(String, String, &Value)> {
     let mut found = Vec::new();
     for (path, item) in document["paths"].as_object().expect("paths") {
@@ -150,7 +151,7 @@ fn check_sign_in_example_string(text: &str, at: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks the examples of the five sign-in operations and of the components
+/// Checks the examples of the six sign-in operations and of the components
 /// they reference: the credential-bearing completion 200, the request body,
 /// the query parameters and every response header show no example, and no
 /// example string is credential-shaped.
@@ -334,7 +335,7 @@ fn the_admin_openapi_sign_in_operations_are_exactly_the_exempt_routes() {
     assert_eq!(
         documented_sign_in,
         BTreeSet::from(SIGN_IN_FAMILY_PATHS),
-        "the sign-in operations are on exactly the four sign-in paths"
+        "the sign-in operations are on exactly the five sign-in paths"
     );
 
     // "In a list" is the auth layer's matching, not string equality.
@@ -364,7 +365,7 @@ fn the_admin_openapi_sign_in_operations_are_exactly_the_exempt_routes() {
 
 /// Each sign-in operation as `(documented path, method, documented
 /// statuses)`: the routes `admin_auth_router` mounts in a session mode.
-const SIGN_IN_ROUTES: [(&str, &str, &[&str]); 5] = [
+const SIGN_IN_ROUTES: [(&str, &str, &[&str]); 6] = [
     (LOGIN, "get", &["302", "500", "503"]),
     (CALLBACK, "get", &["302", "400", "500"]),
     (
@@ -372,12 +373,14 @@ const SIGN_IN_ROUTES: [(&str, &str, &[&str]); 5] = [
         "post",
         &["200", "400", "401", "403", "422", "500", "503"],
     ),
+    (SESSION, "post", &["200", "400", "401", "403", "503"]),
     (LOGOUT, "post", &["204", "400", "403", "500", "503"]),
     (CONFIG, "get", &["200"]),
 ];
 
 const LOGIN: &str = "/v1/admin/auth/login";
 const CALLBACK: &str = "/v1/admin/auth/callback";
+const SESSION: &str = "/v1/admin/auth/session";
 const LOGOUT: &str = "/v1/admin/auth/logout";
 const CONFIG: &str = "/v1/admin/auth/config";
 
@@ -669,7 +672,7 @@ impl Login {
 /// The http login-only app is `admin_oidc_login_config` (ADMIN_PREFIX
 /// `/admin`, no session mode). The session app copies
 /// admin_session_app_tests.rs's: an https redirect_uri, `standalone_memory`,
-/// a 60-second session and the four sign-in paths exempt. A JWKS serves
+/// a 60-second session and the five sign-in paths exempt. A JWKS serves
 /// the fixture keys, so the access token passes the gateway's validator.
 async fn sign_in_app(
     admin_prefix: &'static str,
@@ -699,7 +702,7 @@ async fn sign_in_app(
         config.auth_providers[0].redirect_uri =
             Some(format!("{SESSION_ORIGIN}/v1{admin_prefix}/auth/callback"));
         config.gateway_public_url = Some("https://public.example.test/mcp".to_owned());
-        for route in ["login", "callback", "logout", "config"] {
+        for route in ["login", "callback", "session", "logout", "config"] {
             let path = format!("/v1{admin_prefix}/auth/{route}");
             config.auth_exempt_paths.push(path.clone());
             config.rbac_exempt_paths.push(path);
@@ -816,6 +819,23 @@ impl SignInApp {
                 ("origin", self.origin),
             ],
             body,
+        )
+    }
+
+    /// A token exchange carrying the login's CSRF pair and the Origin.
+    fn exchange(&self, login: &Login, authorization: &str) -> Request<Body> {
+        with_header(
+            post(
+                &self.uri("session"),
+                &[
+                    ("cookie", &login.cookies()),
+                    (CSRF_HEADER, &login.csrf),
+                    ("origin", self.origin),
+                ],
+                "{}",
+            ),
+            "authorization",
+            authorization,
         )
     }
 
@@ -1228,7 +1248,7 @@ async fn sign_in_cases(document: &Value) -> Vec<Case> {
             LOGOUT,
             "post",
             StatusCode::BAD_REQUEST,
-            Shape::Json(key_refusal),
+            Shape::Json(key_refusal.clone()),
             answer,
         )
         .outside(),
@@ -1278,6 +1298,61 @@ async fn sign_in_cases(document: &Value) -> Vec<Case> {
             answer,
         )
         .clears(&session, true),
+    );
+
+    // The token exchange: a good token, one no provider accepts, one without
+    // the CSRF pair, and one with an Idempotency-Key.
+    let bearer = format!(
+        "Bearer {}",
+        signed_token_with_issuer("admin-operator", &["admin"], &session.issuer)
+    );
+    let answer = send(&session.router, session.exchange(&login, &bearer)).await;
+    cases.push(case(
+        "a token exchange",
+        SESSION,
+        "post",
+        StatusCode::OK,
+        Shape::Valid,
+        answer,
+    ));
+    let answer = send(&session.router, session.exchange(&login, BEARER)).await;
+    cases.push(case(
+        "an exchange of a refused token",
+        SESSION,
+        "post",
+        StatusCode::UNAUTHORIZED,
+        error("unauthorized"),
+        answer,
+    ));
+    let answer = send(
+        &session.router,
+        post(
+            &session.uri("session"),
+            &[("origin", session.origin), ("authorization", &bearer)],
+            "{}",
+        ),
+    )
+    .await;
+    cases.push(case(
+        "a token exchange without the CSRF pair",
+        SESSION,
+        "post",
+        StatusCode::FORBIDDEN,
+        error("invalid_origin_or_csrf"),
+        answer,
+    ));
+    let keyed = with_header(session.exchange(&login, &bearer), "idempotency-key", &key);
+    let answer = send(&session.router, keyed).await;
+    cases.push(
+        case(
+            "a token exchange with an Idempotency-Key",
+            SESSION,
+            "post",
+            StatusCode::BAD_REQUEST,
+            Shape::Json(key_refusal),
+            answer,
+        )
+        .outside(),
     );
 
     // A login state store that cannot be consulted.
@@ -1343,8 +1418,9 @@ fn session_offer_members() -> BTreeSet<String> {
     let offer = crate::api_contracts::AdminSessionCapabilities {
         storage: "standalone_memory",
         completion_mode: "cookie",
-        login_url: String::new(),
-        completion_url: String::new(),
+        login_url: Some(String::new()),
+        completion_url: Some(String::new()),
+        token_url: String::new(),
         logout_url: String::new(),
         max_age_seconds: 0,
     };
@@ -1353,6 +1429,7 @@ fn session_offer_members() -> BTreeSet<String> {
         completion_mode: _,
         login_url: _,
         completion_url: _,
+        token_url: _,
         logout_url: _,
         max_age_seconds: _,
     } = offer.clone();
@@ -1398,6 +1475,7 @@ async fn admin_openapi_sign_in_paths_follow_a_custom_admin_prefix() {
     let body = check_answer(&document, CONFIG, "get", &config, "config").expect("a JSON body");
     assert_eq!(body["admin_session"]["login_url"], app.uri("login"));
     assert_eq!(body["admin_session"]["completion_url"], app.uri("callback"));
+    assert_eq!(body["admin_session"]["token_url"], app.uri("session"));
     assert_eq!(body["admin_session"]["logout_url"], app.uri("logout"));
 
     let (login, answer) = app.log_in().await;
@@ -1442,6 +1520,7 @@ async fn admin_openapi_sign_in_paths_follow_a_custom_admin_prefix() {
         (LOGIN, "get"),
         (CALLBACK, "get"),
         (CALLBACK, "post"),
+        (SESSION, "post"),
         (LOGOUT, "post"),
         (CONFIG, "get"),
     ] {
@@ -1534,11 +1613,13 @@ async fn the_admin_openapi_sign_in_operations_match_the_router() {
     let mut probes = vec![
         ("login", LOGIN, Method::POST),
         ("config", CONFIG, Method::POST),
+        ("session", SESSION, Method::GET),
         ("logout", LOGOUT, Method::GET),
     ];
     for (route, path) in [
         ("login", LOGIN),
         ("callback", CALLBACK),
+        ("session", SESSION),
         ("logout", LOGOUT),
         ("config", CONFIG),
     ] {
@@ -1584,7 +1665,7 @@ async fn the_admin_openapi_sign_in_operations_match_the_router() {
         let answer = send(&router, get(path, None)).await;
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "GET {path} unmounted");
     }
-    for path in [CALLBACK, LOGOUT] {
+    for path in [CALLBACK, SESSION, LOGOUT] {
         let answer = send(&router, post(path, &csrf_pair, "{}")).await;
         assert_eq!(
             answer.status,
@@ -1642,7 +1723,7 @@ async fn the_admin_openapi_sign_in_operations_match_the_router() {
         }
         // A session mode requires AUTH_ENABLED=true, so only the routes
         // mounted without one can answer with AUTH_ENABLED=false.
-        let session_only = path == LOGOUT || path == CONFIG;
+        let session_only = [SESSION, LOGOUT, CONFIG].contains(&path);
         assert_eq!(
             description.contains("the answers are the same with AUTH_ENABLED=false"),
             !session_only,

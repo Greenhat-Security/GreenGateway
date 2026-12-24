@@ -10,8 +10,8 @@ const OFFER = {
   max_age_seconds: 3600,
 };
 const SESSION = {
-  loginUrl: '/v1/admin/auth/login',
-  completionUrl: '/v1/admin/auth/callback',
+  sso: { loginUrl: '/v1/admin/auth/login', completionUrl: '/v1/admin/auth/callback' },
+  tokenUrl: null,
   logoutUrl: '/v1/admin/auth/logout',
 };
 
@@ -57,6 +57,27 @@ describe('admin session discovery', () => {
       '/v1/admin/auth/config',
       { credentials: 'omit', cache: 'no-store', redirect: 'error' },
     ]);
+  });
+
+  it('accepts a session begun with a pasted token, with or without SSO', async () => {
+    const { login_url: _login, completion_url: _completion, ...withoutSso } = OFFER;
+    const token_url = '/v1/admin/auth/session';
+    discoveryFetch(() => json({ admin_login_configured: true, admin_session: { ...OFFER, token_url } }));
+    await expect(discoverAdminAuth()).resolves.toEqual({ kind: 'cookie', session: { ...SESSION, tokenUrl: token_url } });
+
+    discoveryFetch(() => json({ admin_login_configured: false, admin_session: { ...withoutSso, token_url } }));
+    await expect(discoverAdminAuth()).resolves.toEqual({
+      kind: 'cookie', session: { ...SESSION, sso: null, tokenUrl: token_url },
+    });
+
+    for (const malformed of [
+      withoutSso,
+      { ...withoutSso, token_url: '/v1/other/auth/session' },
+      { ...withoutSso, token_url, login_url: '/v1/admin/auth/login' },
+    ]) {
+      discoveryFetch(() => json({ admin_login_configured: false, admin_session: malformed }));
+      await expect(discoverAdminAuth()).resolves.toEqual({ kind: 'unavailable' });
+    }
   });
 
   it.each([401, 403, 404])('does not read a %s from the split-listener route as "no session offered"', async (status) => {
