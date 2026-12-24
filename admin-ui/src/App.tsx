@@ -21,6 +21,7 @@ import {
   setMemoryToken,
 } from './lib/auth';
 import { adminApiUrl, adminBasePath } from './lib/config';
+import { useKeepFocus } from './lib/keepFocus';
 import { addCsrfHeader, adminFetchJson, AdminApiError, fetchAdminCapabilities } from './lib/api';
 import {
   AdminAuthDiscovery,
@@ -133,6 +134,9 @@ export function AdminShell() {
   const sidebarRef = useRef<HTMLElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useKeepFocus(contentRef);
+  const announcedPath = useRef(location.pathname);
 
   // Closing by hand returns focus to the menu button; following a link leaves
   // it to the new page.
@@ -143,6 +147,18 @@ export function AdminShell() {
   }, []);
 
   useEffect(() => { setNavOpen(false); }, [location]);
+
+  useEffect(() => {
+    document.title = `${page.title} · GreenGateway`;
+  }, [page.title]);
+
+  // A new view starts at its title, for the keyboard and for screen readers. A
+  // view that placed focus itself keeps it.
+  useEffect(() => {
+    if (navOpen || announcedPath.current === location.pathname) return;
+    announcedPath.current = location.pathname;
+    if (!contentRef.current?.contains(document.activeElement)) titleRef.current?.focus();
+  }, [location.pathname, navOpen]);
 
   // On a small screen the sidebar is a drawer over an inert page.
   useEffect(() => {
@@ -255,7 +271,7 @@ export function AdminShell() {
           </button>
           <div className="topbar-trail">
             {page.group ? <p>{page.group}</p> : null}
-            <h1>{page.title}</h1>
+            <h1 tabIndex={-1} ref={titleRef}>{page.title}</h1>
           </div>
           {unauthenticated && location.pathname !== '/' ? (
             <Link className="topbar-sign-in" to="/">
@@ -821,7 +837,8 @@ function NotFoundPage() {
         <div className="section-heading">
           <h2 id="missing-heading">Admin route not found</h2>
         </div>
-        <p className="body-copy">Choose an admin view from the menu.</p>
+        <p className="body-copy">Choose an admin view from the menu, or start from the dashboard.</p>
+        <Link className="secondary-button" to="/">Go to the dashboard</Link>
       </section>
     </main>
   );

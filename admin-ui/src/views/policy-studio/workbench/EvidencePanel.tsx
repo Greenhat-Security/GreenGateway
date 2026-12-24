@@ -184,7 +184,7 @@ export function EvidencePanel({
 
   return (
     <section className="workbench-panel">
-      <h2>Policy evidence</h2>
+      <h3>Policy evidence</h3>
       <form className="workbench-options" onSubmit={(event) => void generate(event)} onChange={discard}>
         <fieldset className="rule-fieldset workbench-options" disabled={busy}>
           <legend>Evidence source</legend>

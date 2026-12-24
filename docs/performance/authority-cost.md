@@ -20,9 +20,13 @@ authority.
 - **A checkout** is one `deadpool_postgres::Pool::get` through the shared
   boundary in [`storage/postgres.rs`](../../gateway/src/storage/postgres.rs)
   (`checkout`). It waits for a free slot when every connection is in use, then
-  either recycles an idle connection, which costs one `BEGIN; ROLLBACK` round
-  trip (`RECYCLE_STATEMENT`, sent over the simple query protocol), or opens a new one, which costs a TCP connect, TLS
-  and session startup. The wait is bounded by `DATABASE_ACQUIRE_TIMEOUT_MS`;
+  either recycles an idle connection or opens a new one, which costs a TCP
+  connect, TLS and session startup. Recycling costs one `BEGIN; ROLLBACK` round
+  trip (`RECYCLE_STATEMENT`, sent over the simple query protocol), or nothing
+  when the connection's last use was one of the prepared lookups below and the
+  server answered it within the last second: such a call commits by itself, so
+  there is no open transaction to end
+  ([`storage/postgres_answered.rs`](../../gateway/src/storage/postgres_answered.rs)). The wait is bounded by `DATABASE_ACQUIRE_TIMEOUT_MS`;
   creating and recycling are bounded by `DATABASE_CONNECT_TIMEOUT_MS`. A
   checkout that fails is classified exactly as before and refuses the caller,
   which answers `503`.
@@ -48,7 +52,8 @@ authority.
     built-in PostgreSQL type, so none of them adds a catalog lookup.
   - `BEGIN`, `COMMIT` and `ROLLBACK` go through `batch_execute`, the simple
     query protocol: **one** round trip each.
-- **The rule the tables use**, on a warm pool: one round trip per checkout
+- **The rule the tables use**, on a warm pool whose connections were idle or
+  last ran something else: one round trip per checkout
   (the recycle), one per prepared statement, two per SQL-text statement, one
   per `BEGIN` or `COMMIT`. A
   checkout that has to open a connection replaces its recycle with the connect,
@@ -74,8 +79,11 @@ operation class.
 | MCP `tools/call`, JWT carrying `jti`, tool without its own concurrency limit | 4 | 4 | 8 | `rate_limit`, `credential_check`, `revision_check`, `execution_lease` |
 | Admin policy write (`PUT /v1{ADMIN_PREFIX}/policy`), admin session over a token carrying `jti` | 5 | 12 | 24 | `rate_limit`, `credential_check`, `revision_check`, `security_state_read`, `control_plane_write` |
 
-Every statement in the first five rows is prepared, so each of those checkouts
-costs two round trips: the recycle and the execute. The admin policy write is
+The round trips are the most a warm pool costs. Every statement in the first
+five rows is prepared, so each of those checkouts costs two round trips, the
+recycle and the execute, and only the execute when the connection needs no
+recycle. Under steady traffic that is nearly always the case, and those rows
+then cost half: three round trips rather than six for a JWT carrying `jti`. The admin policy write is
 three such checkouts, one of three round trips for an SQL-text read, and one
 commit checkout of fifteen (see [Admin mutations](#admin-mutations)). With
 `AUDIT_DURABILITY=required` a request also waits for its audit commits, which
@@ -332,7 +340,8 @@ The stores time their statements in `greengateway_database_operation_seconds`
 starting once the connection is held, so a checkout that never produced one
 records nothing there. A SQL-text statement's time there covers both of its
 round trips, so an operation's floor is about two network round-trip times per
-SQL-text statement and one per prepared statement; the acquisition series' floor on a warm pool is one, the recycle.
+SQL-text statement and one per prepared statement; the acquisition series' floor on a warm pool is one, the recycle, or
+none for a connection that needs none.
 An operation is recorded when it
 finishes, so one its caller's deadline cut off mid-statement records nothing in
 the operation series. The membership store, the connectivity check and the

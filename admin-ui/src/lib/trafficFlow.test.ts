@@ -51,6 +51,13 @@ describe('traffic flow accounting', () => {
     expect(diagram.ribbons.reduce((sum, r) => sum + r.count, 0)).toBe(78);
     expect(diagram.ribbons.every(r => !/NaN|Infinity/.test(r.path))).toBe(true);
   });
+  it('leaves room for the labels of methods with hardly any requests', () => {
+    const flows = trafficFlows(['GET', 'POST', 'PUT', 'DELETE', 'PATCH'].map((method, i) => observation(method, '/a', i ? 1 : 5000)));
+    const { sources, height } = flowDiagram(flows);
+    const centers = sources.map(n => n.y + n.height / 2);
+    centers.slice(1).forEach((center, i) => expect(center - centers[i]).toBeGreaterThanOrEqual(36));
+    expect(centers[centers.length - 1] + 20).toBeLessThanOrEqual(height);
+  });
   it('uses origins and never exposes credentials, query strings, or URL paths', () => {
     expect(destinationLabel('https://fixture:placeholder@example.test/private?key=synthetic')).toBe('https://example.test');
     expect(destinationLabel('javascript:alert(1)')).toBe(UNKNOWN_DESTINATION);

@@ -59,6 +59,11 @@ pub(crate) const LOCAL_DROP_REASONS: [&str; 6] = [
 /// the sink can hold at most what the queue feeding it can hold.
 pub(crate) const AUDIT_CHANNEL_CAPACITY: usize = 8192;
 const AUDIT_CONTROL_RESERVE: usize = 8;
+
+/// How long the writer keeps gathering queued records before it commits the
+/// required ones it holds. It gathers only what is already queued, so this
+/// matters only when the queue never runs dry.
+pub(crate) const MAX_COMMIT_HOLD: Duration = Duration::from_millis(2);
 const AUDIT_NORMAL_CAPACITY: usize = AUDIT_CHANNEL_CAPACITY - AUDIT_CONTROL_RESERVE;
 
 /// The two outcomes [`record_flush_outcome`] reports, and the whole
@@ -258,19 +263,45 @@ impl AuditLog {
         let writer = thread::Builder::new()
             .name("audit-log-writer".to_owned())
             .spawn(move || {
-                while let Ok(QueuedEvent {
-                    enqueued_at,
-                    event,
-                    ack,
-                }) = rx.recv()
-                {
+                // When the oldest required record not yet committed reached
+                // the sink. Records already queued behind it join its commit
+                // instead of each taking one of their own.
+                let mut holding_since: Option<Instant> = None;
+                loop {
+                    let next = match rx.try_recv() {
+                        Ok(next) => next,
+                        Err(_) => {
+                            if holding_since.take().is_some() {
+                                sink.commit_waiting();
+                                set_in_flight(&writer_in_flight, None);
+                            }
+                            let Ok(next) = rx.recv() else { break };
+                            next
+                        }
+                    };
+                    let QueuedEvent {
+                        enqueued_at,
+                        event,
+                        ack,
+                    } = next;
                     writer_queued.fetch_sub(1, Ordering::AcqRel);
-                    set_in_flight(&writer_in_flight, Some(enqueued_at));
+                    if holding_since.is_none() {
+                        set_in_flight(&writer_in_flight, Some(enqueued_at));
+                    }
                     match ack {
-                        Some(ack) => sink.emit_durable(&event, ack),
+                        Some(ack) => {
+                            sink.emit_durable(&event, ack);
+                            holding_since.get_or_insert_with(Instant::now);
+                        }
                         None => sink.emit(&event),
                     }
-                    set_in_flight(&writer_in_flight, None);
+                    if holding_since.is_some_and(|since| since.elapsed() >= MAX_COMMIT_HOLD) {
+                        sink.commit_waiting();
+                        holding_since = None;
+                    }
+                    if holding_since.is_none() {
+                        set_in_flight(&writer_in_flight, None);
+                    }
                 }
                 // The terminal flush at shutdown, counted like every other
                 // one: a gateway whose last flush failed lost the tail of
@@ -956,6 +987,102 @@ mod tests {
             crate::metrics::AUDIT_DURABILITY_REFUSALS_TOTAL,
             &[("reason", reason)],
         )
+    }
+
+    /// Holds every required record until the writer commits, and counts the
+    /// commits. Each emit takes the next instruction from `gate`, when there
+    /// is one.
+    struct GroupingSink {
+        gate: Mutex<Option<mpsc::Receiver<()>>>,
+        emit_takes: Duration,
+        held: Mutex<Vec<DurableAck>>,
+        commits: Arc<Mutex<Vec<usize>>>,
+    }
+
+    impl AuditSink for GroupingSink {
+        fn is_durable(&self) -> bool {
+            true
+        }
+
+        fn emit(&self, _event: &AuditEvent) {
+            std::thread::sleep(self.emit_takes);
+        }
+
+        fn emit_durable(&self, event: &AuditEvent, ack: DurableAck) {
+            if let Some(gate) = self.gate.lock().unwrap().take() {
+                gate.recv().unwrap();
+            }
+            self.emit(event);
+            self.held.lock().unwrap().push(ack);
+        }
+
+        fn commit_waiting(&self) {
+            let held = std::mem::take(&mut *self.held.lock().unwrap());
+            self.commits.lock().unwrap().push(held.len());
+            for ack in held {
+                ack.stored();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn required_records_already_queued_share_one_commit() {
+        let (open, gate) = mpsc::channel();
+        let commits = Arc::new(Mutex::new(Vec::new()));
+        let audit_log = AuditLog::new_required(
+            Arc::new(GroupingSink {
+                gate: Mutex::new(Some(gate)),
+                emit_takes: Duration::ZERO,
+                held: Mutex::new(Vec::new()),
+                commits: Arc::clone(&commits),
+            }),
+            Duration::from_secs(5),
+        );
+
+        // The first record holds the writer until the rest are queued.
+        let receipts: Vec<_> = (0..5)
+            .map(|_| audit_log.record(test_event("audit.decision")))
+            .collect();
+        open.send(()).unwrap();
+        for receipt in receipts {
+            audit_log.confirm(receipt).await.unwrap();
+        }
+        let shared = commits.lock().unwrap().clone();
+        assert_eq!(shared.iter().sum::<usize>(), 5);
+        assert!(
+            shared.len() < 5,
+            "queued records must share commits: {shared:?}"
+        );
+
+        // With nothing queued behind it, a record commits by itself at once.
+        let receipt = audit_log.record(test_event("audit.lone"));
+        audit_log.confirm(receipt).await.unwrap();
+        assert_eq!(commits.lock().unwrap().last(), Some(&1));
+        assert_eq!(audit_log.oldest_queued_age(), Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn a_queue_that_never_runs_dry_does_not_hold_a_required_record() {
+        let commits = Arc::new(Mutex::new(Vec::new()));
+        let audit_log = AuditLog::new_required(
+            Arc::new(GroupingSink {
+                gate: Mutex::new(None),
+                emit_takes: Duration::from_millis(5),
+                held: Mutex::new(Vec::new()),
+                commits: Arc::clone(&commits),
+            }),
+            Duration::from_secs(5),
+        );
+
+        let receipt = audit_log.record(test_event("audit.decision"));
+        for _ in 0..200 {
+            audit_log.emit(test_event("audit.ordinary"));
+        }
+        audit_log.confirm(receipt).await.unwrap();
+        assert!(
+            audit_log.queue_depth() > 100,
+            "the record must commit while others are still queued"
+        );
     }
 
     /// Required durability (issue #425): a record is confirmed only once the

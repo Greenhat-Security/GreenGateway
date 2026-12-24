@@ -486,7 +486,7 @@ function ScopeList({ token }: { token: TokenRecord }) {
   }
 
   return (
-    <div className="rule-method-list" aria-label={`Scopes for ${token.id}`}>
+    <div className="rule-method-list" role="group" aria-label={`Scopes for ${token.id}`}>
       {token.scopes.map((scope) => (
         <span className="badge neutral" key={scope}>
           {scope}

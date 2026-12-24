@@ -80,7 +80,8 @@ use crate::connections::local_secret::LocalSecretKeyring;
 
 use super::{
     log_classified,
-    postgres::{checkout, timed_operation, CheckoutClass},
+    postgres::{checkout, CheckoutClass},
+    postgres_answered::autocommit_operation,
     postgres_outage::{DatabaseOutage, OutageRetry},
     RepositoryError, RepositoryErrorKind,
 };
@@ -283,7 +284,7 @@ impl PostgresRateLimitStore {
             .await
             .ok_or_else(|| RepositoryError::new(RepositoryErrorKind::Timeout, OPERATION_DECIDE))?;
         let client = checkout(&self.pool, CheckoutClass::RateLimit).await?;
-        let (allowed, inserted, live) = timed_operation(OPERATION_DECIDE, async {
+        let (allowed, inserted, live) = autocommit_operation(OPERATION_DECIDE, &client, async {
             let decide = client
                 .prepare_cached(DECIDE_SQL)
                 .await
@@ -327,7 +328,7 @@ impl PostgresRateLimitStore {
                     //
                     // The decision committed with its statement, so a
                     // failed eviction (classified and logged by
-                    // `classify_query`, counted by `timed_operation`)
+                    // `classify_query`, counted by `autocommit_operation`)
                     // cannot take it back, and refusing the request would
                     // not remove the bucket either: the next key past the
                     // bound evicts the excess, and the idle sweep reclaims
@@ -348,11 +349,11 @@ impl PostgresRateLimitStore {
     /// connection the deciding caller already holds.
     async fn evict_oldest(
         &self,
-        client: &tokio_postgres::Client,
+        client: &deadpool_postgres::ClientWrapper,
         excess: i64,
     ) -> Result<(), RepositoryError> {
         let batch = excess.clamp(1, EVICTION_BATCH);
-        timed_operation(OPERATION_EVICT, async {
+        autocommit_operation(OPERATION_EVICT, client, async {
             client
                 .execute(
                     "WITH gone AS (

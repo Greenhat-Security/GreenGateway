@@ -34,46 +34,33 @@ an upgrade rehearsal run in and delete again. Do not deploy it.
 The Connections example remains single-replica SQLite. Apply the same network
 policy with it and provide private keys through the deployment secret manager.
 Supply real identity settings before deployment; the checked-in identity URLs
-are explicit placeholders. The image pin below contains the audit fixes and
-patched JWT validation.
+are explicit placeholders.
 
-Audit durability: builds after the pinned image default to
-`AUDIT_DURABILITY=required`, which refuses to start a standalone gateway that
-has no `AUDIT_SQLITE_PATH`. These examples run with a read-only root filesystem
-and no writable audit path, so before advancing the image pin, mount a volume
-writable by UID 10001 (a PersistentVolumeClaim keeps the history across pod
-replacement), set `AUDIT_SQLITE_PATH` to a file on it, or choose
-`AUDIT_DURABILITY=best_effort` deliberately. See
-[the configuration reference](../../docs/configuration.md#audit_durability).
+Audit durability: with the default `AUDIT_DURABILITY=required` a standalone
+gateway needs `AUDIT_SQLITE_PATH` on storage that outlives the pod, and refuses
+to start without one. Both examples keep it on a PersistentVolumeClaim. Size the
+claim for your retention: see [the configuration
+reference](../../docs/configuration.md#audit_durability). A Deployment made from
+an earlier version of the first example has no volume; add one before you change
+its image.
 
 ## Verified image
 
 Both examples pin the promoted image from revision
-`878e6c904da65683ca72d312a529ad79984a6978`, with OCI index digest
-`sha256:db1f8d0d344e9f552a32037301f076b9c5b6934d9db66c0b62024bd7bc355838`.
-The [release CI and promotion](https://github.com/Greenhat-Security/GreenGateway/actions/runs/34052819898)
-passed before this pin was advanced. Registry resolution and the image's revision
-label were checked against that run. The published runtime platform is
-`linux/amd64`; node selectors keep these workloads on compatible nodes.
+`bdcd1b897c51f00dcc8598d0aa9b0b1da8d3772a`, the code of 2.0.0-rc.2 up to
+#1009, with OCI index digest
+`sha256:6773c243237d470bd799682e57688d6f9e49948c23a8890c6e3ace99d5b18165`.
+Its [CI and promotion](https://github.com/Greenhat-Security/GreenGateway/actions/runs/51470889021)
+passed before this pin was advanced, and that run's promotion records the digest.
+The published runtime platform is `linux/amd64`; node selectors keep these
+workloads on compatible nodes. A release cannot pin its own image, so check for a
+newer one, and verify [its provenance](../../docs/RELEASING.md#verifying-image-provenance-and-retrieving-the-sbom)
+before you rely on it.
 
-The image build log confirms `jsonwebtoken` 10.4.0. The exact image passed
-these local checks on 2026-09-06:
-
-- Startup, readiness and graceful shutdown as UID/GID 10001, with a read-only
-  root filesystem, all capabilities dropped and no external network access.
-- Anonymous management API requests returned 401. A freshly signed local test
-  identity reached the API on the management listener; the authenticated API
-  path and UI were absent from the data listener. The UI carried its CSP.
-- The documented Compose rehearsal passed verified database TLS, clean
-  bootstrap, separate migration/runtime privileges, two ready replicas,
-  database dump/restore, restored-schema verification and restored readiness.
-- Pool routing, incremental upload/download and GET-retry/POST-no-retry checks
-  passed, including endpoint loss, recovery and complete unavailability.
-
-The identity check used a fresh loopback JWKS fixture and an ephemeral writable
-policy-history volume. The Compose rehearsal used disposable databases and
-random credentials; it published no host ports and removed its resources.
-These checks do not validate Kubernetes CNI enforcement, production identity
+CI starts both examples in a throwaway kind cluster with the image of the change
+under test (`scripts/check-kubernetes-examples.sh`): each becomes ready, and
+becomes ready again on the same volume after its pod is replaced. It checks no
+real identity provider. These checks do not validate production identity
 configuration, database failover/PITR, capacity SLOs or mixed-version upgrades.
 Track those environment-specific checks in
 [#389](https://github.com/Greenhat-Security/GreenGateway/issues/389) before rollout,

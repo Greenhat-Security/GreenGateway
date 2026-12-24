@@ -212,12 +212,12 @@ export function LiveTail() {
             <h2 id="live-heading">Live tail</h2>
           </div>
           <div className="live-summary">
+            <span className="result-count">{events.length} events</span>
             <span
               className={`stream-state badge ${connectionBadgeClass(visibleConnectionState)} ${visibleConnectionState}`}
             >
               {connectionLabel(visibleConnectionState)}
             </span>
-            <span className="result-count">{events.length} events</span>
             <button
               type="button"
               className="primary-button"

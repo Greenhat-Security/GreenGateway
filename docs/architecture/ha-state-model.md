@@ -326,16 +326,16 @@ The successor's one change is the migration: it adds no capability and registers
 
 ### The pair that starts from 2.0.0-rc.1
 
-`v2.0.0-rc.1` is the first release that can join a PostgreSQL deployment, so it is what a rollout upgrades from. The pin starts there and takes the first commit after it as the successor.
+`v2.0.0-rc.1` is the first release that can join a PostgreSQL deployment, so it is what a rollout upgrades from. The pin starts there. Its successor is the commit `2.0.0-rc.2` is prepared from; until then it was `2d65818`, the first commit after the release.
 
 | Side | Pinned commit | Contract |
 | --- | --- | --- |
 | Prepared | `9dffe96f31d8230fd2a3e89477e700be8d0cf4e2`: the commit of `v2.0.0-rc.1` | Manifest 38; read/write exactly 38; no approved extension |
-| Successor | `2d65818812aab36ade0f2dd2d51a1a1ab692ed29`: the first commit after it, which changes this suite and its tooling | The same: it adds no migration, no capability and no operation |
+| Successor | `bdcd1b897c51f00dcc8598d0aa9b0b1da8d3772a`: `main` with the changes of 2.0.0-rc.2 up to #1009 | The same: it adds no migration, no capability and no operation |
 
 The pin says `"same_contract": true`, and the published pair must too, so a pin that merely lost its operation or its schema step is refused. Both replicas start mixed. The row then takes the steps of the schema-18 pair at schema 38: one `If-Match` chain, revocations through either build, a rollback to the release and a roll forward, and migration 39 refused by both.
 
-**What it proves.** The released code serves one deployment beside a later build, and a rollback to it keeps the authority as it was. **What it does not.** The two builds have the same product code, so it shows no compatibility with any later change: re-pin the successor when one is worth proving, and always for a change that adds an operation or a migration. It runs debug builds of the commits, not the published images.
+**What it proves.** The released code serves one deployment beside the later build, and a rollback to it keeps the authority as it was. **What it does not.** It shows no compatibility with any later change: re-pin the successor when one is worth proving, and always for a change that adds an operation or a migration. It runs debug builds of the commits, not the published images.
 
 `rolling_upgrade::the_newest_cluster_capable_release_is_the_pinned_prepared_side` reads the newest `v*` tag on another commit and fails when that release can join a cluster and the pin does not start from it. Each release therefore needs a re-pin in the next change to `main`.
 

@@ -825,6 +825,10 @@ pub(crate) enum MigrateError {
     ConfigurationInvalid(String),
     /// The database could not be reached within the bounded retry budget.
     DatabaseUnavailable,
+    /// The connection could not even be attempted: a file or value the
+    /// database settings name is unusable. Carries the reason a serving
+    /// startup prints, which names the setting and never a value or path.
+    DatabaseSettingsRejected(String),
     /// The database is bound to another deployment; neither `check` nor
     /// `up` may proceed against it.
     DeploymentMismatch {
@@ -860,6 +864,7 @@ impl fmt::Display for MigrateError {
                 "the PostgreSQL database did not become reachable within the bounded retry \
                  budget; see DATABASE_STARTUP_RETRY_LIMIT",
             ),
+            Self::DatabaseSettingsRejected(reason) => formatter.write_str(reason),
             Self::DeploymentMismatch { bound } => write!(
                 formatter,
                 "this database is bound to deployment '{bound}'; deployments never share a \
@@ -945,7 +950,7 @@ pub(crate) async fn execute(
     }
     let foundation = super::postgres::PostgresFoundation::establish(config)
         .await
-        .map_err(|_| MigrateError::DatabaseUnavailable)?;
+        .map_err(foundation_refusal)?;
 
     if check_only {
         return match read_and_validate(foundation.pool()).await? {
@@ -977,6 +982,22 @@ pub(crate) async fn execute(
     // first migration) or refuse another deployment's database.
     refuse_other_deployment(&foundation, config).await?;
     Ok(output)
+}
+
+/// Why no pool exists. Only an exhausted retry budget is about reaching the
+/// database; reporting a refused file as that would send an operator to the
+/// network.
+#[cfg(feature = "postgres")]
+fn foundation_refusal(error: super::postgres::PostgresFoundationError) -> MigrateError {
+    use super::postgres::PostgresFoundationError;
+    match error {
+        PostgresFoundationError::SettingFile { .. }
+        | PostgresFoundationError::DsnRejected { .. }
+        | PostgresFoundationError::TlsRejected { .. } => {
+            MigrateError::DatabaseSettingsRejected(error.to_string())
+        }
+        _ => MigrateError::DatabaseUnavailable,
+    }
 }
 
 /// Bind the database to this deployment, or refuse one bound elsewhere.
@@ -2356,6 +2377,25 @@ mod tests {
         super::super::postgres::PostgresFoundation::establish(config)
             .await
             .expect("the test database should establish")
+    }
+
+    /// A refused file is not an unreachable database: the message names the
+    /// setting and the reason, never the path.
+    #[tokio::test]
+    async fn migrate_says_which_database_file_it_refused() {
+        let mut config = crate::config::Config::test_defaults();
+        config.state_backend = crate::config::StateBackend::Postgres;
+        config.deployment_id = Some("deploy-migration-tests".to_owned());
+        config.database.url_file = Some("/canary-directory/database-url".to_owned());
+        let error = super::execute(&config, true)
+            .await
+            .expect_err("the file does not exist");
+        let message = error.to_string();
+        assert!(
+            message.starts_with("DATABASE_URL_FILE could not be read: "),
+            "{message}"
+        );
+        assert!(!message.contains("canary"), "{message}");
     }
 
     async fn clean_database(pool: &deadpool_postgres::Pool) {

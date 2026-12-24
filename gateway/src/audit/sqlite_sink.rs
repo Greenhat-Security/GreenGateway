@@ -49,16 +49,25 @@ CREATE TABLE IF NOT EXISTS audit_events (
 /// databases that have it: time filters read `timestamp_epoch_us` or
 /// `julianday(timestamp)`, so no query could use it, and every insert paid for
 /// it. An earlier version recreates it when it opens the database.
+///
+/// The payload indexes leave out records without the value: no query looks for
+/// its absence, and most records lack some of them. A database that already has
+/// the full index of the same name keeps it, because rebuilding one on a large
+/// log would delay startup.
 const CREATE_INDEXES_SQL: &str = r#"
 DROP INDEX IF EXISTS idx_audit_events_timestamp;
 CREATE INDEX IF NOT EXISTS idx_audit_events_timestamp_epoch_us
     ON audit_events(timestamp_epoch_us);
 CREATE INDEX IF NOT EXISTS idx_audit_events_event_type ON audit_events(event_type);
 CREATE INDEX IF NOT EXISTS idx_audit_events_actor_user_id ON audit_events(actor_user_id);
-CREATE INDEX IF NOT EXISTS idx_audit_events_payload_method ON audit_events(payload_method);
-CREATE INDEX IF NOT EXISTS idx_audit_events_payload_path ON audit_events(payload_path);
-CREATE INDEX IF NOT EXISTS idx_audit_events_payload_status ON audit_events(payload_status);
-CREATE INDEX IF NOT EXISTS idx_audit_events_payload_matched_rule_id ON audit_events(payload_matched_rule_id);
+CREATE INDEX IF NOT EXISTS idx_audit_events_payload_method ON audit_events(payload_method)
+    WHERE payload_method IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_audit_events_payload_path ON audit_events(payload_path)
+    WHERE payload_path IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_audit_events_payload_status ON audit_events(payload_status)
+    WHERE payload_status IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_audit_events_payload_matched_rule_id ON audit_events(payload_matched_rule_id)
+    WHERE payload_matched_rule_id IS NOT NULL;
 "#;
 
 const INSERT_EVENT_SQL: &str = r#"
@@ -263,20 +272,25 @@ impl AuditSink for SqliteSink {
     }
 
     fn emit(&self, event: &AuditEvent) {
-        if self.shared.push_event(event.clone()) {
+        if self.shared.push_event(event, None) {
             self.shared.flush_buffer();
         }
     }
 
     /// A request is waiting on this record (issue #425), so it is not left
-    /// for the flush timer: the buffer is committed now, on the writer
-    /// thread, with this record and whatever was queued ahead of it in one
-    /// transaction, and the acknowledgement reports that transaction's
-    /// outcome. A local WAL commit is short, which is why the writer can
-    /// carry it, and committing in the writer's order keeps the `id` order
-    /// the audit query API pages by.
+    /// for the flush timer: the writer calls [`Self::commit_waiting`] once it
+    /// has handed over the records already queued behind it, and they commit
+    /// in one transaction whose outcome the acknowledgement reports. A local
+    /// WAL commit is short, which is why the writer can carry it, and
+    /// committing in the writer's order keeps the `id` order the audit query
+    /// API pages by.
     fn emit_durable(&self, event: &AuditEvent, ack: DurableAck) {
-        self.shared.push_durable(event.clone(), ack);
+        if self.shared.push_event(event, Some(ack)) {
+            self.shared.flush_buffer();
+        }
+    }
+
+    fn commit_waiting(&self) {
         self.shared.flush_buffer();
     }
 
@@ -302,7 +316,7 @@ impl Drop for SqliteSink {
 /// drains an acknowledgement together with its event and reports it the
 /// outcome of the transaction that event was in.
 struct PendingEvents {
-    events: Vec<AuditEvent>,
+    events: Vec<AuditRow>,
     acks: Vec<DurableAck>,
 }
 
@@ -321,16 +335,25 @@ struct SqliteSinkShared {
 }
 
 impl SqliteSinkShared {
-    fn push_event(&self, event: AuditEvent) -> bool {
+    /// Queue one event for the next flush. `true` means the batch is full
+    /// and the caller flushes it.
+    fn push_event(&self, event: &AuditEvent, ack: Option<DurableAck>) -> bool {
+        // Rendered before the lock, and instead of a copy of the event: the
+        // payload is stored as this text either way.
+        let row = match AuditRow::new(event) {
+            Ok(row) => row,
+            Err(error) => {
+                if let Some(ack) = ack {
+                    ack.not_stored();
+                }
+                self.record_lost_events(1, &SqliteFlushError::Json(error));
+                return false;
+            }
+        };
         let mut buffer = self.buffer_guard();
-        buffer.events.push(event);
+        buffer.events.push(row);
+        buffer.acks.extend(ack);
         buffer.events.len() >= SQLITE_BATCH_SIZE
-    }
-
-    fn push_durable(&self, event: AuditEvent, ack: DurableAck) {
-        let mut buffer = self.buffer_guard();
-        buffer.events.push(event);
-        buffer.acks.push(ack);
     }
 
     fn flush_buffer(&self) {
@@ -357,7 +380,7 @@ impl SqliteSinkShared {
         #[cfg(test)]
         self.run_mid_flush_hook();
 
-        let result = write_events(&mut connection, &events);
+        let result = write_rows(&mut connection, &events);
         drop(connection);
 
         // Reported only once the transaction has resolved: a waiter told
@@ -376,32 +399,36 @@ impl SqliteSinkShared {
             0.0
         });
         if let Err(err) = result {
-            self.dropped
-                .fetch_add(events.len() as u64, Ordering::AcqRel);
-            ::metrics::counter!(
-                crate::audit::AUDIT_EVENTS_DROPPED_TOTAL,
-                "reason" => crate::audit::DROP_REASON_SQLITE
-            )
-            .increment(events.len() as u64);
-            let mut failure = self
-                .flush_failure
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if failure.is_none() {
-                *failure = Some(format!("SQLite audit flush failed: {err}"));
-            }
-            ::metrics::counter!(
-                AUDIT_SQLITE_FLUSH_ERRORS_TOTAL,
-                "operation" => "flush"
-            )
-            .increment(1);
-            tracing::error!(
-                path = %self.path.display(),
-                event_count = events.len(),
-                error = %err,
-                "failed to flush SQLite audit events; dropping batch"
-            );
+            self.record_lost_events(events.len(), &err);
         }
+    }
+
+    fn record_lost_events(&self, event_count: usize, error: &SqliteFlushError) {
+        self.dropped.fetch_add(event_count as u64, Ordering::AcqRel);
+        ::metrics::counter!(
+            crate::audit::AUDIT_EVENTS_DROPPED_TOTAL,
+            "reason" => crate::audit::DROP_REASON_SQLITE
+        )
+        .increment(event_count as u64);
+        let mut failure = self
+            .flush_failure
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if failure.is_none() {
+            *failure = Some(format!("SQLite audit flush failed: {error}"));
+        }
+        drop(failure);
+        ::metrics::counter!(
+            AUDIT_SQLITE_FLUSH_ERRORS_TOTAL,
+            "operation" => "flush"
+        )
+        .increment(1);
+        tracing::error!(
+            path = %self.path.display(),
+            event_count,
+            %error,
+            "failed to flush SQLite audit events; dropping batch"
+        );
     }
 
     fn prune_old_events(&self) {
@@ -646,10 +673,72 @@ fn retention_cutoff_epoch_us(retention_days: u32) -> i64 {
     }
 }
 
+/// One event as `audit_events` stores it.
+struct AuditRow {
+    event_id: String,
+    event_type: String,
+    timestamp: String,
+    timestamp_epoch_us: Option<i64>,
+    schema_version: String,
+    request_id: String,
+    source_ip: String,
+    user_agent: Option<String>,
+    actor_user_id: Option<String>,
+    actor_json: Option<String>,
+    payload_method: Option<String>,
+    payload_path: Option<String>,
+    payload_status: Option<i64>,
+    payload_matched_rule_id: Option<String>,
+    payload_json: String,
+}
+
+impl AuditRow {
+    fn new(event: &AuditEvent) -> Result<Self, serde_json::Error> {
+        let payload_text = |key: &str| {
+            event
+                .payload
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        Ok(Self {
+            event_id: event.event_id.clone(),
+            event_type: event.event_type.clone(),
+            timestamp_epoch_us: epoch_micros(&event.timestamp),
+            timestamp: event.timestamp.clone(),
+            schema_version: event.schema_version.clone(),
+            request_id: event.request_id.clone(),
+            source_ip: event.source_ip.clone(),
+            user_agent: event.user_agent.clone(),
+            actor_user_id: event.actor.as_ref().map(|actor| actor.user_id.clone()),
+            actor_json: event
+                .actor
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
+            payload_method: payload_text("method"),
+            payload_path: payload_text("path"),
+            payload_status: payload_status(&event.payload),
+            payload_matched_rule_id: payload_text("matched_rule_id"),
+            payload_json: serde_json::to_string(&event.payload)?,
+        })
+    }
+}
+
+/// Store `events` in one transaction, through the insert path the sink uses:
+/// the repository contract adapter's entry.
 pub(crate) fn write_events(
     connection: &mut Connection,
     events: &[AuditEvent],
 ) -> Result<(), SqliteFlushError> {
+    let rows = events
+        .iter()
+        .map(AuditRow::new)
+        .collect::<Result<Vec<_>, _>>()?;
+    write_rows(connection, &rows)
+}
+
+fn write_rows(connection: &mut Connection, rows: &[AuditRow]) -> Result<(), SqliteFlushError> {
     // `event_id` is the idempotency key: an ambiguous retry may replay a
     // batch, and the ON CONFLICT clause keeps storage exactly-once. This is
     // the single insert path for audit events, shared by the flusher thread
@@ -659,37 +748,23 @@ pub(crate) fn write_events(
     {
         let mut statement = transaction.prepare_cached(INSERT_EVENT_SQL)?;
 
-        for event in events {
-            let actor_user_id = event.actor.as_ref().map(|actor| actor.user_id.as_str());
-            let actor_json = event
-                .actor
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()?;
-            let payload_method = event.payload.get("method").and_then(Value::as_str);
-            let payload_path = event.payload.get("path").and_then(Value::as_str);
-            let payload_status = payload_status(&event.payload);
-            let payload_matched_rule_id =
-                event.payload.get("matched_rule_id").and_then(Value::as_str);
-            let payload_json = serde_json::to_string(&event.payload)?;
-            let timestamp_epoch_us = epoch_micros(event.timestamp.as_str());
-
+        for row in rows {
             statement.execute(params![
-                event.event_id.as_str(),
-                event.event_type.as_str(),
-                event.timestamp.as_str(),
-                timestamp_epoch_us,
-                event.schema_version.as_str(),
-                event.request_id.as_str(),
-                event.source_ip.as_str(),
-                event.user_agent.as_deref(),
-                actor_user_id,
-                actor_json.as_deref(),
-                payload_method,
-                payload_path,
-                payload_status,
-                payload_matched_rule_id,
-                payload_json.as_str(),
+                row.event_id,
+                row.event_type,
+                row.timestamp,
+                row.timestamp_epoch_us,
+                row.schema_version,
+                row.request_id,
+                row.source_ip,
+                row.user_agent,
+                row.actor_user_id,
+                row.actor_json,
+                row.payload_method,
+                row.payload_path,
+                row.payload_status,
+                row.payload_matched_rule_id,
+                row.payload_json,
             ])?;
         }
     }
@@ -859,6 +934,7 @@ mod tests {
 
         let (ack, mut outcome) = DurableAck::channel();
         sink.emit_durable(&test_event("audit.decision", json!({ "status": 200 })), ack);
+        sink.commit_waiting();
 
         assert_eq!(outcome.try_recv(), Ok(DurableOutcome::Stored));
         assert_eq!(
@@ -889,6 +965,7 @@ mod tests {
 
         let (ack, mut outcome) = DurableAck::channel();
         sink.emit_durable(&test_event("audit.refused", json!({ "status": 200 })), ack);
+        sink.commit_waiting();
         assert_eq!(outcome.try_recv(), Ok(DurableOutcome::NotStored));
         assert_eq!(row_count(&db.path), 0);
         assert_eq!(sink.backlog().dropped, 1);
@@ -902,6 +979,7 @@ mod tests {
             &test_event("audit.recovered", json!({ "status": 200 })),
             ack,
         );
+        sink.commit_waiting();
         assert_eq!(outcome.try_recv(), Ok(DurableOutcome::Stored));
         assert_eq!(event_types_in_id_order(&db.path), ["audit.recovered"]);
     }
@@ -932,10 +1010,13 @@ mod tests {
             // Batch B is emitted after batch A has left the buffer, so B has to
             // commit second whichever flusher reaches the connection first.
             for index in 0..3 {
-                shared.push_event(test_event(
-                    &format!("audit.order.b{index}"),
-                    json!({ "path": format!("/b/{index}") }),
-                ));
+                shared.push_event(
+                    &test_event(
+                        &format!("audit.order.b{index}"),
+                        json!({ "path": format!("/b/{index}") }),
+                    ),
+                    None,
+                );
             }
 
             // A competing flusher can only overtake batch A while the
@@ -975,6 +1056,48 @@ mod tests {
                 "audit.order.b2",
             ]
         );
+    }
+
+    /// Most records lack at least one of these columns, and an insert pays for
+    /// every index it appears in.
+    #[test]
+    fn payload_indexes_skip_absent_values_and_still_serve_their_filters() {
+        let db = TempDb::new("partial-indexes");
+        drop(sqlite_sink(&db.path, None));
+
+        let connection = Connection::open(&db.path).expect("test database should open");
+        for column in [
+            "payload_method",
+            "payload_path",
+            "payload_status",
+            "payload_matched_rule_id",
+        ] {
+            let plan: String = connection
+                .query_row(
+                    &format!(
+                        "EXPLAIN QUERY PLAN SELECT id FROM audit_events \
+                         WHERE {column} = ? ORDER BY id DESC LIMIT ?"
+                    ),
+                    params!["value", 10],
+                    |row| row.get(3),
+                )
+                .expect("query plan should read");
+            assert!(
+                plan.contains(&format!("INDEX idx_audit_events_{column}")),
+                "{plan}"
+            );
+            let definition: String = connection
+                .query_row(
+                    "SELECT sql FROM sqlite_master WHERE name = ?",
+                    params![format!("idx_audit_events_{column}")],
+                    |row| row.get(0),
+                )
+                .expect("index definition should read");
+            assert!(
+                definition.contains(&format!("WHERE {column} IS NOT NULL")),
+                "{definition}"
+            );
+        }
     }
 
     #[test]

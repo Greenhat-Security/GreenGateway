@@ -473,7 +473,7 @@ function ShadowReviewEntry({
           {summary === null ? (
             <p className="shadow-review-muted">Evidence unavailable.</p>
           ) : summary.affected_principals.length > 0 ? (
-            <div className="shadow-review-chip-list" aria-label="Affected principals">
+            <div className="shadow-review-chip-list" role="group" aria-label="Affected principals">
               {summary.affected_principals.map((principal) => (
                 <span
                   className="badge neutral"

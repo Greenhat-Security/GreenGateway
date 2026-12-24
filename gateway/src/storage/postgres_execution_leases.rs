@@ -33,7 +33,8 @@ use crate::tools::lease::{ExecutionLease, ExecutionLeaseStore, LeaseAttempt};
 
 use super::{
     log_classified,
-    postgres::{checkout, timed_operation, CheckoutClass},
+    postgres::{checkout, CheckoutClass},
+    postgres_answered::autocommit_operation,
     RepositoryError, RepositoryErrorKind,
 };
 
@@ -159,7 +160,7 @@ impl ExecutionLeaseStore for PostgresExecutionLeaseStore {
         };
         let holder = self.holder.to_string();
         let client = checkout(&self.pool, CheckoutClass::ExecutionLease).await?;
-        timed_operation(OPERATION_ACQUIRE, async {
+        autocommit_operation(OPERATION_ACQUIRE, &client, async {
             let acquire = client
                 .prepare_cached(ACQUIRE_SQL)
                 .await
@@ -201,7 +202,7 @@ impl ExecutionLeaseStore for PostgresExecutionLeaseStore {
     async fn renew(&self, lease: &ExecutionLease) -> Result<bool, RepositoryError> {
         let holder = self.holder.to_string();
         let client = checkout(&self.pool, CheckoutClass::ExecutionLease).await?;
-        timed_operation(OPERATION_RENEW, async {
+        autocommit_operation(OPERATION_RENEW, &client, async {
             let renewed = client
                 .execute(
                     "UPDATE greengateway.execution_leases
@@ -229,7 +230,7 @@ impl ExecutionLeaseStore for PostgresExecutionLeaseStore {
     async fn release(&self, lease: &ExecutionLease) -> Result<(), RepositoryError> {
         let holder = self.holder.to_string();
         let client = checkout(&self.pool, CheckoutClass::ExecutionLease).await?;
-        timed_operation(OPERATION_RELEASE, async {
+        autocommit_operation(OPERATION_RELEASE, &client, async {
             client
                 .execute(
                     "DELETE FROM greengateway.execution_leases
@@ -254,7 +255,7 @@ impl ExecutionLeaseStore for PostgresExecutionLeaseStore {
     async fn is_current(&self, lease: &ExecutionLease) -> Result<bool, RepositoryError> {
         let holder = self.holder.to_string();
         let client = checkout(&self.pool, CheckoutClass::ExecutionLease).await?;
-        timed_operation(OPERATION_CHECK, async {
+        autocommit_operation(OPERATION_CHECK, &client, async {
             let row = client
                 .query_one(
                     "SELECT EXISTS (
