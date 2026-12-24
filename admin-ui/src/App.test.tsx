@@ -801,7 +801,7 @@ describe('AdminShell', () => {
     const TOKEN = 'generated-pasted-token';
 
     /** Issues a cookie for TOKEN, which the browser keeps unless told not to. */
-    function tokenSessionServer({ exchange = 200, keepsCookie = true, sso = false } = {}) {
+    function tokenSessionServer({ exchange = 200, keepsCookie = true, sso = false, check = 200 } = {}) {
       let active = false;
       const { login_url: _login, completion_url: _completion, ...withoutSso } = ADMIN_SESSION;
       const fetch = sessionFetchMock({
@@ -819,6 +819,7 @@ describe('AdminShell', () => {
         '/v1/admin/auth/logout': () => { active = false; return new Response(null, { status: 204 }); },
         '/v1/admin/capabilities': (init) => {
           const bearer = new Headers(init?.headers).get('Authorization');
+          if (!bearer && active && check !== 200) return jsonResponse({ error: 'busy' }, check);
           return bearer === `Bearer ${TOKEN}` || (active && init?.credentials === 'same-origin')
             ? jsonResponse({ permissions: ['admin:traffic:read'] })
             : jsonResponse({ error: 'unauthorized' }, 401);
@@ -886,6 +887,15 @@ describe('AdminShell', () => {
       await screen.findByText(message);
       expect(getMemoryToken()).toBe(TOKEN);
       expect(isBearerSelected()).toBe(true);
+    });
+
+    it.each([429, 503])('keeps the token, and no session, when a %i hides whether the cookie works', async (check) => {
+      const server = tokenSessionServer({ check });
+      render(<MemoryRouter><AdminShell /></MemoryRouter>);
+      await paste();
+      await screen.findByText(/could not start a session; save the token again to retry/);
+      expect(getMemoryToken()).toBe(TOKEN);
+      expect(server.fetch.mock.calls.filter(([url]) => url === '/v1/admin/auth/logout')).toHaveLength(1);
     });
 
     it('does not bring the token back after the page was hidden', async () => {
