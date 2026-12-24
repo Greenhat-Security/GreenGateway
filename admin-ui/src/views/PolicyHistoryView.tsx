@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { AdminApiError } from '../lib/api';
+import { utcTime } from './EventTime';
 import { fetchPolicy } from '../lib/policy';
 import {
   fetchPolicyHistory,
@@ -281,7 +282,7 @@ function PolicyHistoryEntry({
           </div>
           <div>
             <dt>Created</dt>
-            <dd>{formatHistoryTimestamp(version.created_at)}</dd>
+            <dd>{utcTime(version.created_at)}</dd>
           </div>
         </dl>
 
@@ -360,18 +361,6 @@ function diffActionBadgeClass(action: PolicyDiffSummary['action']): string {
     case 'rule_deleted':
       return 'danger';
   }
-}
-
-function formatHistoryTimestamp(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date);
 }
 
 function HistoryLoadErrorMessage({ error }: { error: HistoryViewError }) {

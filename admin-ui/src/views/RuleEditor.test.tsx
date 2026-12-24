@@ -361,6 +361,28 @@ describe('RuleEditor', () => {
       .toEqual({ kind: 'legacy', upstream_origin: 'https://api.example.test' });
   });
 
+  it('asks before leaving after a chip button removed a constraint', async () => {
+    const existingRule: PolicyRule = {
+      id: 'support-read',
+      methods: ['GET'],
+      path: '/existing',
+      principal: { roles: ['support'] },
+      action: 'allow',
+    };
+    vi.stubGlobal(
+      'fetch',
+      policyBackedFetch(policyFixture({ rules: [existingRule] }), 'W/"policy-1"'),
+    );
+    renderRuleEditor('/policy/rules/editor?rule_id=support-read');
+    await screen.findByDisplayValue('/existing');
+    const unload = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(unload()).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove support' }));
+
+    expect(unload()).toBe(true);
+  });
+
   it('validates path patterns before submitting', async () => {
     const fetchMock = policyBackedFetch(policyFixture(), 'W/"policy-1"');
     vi.stubGlobal('fetch', fetchMock);
@@ -656,6 +678,13 @@ describe('RuleEditor', () => {
     expect(screen.getByText('8')).toBeTruthy();
     expect(screen.queryByText('/api/slow/123')).toBeNull();
     expect(screen.queryByText('1')).toBeNull();
+  });
+
+  it('says up front that a read-only session cannot save', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(200, { rules: [] }, { ETag: '"policy-1"' }))));
+    render(<MemoryRouter><RuleEditor /></MemoryRouter>);
+    expect(await screen.findByText('Policy write permission required')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Save rule' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('updates the created rule on a second save using its returned ID and ETag', async () => {
@@ -969,7 +998,7 @@ function policyBackedFetch(
     const method = init?.method ?? 'GET';
 
     if (url.pathname === '/v1/admin/policy' && method === 'GET') {
-      return Promise.resolve(jsonResponse(200, policy, { ETag: policyEtag }));
+      return Promise.resolve(jsonResponse(200, policy, { ETag: policyEtag, 'x-greengateway-policy-write': 'true' }));
     }
 
     if (url.pathname === '/v1/admin/traffic/endpoints' && method === 'GET') {

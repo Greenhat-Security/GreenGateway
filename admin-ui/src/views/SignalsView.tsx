@@ -23,6 +23,8 @@ import {
   signalMatchesFilters,
 } from '../lib/signals';
 import { FilterBar } from './FilterBar';
+import { GatewayTrafficToggle } from './GatewayTrafficToggle';
+import { isGatewayPath } from '../lib/gatewayTraffic';
 import { EventTime } from './EventTime';
 
 type SignalsLoadError = {
@@ -63,6 +65,7 @@ export function SignalsView() {
   const [appliedFilters, setAppliedFilters] =
     useState<SignalFilters>(initialFilters);
   const [signals, setSignals] = useState<DiscoverySignal[]>([]);
+  const [showGateway, setShowGateway] = useState(false);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -333,6 +336,14 @@ export function SignalsView() {
   const hasTargetFilter =
     appliedFilters.targetKind.trim().length > 0 ||
     appliedFilters.targetKey.trim().length > 0;
+  // Only the "new endpoint" notices about the gateway itself are noise; a new
+  // caller or an error spike on an admin route stays. A search shows everything.
+  const searching = hasTargetFilter || appliedFilters.signalType.trim() !== '';
+  const quiet = searching ? signals : signals.filter((signal) => {
+    const target = signal.signal_type === 'new_endpoint_seen' ? endpointTargetForSignal(signal) : null;
+    return !target || !isGatewayPath(target.endpoint_template);
+  });
+  const visible = showGateway ? signals : quiet;
 
   return (
     <main className="logs-page signals-page">
@@ -341,7 +352,7 @@ export function SignalsView() {
           <div>
             <h2 id="signals-heading">Signals</h2>
           </div>
-          <span className="result-count">{signals.length} signals</span>
+          <span className="result-count">{visible.length} signals</span>
         </div>
 
         <FilterBar applied={appliedFilters} onSubmit={applyFilters}>
@@ -396,6 +407,9 @@ export function SignalsView() {
           </div>
         </FilterBar>
 
+        {searching ? null : (
+          <GatewayTrafficToggle hidden={signals.length - quiet.length} shown={showGateway} noun="new-endpoint signals" onChange={setShowGateway} />
+        )}
         <SignalToastRegion toasts={toasts} />
         {loadError ? <SignalsErrorMessage error={loadError} /> : null}
         {transitionError ? (
@@ -408,11 +422,11 @@ export function SignalsView() {
           </div>
         ) : null}
 
-        {!isLoading && signals.length === 0 && !loadError ? (
+        {!isLoading && visible.length === 0 && !loadError ? (
           <div className="empty-state">No signals matched these filters.</div>
         ) : null}
 
-        {signals.length > 0 ? (
+        {visible.length > 0 || nextCursor !== null ? (
           <>
             <div className="table-scroll">
               <table className="logs-table signals-table stack-table">
@@ -427,7 +441,7 @@ export function SignalsView() {
                   </tr>
                 </thead>
                 <tbody>
-                  {signals.map((signal, index) => {
+                  {visible.map((signal, index) => {
                     const endpointTarget = endpointTargetForSignal(signal);
                     const isTransitioning = transitioningId === signal.id;
                     return (
@@ -481,28 +495,32 @@ export function SignalsView() {
                                 Create rule
                               </button>
                             ) : null}
-                            <button
-                              type="button"
-                              className="secondary-button row-action-button"
-                              aria-label={`Acknowledge signal ${signal.id}`}
-                              disabled={isTransitioning}
-                              onClick={() => {
-                                void transitionSignal(signal, 'acknowledge');
-                              }}
-                            >
-                              Acknowledge
-                            </button>
-                            <button
-                              type="button"
-                              className="secondary-button row-action-button"
-                              aria-label={`Dismiss signal ${signal.id}`}
-                              disabled={isTransitioning}
-                              onClick={() => {
-                                void transitionSignal(signal, 'dismiss');
-                              }}
-                            >
-                              Dismiss
-                            </button>
+                            {signal.state === 'acknowledged' ? null : (
+                              <button
+                                type="button"
+                                className="secondary-button row-action-button"
+                                aria-label={`Acknowledge signal ${signal.id}`}
+                                disabled={isTransitioning}
+                                onClick={() => {
+                                  void transitionSignal(signal, 'acknowledge');
+                                }}
+                              >
+                                Acknowledge
+                              </button>
+                            )}
+                            {signal.state === 'dismissed' ? null : (
+                              <button
+                                type="button"
+                                className="secondary-button row-action-button"
+                                aria-label={`Dismiss signal ${signal.id}`}
+                                disabled={isTransitioning}
+                                onClick={() => {
+                                  void transitionSignal(signal, 'dismiss');
+                                }}
+                              >
+                                Dismiss
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>

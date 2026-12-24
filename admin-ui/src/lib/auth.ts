@@ -1,4 +1,10 @@
-import { adminIdentityChanged, adminSessionEnded, subscribeAdminSession } from './adminSession';
+import {
+  adminIdentityChanged,
+  adminRequestAccepted,
+  adminRequestEverAccepted,
+  adminSessionEnded,
+  subscribeAdminSession,
+} from './adminSession';
 
 /** Upgrade cleanup only. Never read or reuse the legacy stored credential. */
 export const ADMIN_TOKEN_STORAGE_KEY = 'greengateway_admin_token';
@@ -16,6 +22,11 @@ export function removeLegacyAdminToken() {
 }
 
 export function getMemoryToken(): string | null { return token; }
+
+/** Why the last request was not authenticated. */
+export type SignOutReason = 'signed-out' | 'expired' | 'rejected';
+let signOutReason: SignOutReason = 'signed-out';
+export function getSignOutReason(): SignOutReason { return signOutReason; }
 
 export function setMemoryToken(value: string) {
   removeLegacyAdminToken();
@@ -65,7 +76,11 @@ export function authHeaders(): Record<string, string> {
 // This listener is installed before UI subscribers, so none can reuse a token
 // while processing an expiry event. Old requests are guarded by identityVersion.
 subscribeAdminSession((event) => {
-  if (event.kind === 'unauthenticated') token = null;
+  if (event.kind !== 'unauthenticated') return;
+  signOutReason = adminRequestAccepted() ? 'expired'
+    : token !== null ? 'rejected'
+      : adminRequestEverAccepted() ? 'expired' : 'signed-out';
+  token = null;
 });
 
 if (typeof window !== 'undefined') {

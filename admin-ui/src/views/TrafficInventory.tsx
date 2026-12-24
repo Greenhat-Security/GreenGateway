@@ -21,6 +21,8 @@ import {
   ReviewBadge,
 } from './trafficBadges';
 import { FilterBar } from './FilterBar';
+import { GatewayTrafficToggle } from './GatewayTrafficToggle';
+import { isGatewayEndpoint } from '../lib/gatewayTraffic';
 
 type TrafficLoadError = {
   kind:
@@ -63,6 +65,11 @@ export function TrafficInventory() {
   );
   const [canWriteReviews, setCanWriteReviews] = useState(true);
   const [canCreateRules, setCanCreateRules] = useState(false);
+  const [showGateway, setShowGateway] = useState(false);
+  // An endpoint search shows whatever it finds, the gateway's own included.
+  const searching = appliedFilters.endpointTemplate.trim() !== '';
+  const quiet = searching ? endpoints : endpoints.filter((endpoint) => !isGatewayEndpoint(endpoint));
+  const visible = showGateway ? endpoints : quiet;
 
   useEffect(() => {
     let isCurrent = true;
@@ -223,7 +230,7 @@ export function TrafficInventory() {
           <div>
             <h2 id="traffic-heading">Traffic inventory</h2>
           </div>
-          <span className="result-count">{endpoints.length} endpoints</span>
+          <span className="result-count">{visible.length} endpoints</span>
         </div>
 
         <FilterBar applied={appliedFilters} onSubmit={applyFilters}>
@@ -305,6 +312,9 @@ export function TrafficInventory() {
           </div>
         </FilterBar>
 
+        {searching ? null : (
+          <GatewayTrafficToggle hidden={endpoints.length - quiet.length} shown={showGateway} noun="endpoints" onChange={setShowGateway} />
+        )}
         {loadError ? <TrafficErrorMessage error={loadError} /> : null}
         {reviewError ? <ReviewErrorMessage error={reviewError} /> : null}
 
@@ -335,7 +345,7 @@ export function TrafficInventory() {
                   </tr>
                 </thead>
                 <tbody>
-                  {endpoints.map((endpoint, index) => {
+                  {visible.map((endpoint, index) => {
                     const key = endpointKey(endpoint);
                     const isUpdating = updatingReviewKey === key;
                     const ruleCreationBlockReason =

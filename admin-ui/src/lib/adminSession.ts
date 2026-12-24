@@ -5,9 +5,16 @@ export type AdminSessionEvent =
 
 let identityVersion = 0;
 let unauthenticated = false;
+// Whether the gateway accepted a request: since the identity last changed, and
+// at any time in this page. They tell a session that ended from one that never
+// started.
+let accepted = false;
+let everAccepted = false;
 const listeners = new Set<(event: AdminSessionEvent) => void>();
 export const getAdminIdentityVersion = () => identityVersion;
 export const isAdminUnauthenticated = () => unauthenticated;
+export const adminRequestAccepted = () => accepted;
+export const adminRequestEverAccepted = () => everAccepted;
 
 export function subscribeAdminSession(listener: (event: AdminSessionEvent) => void) {
   listeners.add(listener);
@@ -18,8 +25,17 @@ function emit(event: AdminSessionEvent) {
   for (const listener of listeners) listener(event);
 }
 
+/** Any admin request the gateway answered for this identity. */
+export function adminRequestSucceeded(requestVersion: number) {
+  if (requestVersion !== identityVersion) return;
+  accepted = true;
+  everAccepted = true;
+}
+
 export function adminAuthenticationSucceeded(requestVersion: number) {
-  if (requestVersion === identityVersion && unauthenticated) {
+  if (requestVersion !== identityVersion) return;
+  adminRequestSucceeded(requestVersion);
+  if (unauthenticated) {
     unauthenticated = false;
     emit({ kind: 'authenticated' });
   }
@@ -28,6 +44,7 @@ export function adminAuthenticationSucceeded(requestVersion: number) {
 export function adminIdentityChanged() {
   identityVersion += 1;
   unauthenticated = false;
+  accepted = false;
   emit({ kind: 'identity' });
 }
 
