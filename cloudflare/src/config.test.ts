@@ -152,7 +152,7 @@ describe("buildGreenGatewayContainerEnv", () => {
 
   it("refuses required authority evidence durability", () => {
     // The gateway refuses to start under required authority evidence until
-    // configuration activation is evidenced (issue #242), so the Worker
+    // configuration activation is evidenced (issue #1007), so the Worker
     // refuses it up front instead of starting a container that exits.
     expect(() => buildGreenGatewayContainerEnv({
       AUTHORITY_EVIDENCE_DURABILITY: "required",
