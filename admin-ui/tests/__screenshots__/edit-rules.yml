@@ -99,8 +99,9 @@
           - text: Methods
           - combobox "Methods"
           - button "Add to Methods" [disabled]: Add
-          - text: GET
-          - button "Remove GET from Methods": x
+          - group "Methods values":
+            - text: GET
+            - button "Remove GET from Methods": x
           - text: Path pattern
           - textbox "Path pattern":
             - /placeholder: "/api/users/{id}"
@@ -112,11 +113,12 @@
             - text: Roles
             - combobox "Roles"
             - button "Add to Roles" [disabled]: Add
-            - text: Any role Issuers
+            - group "Roles values": Any role
+            - text: Issuers
             - textbox "Issuers":
               - /placeholder: https://idp.example/
             - button "Add to Issuers" [disabled]: Add
-            - text: Any issuer
+            - group "Issuers values": Any issuer
             - group "Auth methods":
               - text: Auth methods
               - checkbox "Bearer token"
@@ -132,7 +134,7 @@
             - textbox "Principal ids":
               - /placeholder: user-123
             - button "Add to Principal ids" [disabled]: Add
-            - text: Any principal id
+            - group "Principal ids values": Any principal id
           - group "Additional policy condition":
             - text: Additional policy condition
             - paragraph: This rule has no additional condition.

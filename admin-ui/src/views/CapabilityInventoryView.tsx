@@ -532,10 +532,18 @@ function CapabilityStateBadges({
         {state.available ? 'Available' : 'Unavailable'}
       </span>
       {state.stale ? <span className="badge warning">Stale</span> : null}
-      <span className="timestamp-cell" title={state.reason}>
-        {humanizeIdentifier(state.reason)}
-      </span>
+      <ReasonText reason={state.reason} shown={state.available ? 'Available' : 'Unavailable'} />
     </div>
+  );
+}
+
+/** Why a badge says what it says, unless that only repeats the badge. */
+function ReasonText({ reason, shown }: { reason: string; shown: string }) {
+  const text = humanizeIdentifier(reason);
+  return text.toLowerCase() === shown.toLowerCase() ? null : (
+    <span className="timestamp-cell" title={reason}>
+      {text}
+    </span>
   );
 }
 
@@ -547,9 +555,10 @@ function PolicyEligibility({ capability }: { capability: CapabilitySummary }) {
       >
         {capability.policy.eligible ? 'Eligible' : 'Not eligible'}
       </span>
-      <span className="timestamp-cell" title={capability.policy.reason}>
-        {humanizeIdentifier(capability.policy.reason)}
-      </span>
+      <ReasonText
+        reason={capability.policy.reason}
+        shown={capability.policy.eligible ? 'Eligible' : 'Not eligible'}
+      />
     </div>
   );
 }
@@ -782,7 +791,7 @@ function ToolAnnotationBadges({
     ['Open world', annotations.openWorldHint],
   ] as const;
   return (
-    <div className="endpoint-badges" aria-label="MCP annotations">
+    <div className="endpoint-badges" role="group" aria-label="MCP annotations">
       {annotations.title ? (
         <span className="badge neutral">{annotations.title}</span>
       ) : null}

@@ -82,7 +82,7 @@ export function StatusPage() {
 function StatusSummary({ status }: { status: GatewayStatus }) {
   return (
     <div className="status-summary">
-      <div className="status-stat-grid" aria-label="Runtime summary">
+      <div className="status-stat-grid" role="group" aria-label="Runtime summary">
         <StatCard label="Version" value={status.version} />
         <StatCard label="Uptime" value={formatUptime(status.uptime_seconds)} />
         <StatCard label="Listen address" value={status.listen_addr} />
@@ -219,7 +219,7 @@ function StatusListItem({
     <div className="status-item status-item-wide spec-row stacked">
       <dt className="k">{label}</dt>
       <dd>
-        <div className="status-list" aria-label={label}>
+        <div className="status-list" role="group" aria-label={label}>
           {values.map((value) => (
             <span key={value}>{value}</span>
           ))}

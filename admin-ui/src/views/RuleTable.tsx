@@ -505,7 +505,7 @@ export function RuleTable() {
 
 function DefaultActionBanner({ action, shadow }: { action: PolicyDefaultAction; shadow: boolean }) {
   const title = actionTitle(action);
-  const alertClass = shadow ? 'warning' : action === 'allow' ? 'success' : 'error';
+  const alertClass = shadow ? 'warning' : action === 'allow' ? 'warning' : 'info';
 
   return (
     <div className={`rule-default-banner alert ${alertClass}`} role="status">
@@ -527,7 +527,7 @@ export function MethodList({ methods }: { methods: string[] }) {
   }
 
   return (
-    <div className="rule-method-list" aria-label="Matched methods">
+    <div className="rule-method-list" role="group" aria-label="Matched methods">
       {methods.map((method) => (
         <MethodBadge method={method} key={method} />
       ))}
@@ -652,7 +652,7 @@ function RuleOrderControls({
   }
 
   return (
-    <div className="rule-order-controls" aria-label={`Reorder rule ${row.id}`}>
+    <div className="rule-order-controls" role="group" aria-label={`Reorder rule ${row.id}`}>
       <button
         type="button"
         className="rule-order-button"

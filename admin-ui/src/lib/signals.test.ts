@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { displaySignalTarget, type DiscoverySignal } from './signals';
+import { displaySignalTarget, readableExplanation, type DiscoverySignal } from './signals';
 
 function signal(kind: string, identity: DiscoverySignal['target']['identity']): DiscoverySignal {
   return {
@@ -35,5 +35,13 @@ describe('displaySignalTarget', () => {
     expect(displaySignalTarget(signal('principal_endpoint', { method: 'GET' }))).toBe(
       'principal_endpoint {"method":"GET"}',
     );
+  });
+});
+
+describe('readableExplanation', () => {
+  it('shortens the timestamps in the sentence and keeps the rest', () => {
+    expect(
+      readableExplanation('GET /a was first seen at 2026-12-24T02:23:34.753927311Z by principal dana.'),
+    ).toBe('GET /a was first seen at 2026-12-24 02:23:34 UTC by principal dana.');
   });
 });

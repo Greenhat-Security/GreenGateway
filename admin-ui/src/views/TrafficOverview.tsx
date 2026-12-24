@@ -83,14 +83,14 @@ export function TrafficOverviewData() {
     {loading && <p role="status">Loading traffic observations…</p>}
     {!loading && !error && !endpoints.length && <div className="flow-empty"><h3>No traffic observed yet</h3><p>Once requests pass through a gateway with discovery enabled, their paths appear here.</p><Link to="/status">Check gateway status →</Link></div>}
     {endpoints.length > 0 && <>
-      <div className="flow-stats" aria-label="Loaded traffic summary">
+      <div className="flow-stats" role="group" aria-label="Loaded traffic summary">
         <div><span>Observed requests</span><strong>{number(total)}</strong></div>
         <div><span>Endpoints in view</span><strong>{number(new Set(flows.map(f => endpointKey(f.endpoint))).size)}</strong></div>
         <div><span>Destination groups</span><strong>{number(groups.length)}</strong></div>
         <div><span>Partial / unknown coverage</span><strong>{number(unknown)}</strong></div>
       </div>
       <div className="flow-section-title"><div><h3>Request movement</h3><p>Request methods → observed upstream destinations</p></div>
-        <div className="flow-view-toggle" aria-label="Traffic display"><button type="button" aria-pressed={view === 'flow'} onClick={() => setView('flow')}>Flow</button><button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')}>Table</button></div></div>
+        <div className="flow-view-toggle" role="group" aria-label="Traffic display"><button type="button" aria-pressed={view === 'flow'} onClick={() => setView('flow')}>Flow</button><button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')}>Table</button></div></div>
       {flows.length ? view === 'flow' ? <Sankey flows={flows} /> : <div className="flow-table-wrap"><table className="flow-table stack-table"><caption>Request movement by method and destination</caption><thead><tr><th>Method</th><th>Destination</th><th>Requests</th></tr></thead><tbody>
         {flowDiagram(flows).ribbons.map(row => <tr key={JSON.stringify([row.source, row.target])}><td data-label="Method">{row.source}</td><td data-label="Destination">{row.target}</td><td data-label="Requests">{number(row.count)}</td></tr>)}
       </tbody></table></div> : <div className="flow-empty"><h3>No matching observations</h3><button type="button" onClick={() => { setMethod(''); setDestination(''); setSearch(''); }}>Clear filters</button></div>}

@@ -277,7 +277,7 @@ function RulesHit({ ruleIds }: { ruleIds: string[] }) {
           No rule hits recorded for this principal.
         </div>
       ) : (
-        <div className="rule-method-list" aria-label="Rules hit">
+        <div className="rule-method-list" role="group" aria-label="Rules hit">
           {ruleIds.map((ruleId) => (
             <Link
               className="badge neutral endpoint-detail-link"

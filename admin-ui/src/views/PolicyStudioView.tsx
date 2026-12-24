@@ -2078,7 +2078,10 @@ export function PolicyStudioView() {
             dirty={dirty}
             createBlocked={createBlocked}
             canWrite={canWrite}
-            onOpen={(id) => void openDraft(id)}
+            onOpen={(id) => void openDraft(id).then(() => {
+              // Its button is disabled while the draft is open, so go to the draft.
+              if (document.activeElement === document.body) viewRefs.current.get(view)?.focus();
+            })}
             onCreate={() => void createDraft('live')}
           />
         ) : null}

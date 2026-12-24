@@ -412,7 +412,7 @@ export function SuggestionsPanel({
                   checked={effectiveInto === 'new'}
                   onChange={() => onIntoChange('new')}
                 />
-                A new draft from the live policy
+                <span>A new draft from the live policy</span>
               </label>
               <label className="policy-studio-suggestion-choice">
                 <input
@@ -424,9 +424,11 @@ export function SuggestionsPanel({
                   aria-describedby={openDraft !== null && !openUsable ? `${filterId}-open-blocker` : undefined}
                   onChange={() => onIntoChange('open')}
                 />
-                {openDraft === null
-                  ? 'The open draft (none is open)'
-                  : `The open draft ${openDraft.id}, revision ${openDraft.revision}`}
+                <span>
+                  {openDraft === null
+                    ? 'The open draft (none is open)'
+                    : `The open draft ${openDraft.id}, revision ${openDraft.revision}`}
+                </span>
               </label>
               {openDraft !== null && openDraft.blocker !== null ? (
                 <p className="rule-hint" id={`${filterId}-open-blocker`}>
@@ -449,7 +451,7 @@ export function SuggestionsPanel({
             {list.loading
               ? 'Reading the suggestions from the gateway.'
               : list.loadedAt !== null
-                ? `Listed at ${list.loadedAt}, as of the gateway’s most recent generation run. The list is read again only when you ask, or after an answer that may have moved a suggestion.`
+                ? <>Listed at <EventTime value={list.loadedAt} />, as of the gateway’s most recent generation run. The list is read again only when you ask, or after an answer that may have moved a suggestion.</>
                 : ''}
           </p>
           <p className="rule-hint">

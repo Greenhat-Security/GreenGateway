@@ -62,8 +62,9 @@ export function flowDiagram(flows: Flow[], { from, to }: FlowSpan = { from: 152,
     link.count += flow.count; links.set(key, link);
   }
   const total = [...sourceTotals.values()].reduce((a, b) => a + b, 0);
-  const height = Math.max(380, Math.max(sourceTotals.size, targetTotals.size) * 56);
-  const gap = 24;
+  const height = Math.max(380, Math.max(sourceTotals.size, targetTotals.size) * 72);
+  // Two lines of label, so the names of neighbours too thin to see stay apart.
+  const gap = 38;
   const scale = total ? (height - 70 - gap * (Math.max(sourceTotals.size, targetTotals.size, 1) - 1)) / total : 0;
   function layout(totals: Map<string, number>) {
     let y = 40;

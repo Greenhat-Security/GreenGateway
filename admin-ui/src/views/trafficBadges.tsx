@@ -37,7 +37,7 @@ export function EndpointLifecycleBadges({
   }
 
   return (
-    <div className="endpoint-badges" aria-label="Endpoint lifecycle">
+    <div className="endpoint-badges" role="group" aria-label="Endpoint lifecycle">
       {endpoint.is_new ? <span className="badge success">NEW</span> : null}
       <CoverageBadge scope={coverageScope} />
     </div>

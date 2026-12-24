@@ -290,7 +290,7 @@ function RoutingContexts({ contexts }: { contexts: TrafficRoutingContext[] }) {
         <div>
           <h3 id="routing-context-heading">Upstream contexts</h3>
         </div>
-        <span className="result-count">{contexts.length} contexts</span>
+        <span className="result-count">{contexts.length} {contexts.length === 1 ? 'context' : 'contexts'}</span>
       </div>
       <div className="table-scroll">
         <table className="logs-table traffic-detail-table routing-context-table stack-table">
@@ -382,6 +382,7 @@ function StatusDistribution({
   return (
     <div
       className="traffic-chart-section"
+      role="group"
       aria-labelledby="status-distribution-heading"
     >
       <div className="traffic-chart-heading">
@@ -437,6 +438,7 @@ function LatencyPercentiles({
   return (
     <div
       className="traffic-chart-section"
+      role="group"
       aria-labelledby="latency-percentiles-heading"
     >
       <div className="traffic-chart-heading">
@@ -615,6 +617,7 @@ function TimeSeriesChart({
   return (
     <div
       className="traffic-chart-section"
+      role="group"
       aria-labelledby="time-series-heading"
     >
       <div className="traffic-chart-heading">
@@ -659,6 +662,7 @@ function RecentEventsTable({ events }: { events: TrafficEndpointRecentEvent[] })
   return (
     <div
       className="traffic-chart-section"
+      role="group"
       aria-labelledby="recent-events-heading"
     >
       <div className="traffic-chart-heading">

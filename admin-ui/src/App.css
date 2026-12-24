@@ -871,6 +871,7 @@ input[type="radio"] {
 .live-summary {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
 }
@@ -1000,6 +1001,35 @@ input[type="radio"] {
 }
 
 summary {
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  summary {
+    padding-block: 10px;
+  }
+
+  .stack-table summary {
+    margin-block: -10px;
+  }
+}
+
+input[type="file"] {
+  max-width: 100%;
+  color: var(--gh-sys-fg-muted);
+  font-size: var(--gh-type-body-sm);
+}
+
+input[type="file"]::file-selector-button {
+  min-height: var(--gh-comp-control-h);
+  border: 1px solid var(--gh-sys-border-control);
+  border-radius: var(--gh-comp-button-radius);
+  margin-inline-end: 12px;
+  padding: 0 14px;
+  color: var(--gh-sys-fg);
+  background: var(--gh-sys-bg-canvas);
+  font: inherit;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -1184,6 +1214,7 @@ summary {
 }
 
 .row-action-button {
+  white-space: nowrap;
   min-height: 32px;
   padding: 4px 10px;
   font-size: 13px;
@@ -1650,6 +1681,14 @@ summary {
   font-size: var(--gh-type-caption);
   line-height: var(--gh-lh-caption);
   overflow-wrap: anywhere;
+}
+
+.alert > :is(p, div) + button {
+  margin-block-start: 10px;
+}
+
+.stack-table .review-cell {
+  align-items: center;
 }
 
 .loading-state,
@@ -2124,6 +2163,8 @@ summary {
 
 .policy-history-content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 14px;
   padding: 16px 16px 16px 4px;
 }
@@ -2192,6 +2233,7 @@ summary {
 
 .shadow-review-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -2210,11 +2252,14 @@ summary {
 }
 
 .shadow-review-chip-list .badge {
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .shadow-review-chip-list small {
-  color: var(--gh-sys-fg-subtle);
+  color: var(--gh-sys-fg-muted);
   font-size: inherit;
   font-weight: 600;
 }
@@ -3338,6 +3383,29 @@ summary {
     min-height: 44px;
   }
 
+  /* A card's controls take its whole width, so they stay on one line. */
+  .stack-table tr:not(.expandable-row) > td:is([data-label="Actions"], [data-label="Operations"], [data-label="Review"]) {
+    border-block-start: 1px solid var(--gh-sys-border);
+    margin-block-start: 6px;
+    padding: 10px 14px 6px;
+  }
+
+  .stack-table tr:not(.expandable-row) > td:is([data-label="Actions"], [data-label="Operations"], [data-label="Review"])::before {
+    inset: 0 auto auto 0;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* The link that names a card is a full-height target. */
+  .stack-table td:not(.expand-cell) :is(.endpoint-detail-link, .rule-name-link) {
+    display: inline-block;
+    min-height: 24px;
+    padding-block: 10px;
+    margin-block: -10px;
+  }
+
   .stack-table .rule-operations {
     justify-content: space-between;
   }
@@ -3462,6 +3530,10 @@ summary {
     display: grid;
     gap: 4px;
     justify-content: stretch;
+  }
+
+  .cluster-item.spec-row dd {
+    text-align: start;
   }
 }
 
@@ -3642,6 +3714,31 @@ summary {
 }
 
 .studio-metadata > summary {
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  summary {
+    padding-block: 10px;
+  }
+}
+
+input[type="file"] {
+  max-width: 100%;
+  color: var(--gh-sys-fg-muted);
+  font-size: var(--gh-type-body-sm);
+}
+
+input[type="file"]::file-selector-button {
+  min-height: var(--gh-comp-control-h);
+  border: 1px solid var(--gh-sys-border-control);
+  border-radius: var(--gh-comp-button-radius);
+  margin-inline-end: 12px;
+  padding: 0 14px;
+  color: var(--gh-sys-fg);
+  background: var(--gh-sys-bg-canvas);
+  font: inherit;
+  font-weight: 600;
   cursor: pointer;
 }
 
