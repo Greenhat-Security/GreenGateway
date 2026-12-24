@@ -10,16 +10,22 @@ import { adminApiUrl } from './config';
  * - `refused`: the gateway starts no session for this token.
  * - `origin`: this page is not at the address the gateway issues sessions to.
  * - `no-cookie`: the browser did not keep the cookie, as some do not on HTTP.
- * - `unavailable`: no usable answer.
+ * - `unavailable`: no usable answer, and no session left behind.
+ * - `unconfirmed`: a session was issued, but neither its use nor its end is confirmed.
  */
-export type TokenSessionOutcome = 'kept' | 'refused' | 'origin' | 'no-cookie' | 'unavailable';
+export type TokenSessionOutcome = 'kept' | 'refused' | 'origin' | 'no-cookie' | 'unavailable' | 'unconfirmed';
 
 /**
  * Sends the token once, as a header, and never stores it: the gateway keeps
  * it and answers with an HttpOnly cookie. This bypasses the shared client,
  * because a refusal here must not end or change the tab's own credentials.
  */
-export async function beginTokenSession(token: string, tokenUrl: string): Promise<TokenSessionOutcome> {
+export async function beginTokenSession(
+  token: string,
+  tokenUrl: string,
+  logoutUrl: AdminSessionOffer['logoutUrl'],
+): Promise<TokenSessionOutcome> {
+  let issued = false;
   try {
     assertAdminRequestOrigin(tokenUrl);
     const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json' });
@@ -38,6 +44,7 @@ export async function beginTokenSession(token: string, tokenUrl: string): Promis
     if (response.status === 401) return 'refused';
     if (response.status === 403) return 'origin';
     if (!response.ok || !isSessionIssued(await response.json())) return 'unavailable';
+    issued = true;
     // Page scripts cannot see the cookie, so ask whether it signs a request in.
     const check = await fetch(adminApiUrl('/capabilities'), {
       credentials: 'same-origin',
@@ -45,10 +52,15 @@ export async function beginTokenSession(token: string, tokenUrl: string): Promis
       redirect: 'error',
       headers: { Accept: 'application/json' },
     });
-    return check.status === 401 ? 'no-cookie' : 'kept';
+    if (check.status === 401) return 'no-cookie';
+    // A policy may refuse a caller it has recognised. Any other answer, such
+    // as a rate limit, comes before the cookie was looked at.
+    if (check.ok || check.status === 403) return 'kept';
   } catch {
-    return 'unavailable';
+    // Handled as no usable answer.
   }
+  // The tab falls back to the token until reload, so leave no session behind.
+  return issued && !(await revokeAdminSession(logoutUrl)) ? 'unconfirmed' : 'unavailable';
 }
 
 /** The body of an issued session, from either the SSO or the token exchange. */

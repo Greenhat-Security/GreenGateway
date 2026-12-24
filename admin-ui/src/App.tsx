@@ -106,6 +106,7 @@ const NOT_KEPT: Record<Exclude<TokenSessionOutcome, 'kept'>, string> = {
   origin: `${IN_THIS_TAB} To stay signed in after one, open this console at the gateway’s configured public address.`,
   'no-cookie': `${IN_THIS_TAB} This browser did not keep the session cookie, which needs HTTPS.`,
   unavailable: `${IN_THIS_TAB} The gateway could not start a session; save the token again to retry.`,
+  unconfirmed: `${IN_THIS_TAB} A session may still be active in this browser; to end it, reload this page and log out.`,
 };
 
 function AdminSessionExpired() {
@@ -517,7 +518,7 @@ function TokenPanel({
     setStatus(authCompletionStatus);
   }, [authRefreshKey, authCompletionStatus]);
 
-  async function startSession(value: string, tokenUrl: string) {
+  async function startSession(value: string, tokenUrl: string, logoutUrl: AdminSessionOffer['logoutUrl']) {
     const selection = getCredentialSelection();
     // Hiding the page drops credentials, and this one with them.
     let hidden = false;
@@ -526,7 +527,7 @@ function TokenPanel({
     setStarting(true);
     setStatus('Signing in');
     try {
-      const outcome = await beginTokenSession(value, tokenUrl);
+      const outcome = await beginTokenSession(value, tokenUrl, logoutUrl);
       if (hidden || selection !== getCredentialSelection()) return;
       if (outcome === 'kept') {
         clearMemoryToken();
@@ -551,7 +552,7 @@ function TokenPanel({
     if (inputRef.current) inputRef.current.value = '';
     if (value && keepSignedIn && session?.tokenUrl) {
       setVisible(false);
-      void startSession(value, session.tokenUrl);
+      void startSession(value, session.tokenUrl, session.logoutUrl);
       return;
     }
     // An empty save in explicit bearer mode must not resume the cookie session.
