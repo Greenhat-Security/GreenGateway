@@ -74,6 +74,50 @@ An image that needs a newer schema takes the same path, with the migration Job a
 
 A rollback restores configuration and image, and nothing else. It does not undo a database migration ([the upgrade procedure](postgres.md#upgrading-a-cluster) says which image can still run), or anything the gateway wrote to its stores.
 
+## A database with a private CA
+
+The gateway checks the database's certificate against the system's trusted CAs. For any other CA it needs [`DATABASE_TLS_CA_FILE`](../configuration.md#database_tls_ca_file), which is a file of your host and so not in the rendered files. Add it beside them, for the gateway and for the migration.
+
+On Compose, write `compose.override.yaml` in the rendered directory, and copy it with `secrets/` when you render again:
+
+```yaml
+x-database-ca: &database-ca
+  environment:
+    DATABASE_TLS_CA_FILE: /etc/greengateway/database-ca.pem
+  volumes:
+    - type: bind
+      source: /etc/ssl/database-ca.pem # on this host
+      target: /etc/greengateway/database-ca.pem
+      read_only: true
+services:
+  gateway: *database-ca
+  migrate: *database-ca
+```
+
+On Kubernetes, create a ConfigMap from the file and patch it in from an overlay. The migration Job is not in the rendered `kustomization.yaml`, so it needs the same patch, with `kind: Job`, `apiVersion: batch/v1` and the container `migrate`, in an overlay of its own beside a copy of `migrate.yaml`:
+
+```yaml
+resources: [../rendered/kubernetes]
+patches:
+  - target: {kind: Deployment}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: ignored}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: gateway
+                env:
+                  - {name: DATABASE_TLS_CA_FILE, value: /etc/greengateway/database-ca/ca.pem}
+                volumeMounts:
+                  - {name: database-ca, mountPath: /etc/greengateway/database-ca, readOnly: true}
+            volumes:
+              - name: database-ca
+                configMap: {name: database-ca}
+```
+
 ## Start, ready, stop
 
 Both platforms use the gateway's [lifecycle probes](production-data-plane.md#lifecycle-probes):
@@ -97,4 +141,9 @@ In bundle mode the gateway also notices when the mounted files change under it. 
 
 ## What is tested, and what is not
 
-CI renders both targets and checks the results with `docker compose config` and with `kubectl` offline. It also runs the rendered Kubernetes files of a standalone bundle in a throwaway single-node cluster: a first deploy, a changed bundle, a bundle the gateway refuses, the way back and an orderly stop. That bundle names no secrets. No test in a cluster covers a rendered cluster deployment, secrets, your storage class or your ingress, and no test starts the rendered Compose project, so rehearse those before you rely on them.
+CI renders both targets and checks the results with `docker compose config` and with `kubectl` offline. It also runs the rendered files, on Docker Compose and in a throwaway single-node Kubernetes cluster, following the steps in the rendered `README.md`:
+
+- **A standalone bundle**, on both: a first deploy, a changed bundle, a bundle the gateway refuses, the way back and an orderly stop. That bundle names no secrets.
+- **A cluster bundle**, on both: its secrets, the schema migration, the import of a first policy, and a start against a PostgreSQL over verified TLS with a private CA. On Kubernetes also two replicas, and a changed deployment document: the changed pod is held back while the old ones serve, and both replicas serve it after the old ones are stopped.
+
+No test covers several nodes, your storage class, your ingress or your database service, so rehearse those before you rely on them.

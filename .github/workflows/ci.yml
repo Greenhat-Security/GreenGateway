@@ -1142,9 +1142,11 @@ jobs:
       - name: Rehearse clean bootstrap and restore
         run: sudo python3 scripts/check-ha-bootstrap.py --image greengateway:bootstrap
 
-  # The files `ggctl deploy render --target kubernetes` writes, in a real
-  # throwaway cluster (issue #242): deploy, change, a refused bundle, roll back
-  # and stop. kind, kubectl and the node image are pinned to the versions the
+  # The files `ggctl deploy render` writes for Compose and Kubernetes, run on
+  # this runner's Docker and in a real throwaway cluster (issue #242). For a
+  # standalone bundle: deploy, change, a refused bundle, roll back and stop. For
+  # a cluster bundle: its secrets, the migration, the import and a start against
+  # PostgreSQL. kind, kubectl and the node image are pinned to the versions the
   # production qualification uses.
   rendered-kubernetes:
     name: rendered-kubernetes
@@ -1178,6 +1180,9 @@ jobs:
 
       - name: Build ggctl
         run: cargo build --locked -p ggctl
+
+      - name: Start, change and roll back the rendered Compose projects
+        run: scripts/check-rendered-compose.sh target/debug/ggctl greengateway:candidate
 
       - name: Install the pinned kind and kubectl
         shell: bash
