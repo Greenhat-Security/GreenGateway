@@ -1923,6 +1923,38 @@ input[type="file"]::file-selector-button {
   line-height: var(--gh-lh-body-sm);
 }
 
+.path-case-warning {
+  display: grid;
+  gap: var(--gh-ref-space-2);
+  overflow-wrap: anywhere;
+}
+
+.path-case-warning ul {
+  margin: 0;
+  padding-inline-start: 20px;
+}
+
+.path-case-warning code {
+  font-family: var(--gh-ref-font-mono);
+}
+
+.policy-routes {
+  display: grid;
+  gap: var(--gh-ref-space-4);
+  min-width: 0;
+}
+
+.policy-route-path {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.policy-route-note {
+  color: var(--gh-sys-fg-muted);
+  font-size: var(--gh-type-caption);
+}
+
 /* Under this width the table scrolls in its frame, until it becomes cards. */
 @container page (width > 920px) {
   .rule-table {
