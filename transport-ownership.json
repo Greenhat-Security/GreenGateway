@@ -1165,6 +1165,7 @@
           "jsonwebtoken@12.0.0|registry+https://github.com/rust-lang/crates.io-index",
           "metrics-exporter-prometheus@0.19.0|registry+https://github.com/rust-lang/crates.io-index",
           "metrics@0.25.1|registry+https://github.com/rust-lang/crates.io-index",
+          "mimalloc@3.7.3|registry+https://github.com/rust-lang/crates.io-index",
           "mime_guess@2.0.5|registry+https://github.com/rust-lang/crates.io-index",
           "notify@9.0.1|registry+https://github.com/rust-lang/crates.io-index",
           "num-bigint@0.4.8|registry+https://github.com/rust-lang/crates.io-index",
@@ -1984,6 +1985,18 @@
         "dependencies": []
       },
       {
+        "package": "libmimalloc-sys@3.7.3|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "0c332fe7553efa50a4235f786c4d1c4f84c7d22ad125e0d5eeaaaf2bea28bbd2",
+        "features": [
+          "default",
+          "secure"
+        ],
+        "dependencies": [
+          "cc@1.4.6|registry+https://github.com/rust-lang/crates.io-index",
+          "rustversion@1.0.23|registry+https://github.com/rust-lang/crates.io-index"
+        ]
+      },
+      {
         "package": "libredox@0.1.24|registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "6480ccc157a1389bb2e4891b24751b0f798ba640d22386f23143fbcc89da195a",
         "features": [
@@ -2182,6 +2195,17 @@
           "default"
         ],
         "dependencies": []
+      },
+      {
+        "package": "mimalloc@3.7.3|registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "e946aba5f3f43cc5637f603fb533f7506a17908d3a0a23a9c034892fb6602217",
+        "features": [
+          "secure"
+        ],
+        "dependencies": [
+          "libmimalloc-sys@3.7.3|registry+https://github.com/rust-lang/crates.io-index",
+          "rustversion@1.0.23|registry+https://github.com/rust-lang/crates.io-index"
+        ]
       },
       {
         "package": "mime@0.3.17|registry+https://github.com/rust-lang/crates.io-index",
@@ -5505,6 +5529,19 @@
             "source": "registry+https://github.com/rust-lang/crates.io-index"
           },
           {
+            "name": "mimalloc",
+            "rename": null,
+            "kind": null,
+            "target": null,
+            "req": "^3.7.3",
+            "optional": false,
+            "uses_default_features": false,
+            "features": [
+              "secure"
+            ],
+            "source": "registry+https://github.com/rust-lang/crates.io-index"
+          },
+          {
             "name": "rustls-webpki",
             "rename": null,
             "kind": null,
@@ -6758,6 +6795,16 @@
       "sha256": "ac69ab75ac4727d37bef09940070408319776e3054b52713401c93e9682f741a",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/main.rs",
+      "reasons": [
+        "unexpanded-attribute"
+      ],
+      "scope": "gateway::ALLOCATOR#1",
+      "sha256": "a2fb56fffca82c79ab1725a9344b7db4c6b3ac6e54650b281e9926e80eaaad6f",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Names the process's memory allocator; opens no connection and runs no program."
     },
     {
       "file": "gateway/src/app_state.rs",
@@ -13521,7 +13568,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_audit::impl  PostgresAuditEventStore::insert_events_on#1",
-      "sha256": "d25c87e6bbb4883a3b94e92557108dc29dcbf4bcf38c92e65277a0d3bd76f263",
+      "sha256": "253ca4b36574afa2deb475cbe58f17bf23cb0feb72f9b7fb73362f4179100294",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },
@@ -14821,7 +14868,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_answered::take_answer#1",
-      "sha256": "f12508d635f127f3e91188bc450004fc42a8008c81524690f65af87eb6c4353b",
+      "sha256": "70874bfa1c1d75406052ba90ce802e7689c24d9c47d1d9e931826c9549a1f72d",
       "owner": "GreenGateway maintainers",
       "purpose": "Notes which connections of the owned PostgreSQL pool answered their last call; opens no connection of its own."
     },
@@ -14831,7 +14878,27 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_answered::autocommit_operation#1",
-      "sha256": "b40243727d01fffd25f26ec011d17c7a359cde004f477d6e3712fb95320da7bd",
+      "sha256": "fe3e24264934de1283375097f6e2f78f6292ef45d93b205aa185735df7043330",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Notes which connections of the owned PostgreSQL pool answered their last call; opens no connection of its own."
+    },
+    {
+      "file": "gateway/src/storage/postgres_answered.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_answered::note_answered#1",
+      "sha256": "67be8e383699dfefb66119aba12f18e0e9795b4fe3f295c88e3f4a1eef676650",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Notes which connections of the owned PostgreSQL pool answered their last call; opens no connection of its own."
+    },
+    {
+      "file": "gateway/src/storage/postgres_answered.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_answered::note_committed#1",
+      "sha256": "f0f580a79b2df9a35c274e416969476a8020046716c8494f6ff2e915f6046d89",
       "owner": "GreenGateway maintainers",
       "purpose": "Notes which connections of the owned PostgreSQL pool answered their last call; opens no connection of its own."
     },

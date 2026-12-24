@@ -13,7 +13,9 @@
 //! within [`ANSWER_STAYS_FRESH`] skips the statement. Everything else is
 //! checked as before: a note is made only when the call succeeds, and the next
 //! checkout removes it, so a call that failed, was dropped or did not go
-//! through here never leaves one.
+//! through here never leaves one. The audit append, which does open a
+//! transaction, makes the note with [`note_committed`] once its `COMMIT` has
+//! been answered.
 //!
 //! Skipping the check also skips its time limit, which is what noticed a
 //! server that had gone silent. [`autocommit_operation`] therefore puts a limit
@@ -73,7 +75,7 @@ pub(super) fn register(client: &ClientWrapper, call_limit: Duration) {
 
 /// Whether `client` answered an autocommit call a moment ago and nothing has
 /// used it since. Asking uses the note up.
-pub(super) fn take_answer(client: &ClientWrapper) -> bool {
+pub(crate) fn take_answer(client: &ClientWrapper) -> bool {
     connections()
         .get_mut(&key(client))
         .and_then(|connection| connection.answered.take())
@@ -113,11 +115,23 @@ where
     })
     .await;
     if result.is_ok() {
-        if let Some(connection) = connections().get_mut(&key(client)) {
-            connection.answered = Some(Instant::now());
-        }
+        note_answered(client);
     }
     result
+}
+
+fn note_answered(client: &ClientWrapper) {
+    if let Some(connection) = connections().get_mut(&key(client)) {
+        connection.answered = Some(Instant::now());
+    }
+}
+
+/// Spare the next checkout its check because `client`'s transaction has just
+/// ended: the server answered its `COMMIT` without an error. As with an
+/// autocommit call, the caller opens no other transaction on `client`
+/// afterwards and has changed no session setting.
+pub(crate) fn note_committed(client: &ClientWrapper) {
+    note_answered(client);
 }
 
 #[cfg(test)]

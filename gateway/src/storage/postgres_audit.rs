@@ -42,8 +42,8 @@ use crate::audit::{
 };
 
 use super::{
-    log_classified, postgres::classify_pool_error, AuditEventStore, RepositoryError,
-    RepositoryErrorKind,
+    log_classified, postgres::classify_pool_error, postgres_answered::note_committed,
+    AuditEventStore, RepositoryError, RepositoryErrorKind,
 };
 
 /// Advisory-lock key for the audit stream, derived from its name the same
@@ -685,10 +685,14 @@ impl PostgresAuditEventStore {
         }
         .await;
         match result {
-            Ok(()) => transaction
-                .commit()
-                .await
-                .map_err(|error| classify_query(error, "audit_event_insert")),
+            Ok(()) => {
+                transaction
+                    .commit()
+                    .await
+                    .map_err(|error| classify_query(error, "audit_event_insert"))?;
+                note_committed(client);
+                Ok(())
+            }
             Err(error) => {
                 // Awaited, so the connection is clean before it is returned
                 // on the ordinary failure path; a cancellation anywhere in

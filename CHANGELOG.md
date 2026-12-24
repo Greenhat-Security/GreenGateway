@@ -7,6 +7,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+- Use the mimalloc memory allocator in the gateway, with its security hardening on (part of #44). In a local load test a proxied request took about a fifth less processor time, and one gateway served about 13% more requests. The gateway used about 10 MB more memory under that load. The gateway gains two dependencies, `mimalloc` and `libmimalloc-sys` (MIT). SQLite and the TLS library's C code keep the system allocator.
+- Save one more database round trip on each audit commit in cluster mode (part of #44). A connection whose audit transaction has just committed is not checked again before its next use.
+
 ## [2.0.0-rc.2] - 2026-12-24
 
 The second release candidate of 2.0.0, for testing and not for production. It fixes the security findings of a second review, keeps serving through a short database restart, redesigns the admin UI and is smaller and faster.

@@ -46,6 +46,13 @@ use tracing_subscriber::{
 use url::Url;
 use zeroize::{Zeroize, Zeroizing};
 
+/// A request passes through a dozen boxed middleware futures, and the system
+/// allocator is slow at making and freeing them. The unit tests bring an
+/// allocator of their own that counts.
+#[cfg(not(test))]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[cfg(test)]
 #[path = "analysis_differential_tests.rs"]
 mod analysis_differential;
