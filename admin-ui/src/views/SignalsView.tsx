@@ -17,6 +17,7 @@ import {
   dismissSignal,
   displaySignalTarget,
   endpointTargetForSignal,
+  readableExplanation,
   emptySignalFilters,
   fetchSignals,
   signalMatchesFilters,
@@ -437,7 +438,7 @@ export function SignalsView() {
                         <td data-label="Signal">
                           <div className="signal-primary-cell">
                             <span className="badge neutral">{signal.signal_type}</span>
-                            <span>{signal.explanation}</span>
+                            <span>{readableExplanation(signal.explanation)}</span>
                           </div>
                         </td>
                         <td data-label="Target" className="endpoint-template">

@@ -2279,7 +2279,7 @@ function TokenListField({
           ))}
         </datalist>
       ) : null}
-      <div className="rule-chip-list" id={`${id}-values`} aria-label={`${label} values`}>
+      <div className="rule-chip-list" id={`${id}-values`} role="group" aria-label={`${label} values`}>
         {atLimit ? <span className="rule-hint">Maximum of {maxValues} entries. Remove one to add another.</span> : null}
         {values.length === 0 ? (
           <span className="badge neutral">{emptyText}</span>

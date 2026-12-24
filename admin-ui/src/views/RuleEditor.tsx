@@ -715,7 +715,7 @@ export function RuleEditor() {
                       </label>
                     ))}
                   </div>
-                  <p className="rule-hint">Leave both unchecked for any auth method.</p>
+                  <p className="rule-hint">Leave all unchecked for any auth method.</p>
                 </fieldset>
 
                 <TokenListField
@@ -886,7 +886,7 @@ function TokenListField({
           ))}
         </datalist>
       ) : null}
-      <div className="rule-chip-list" aria-label={`${label} selected values`}>
+      <div className="rule-chip-list" role="group" aria-label={`${label} selected values`}>
         {values.length === 0 ? (
           <span className="badge neutral">{emptyText}</span>
         ) : (
@@ -1207,13 +1207,13 @@ function RuleLogicSummary({ rule }: { rule: PolicyRule }) {
       </div>
       <div className="rule-summary-box">
         <span className="stat-label">Rule summary</span>
-        <p aria-label="Rule summary">
+        <p role="group" aria-label="Rule summary">
           {plainEnglishRuleSummary(rule)}
         </p>
       </div>
       <div className="rule-expression-box">
         <span className="stat-label">Rule JSON</span>
-        <pre aria-label="Rule JSON">
+        <pre role="group" aria-label="Rule JSON">
           <code>{canonicalRuleJson(rule)}</code>
         </pre>
         <p className="rule-hint">
@@ -1224,7 +1224,7 @@ function RuleLogicSummary({ rule }: { rule: PolicyRule }) {
       </div>
       <details className="rule-expression-box">
         <summary>Deprecated policy expression</summary>
-        <pre aria-label="Deprecated policy expression">
+        <pre role="group" aria-label="Deprecated policy expression">
           <code>{generatedExpression(rule)}</code>
         </pre>
         <p className="rule-hint">

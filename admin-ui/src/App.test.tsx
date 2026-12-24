@@ -158,6 +158,19 @@ describe('AdminShell', () => {
     expect(window.localStorage.getItem('greengateway_admin_theme')).toBeNull();
   });
 
+  it('names the document after the view and starts a new view at its title', async () => {
+    render(<MemoryRouter initialEntries={['/status']}><AdminShell /></MemoryRouter>);
+    expect(document.title).toBe('Status · GreenGateway');
+    expect(document.activeElement).toBe(document.body);
+
+    const link = screen.getByRole('link', { name: 'Tokens' });
+    link.focus();
+    fireEvent.click(link);
+
+    await waitFor(() => expect(document.title).toBe('Tokens · GreenGateway'));
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Tokens' }));
+  });
+
   it('opens the menu over an inert page and returns focus when it is dismissed', () => {
     render(<MemoryRouter initialEntries={['/tokens']}><AdminShell /></MemoryRouter>);
     const open = screen.getByRole('button', { name: 'Open menu' });
