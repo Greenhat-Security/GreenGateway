@@ -1310,7 +1310,20 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
     // Optional in the request, defaulting to a plain export.
     ("#/components/schemas/ConfigExportRequest", "template"),
     ("#/components/schemas/DiagnosticsRequest", "checks"),
+    // Only a single request carries its candidate; a listing does not.
+    ("#/components/schemas/PolicyApproval", "policy"),
+    // Each quota refusal names its own bound.
+    (
+        "#/components/schemas/PolicyApprovalRequired",
+        "max_open_requests",
+    ),
+    (
+        "#/components/schemas/PolicyApprovalRequired",
+        "max_candidate_bytes",
+    ),
+    ("#/components/schemas/ServiceTokenRecord", "name"),
     ("#/components/schemas/ServiceTokenRecord", "expires_at"),
+    ("#/components/schemas/CreateServiceTokenRequest", "name"),
     ("#/components/schemas/ServiceTokenRecord", "last_used_at"),
     ("#/components/schemas/ServiceTokenRecord", "revoked_at"),
     (

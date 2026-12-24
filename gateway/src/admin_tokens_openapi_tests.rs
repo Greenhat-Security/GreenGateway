@@ -278,10 +278,12 @@ const MALFORMED_KEYS: [&str; 3] = [
 
 /// The members the document marks optional in this family: the code omits
 /// them rather than sending `null`.
-const TOKEN_OPTIONAL_MEMBERS: [(&str, &str); 4] = [
+const TOKEN_OPTIONAL_MEMBERS: [(&str, &str); 6] = [
+    ("ServiceTokenRecord", "name"),
     ("ServiceTokenRecord", "expires_at"),
     ("ServiceTokenRecord", "last_used_at"),
     ("ServiceTokenRecord", "revoked_at"),
+    ("CreateServiceTokenRequest", "name"),
     ("CreateServiceTokenRequest", "expires_at"),
 ];
 
@@ -2342,7 +2344,7 @@ async fn the_admin_openapi_token_schemas_accept_every_body_the_routes_send() {
     // is not to be stored.
     let mut created_ids = Vec::new();
     for request in [
-        json!({"scopes": ["tokens-reader"], "expires_at": "2999-01-01T00:00:00Z"}),
+        json!({"name": "Nightly export", "scopes": ["tokens-reader"], "expires_at": "2999-01-01T00:00:00Z"}),
         json!({"scopes": ["tokens-reader"]}),
     ] {
         assert!(request_schema.is_valid(&request));
