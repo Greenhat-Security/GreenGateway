@@ -222,6 +222,11 @@
       "permission": "admin:principals:write"
     },
     {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/principals/sessions/end",
+      "permission": "admin:principals:write"
+    },
+    {
       "methods": ["GET"],
       "path_prefix": "/v1/admin/tokens",
       "permission": "admin:tokens:read"

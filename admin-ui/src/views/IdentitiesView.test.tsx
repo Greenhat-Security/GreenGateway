@@ -284,6 +284,10 @@ function principalsFetchMock({
       return Promise.resolve(jsonResponse(200, { permissions }));
     }
 
+    if (url.pathname === '/v1/admin/principals/sessions') {
+      return Promise.resolve(jsonResponse(404, { error: 'not configured' }));
+    }
+
     if (url.pathname === '/v1/admin/principals' && !init?.method) {
       listQueries.push({
         issuer: url.searchParams.get('issuer'),

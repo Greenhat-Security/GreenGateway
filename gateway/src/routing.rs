@@ -693,6 +693,14 @@ pub(super) fn add_admin_api_routes(
                         .as_str(),
                     post(principal_delegated_tokens_revoke_endpoint),
                 )
+                .route(
+                    routes.admin.principal_sessions_route.as_str(),
+                    get(principal_sessions_endpoint),
+                )
+                .route(
+                    routes.admin.principal_sessions_end_route.as_str(),
+                    post(principal_sessions_end_endpoint),
+                )
                 .with_state(admin_api_states.principals),
         )
         .merge(

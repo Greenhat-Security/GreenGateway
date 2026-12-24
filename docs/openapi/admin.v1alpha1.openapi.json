@@ -3,7 +3,7 @@
   "info": {
     "title": "GreenGateway Admin API",
     "version": "0.1.0",
-    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the configuration state, plan and revision routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, the legacy tool registration (tools-file import) routes, the observability routes (schema coverage and inference, signals and their acknowledge and dismiss transitions, traffic inventory and review, principal directory and delegated-token purge), the rule suggestion routes, and the policy document, history, rule, draft, validation, conversion, simulation, test, replay, analysis and evidence routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with. Every answer to a request under this prefix carries `Cache-Control: no-store`, whichever part of the gateway gave it; the header is listed on the answers whose handler sets it."
+    "description": "The GreenGateway admin API (issue #242). Paths are shown with ADMIN_PREFIX=/admin; replace /admin with the configured ADMIN_PREFIX while retaining the /v1 API prefix. With ADMIN_LISTEN_ADDR set the routes are served on the admin listener only. This document grows by route family; today it describes the cluster status routes, the status and capabilities routes, the configuration state, plan and revision routes, the audit query and event stream routes, the service-token routes, the admin sign-in routes, the signed-in people and ending their sessions, the legacy tool registration (tools-file import) routes, the observability routes (schema coverage and inference, signals and their acknowledge and dismiss transitions, traffic inventory and review, principal directory and delegated-token purge), the rule suggestion routes, and the policy document, history, rule, draft, validation, conversion, simulation, test, replay, analysis and evidence routes. Connection, secret, tool-inventory, playground and mutation-approval routes are described in [admin-connections.v1](admin-connections.v1.openapi.json), and MCP client templates in [admin-mcp-client-configs.v1alpha1](admin-mcp-client-configs.v1alpha1.openapi.json). Responses the shared request pipeline can give any admin route (for example 429 when a caller is rate limited) are not listed per operation; each operation lists the statuses its handler and the admin API's own layers answer with. Every answer to a request under this prefix carries `Cache-Control: no-store`, whichever part of the gateway gave it; the header is listed on the answers whose handler sets it."
   },
   "servers": [
     {
@@ -40,6 +40,9 @@
     },
     {
       "name": "ToolsImport"
+    },
+    {
+      "name": "Sessions"
     },
     {
       "name": "Policy"
@@ -3614,6 +3617,184 @@
                       "$ref": "#/components/schemas/DelegatedTokenPurgeNotRecorded"
                     }
                   ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/principals/sessions": {
+      "get": {
+        "operationId": "listSignedInPeople",
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "List who is signed in to the admin console",
+        "description": "Requires admin:principals:read. Lists the people who hold at least one live admin session issued by this gateway (ADMIN_SESSION_MODE), the last active first, at most 500; truncated says there are more. In cluster mode the sessions are the deployment's, whichever replica answers. It does not need the principal directory. Callers using a bearer or service token hold no session and are not listed. Without ADMIN_SESSION_MODE or without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests answers 403 first. Read-only; an Idempotency-Key header is ignored.",
+        "x-greengateway-permission": "admin:principals:read",
+        "responses": {
+          "200": {
+            "description": "The people who are signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedInPeople"
+                },
+                "example": {
+                  "people": [
+                    {
+                      "subject": "subject-1",
+                      "issuer": "https://issuer.example.test",
+                      "sessions": 1,
+                      "signed_in_at": "2026-01-01T00:00:00Z",
+                      "last_active_at": "2026-01-01T00:00:00Z",
+                      "expires_at": "2026-01-01T08:00:00Z",
+                      "current": true
+                    }
+                  ],
+                  "truncated": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "The gateway issues no admin sessions (`admin sessions require ADMIN_SESSION_MODE to be configured`), or RBAC is not configured (`principal directory requires POLICY_FILE to be configured`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                "example": {
+                  "error": "admin sessions require ADMIN_SESSION_MODE to be configured"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The session store cannot be consulted (`admin session authority is unavailable`), or the request was refused before the handler: the admin API could not prove a current policy revision (`policy state unavailable`), or the pipeline could not verify the credential or reach its rate limiter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                "example": {
+                  "error": "admin session authority is unavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/principals/sessions/end": {
+      "post": {
+        "operationId": "endPersonSessions",
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "End one person's admin sessions",
+        "description": "Requires admin:principals:write. Ends every live admin session of one person, named by subject and issuer exactly as listSignedInPeople returns them, all or none, on every replica. Their next request with any of those sessions is refused; an open event stream ends at its next session check. It does not stop the person signing in again: disable them at the sign-in provider, or take their role away, for that. Bearer and service tokens are not affected. Ending your own sessions is allowed and signs you out. Naming a person who is not signed in ends nothing and answers 200 with ended 0. The change is recorded as an `admin_session.ended` audit event. An Idempotency-Key header is refused with 400 `idempotency_key_unsupported` before the permission check; repeating the request is safe. The checks run in this order: no principal is 401; without a POLICY_FILE 404, and without admin:principals:write 403; without ADMIN_SESSION_MODE 404; the body (413, then 400). When CSRF_ENABLED is true (the default), a request with neither a bearer credential nor the matching CSRF cookie and header is refused with 403 `csrf token missing or invalid` before authentication.",
+        "x-greengateway-permission": "admin:principals:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": [],
+            "csrfCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndSessionsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The sessions have ended and the change is recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndedSessions"
+                },
+                "example": {
+                  "ended": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed; nothing was changed: `this route does not honour an Idempotency-Key; nothing was changed` (reason `idempotency_key_unsupported`), `invalid end sessions request body` (not JSON, a member missing, unknown or of the wrong type), `invalid end sessions request body: subject` or `invalid end sessions request body: issuer`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AdminError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AdminReasonedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "The gateway issues no admin sessions (`admin sessions require ADMIN_SESSION_MODE to be configured`), or RBAC is not configured (`principal directory requires POLICY_FILE to be configured`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                "example": {
+                  "error": "admin sessions require ADMIN_SESSION_MODE to be configured"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds MAX_BODY_SIZE (a declared Content-Length is refused by the request pipeline, a longer body by the handler while reading it); nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLarge"
+                },
+                "example": {
+                  "error": "payload too large",
+                  "max_body_size": 1048576
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The session store cannot be consulted (`admin session authority is unavailable`); nothing was ended as far as the gateway knows, and repeating the request is safe. Or the sessions were ended, but the audit record could not be stored (`the sessions were ended, but the audit record could not be stored`). Or the request was refused before the handler, as for listSignedInPeople.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                },
+                "example": {
+                  "error": "admin session authority is unavailable"
                 }
               }
             }
@@ -18486,6 +18667,114 @@
           },
           "diff": {
             "$ref": "#/components/schemas/ConfigDiff"
+          }
+        }
+      },
+      "SignedInPeople": {
+        "type": "object",
+        "description": "Who holds a live admin session (Rust SignedInPeopleResponse).",
+        "additionalProperties": false,
+        "required": [
+          "people",
+          "truncated"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/SignedInPerson"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "More people are signed in than people lists."
+          }
+        }
+      },
+      "SignedInPerson": {
+        "type": "object",
+        "description": "One person and what their live sessions amount to (Rust SignedInPersonResponse). No session secret or identifier is returned.",
+        "additionalProperties": false,
+        "required": [
+          "subject",
+          "issuer",
+          "sessions",
+          "signed_in_at",
+          "last_active_at",
+          "expires_at",
+          "current"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's issuer as asserted, or null."
+          },
+          "sessions": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "signed_in_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the oldest of the sessions began."
+          },
+          "last_active_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When any of the sessions was last used."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the last of the sessions ends at the latest, by ADMIN_SESSION_TTL_SECS."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "The caller's own sessions: the request is authenticated by one of them."
+          }
+        }
+      },
+      "EndSessionsRequest": {
+        "type": "object",
+        "description": "Whose sessions to end (Rust EndSessionsRequest). Unknown members are 400.",
+        "additionalProperties": false,
+        "required": [
+          "subject",
+          "issuer"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Matched exactly, not trimmed; at most 4096 bytes and no NUL character."
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Matched exactly; null for sessions that carry no issuer. At most 4096 bytes and no NUL character."
+          }
+        }
+      },
+      "EndedSessions": {
+        "type": "object",
+        "description": "The sessions that were ended.",
+        "additionalProperties": false,
+        "required": [
+          "ended"
+        ],
+        "properties": {
+          "ended": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       }

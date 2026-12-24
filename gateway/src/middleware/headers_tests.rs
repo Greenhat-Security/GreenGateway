@@ -337,15 +337,20 @@ async fn an_upstream_may_lengthen_the_https_policy_but_not_shorten_it() {
             &["max-age=63072000; includeSubDomains; preload"][..],
             "max-age=63072000; includeSubDomains; preload",
         ),
-        (&["Max-Age=\"31536000\""], "Max-Age=\"31536000\""),
+        (
+            &["Max-Age=\"31536000\"; INCLUDESUBDOMAINS"],
+            "Max-Age=\"31536000\"; INCLUDESUBDOMAINS",
+        ),
+        // Longer, but it would leave the subdomains out.
+        (&["max-age=63072000"], HSTS_VALUE),
         (&["max-age=0"], HSTS_VALUE),
         (&["max-age=300; includeSubDomains"], HSTS_VALUE),
         (&["includeSubDomains"], HSTS_VALUE),
         (&["max-age=99999999; max-age=0"], HSTS_VALUE),
         (&["max-age=63072000", "max-age=0"], HSTS_VALUE),
         (
-            &["max-age=63072000 ; ; future=\"token\""],
-            "max-age=63072000 ; ; future=\"token\"",
+            &["max-age=63072000 ; ; includeSubDomains; future=\"token\""],
+            "max-age=63072000 ; ; includeSubDomains; future=\"token\"",
         ),
         // A browser may ignore all of a header that breaks the grammar.
         (&["max-age=63072000; max-age"], HSTS_VALUE),

@@ -26,7 +26,7 @@ use crate::{config::Config, inbound_tls::ConnectionScheme, upstream_route};
 /// How long a browser keeps using HTTPS for the gateway's host after it has
 /// seen one response: one year, the shortest period OWASP ASVS 3.4.1 accepts.
 const HSTS_MAX_AGE_SECS: u64 = 31_536_000;
-const HSTS_VALUE: &str = "max-age=31536000";
+const HSTS_VALUE: &str = "max-age=31536000; includeSubDomains";
 
 /// Which responses tell the browser to come back over HTTPS only.
 ///
@@ -215,10 +215,11 @@ pub async fn header_hardening_middleware(
     }
 
     // Floor: the host is the gateway's, and the admin session lives on it, so
-    // an upstream may ask for a longer or wider policy but not a shorter one.
-    // Subdomains are not included by default, because the gateway cannot know
-    // whether every other name under its host is served over HTTPS.
-    if require_https && !keeps_https_long_enough(headers) {
+    // an upstream may ask for a longer policy but not a shorter or narrower
+    // one. It covers subdomains (OWASP ASVS 5.0.0, 3.4.1): a name under the
+    // gateway's host that answers over plain HTTP could otherwise be used to
+    // set cookies for it.
+    if require_https && !keeps_https_strict_enough(headers) {
         headers.insert(
             header::STRICT_TRANSPORT_SECURITY,
             HeaderValue::from_static(HSTS_VALUE),
@@ -279,13 +280,13 @@ fn restricts_framing(headers: &HeaderMap) -> bool {
 }
 
 /// Whether the response already carries one `strict-transport-security` value
-/// that a browser will act on and that lasts at least as long as the gateway's
-/// own.
+/// that a browser will act on, that lasts at least as long as the gateway's
+/// own and that covers subdomains as well.
 ///
 /// A browser may ignore the whole header when any part of it breaks the
 /// grammar of RFC 6797 section 6.1, such as a directive that repeats, so a
 /// value counts only when all of it is well formed.
-fn keeps_https_long_enough(headers: &HeaderMap) -> bool {
+fn keeps_https_strict_enough(headers: &HeaderMap) -> bool {
     let mut values = headers.get_all(header::STRICT_TRANSPORT_SECURITY).iter();
     let (Some(value), None) = (values.next(), values.next()) else {
         return false;
@@ -325,7 +326,7 @@ fn keeps_https_long_enough(headers: &HeaderMap) -> bool {
         }
         seen.push(name);
     }
-    lasts
+    lasts && seen.iter().any(|name| name == "includesubdomains")
 }
 
 /// The content of a quoted string, or the argument itself when it has no
