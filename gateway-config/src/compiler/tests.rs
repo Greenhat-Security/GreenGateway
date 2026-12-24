@@ -392,3 +392,59 @@ fn a_slot_never_receives_a_value() {
     assert!(!format!("{:?}", error.diagnostics()).contains("zqcanary"));
     assert!(!format!("{slots:?}").contains("zqcanary"));
 }
+
+/// Configuration problems go to the log, and these settings hold a client
+/// secret, header values and URLs an operator may have put a password in.
+#[test]
+fn a_refused_setting_is_not_quoted_where_it_may_hold_a_secret() {
+    for (setting, value) in [
+        (UPSTREAM_URL, "https://svc:zqsecret/x@api.example.test"),
+        (UPSTREAM_URL, "https://svc:zqsecret#1@api.example.test"),
+        (GATEWAY_PUBLIC_URL, "https://svc:zqsecret/x@gw.example.test"),
+        (
+            UPSTREAM_ROUTES,
+            r#"[{"path_prefix":"/a","upstream_url":"https://svc:zqsecret/x@api.example.test"}]"#,
+        ),
+        (
+            MCP_UPSTREAM_SERVERS,
+            r#"[{"name":"docs","url":"https://svc:zqsecret/x@api.example.test"}]"#,
+        ),
+        (AUTH_PROVIDERS, r#"["zqsecret"]"#),
+        (
+            UPSTREAM_ROUTES,
+            r#"[{"path_prefix":"/a","add_request_headers":"zqsecret"}]"#,
+        ),
+        (MCP_UPSTREAM_SERVERS, r#"["zqsecret"]"#),
+    ] {
+        let error = compile(|name| {
+            if name == setting {
+                Ok(value.to_owned())
+            } else {
+                Err(VarError::NotPresent)
+            }
+        })
+        .expect_err("the setting should be refused");
+        let shown = error.to_string();
+        assert!(shown.contains(setting), "{shown}");
+        assert!(!shown.contains("zqsecret"), "{shown}");
+    }
+}
+
+#[test]
+fn a_refused_url_or_json_setting_still_says_what_is_wrong() {
+    let mut problems = Vec::new();
+    assert!(validate_upstream_url("URL", "https://", &mut problems).is_none());
+    assert!(problems[0].contains("got 'https://'"), "{problems:?}");
+
+    problems.clear();
+    parse_upstream_routes(
+        "ROUTES",
+        Ok(r#"[{"path_prefix":"/a","upstream":"x"}]"#.to_owned()),
+        &plan::SecretSlots::default(),
+        &mut problems,
+    );
+    assert!(
+        problems[0].contains("unknown field `upstream`"),
+        "{problems:?}"
+    );
+}

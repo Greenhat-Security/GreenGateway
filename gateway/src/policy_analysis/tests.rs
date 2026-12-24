@@ -1585,6 +1585,61 @@ fn a_passed_deadline_also_stops_the_linear_checks_that_ask_the_evaluator() {
     assert!(outcome.findings.is_empty(), "{:?}", codes(&outcome));
 }
 
+/// Two short rules whose patterns have so many segments that the table
+/// comparing them would take more memory than the process has. The analysis
+/// says it is incomplete instead of building it, whichever pairwise check
+/// reaches the pair.
+#[test]
+fn patterns_too_long_to_compare_stop_the_analysis_before_they_are_compared() {
+    let long = "/a".repeat(200_000);
+    for actions in [["deny", "deny"], ["allow", "deny"]] {
+        let outcome = run(&policy(base(
+            json!([
+                { "path": long, "methods": ["GET"], "action": actions[0] },
+                { "path": format!("{long}/**"), "methods": ["GET"], "action": actions[1] }
+            ]),
+            json!([]),
+        )));
+        assert!(!outcome.complete);
+        assert_eq!(
+            outcome.limitations,
+            [AnalysisLimitation::ComparisonBudgetExhausted]
+        );
+        assert!(outcome.findings.is_empty(), "{:?}", codes(&outcome));
+    }
+    let route = json!({ "methods": ["GET"], "path_prefix": long, "permission": "a:read" });
+    let mut document = base(
+        json!([{ "path": format!("{long}/**"), "action": "allow" }]),
+        json!([route]),
+    );
+    document["routes"][0]["hosts"] = json!(["a.example.com"]);
+    let outcome = run(&policy(document));
+    assert_eq!(
+        outcome.limitations,
+        [AnalysisLimitation::ComparisonBudgetExhausted]
+    );
+}
+
+/// A comparison of long patterns or lists costs what it does, not one, so
+/// the budget bounds the work.
+#[test]
+fn a_long_comparison_spends_more_of_the_budget_than_a_short_one() {
+    let spent = |first: Value, second: Value| {
+        let outcome = run(&policy(base(json!([first, second]), json!([]))));
+        assert!(outcome.complete);
+        outcome.comparisons
+    };
+    let rule = |path: &str| json!({ "path": path, "action": "deny" });
+    let short = spent(rule("/a"), rule("/b"));
+    assert!(spent(rule(&"/a".repeat(1_000)), rule(&"/b".repeat(1_000))) > short + 200);
+
+    let named = |prefix: &str| {
+        let ids: Vec<String> = (0..1_000).map(|n| format!("{prefix}{n}")).collect();
+        json!({ "path": "/a", "action": "deny", "principal": { "principal_ids": ids } })
+    };
+    assert!(spent(named("x"), named("y")) > short + 200);
+}
+
 #[test]
 fn findings_beyond_the_cap_truncate_the_result() {
     let rules: Vec<Value> = (0..=MAX_FINDINGS + 1)

@@ -460,6 +460,9 @@ saved, published or suppressed by it. See **Policy Studio workbench** in
 An analysis runs on a blocking thread behind its own limiter: at most two per
 replica and one per caller, a body within 2 MiB, a two-second deadline, at
 most 2,000,000 element comparisons and 1,000 findings, and an 8 MiB result.
+A comparison of long path patterns or long lists counts as several, one more
+for every 4,096 pairs of segments or names it holds, and one of more than
+16,777,216 pairs ends the comparisons as a spent budget does.
 The linear checks (defaults, wildcard grants, broad rules and grants,
 tool entries, rate lanes, egress and the cross-resource checks) run first;
 the pairwise checks (coverage, partial overlaps, tool-name rules, the MCP
