@@ -23,9 +23,9 @@ authority.
   either recycles an idle connection or opens a new one, which costs a TCP
   connect, TLS and session startup. Recycling costs one `BEGIN; ROLLBACK` round
   trip (`RECYCLE_STATEMENT`, sent over the simple query protocol), or nothing
-  when the connection's last use was one of the prepared lookups below and the
-  server answered it within the last second: such a call commits by itself, so
-  there is no open transaction to end
+  when the connection's last use was one of the prepared lookups below, or an
+  audit batch that committed, and the server answered it within the last second:
+  there is then no open transaction to end
   ([`storage/postgres_answered.rs`](../../gateway/src/storage/postgres_answered.rs)). The wait is bounded by `DATABASE_ACQUIRE_TIMEOUT_MS`;
   creating and recycling are bounded by `DATABASE_CONNECT_TIMEOUT_MS`. A
   checkout that fails is classified exactly as before and refuses the caller,
@@ -257,8 +257,8 @@ Per replica, independent of request rate unless noted:
   to the last store call's duration (at most 25 ms) for the records behind
   the first, and events nobody waits on ride the next required commit or the
   interval. Its four statements are prepared once per pooled connection
-  (`prepare_cached`) and sent together, so a batch is one checkout and four
-  round trips: the recycle, `BEGIN`, the statements and `COMMIT`. Each commit ends in a WAL
+  (`prepare_cached`) and sent together, so a batch is one checkout and at most
+  four round trips: the recycle, `BEGIN`, the statements and `COMMIT`. Each commit ends in a WAL
   flush that the request path's own commits queue behind -- on the shared
   rate-limit bucket's hot row every request's decision is a serialized
   commit -- so a commit per record would lengthen that queue and, with it,

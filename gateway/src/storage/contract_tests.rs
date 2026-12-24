@@ -11633,6 +11633,45 @@ pub(crate) mod postgres_audit_tests {
         &crate::storage::postgres_audit::AUDIT_STREAM_LOCK_KEY
     }
 
+    /// A committed append has no transaction left to end, so the connection's
+    /// next checkout is spared its check; one the database refused is not.
+    #[tokio::test]
+    async fn postgres_audit_only_a_committed_batch_spares_the_next_checkout() {
+        use crate::storage::postgres_answered::take_answer;
+
+        let Some(admin_dsn) = locator() else {
+            eprintln!("skipping: no test database locator; CI runs this test");
+            return;
+        };
+        let _guard = DATABASE.lock().await;
+        let database = create_test_database(&admin_dsn).await;
+        let store = migrated_store(&database).await;
+        let mut client = store.checkout_for_insert().await.expect("checkout");
+        take_answer(&client);
+
+        store
+            .insert_events_on(
+                &mut client,
+                &[contract_event("stored", "audit.spared", json!({}))],
+            )
+            .await
+            .expect("the batch should commit");
+        assert!(take_answer(&client));
+
+        client
+            .batch_execute("ALTER TABLE greengateway.audit_stream RENAME TO away")
+            .await
+            .expect("the stream table should rename");
+        store
+            .insert_events_on(
+                &mut client,
+                &[contract_event("refused", "audit.spared", json!({}))],
+            )
+            .await
+            .expect_err("the batch should be refused");
+        assert!(!take_answer(&client));
+    }
+
     /// A batch whose future is dropped mid-transaction -- the request-path
     /// sink's per-attempt timeout is the caller that does it -- must not
     /// return its connection to the pool inside an open transaction. Open,
