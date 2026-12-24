@@ -10,9 +10,10 @@ import { adminApiUrl } from './config';
  * - `refused`: the gateway starts no session for this token.
  * - `origin`: this page is not at the address the gateway issues sessions to.
  * - `no-cookie`: the browser did not keep the cookie, as some do not on HTTP.
- * - `unavailable`: no usable answer.
+ * - `unavailable`: no usable answer, and no session left behind.
+ * - `unconfirmed`: a session was issued, but neither its use nor its end is confirmed.
  */
-export type TokenSessionOutcome = 'kept' | 'refused' | 'origin' | 'no-cookie' | 'unavailable';
+export type TokenSessionOutcome = 'kept' | 'refused' | 'origin' | 'no-cookie' | 'unavailable' | 'unconfirmed';
 
 /**
  * Sends the token once, as a header, and never stores it: the gateway keeps
@@ -59,8 +60,7 @@ export async function beginTokenSession(
     // Handled as no usable answer.
   }
   // The tab falls back to the token until reload, so leave no session behind.
-  if (issued) await revokeAdminSession(logoutUrl);
-  return 'unavailable';
+  return issued && !(await revokeAdminSession(logoutUrl)) ? 'unconfirmed' : 'unavailable';
 }
 
 /** The body of an issued session, from either the SSO or the token exchange. */

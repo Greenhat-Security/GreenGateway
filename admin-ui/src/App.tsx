@@ -104,6 +104,7 @@ const NOT_KEPT: Record<Exclude<TokenSessionOutcome, 'kept'>, string> = {
   origin: `${IN_THIS_TAB} To stay signed in after one, open this console at the gateway’s configured public address.`,
   'no-cookie': `${IN_THIS_TAB} This browser did not keep the session cookie, which needs HTTPS.`,
   unavailable: `${IN_THIS_TAB} The gateway could not start a session; save the token again to retry.`,
+  unconfirmed: `${IN_THIS_TAB} A session may still be active in this browser; to end it, reload this page and log out.`,
 };
 
 function AdminSessionExpired() {
