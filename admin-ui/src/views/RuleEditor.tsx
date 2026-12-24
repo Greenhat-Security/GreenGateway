@@ -1167,6 +1167,25 @@ function emptyRuleForm(): RuleFormState {
   };
 }
 
+const MCP_OBSERVATION_METHOD = 'MCP';
+const MCP_OBSERVATION_PATH_PREFIX = '/mcp/tools/';
+
+function toolNameFromMcpObservation(
+  method: string | null,
+  path: string | null,
+): string | null {
+  if (
+    method === null ||
+    path === null ||
+    method.toUpperCase() !== MCP_OBSERVATION_METHOD ||
+    !path.startsWith(MCP_OBSERVATION_PATH_PREFIX)
+  ) {
+    return null;
+  }
+  const toolName = path.slice(MCP_OBSERVATION_PATH_PREFIX.length);
+  return toolName.length === 0 || toolName.includes('/') ? null : toolName;
+}
+
 function formFromPrefillParams(
   searchParams: URLSearchParams,
 ): Partial<RuleFormState> {
@@ -1183,10 +1202,16 @@ function formFromPrefillParams(
     form.path = path;
   }
 
-  const toolName = trimmedSearchParam(searchParams, 'prefill_tool_name');
+  // The gateway records a tool call as the observation `MCP /mcp/tools/<name>`.
+  // That is a label, not a request: no HTTP path rule ever sees a tool call,
+  // so a rule made from one has to match the tool by name to enforce.
+  const toolName =
+    trimmedSearchParam(searchParams, 'prefill_tool_name') ??
+    toolNameFromMcpObservation(method, path);
   if (toolName !== null) {
     form.matcherType = 'tool';
     form.methods = [];
+    delete form.path;
     form.toolName = toolName;
   }
 
@@ -1522,7 +1547,11 @@ function validateForm(form: RuleFormState): FormErrors {
     return toolName ? { toolName } : {};
   }
 
-  const path = validatePathPattern(form.path);
+  const path =
+    validatePathPattern(form.path) ??
+    (form.methods.some((method) => method.toUpperCase() === MCP_OBSERVATION_METHOD)
+      ? 'MCP is not an HTTP method, so this rule would never match a tool call. Choose "MCP tool" and enter the tool name.'
+      : undefined);
   return path ? { path } : {};
 }
 
