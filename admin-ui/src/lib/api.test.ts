@@ -535,6 +535,40 @@ describe('admin API transport', () => {
     expect(observed[1].get('Authorization')).toBe('Bearer admin-token');
     expect(observed[1].has('x-csrf-token')).toBe(false);
   });
+
+  it('names application/json on a bodiless POST, PUT or PATCH and leaves every other request alone', async () => {
+    const observed: Headers[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        observed.push(new Headers(init?.headers));
+        return Promise.resolve(jsonResponse(200, { ok: true }));
+      }),
+    );
+
+    await adminFetchJson('/rotate', { method: 'POST' });
+    await adminFetchJson('/replace', { method: 'put' });
+    await adminFetchJson('/change', { method: 'PATCH' });
+    await adminFetchJson('/read');
+    await adminFetchJson('/remove', { method: 'DELETE' });
+    await adminFetchJson('/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      body: 'openapi: 3.1.0',
+    });
+    await adminFetchJson('/typed', {
+      method: 'POST',
+      headers: { 'content-type': 'application/merge-patch+json' },
+    });
+
+    expect(observed[0].get('Content-Type')).toBe('application/json');
+    expect(observed[1].get('Content-Type')).toBe('application/json');
+    expect(observed[2].get('Content-Type')).toBe('application/json');
+    expect(observed[3].has('Content-Type')).toBe(false);
+    expect(observed[4].has('Content-Type')).toBe(false);
+    expect(observed[5].get('Content-Type')).toBe('text/plain; charset=utf-8');
+    expect(observed[6].get('Content-Type')).toBe('application/merge-patch+json');
+  });
 });
 
 describe('admin API caller operation keys', () => {

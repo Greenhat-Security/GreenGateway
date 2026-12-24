@@ -4,6 +4,13 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 pub const SCHEMA_VERSION: &str = "0.2.0";
 pub const POLICY_CHANGED: &str = "policy.changed";
+/// A watched or signalled reload of `POLICY_FILE` replaced the live policy
+/// with a different one. An edit to the file bypasses the admin API, so this
+/// is its only audit record: the trigger and both ETags, never the document.
+pub const POLICY_FILE_RELOADED: &str = "policy.file_reloaded";
+/// A watched or signalled reload of `POLICY_FILE` was rejected and the live
+/// policy stayed as it was.
+pub const POLICY_FILE_RELOAD_FAILED: &str = "policy.file_reload_failed";
 pub const POLICY_SHADOW_TRANSITION_REFUSED: &str = "policy.shadow_transition_refused";
 /// A server-side policy draft was created, changed or deleted (issue #243,
 /// slice 9). Drafts are inactive, so this records workspace activity, not an
