@@ -99,6 +99,10 @@ pub(super) const EXCLUDED_RUNTIME_TABLES: &[&str] = &[
     "admin_session_logins",
     "admin_sessions",
     "jwt_revocations",
+    // 0039: a request for a second person's approval names the standalone
+    // policy it was asked against. The import leaves the standalone ones
+    // behind and writes none; the change is asked for again on the cluster.
+    "policy_approvals",
     // 0022: owner-scoped, expiring policy drafts are working state, not
     // authority or history. The import leaves the standalone ones behind and
     // writes none; an owner recreates any it still needs against the

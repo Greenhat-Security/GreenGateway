@@ -226,6 +226,13 @@ impl PostgresPolicyStore {
         super::postgres_policy_drafts::PostgresPolicyDraftStore::new(self.pool.clone())
     }
 
+    /// The policy approval store over this store's pool: migration 39's
+    /// table, shared by every replica. Requests are not part of the control
+    /// plane; they share its pool and nothing else.
+    pub fn approval_store(&self) -> super::postgres_policy_approvals::PostgresPolicyApprovalStore {
+        super::postgres_policy_approvals::PostgresPolicyApprovalStore::new(self.pool.clone())
+    }
+
     /// The stored policy evidence run store over this store's pool (issue
     /// #243, item 20): migration 38's table, shared by every replica. Runs
     /// are not part of the control plane; they share its pool and nothing

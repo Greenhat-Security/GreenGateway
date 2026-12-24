@@ -152,6 +152,7 @@ async fn policy_put(state: PolicyAdminState, request: AxumRequest) -> Response {
             principal: &principal,
             caller: caller.as_ref(),
             planned: None,
+            approval_id: None,
         },
         storage::DocumentAction::PolicyPublish,
         &before_policy,
@@ -301,6 +302,7 @@ async fn policy_rollback(
             principal: &principal,
             caller: caller.as_ref(),
             planned: None,
+            approval_id: None,
         },
         storage::DocumentAction::PolicyRollback,
         &before_policy,
@@ -749,6 +751,7 @@ async fn policy_rule_patch(
             principal: &principal,
             caller: caller.as_ref(),
             planned: None,
+            approval_id: None,
         },
         storage::DocumentAction::PolicyRuleUpdate,
         &before_policy,
@@ -850,6 +853,7 @@ async fn policy_rule_delete(
             principal: &principal,
             caller: caller.as_ref(),
             planned: None,
+            approval_id: None,
         },
         storage::DocumentAction::PolicyRuleDelete,
         &before_policy,
@@ -949,6 +953,7 @@ async fn policy_rules_order_put(state: PolicyAdminState, request: AxumRequest) -
             principal: &principal,
             caller: caller.as_ref(),
             planned: None,
+            approval_id: None,
         },
         storage::DocumentAction::PolicyRuleReorder,
         &before_policy,
@@ -2356,6 +2361,10 @@ pub(super) async fn prepare_policy_rule_create(
                 "rule id '{rule_id}' already exists"
             ))));
         }
+    } else if state.policy_approval_required {
+        // An approval is for one exact document, so the same request sent
+        // again once it is approved has to make the same one.
+        rule.id = Some(repeatable_rule_id(&before_policy, &current_etag, &rule)?);
     } else {
         rule.id = Some(generate_unique_rule_id(&before_policy));
     }
@@ -2407,6 +2416,7 @@ pub(super) async fn create_policy_rule(
             principal,
             caller,
             planned: None,
+            approval_id: None,
         },
         storage::DocumentAction::PolicyRuleCreate,
         &prepared.before_policy,
@@ -2484,6 +2494,8 @@ pub(super) struct PublicationRequest<'a> {
     pub(super) rbac_state: &'a middleware::rbac::RbacState,
     pub(super) parts: &'a http::request::Parts,
     pub(super) principal: &'a auth::Principal,
+    /// See [`PolicyMutationCommitContext::approval_id`].
+    pub(super) approval_id: Option<&'a str>,
 }
 
 /// What the cross-resource checks said about a publication that went
@@ -2498,6 +2510,9 @@ pub(super) struct PublicationReview {
     /// ([`RiskGate`]).
     pub(super) risks_acknowledged: bool,
     pub(super) required_tests: Option<RequiredTestsPassed>,
+    /// The approval that admitted it, when `POLICY_APPROVAL_REQUIRED` is on
+    /// ([`admit_policy_approval`]).
+    pub(super) approval: Option<storage::policy_approvals::PolicyApprovalSummary>,
 }
 
 /// The cross-resource, lockout and risk checks of `candidate` as the
@@ -2581,6 +2596,7 @@ pub(super) fn admit_policy_resources(
             risks: review.risk_codes(),
             risks_acknowledged,
             required_tests: None,
+            approval: None,
         });
     }
     refuse(&review.blocking_codes());
@@ -2687,6 +2703,12 @@ pub(super) enum PolicyCommitRefusal {
     RequiredTestsFailed,
     /// `POLICY_TESTS_REQUIRED` is on and the suite store could not be read.
     RequiredTestsUnavailable,
+    /// `POLICY_APPROVAL_REQUIRED` is on and nobody else has approved this
+    /// change. [`admit_policy_approval`] has already audited it as
+    /// `policy.publication_refused`.
+    ApprovalRequired,
+    /// `POLICY_APPROVAL_REQUIRED` is on and the approvals could not be read.
+    ApprovalsUnavailable,
     /// No authority is configured, or it could not write the candidate.
     Failed,
 }
@@ -2993,6 +3015,36 @@ pub(super) async fn commit_policy_mutation(
     candidate: &rbac::Policy,
     diff_summary: Value,
 ) -> Result<PolicyMutationCommitResult, PolicyMutationFailure> {
+    let state = context.state;
+    let mut approval = None;
+    let committed = commit_admitted_policy_mutation(
+        context,
+        action,
+        before_policy,
+        expected_etag,
+        candidate,
+        diff_summary,
+        &mut approval,
+    )
+    .await;
+    // An approval is used up by a commit, not by a try at one.
+    if let (Some(approval), Err(PolicyMutationFailure::Refused(..))) = (&approval, &committed) {
+        release_policy_approval(state, approval).await;
+    }
+    committed
+}
+
+/// [`commit_policy_mutation`] without its settling of `approval`, the
+/// approval the commit went ahead under.
+async fn commit_admitted_policy_mutation(
+    context: PolicyMutationCommitContext<'_, '_>,
+    action: storage::DocumentAction,
+    before_policy: &rbac::Policy,
+    expected_etag: &str,
+    candidate: &rbac::Policy,
+    diff_summary: Value,
+    approval: &mut Option<storage::policy_approvals::PolicyApprovalSummary>,
+) -> Result<PolicyMutationCommitResult, PolicyMutationFailure> {
     // Standalone writes record no change evidence (#425 PR 4): the file,
     // the reload and the optional history are separate steps. Required
     // authority evidence refuses them here, the one commit path every
@@ -3025,6 +3077,7 @@ pub(super) async fn commit_policy_mutation(
         rbac_state: context.rbac_state,
         parts: context.parts,
         principal: context.principal,
+        approval_id: context.approval_id,
     };
     let mut review = admit_policy_resources(
         publication,
@@ -3067,6 +3120,17 @@ pub(super) async fn commit_policy_mutation(
             .map_err(|response| {
                 PolicyMutationFailure::Refused(PolicyCommitRefusal::OperationRefused, response)
             })?;
+        // Last of all, so an approval is asked for, and used, only for a
+        // change nothing else refuses.
+        *approval = admit_policy_approval(
+            publication,
+            expected_etag,
+            candidate,
+            &diff_summary,
+            review.resource_snapshot_digest.as_deref(),
+        )
+        .await?;
+        review.approval.clone_from(approval);
         let commit = control_plane
             .commit_with_operation(
                 storage::PolicyCommitRequest {
@@ -3162,6 +3226,15 @@ pub(super) async fn commit_policy_mutation(
         };
     }
 
+    *approval = admit_policy_approval(
+        publication,
+        expected_etag,
+        candidate,
+        &diff_summary,
+        review.resource_snapshot_digest.as_deref(),
+    )
+    .await?;
+    review.approval.clone_from(approval);
     if let Some(planned) = context.planned {
         record_planned_policy(&context, planned).await?;
     } else if let Some(owner) = &context.state.bundle {
@@ -3556,6 +3629,35 @@ pub(super) fn generate_unique_rule_id(policy: &rbac::Policy) -> String {
         if !existing_ids.contains(&rule_id) {
             return rule_id;
         }
+    }
+}
+
+/// An unused rule ID in [`generate_unique_rule_id`]'s form that depends only
+/// on the policy the rule is added to and the rule.
+fn repeatable_rule_id(
+    policy: &rbac::Policy,
+    policy_etag: &str,
+    rule: &rbac::Rule,
+) -> ResponseResult<String> {
+    let rule = serde_json::to_vec(rule).map_err(|error| {
+        tracing::error!(error = %error, "failed to serialize a rule for its ID");
+        Box::new(internal_server_error("policy rule could not be prepared"))
+    })?;
+    let existing_ids = policy_rule_ids(policy).into_iter().collect::<HashSet<_>>();
+    let mut attempt = 0_u64;
+    loop {
+        let mut hasher = Sha256::new();
+        hasher.update(policy_etag.as_bytes());
+        hasher.update(attempt.to_be_bytes());
+        hasher.update(&rule);
+        let mut bytes = [0_u8; 16];
+        bytes.copy_from_slice(&hasher.finalize()[..16]);
+        let id = uuid::Builder::from_random_bytes(bytes).into_uuid();
+        let rule_id = format!("rule-{id}");
+        if !existing_ids.contains(&rule_id) {
+            return Ok(rule_id);
+        }
+        attempt = attempt.wrapping_add(1);
     }
 }
 

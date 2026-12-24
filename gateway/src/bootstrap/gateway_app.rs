@@ -339,6 +339,25 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
             .map(storage::SqlitePolicyEvidenceRunStore::open)
             .transpose()?
             .map(|store| Arc::new(store) as Arc<dyn storage::PolicyEvidenceRunStore>);
+    // Requests for a second person's approval of a policy change live beside
+    // the history the same way: migration 39's table in cluster mode, and a
+    // `policy_approvals` table in the history database standalone. A database
+    // that cannot be opened fails startup.
+    #[cfg(feature = "postgres")]
+    let policy_approval_store: Option<Arc<dyn storage::PolicyApprovalStore>> =
+        match build_overrides.pg_policy.as_ref() {
+            Some(seed) => Some(Arc::new(seed.store.approval_store())),
+            None => policy_history_sqlite_path(&config)
+                .map(storage::SqlitePolicyApprovalStore::open)
+                .transpose()?
+                .map(|store| Arc::new(store) as Arc<dyn storage::PolicyApprovalStore>),
+        };
+    #[cfg(not(feature = "postgres"))]
+    let policy_approval_store: Option<Arc<dyn storage::PolicyApprovalStore>> =
+        policy_history_sqlite_path(&config)
+            .map(storage::SqlitePolicyApprovalStore::open)
+            .transpose()?
+            .map(|store| Arc::new(store) as Arc<dyn storage::PolicyApprovalStore>);
     // The stored policy test suite (issue #243) lives beside the policy
     // history the same way: migration 29's tables in cluster mode, and a
     // `policy_test_suite_versions` table in the history database standalone.
@@ -659,8 +678,14 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
             // never submit OIDC tokens to an external cookie introspector or
             // allow a different provider in the global chain to own the identity.
             let mut authority_config = config.clone();
+            // Without one, a pasted token may come from any JWT provider, as
+            // it may in an Authorization header; the session stays bound to
+            // the identity and issuer it was issued to.
             authority_config.auth_providers.retain(|provider| {
-                Some(provider.name.as_str()) == config.admin_login_provider.as_deref()
+                match config.admin_login_provider.as_deref() {
+                    Some(login_provider) => provider.name == login_provider,
+                    None => provider.provider_type == config::AuthProviderType::Jwt,
+                }
             });
             let authority = auth_validator_from_config(
                 &authority_config,
@@ -693,7 +718,7 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
                 authority,
                 store,
                 &config.admin_prefix,
-                state.login.redirect_origin(),
+                admin_session_origin(&config, state.login.as_ref())?,
                 &config.csrf_header_name,
             )?;
             if sessions.cookie_name == config.auth_cookie_name
@@ -1264,6 +1289,8 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
         ),
         test_suite_store: policy_test_suite_store,
         analysis_suppression_store,
+        approval_store: policy_approval_store,
+        policy_approval_required: config.policy_approval_required,
         policy_tests_required: config.policy_tests_required,
         #[cfg(feature = "postgres")]
         control_plane: policy_control_plane,
@@ -1395,7 +1422,7 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
         proxy: proxy_state,
         routes: routes.clone(),
         client_ip_policy: client_ip_policy.clone(),
-        admin_login_configured: admin_auth_state.is_some(),
+        admin_login_configured: config.admin_login_provider.is_some(),
         admin_session: admin_auth_state
             .as_ref()
             .and_then(AdminAuthState::session_capabilities),

@@ -905,6 +905,7 @@ async fn a_full_journal_refuses_grants_but_never_a_withdrawal() {
     let token = tokens
         .create(
             crate::auth::tokens::CreateTokenRequest {
+                name: None,
                 scopes: vec!["admin:tokens:read".to_owned()],
                 created_by: "creating-admin".to_owned(),
                 expires_at: None,

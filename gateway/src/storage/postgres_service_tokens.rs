@@ -111,7 +111,7 @@ fn select_columns() -> String {
          to_char(expires_at AT TIME ZONE 'UTC', {f}), \
          to_char(last_used_at AT TIME ZONE 'UTC', {f}), \
          to_char(revoked_at AT TIME ZONE 'UTC', {f}), \
-         revision",
+         revision, name",
         f = TIMESTAMP_FORMAT
     )
 }
@@ -305,8 +305,8 @@ impl ServiceTokenStore for PostgresServiceTokenStore {
                 r#"
                 INSERT INTO greengateway.service_tokens (
                     id, token_hash, token_prefix, scopes_json, created_by,
-                    expires_at, revision, security_revision
-                ) VALUES ($1, $2, $3, $4, $5, $6::text::timestamptz, 1, $7)
+                    expires_at, revision, security_revision, name
+                ) VALUES ($1, $2, $3, $4, $5, $6::text::timestamptz, 1, $7, $8)
                 RETURNING {}
                 "#,
                 select_columns()
@@ -322,6 +322,7 @@ impl ServiceTokenStore for PostgresServiceTokenStore {
                         &request.created_by,
                         &request.expires_at,
                         &security_revision,
+                        &request.name,
                     ],
                 )
                 .await
@@ -772,6 +773,7 @@ impl RawRow {
                 expires_at: column(row, 5, operation)?,
                 last_used_at: column(row, 6, operation)?,
                 revoked_at: column(row, 7, operation)?,
+                name: column(row, 9, operation)?,
             },
             revision: column(row, 8, operation)?,
         })
@@ -1269,11 +1271,11 @@ pub(crate) async fn import_service_tokens_in(
                 r#"
                 INSERT INTO greengateway.service_tokens (
                     id, token_hash, token_prefix, scopes_json, created_by, created_at,
-                    expires_at, last_used_at, revoked_at, revision, security_revision
+                    expires_at, last_used_at, revoked_at, revision, security_revision, name
                 ) VALUES (
                     $1, $2, $3, $4, $5,
                     $6::text::timestamptz, $7::text::timestamptz,
-                    $8::text::timestamptz, $9::text::timestamptz, 1, $10
+                    $8::text::timestamptz, $9::text::timestamptz, 1, $10, $11
                 )
                 ON CONFLICT (id) DO NOTHING
                 "#,
@@ -1288,6 +1290,7 @@ pub(crate) async fn import_service_tokens_in(
                     &token.last_used_at,
                     &token.revoked_at,
                     &security_revision,
+                    &token.name,
                 ],
             )
             .await
@@ -1324,7 +1327,8 @@ pub(crate) async fn exported_tokens(
          to_char(created_at AT TIME ZONE 'UTC', {f}), \
          to_char(expires_at AT TIME ZONE 'UTC', {f}), \
          to_char(last_used_at AT TIME ZONE 'UTC', {f}), \
-         to_char(revoked_at AT TIME ZONE 'UTC', {f}) \
+         to_char(revoked_at AT TIME ZONE 'UTC', {f}), \
+         name \
          FROM greengateway.service_tokens ORDER BY id",
         f = TIMESTAMP_FORMAT
     );
@@ -1343,6 +1347,7 @@ pub(crate) async fn exported_tokens(
             expires_at: row.get(6),
             last_used_at: row.get(7),
             revoked_at: row.get(8),
+            name: row.get(9),
         })
         .collect())
 }

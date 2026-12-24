@@ -1034,6 +1034,76 @@ async fn a_planned_change_that_cannot_take_effect_at_once_is_refused() {
     std::fs::remove_dir_all(root).expect("the directory should be removed");
 }
 
+/// `POLICY_APPROVAL_REQUIRED` holds for a change of the configuration too: a
+/// policy change that takes effect at once waits for a second person, one
+/// that is only staged is refused, since the next start would serve it with
+/// nobody asked, and no online change turns the setting off.
+#[tokio::test]
+async fn a_planned_policy_change_waits_for_a_second_person() {
+    let (router, _events, root, authority) =
+        ledger_router_with(|config| config.policy_approval_required = true);
+    let seed = Call::get(CONFIG_ADMIN_ROUTE, "").send(&router).await.2["ledger"].clone();
+    let unchanged = || async {
+        let (_, _, state) = Call::get(CONFIG_ADMIN_ROUTE, "").send(&router).await;
+        assert_eq!(state["ledger"], seed);
+        let (_, _, served) = Call::get(POLICY_ADMIN_ROUTE, "").answer(&router).await;
+        assert_eq!(served["id"], "bundled-policy");
+    };
+    let renamed = json!({"files": files(&renamed_policy())});
+    let (_, status, body) = change(&router, renamed.clone(), true, "staged-1").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["reason"], "policy_approval_stage_refused");
+    unchanged().await;
+    // Nobody in particular asked, so nothing is filed.
+    let (_, status, body) = change(&router, renamed.clone(), false, "live-1").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["reason"], "policy_approval_required");
+    assert_eq!(body["approval"], Value::Null);
+    unchanged().await;
+
+    let person = |name| {
+        let mut principal = someone(name, OWNER);
+        principal.issuer = Some("https://idp.example.test".to_owned());
+        principal
+    };
+    let (_, _, plan) = Call::post(CONFIG_PLANS_ADMIN_ROUTE, renamed.clone())
+        .by(person("asker"))
+        .send(&router)
+        .await;
+    let apply = |key: &'static str| {
+        let body = json!({
+            "planId": plan["id"], "stageOnly": false, "files": files(&renamed_policy())
+        });
+        Call::post(CONFIG_REVISIONS_ADMIN_ROUTE, body)
+            .by(person("asker"))
+            .with(&[
+                ("if-match", text(&plan, "baseEtag")),
+                ("idempotency-key", key),
+            ])
+            .send(&router)
+    };
+    let (status, _, body) = apply("live-2").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let id = text(&body["approval"], "approval_id").to_owned();
+    unchanged().await;
+    let (status, _, body) = Call::post(
+        POLICY_APPROVAL_DECISION_ADMIN_ROUTE,
+        json!({"decision": "approve"}),
+    )
+    .id(&id)
+    .by(person("approver"))
+    .send(&router)
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, body) = apply("live-3").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["active"], true);
+    let (_, _, served) = Call::get(POLICY_ADMIN_ROUTE, "").answer(&router).await;
+    assert_eq!(served["id"], "bundled-policy-2");
+    drop((router, authority));
+    std::fs::remove_dir_all(root).expect("the directory should be removed");
+}
+
 /// What a running ledger gateway cannot serve is refused with nothing
 /// recorded and nothing changed.
 #[tokio::test]

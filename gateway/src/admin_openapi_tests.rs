@@ -82,6 +82,7 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     // Admin sign-in.
     ("/v1{ADMIN_PREFIX}/auth/login", Documented),
     ("/v1{ADMIN_PREFIX}/auth/callback", Documented),
+    ("/v1{ADMIN_PREFIX}/auth/session", Documented),
     ("/v1{ADMIN_PREFIX}/auth/logout", Documented),
     ("/v1{ADMIN_PREFIX}/auth/config", Documented),
     // Legacy tool registration, which admin-connections.v1 does not cover.
@@ -119,6 +120,16 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     ("/v1{ADMIN_PREFIX}/policy/drafts", Documented),
     ("/v1{ADMIN_PREFIX}/policy/drafts/{id}", Documented),
     ("/v1{ADMIN_PREFIX}/policy/drafts/{id}/publish", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/approvals", Documented),
+    ("/v1{ADMIN_PREFIX}/policy/approvals/{id}", Documented),
+    (
+        "/v1{ADMIN_PREFIX}/policy/approvals/{id}/decision",
+        Documented,
+    ),
+    (
+        "/v1{ADMIN_PREFIX}/policy/approvals/{id}/publish",
+        Documented,
+    ),
     ("/v1{ADMIN_PREFIX}/suggestions", Documented),
     ("/v1{ADMIN_PREFIX}/suggestions/generate", Documented),
     ("/v1{ADMIN_PREFIX}/suggestions/{id}/accept", Documented),
@@ -206,6 +217,10 @@ const INLINE_ADMIN_ROUTES: &[(&str, &str)] = &[
         r#"&format!("{}/capabilities",routes.admin.api_prefix)"#,
     ),
     (
+        "/v1{ADMIN_PREFIX}/auth/session",
+        r#"format!("/v1{}/auth/session",state.admin_prefix).as_str()"#,
+    ),
+    (
         "/v1{ADMIN_PREFIX}/auth/logout",
         r#"format!("/v1{}/auth/logout",state.admin_prefix).as_str()"#,
     ),
@@ -247,6 +262,7 @@ const ADMIN_ROUTER_BINDINGS: &[&str] = &[
     "api.layer(",
     "admin_auth_router(routes,",
     "ifstate.sessions.is_some(){Router::new()",
+    "ifstate.login.is_some(){router.route(",
 ];
 
 /// `AdminRoutes` field names with their values.
@@ -312,6 +328,10 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         policy_drafts_route,
         policy_draft_route,
         policy_draft_publish_route,
+        policy_approvals_route,
+        policy_approval_route,
+        policy_approval_decision_route,
+        policy_approval_publish_route,
         tokens_route,
         token_route,
         token_keyed_revoke_route,
@@ -425,6 +445,16 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         ("policy_drafts_route", policy_drafts_route),
         ("policy_draft_route", policy_draft_route),
         ("policy_draft_publish_route", policy_draft_publish_route),
+        ("policy_approvals_route", policy_approvals_route),
+        ("policy_approval_route", policy_approval_route),
+        (
+            "policy_approval_decision_route",
+            policy_approval_decision_route,
+        ),
+        (
+            "policy_approval_publish_route",
+            policy_approval_publish_route,
+        ),
         ("tokens_route", tokens_route),
         ("token_route", token_route),
         ("token_keyed_revoke_route", token_keyed_revoke_route),
@@ -1051,10 +1081,11 @@ const PERMISSIONLESS_DESCRIPTION: &str = "Requires an authenticated principal; n
 /// permission: their paths are auth- and RBAC-exempt (spec s19e, owner
 /// decision 1). Only they may set `x-greengateway-permission` to `null`
 /// with `UNAUTHENTICATED_DESCRIPTION`.
-pub(super) const UNAUTHENTICATED_OPERATIONS: [&str; 5] = [
+pub(super) const UNAUTHENTICATED_OPERATIONS: [&str; 6] = [
     "startAdminSignIn",
     "receiveAdminSignInCallback",
     "completeAdminSignIn",
+    "beginAdminSessionWithToken",
     "endAdminSession",
     "getAdminSignInConfig",
 ];
@@ -1202,14 +1233,20 @@ pub(super) fn mutation_security() -> Value {
 const SIGN_IN_TAG: &str = "SignIn";
 
 /// The exact `security` of each sign-in operation, by operationId: none on
-/// the three GETs, and the CSRF cookie and header only on both POSTs, since
-/// no credential is verified on these routes (spec s19e, owner decision 2).
-const SIGN_IN_SECURITY: [(&str, &str); 5] = [
+/// the three GETs, and the CSRF cookie and header only on the completion and
+/// the logout, since no credential is verified there (spec s19e, owner
+/// decision 2). The token exchange verifies the bearer token it is sent, and
+/// needs the CSRF pair with it.
+const SIGN_IN_SECURITY: [(&str, &str); 6] = [
     ("startAdminSignIn", "[]"),
     ("receiveAdminSignInCallback", "[]"),
     (
         "completeAdminSignIn",
         r#"[{"csrfCookie":[],"csrfHeader":[]}]"#,
+    ),
+    (
+        "beginAdminSessionWithToken",
+        r#"[{"bearerAuth":[],"csrfCookie":[],"csrfHeader":[]}]"#,
     ),
     ("endAdminSession", r#"[{"csrfCookie":[],"csrfHeader":[]}]"#),
     ("getAdminSignInConfig", "[]"),
@@ -1278,12 +1315,32 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
     // Only an invalid candidate has diagnostics.
     ("#/components/schemas/ConfigError", "diagnostics"),
     ("#/components/schemas/ConfigError", "checks"),
+    ("#/components/schemas/ConfigError", "approval"),
+    ("#/components/schemas/ConfigError", "max_open_requests"),
+    ("#/components/schemas/ConfigError", "max_candidate_bytes"),
     ("#/components/schemas/ConfigStageRequest", "stageOnly"),
     ("#/components/schemas/ConfigRollbackRequest", "stageOnly"),
+    // Absent when no login provider is set, so only a pasted token begins a
+    // session.
+    ("#/components/schemas/AdminSessionOffer", "login_url"),
+    ("#/components/schemas/AdminSessionOffer", "completion_url"),
     // Optional in the request, defaulting to a plain export.
     ("#/components/schemas/ConfigExportRequest", "template"),
     ("#/components/schemas/DiagnosticsRequest", "checks"),
+    // Only a single request carries its candidate; a listing does not.
+    ("#/components/schemas/PolicyApproval", "policy"),
+    // Each quota refusal names its own bound.
+    (
+        "#/components/schemas/PolicyApprovalRequired",
+        "max_open_requests",
+    ),
+    (
+        "#/components/schemas/PolicyApprovalRequired",
+        "max_candidate_bytes",
+    ),
+    ("#/components/schemas/ServiceTokenRecord", "name"),
     ("#/components/schemas/ServiceTokenRecord", "expires_at"),
+    ("#/components/schemas/CreateServiceTokenRequest", "name"),
     ("#/components/schemas/ServiceTokenRecord", "last_used_at"),
     ("#/components/schemas/ServiceTokenRecord", "revoked_at"),
     (

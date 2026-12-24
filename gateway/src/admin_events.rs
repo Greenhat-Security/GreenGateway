@@ -6,7 +6,8 @@ use super::*;
 /// that admitted it read and found (issue #243, slice 8) -- the digest of the
 /// resource snapshot and the stable codes of the risks it carried, never
 /// what they describe -- and, when policy tests are required, the stored
-/// suite version and ETag that admitted it and its case count.
+/// suite version and ETag that admitted it and its case count, and, when
+/// approval is required, the request and the two people behind it.
 pub(super) fn emit_policy_published(
     state: &PolicyAdminState,
     parts: &http::request::Parts,
@@ -30,13 +31,16 @@ pub(super) fn emit_policy_published(
         if let Some(required_tests) = review.required_tests.as_ref() {
             payload.insert("required_tests".to_owned(), required_tests.to_json());
         }
+        if let Some(approval) = review.approval.as_ref() {
+            payload.insert("approval".to_owned(), approval_evidence(approval));
+        }
     }
 
     emit_policy_changed_payload(state, parts, principal, payload);
 }
 
-/// A policy write the cross-resource checks or the required policy tests
-/// refused, and what it was compared with. Stable codes, an ETag, a digest
+/// A policy write the cross-resource checks, the required policy tests or the
+/// required approval refused, and what it was compared with. Stable codes, an ETag, a digest
 /// and counts only: no principals, hosts, paths, case ids or policy
 /// contents.
 pub(super) struct PolicyPublicationRefusal<'a> {
@@ -165,6 +169,9 @@ pub(super) fn emit_service_token_changed(
         "scopes": &record.scopes,
         "created_by": &record.created_by,
     });
+    if let Some(name) = record.name.as_deref() {
+        payload["token_name"] = json!(name);
+    }
     if let Some(expires_at) = record.expires_at.as_deref() {
         payload["expires_at"] = json!(expires_at);
     }

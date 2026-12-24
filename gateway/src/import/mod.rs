@@ -183,6 +183,7 @@ const NOT_IMPORTED: &[&str] = &[
     "admin_session_logins",
     "admin_sessions",
     "jwt_revocations",
+    "policy_approvals",
     "policy_drafts",
     "policy_replay_jobs",
     "policy_analysis_suppressions",

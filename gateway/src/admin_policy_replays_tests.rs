@@ -783,6 +783,8 @@ fn replay_admin_state(
         evidence_signer: None,
         test_suite_store: None,
         analysis_suppression_store: None,
+        approval_store: None,
+        policy_approval_required: false,
         policy_tests_required: false,
         #[cfg(feature = "postgres")]
         control_plane: None,
@@ -1711,6 +1713,8 @@ async fn a_cluster_job_is_admitted_on_one_replica_run_on_another_and_served_by_a
             evidence_signer: None,
             test_suite_store: None,
             analysis_suppression_store: None,
+            approval_store: None,
+            policy_approval_required: false,
             policy_tests_required: false,
             control_plane: Some(Arc::clone(&store) as Arc<dyn storage::PolicyControlPlane>),
             membership: None,

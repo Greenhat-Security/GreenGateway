@@ -22,6 +22,14 @@ Both stores implement one contract (`auth::admin_session::AdminSessionStore`). T
 
 As in standalone mode, the access token from the browser-bound OIDC completion stays on the server. The selected login provider's own bearer validator checks it before issuance and again on every request: issuer, audience, claim mapping, expiry, signing keys and, in cluster mode, the shared JWT revocation list. A session ends at the first rejection, or when the token names a different subject or issuer than the session was issued to. No refresh token is requested or kept. Storing only the identity was rejected because it would freeze roles and claims at sign-in and skip the provider's verdict on every later request.
 
+### Sessions for pasted tokens
+
+*Added December 2026.* An operator who pastes a bearer token had only the memory of the page to keep it in, so every reload signed them out. Keeping the token in browser storage was rejected: any script on the page could read it there, which is the exposure #424 removed. Instead `POST /v1{ADMIN_PREFIX}/auth/session` exchanges the token for the session this ADR describes. The token crosses the network once, as it does on every bearer request, and the browser keeps only the HttpOnly cookie.
+
+Everything above and below holds unchanged for such a session: the same exact-origin check and CSRF pair begin it, the same authority judges its token before issuance and on every request, and the same expiry, logout and evidence rules end it. The gateway judges the token before it takes a place in the bounded login registry, so refused tokens cannot fill it. Service tokens are refused, because they belong to software.
+
+`standalone_memory` may run without `ADMIN_LOGIN_PROVIDER`, for a gateway whose operators only paste tokens. Two things a login provider supplied then come from elsewhere: any configured JWT provider judges the token, as for a bearer request, and `GATEWAY_PUBLIC_URL` names the one origin sessions are issued to. That origin must use HTTPS or be a loopback host; the cookie is `Secure` in both cases. `cluster_postgres` still requires the login provider.
+
 ### What the database holds
 
 All rows live on the writable primary, under the ADR-0007 trust boundary.

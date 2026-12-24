@@ -145,7 +145,11 @@ pub(crate) fn admin_auth_state_from_config(
     lifecycle: Option<&GatewayLifecycle>,
 ) -> Result<Option<AdminAuthState>, auth::AuthError> {
     let Some(admin_login_provider) = config.admin_login_provider.as_deref() else {
-        return Ok(None);
+        // Sessions for pasted tokens need no login provider.
+        return Ok(config
+            .admin_session
+            .is_some()
+            .then(|| admin_auth_state(config, audit, None)));
     };
     let provider = config
         .auth_providers
@@ -209,7 +213,15 @@ pub(crate) fn admin_auth_state_from_config(
         login.spawn_background_refresh(lifecycle);
     }
 
-    Ok(Some(AdminAuthState {
+    Ok(Some(admin_auth_state(config, audit, Some(login))))
+}
+
+fn admin_auth_state(
+    config: &config::Config,
+    audit: audit::AuditLog,
+    login: Option<auth::OidcLoginState>,
+) -> AdminAuthState {
+    AdminAuthState {
         login,
         sessions: None,
         csrf: middleware::csrf::CsrfConfig::from_config(config),
@@ -217,7 +229,32 @@ pub(crate) fn admin_auth_state_from_config(
         admin_prefix: config.admin_prefix.clone(),
         cookie_max_age: config.admin_login_pending_ttl_secs,
         client_ip_policy: client_ip::ClientIpPolicy::from_config(config),
-    }))
+    }
+}
+
+/// The one browser origin admin sessions are issued to: the login provider's
+/// redirect origin, which must be HTTPS, or the gateway's own public origin
+/// when only pasted tokens begin a session.
+pub(crate) fn admin_session_origin(
+    config: &config::Config,
+    login: Option<&auth::OidcLoginState>,
+) -> Result<String, auth::AuthError> {
+    let origin = match login {
+        Some(login) => {
+            Some(login.redirect_origin()).filter(|origin| origin.starts_with("https://"))
+        }
+        None => config
+            .gateway_public_url
+            .as_deref()
+            .and_then(|url| url::Url::parse(url).ok())
+            .map(|url| url.origin().ascii_serialization()),
+    };
+    origin.ok_or_else(|| {
+        auth::AuthError::Upstream(
+            "admin sessions require an HTTPS login redirect_uri, or GATEWAY_PUBLIC_URL without a login provider"
+                .to_owned(),
+        )
+    })
 }
 
 pub(crate) fn required_admin_login_provider_field(

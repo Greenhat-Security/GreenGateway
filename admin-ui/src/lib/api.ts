@@ -1,6 +1,7 @@
 import { adminAuthenticationSucceeded, adminAuthorizationFailed, adminIdentityChanged, adminPolicyChanged, adminRequestSucceeded, getAdminIdentityVersion } from './adminSession';
 import { authHeaders, adminRequestCredentials, assertAdminRequestOrigin, clearMemoryToken } from './auth';
 import { adminApiUrl } from './config';
+import { setFiledApproval, type AdminFiledPolicyApproval } from './filedApproval';
 
 const DEFAULT_CSRF_COOKIE_NAME = 'csrf_token';
 const DEFAULT_CSRF_HEADER_NAME = 'x-csrf-token';
@@ -71,6 +72,7 @@ export type AdminRequiredTests = Readonly<{
 }>;
 
 export type AdminApiErrorDetails = Readonly<{
+  policy_approval?: AdminFiledPolicyApproval;
   dependency_count?: number;
   required_tests?: AdminRequiredTests;
   request_id?: string;
@@ -406,7 +408,11 @@ export async function adminFetchResponse<T>(
   }
   if (failed) {
     adminAuthorizationFailed(response.status, requestIdentity, input === adminApiUrl('/capabilities'));
-    throw adminApiError(body, response);
+    const error = adminApiError(body, response);
+    // Every view has some way to change the policy, so one notice says where
+    // the change went.
+    if (error.details.policy_approval) setFiledApproval(error.details.policy_approval);
+    throw error;
   }
   if (response.ok) adminRequestSucceeded(requestIdentity);
   if (idempotencyKey !== undefined && response.status === 200) {
@@ -442,7 +448,8 @@ export async function adminFetchResponse<T>(
 // evidence package only describes a policy; storing the policy test suite
 // changes no enforcement (it gates later publications, not the live policy);
 // saving, editing or deleting a draft changes no enforcement, and only a
-// draft's publication does.
+// draft's publication does; and deciding a request for approval changes
+// nothing until the change it approves is published.
 // (Opening a suggestion in a draft or dismissing one is not under `/policy`
 // and changes no policy either.)
 function changesLivePolicy(path: string): boolean {
@@ -475,6 +482,10 @@ function changesLivePolicy(path: string): boolean {
   }
   const draftsPath = adminApiUrl('/policy/drafts');
   if (path === draftsPath || path.startsWith(`${draftsPath}/`)) {
+    return path.endsWith('/publish');
+  }
+  const approvalsPath = adminApiUrl('/policy/approvals');
+  if (path.startsWith(`${approvalsPath}/`)) {
     return path.endsWith('/publish');
   }
   return true;
@@ -631,12 +642,20 @@ function errorDetails(body: unknown): AdminApiErrorDetails {
     details.dependency_count = dependencyCount;
   }
   const requiredTests = projectRequiredTests(source.required_tests);
+  const approval = isJsonObject(source.approval) ? source.approval : null;
 
   return {
     ...details,
     ...(requiredTests === null ? {} : { required_tests: requiredTests }),
+    ...(isPolicyApprovalId(approval?.approval_id) && typeof approval?.state === 'string'
+      ? { policy_approval: { approval_id: approval.approval_id, state: approval.state } }
+      : {}),
     ...compositeErrorDetails(source),
   };
+}
+
+export function isPolicyApprovalId(value: unknown): value is string {
+  return typeof value === 'string' && /^pa_[0-9a-f]{32}$/.test(value);
 }
 
 const MAX_REQUIRED_TESTS_ETAG_BYTES = 1_024;

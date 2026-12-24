@@ -70,8 +70,14 @@ pub(super) struct VersionResponse {
 pub(super) struct AdminSessionCapabilities {
     pub(super) storage: &'static str,
     pub(super) completion_mode: &'static str,
-    pub(super) login_url: String,
-    pub(super) completion_url: String,
+    /// Both absent without `ADMIN_LOGIN_PROVIDER`: only a pasted token can
+    /// begin a session then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) login_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) completion_url: Option<String>,
+    /// Exchanges a pasted bearer token for a session.
+    pub(super) token_url: String,
     pub(super) logout_url: String,
     pub(super) max_age_seconds: u64,
 }
@@ -541,6 +547,8 @@ pub(super) struct ShadowReviewBinding {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CreateTokenAdminRequest {
+    #[serde(default)]
+    pub(super) name: Option<String>,
     pub(super) scopes: Vec<String>,
     pub(super) expires_at: Option<String>,
 }
@@ -977,6 +985,9 @@ pub(super) struct PolicyMutationCommitContext<'a, 'guard> {
     /// The configuration change whose policy this is, when the ledger records
     /// a planned change instead of an edit (issue #242).
     pub(super) planned: Option<&'a PlannedActivation>,
+    /// The approved request this commit publishes, when it was named. Any
+    /// other commit uses whichever approval covers its change.
+    pub(super) approval_id: Option<&'a str>,
 }
 
 pub(super) enum PolicyAdminAuthzError {

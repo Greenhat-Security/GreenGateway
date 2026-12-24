@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { AdminApiError } from '../lib/api';
 import { utcTime } from './EventTime';
-import { fetchPolicy } from '../lib/policy';
+import { fetchPolicy, type PolicyDocument } from '../lib/policy';
+import { POLICY_APPROVAL_REQUIRED_REASON } from '../lib/policyApprovals';
 import {
   fetchPolicyHistory,
+  fetchPolicyVersion,
   rollbackPolicy,
   type PolicyDiffSummary,
   type PolicyVersion,
 } from '../lib/policyHistory';
+import { PolicyComparison } from './PolicyComparison';
 import { RuleWorkspaceNav } from './RuleWorkspaceNav';
 
 type HistoryViewError = {
@@ -18,12 +21,22 @@ type HistoryViewError = {
     | 'forbidden'
     | 'history-unavailable'
     | 'policy-changed'
+    | 'approval-required'
     | 'not-found'
     | 'bad-request'
     | 'network'
     | 'generic';
   message: string;
 };
+
+// What a rollback would replace and restore, read when it was asked for.
+// Confirming rolls back over exactly this live policy, or not at all.
+type RollbackReview = Readonly<{
+  version: number;
+  live: PolicyDocument;
+  liveEtag: string;
+  target: PolicyDocument;
+}>;
 
 const HISTORY_PAGE_SIZE = 20;
 const POLICY_CHANGED_MESSAGE =
@@ -41,9 +54,11 @@ export function PolicyHistoryView() {
   const [rollbackNotice, setRollbackNotice] = useState<string | null>(null);
   const [rollbackWarning, setRollbackWarning] = useState<string | null>(null);
   const [canWritePolicy, setCanWritePolicy] = useState(false);
+  // The version being compared or rolled back to right now.
   const [rollingBackVersion, setRollingBackVersion] = useState<number | null>(
     null,
   );
+  const [review, setReview] = useState<RollbackReview | null>(null);
 
   useEffect(() => {
     let isCurrent = true;
@@ -123,7 +138,7 @@ export function PolicyHistoryView() {
     }
   }
 
-  async function rollbackToVersion(version: number) {
+  async function reviewRollback(version: number) {
     if (!canWritePolicy || rollingBackVersion !== null) {
       return;
     }
@@ -132,14 +147,46 @@ export function PolicyHistoryView() {
     setRollbackError(null);
     setRollbackNotice(null);
     setRollbackWarning(null);
+    setReview(null);
 
     try {
-      const policyResult = await fetchPolicy();
+      const [policyResult, target] = await Promise.all([
+        fetchPolicy(),
+        fetchPolicyVersion(version),
+      ]);
       if (!policyResult.etag) {
         throw new Error('Current policy ETag was not returned; refresh and retry.');
       }
+      if (target === null) {
+        setRollbackError({
+          kind: 'not-found',
+          message: `Version ${version} is no longer in the history.`,
+        });
+        return;
+      }
+      setReview({
+        version,
+        live: policyResult.policy,
+        liveEtag: policyResult.etag,
+        target,
+      });
+    } catch (error) {
+      setRollbackError(toRollbackError(error));
+    } finally {
+      setRollingBackVersion(null);
+    }
+  }
 
-      const rollback = await rollbackPolicy(version, policyResult.etag);
+  async function confirmRollback({ version, liveEtag }: RollbackReview) {
+    if (!canWritePolicy || rollingBackVersion !== null) {
+      return;
+    }
+
+    setRollingBackVersion(version);
+    setRollbackError(null);
+
+    try {
+      const rollback = await rollbackPolicy(version, liveEtag);
       setCanWritePolicy(false);
       const refreshedPolicy = await fetchPolicy().catch(() => null);
       setCanWritePolicy(refreshedPolicy?.canWrite ?? false);
@@ -157,6 +204,7 @@ export function PolicyHistoryView() {
       }
       setRollbackError(historyError);
     } finally {
+      setReview(null);
       setRollingBackVersion(null);
     }
   }
@@ -216,9 +264,14 @@ export function PolicyHistoryView() {
                 isRollbackBusy={rollingBackVersion !== null}
                 key={version.version}
                 version={version}
-                onRollback={() => {
-                  void rollbackToVersion(version.version);
+                review={review?.version === version.version ? review : null}
+                onReview={() => {
+                  void reviewRollback(version.version);
                 }}
+                onConfirm={(reviewed) => {
+                  void confirmRollback(reviewed);
+                }}
+                onCancel={() => setReview(null)}
               />
             ))}
           </ol>
@@ -249,14 +302,20 @@ function PolicyHistoryEntry({
   isCurrentVersion,
   isRollingBack,
   isRollbackBusy,
-  onRollback,
+  review,
+  onReview,
+  onConfirm,
+  onCancel,
 }: {
   version: PolicyVersion;
   canWritePolicy: boolean;
   isCurrentVersion: boolean;
   isRollingBack: boolean;
   isRollbackBusy: boolean;
-  onRollback: () => void;
+  review: RollbackReview | null;
+  onReview: () => void;
+  onConfirm: (review: RollbackReview) => void;
+  onCancel: () => void;
 }) {
   return (
     <li
@@ -286,7 +345,14 @@ function PolicyHistoryEntry({
           </div>
         </dl>
 
-        {!isCurrentVersion ? (
+        {review !== null ? (
+          <RollbackConfirmation
+            busy={isRollbackBusy}
+            review={review}
+            onConfirm={() => onConfirm(review)}
+            onCancel={onCancel}
+          />
+        ) : !isCurrentVersion ? (
           <div className="policy-history-actions">
             <button
               type="button"
@@ -294,9 +360,9 @@ function PolicyHistoryEntry({
               aria-label={`Rollback to version ${version.version}`}
               title={canWritePolicy ? undefined : 'Requires admin:policy:write'}
               disabled={!canWritePolicy || isRollbackBusy}
-              onClick={onRollback}
+              onClick={onReview}
             >
-              {isRollingBack ? 'Rolling back' : 'Rollback'}
+              {isRollingBack ? 'Comparing' : 'Rollback'}
             </button>
           </div>
         ) : null}
@@ -305,10 +371,51 @@ function PolicyHistoryEntry({
   );
 }
 
+function RollbackConfirmation({
+  busy,
+  review,
+  onConfirm,
+  onCancel,
+}: {
+  busy: boolean;
+  review: RollbackReview;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+  return (
+    <div
+      className="policy-studio-confirmation"
+      role="group"
+      aria-labelledby="policy-rollback-heading"
+    >
+      <h4 id="policy-rollback-heading" ref={heading} tabIndex={-1}>
+        Roll back to version {review.version}?
+      </h4>
+      <PolicyComparison before={review.live} after={review.target} />
+      <div className="rule-delete-confirmation">
+        <button type="button" className="primary-button" disabled={busy} onClick={onConfirm}>
+          {busy ? 'Rolling back' : 'Confirm rollback'}
+        </button>
+        <button type="button" className="secondary-button" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function diffSummarySentence(summary: PolicyDiffSummary): string {
   switch (summary.action) {
     case 'policy_replaced':
       return 'Full policy replaced';
+    case 'policy_draft_published':
+      return 'Draft published';
+    case 'policy_approval_published':
+      return 'Approved change published';
     case 'policy_rolled_back':
       return `Rolled back to version ${summary.target_version}`;
     case 'rule_created':
@@ -333,6 +440,8 @@ function ruleUpdatedSentence(ruleId: string, changedFields: string[]): string {
 function diffActionLabel(action: PolicyDiffSummary['action']): string {
   switch (action) {
     case 'policy_replaced':
+    case 'policy_draft_published':
+    case 'policy_approval_published':
       return 'Policy';
     case 'policy_rolled_back':
       return 'Rollback';
@@ -350,6 +459,8 @@ function diffActionLabel(action: PolicyDiffSummary['action']): string {
 function diffActionBadgeClass(action: PolicyDiffSummary['action']): string {
   switch (action) {
     case 'policy_replaced':
+    case 'policy_draft_published':
+    case 'policy_approval_published':
     case 'rules_reordered':
       return 'neutral';
     case 'policy_rolled_back':
@@ -420,6 +531,15 @@ function RollbackErrorMessage({ error }: { error: HistoryViewError }) {
       <div className="error-panel alert warning" role="alert">
         <h3>Policy write permission required</h3>
         <p>This token can read policy history but does not include admin:policy:write.</p>
+      </div>
+    );
+  }
+
+  if (error.kind === 'approval-required') {
+    return (
+      <div className="error-panel alert info" role="note">
+        <h3>Not rolled back yet</h3>
+        <p>{error.message}</p>
       </div>
     );
   }
@@ -497,6 +617,13 @@ function toRollbackError(error: unknown): HistoryViewError {
     }
     if (error.status === 403) {
       return { kind: 'forbidden', message: error.message };
+    }
+    if (error.code === POLICY_APPROVAL_REQUIRED_REASON) {
+      return {
+        kind: 'approval-required',
+        message:
+          'A second person has to approve this rollback on the Approvals page. The live policy is unchanged.',
+      };
     }
     if (error.status === 412 || error.status === 428) {
       return { kind: 'policy-changed', message: POLICY_CHANGED_MESSAGE };

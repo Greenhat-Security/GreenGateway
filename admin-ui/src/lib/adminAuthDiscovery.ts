@@ -2,8 +2,10 @@ import { adminApiUrl } from './config';
 
 /** The cookie contract, accepted only for this UI's own admin API prefix. */
 export type AdminSessionOffer = Readonly<{
-  loginUrl: string;
-  completionUrl: string;
+  /** Null without a login provider: only a pasted token begins a session. */
+  sso: Readonly<{ loginUrl: string; completionUrl: string }> | null;
+  /** Swaps a pasted token for a session; null when the gateway cannot. */
+  tokenUrl: string | null;
   logoutUrl: string;
 }>;
 
@@ -123,21 +125,27 @@ function versionDiscovery(body: VersionResponse): AdminAuthDiscovery {
 }
 
 function adminSessionOffer(value: unknown): AdminSessionOffer | null {
-  const offer = {
+  const sso = {
     loginUrl: adminApiUrl('/auth/login'),
     completionUrl: adminApiUrl('/auth/callback'),
-    logoutUrl: adminApiUrl('/auth/logout'),
   };
+  const tokenUrl = adminApiUrl('/auth/session');
+  const logoutUrl = adminApiUrl('/auth/logout');
+  if (!isJsonRecord(value) || value.completion_mode !== 'cookie' || value.logout_url !== logoutUrl) {
+    return null;
+  }
+  const offersSso = value.login_url !== undefined || value.completion_url !== undefined;
+  const offersToken = value.token_url !== undefined;
+  // Each route is either absent or exactly this UI's own, and one of the two
+  // ways to begin a session must be there.
   if (
-    !isJsonRecord(value) ||
-    value.completion_mode !== 'cookie' ||
-    value.login_url !== offer.loginUrl ||
-    value.completion_url !== offer.completionUrl ||
-    value.logout_url !== offer.logoutUrl
+    (offersSso && (value.login_url !== sso.loginUrl || value.completion_url !== sso.completionUrl)) ||
+    (offersToken && value.token_url !== tokenUrl) ||
+    (!offersSso && !offersToken)
   ) {
     return null;
   }
-  return offer;
+  return { sso: offersSso ? sso : null, tokenUrl: offersToken ? tokenUrl : null, logoutUrl };
 }
 
 type VersionResponse = {

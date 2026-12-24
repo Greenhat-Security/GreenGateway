@@ -986,6 +986,13 @@ static POLICY_TESTS_REQUIRED: Field = setting(
     RiskCode::PolicyTestsNotRequired,
     Rule::LooserWhen(false),
 );
+// Off, one person can change the policy alone.
+static POLICY_APPROVAL_REQUIRED: Field = setting(
+    "POLICY_APPROVAL_REQUIRED",
+    Section::Policy,
+    RiskCode::PolicyApprovalNotRequired,
+    Rule::LooserWhen(false),
+);
 static POLICY_EVIDENCE_SIGNING_KEY_ALIAS: Field =
     credential("POLICY_EVIDENCE_SIGNING_KEY_ALIAS", Section::Policy);
 static TOOL_LEASE_TTL_MS: Field = neutral("TOOL_LEASE_TTL_MS", Section::Cluster);
@@ -1137,6 +1144,7 @@ pub static SETTINGS: &[&Field] = &[
     &TOOLS_FILE,
     &POLICY_HISTORY_SQLITE_PATH,
     &POLICY_TESTS_REQUIRED,
+    &POLICY_APPROVAL_REQUIRED,
     &POLICY_EVIDENCE_SIGNING_KEY_ALIAS,
     &CORS_ALLOW_ORIGINS,
     &MAX_BODY_SIZE,
@@ -1320,6 +1328,7 @@ static FINGERPRINTED: &[&Field] = &[
     &AUTHORITY_EVIDENCE_DURABILITY,
     &AUTHORITY_EVENT_FORMAT,
     &POLICY_TESTS_REQUIRED,
+    &POLICY_APPROVAL_REQUIRED,
 ];
 
 /// Whether the static-configuration fingerprint covers `field`, a setting
@@ -2015,6 +2024,7 @@ fn compare_storage(c: &mut Comparison, base: &StoragePlan, candidate: &StoragePl
         tools_file,
         policy_history_sqlite_path,
         policy_tests_required,
+        policy_approval_required,
         policy_evidence_signing_key_alias,
         tool_lease_ttl_ms,
         cluster_heartbeat_ms,
@@ -2165,6 +2175,11 @@ fn compare_storage(c: &mut Comparison, base: &StoragePlan, candidate: &StoragePl
         &POLICY_TESTS_REQUIRED,
         *policy_tests_required,
         candidate.policy_tests_required,
+    );
+    c.flag(
+        &POLICY_APPROVAL_REQUIRED,
+        *policy_approval_required,
+        candidate.policy_approval_required,
     );
     c.secret(
         &POLICY_EVIDENCE_SIGNING_KEY_ALIAS,

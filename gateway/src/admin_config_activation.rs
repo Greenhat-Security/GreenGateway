@@ -85,6 +85,7 @@ pub(super) async fn activate(
                 principal: &principal,
                 caller: None,
                 planned: Some(&PlannedActivation::new(prepared)),
+                approval_id: None,
             };
             activate_policy(context, &candidate, plan.as_str()).await?
         }

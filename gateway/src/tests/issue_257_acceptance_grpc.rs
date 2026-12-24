@@ -1276,6 +1276,7 @@ fn service_token_credential(config: &mut config::Config, store: &TempDb) -> Stri
     let created = token_store
         .create(
             auth::tokens::CreateTokenRequest {
+                name: None,
                 scopes: vec!["grpc-client".to_owned()],
                 created_by: "grpc-acceptance".to_owned(),
                 expires_at: None,

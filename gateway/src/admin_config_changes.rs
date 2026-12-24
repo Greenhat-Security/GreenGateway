@@ -469,6 +469,16 @@ async fn stage(
         return activate(state, (principal, rbac), parts, request).await;
     }
     let plan = request.plan.clone();
+    let (planned, owner) = (plan.clone(), request.actor.clone());
+    let permissions = with_ledger(state, move |ledger| {
+        Ok(ledger
+            .plan(&planned, &owner, SystemTime::now())
+            .map(|plan| plan.required_permissions))
+    })
+    .await?;
+    // A plan that is gone is refused, or answered as a replay, below; an
+    // apply that no longer matches its plan is refused as stale.
+    refuse_staged_policy_change(&state.policy, &permissions.unwrap_or_default())?;
     let holder = principal.clone();
     let applied = with_ledger(state, move |ledger| {
         ledger.apply(

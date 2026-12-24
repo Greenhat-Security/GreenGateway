@@ -143,6 +143,10 @@
           "anchor": "async fn policy_draft_publish_endpoint("
         },
         {
+          "path": "gateway/src/admin_policy_approvals.rs",
+          "anchor": "async fn policy_approval_publish_endpoint("
+        },
+        {
           "path": "gateway/src/admin_observability.rs",
           "anchor": "async fn rule_suggestion_accept_endpoint("
         }
@@ -1256,6 +1260,10 @@
         {
           "path": "gateway/src/admin_policy_drafts.rs",
           "anchor": "async fn policy_draft_publish_endpoint("
+        },
+        {
+          "path": "gateway/src/admin_policy_approvals.rs",
+          "anchor": "async fn policy_approval_publish_endpoint("
         },
         {
           "path": "gateway/src/admin_observability.rs",

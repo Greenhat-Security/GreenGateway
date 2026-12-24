@@ -352,6 +352,7 @@ pub const MCP_UPSTREAM_SERVERS: &str = "MCP_UPSTREAM_SERVERS";
 pub const OPENAPI_SPEC_PATH: &str = "OPENAPI_SPEC_PATH";
 pub const PAYLOAD_CAPTURE_ENABLED: &str = "PAYLOAD_CAPTURE_ENABLED";
 pub const PAYLOAD_CAPTURE_SAMPLE_RATE: &str = "PAYLOAD_CAPTURE_SAMPLE_RATE";
+pub const POLICY_APPROVAL_REQUIRED: &str = "POLICY_APPROVAL_REQUIRED";
 pub const POLICY_EVIDENCE_SIGNING_KEY_ALIAS: &str = "POLICY_EVIDENCE_SIGNING_KEY_ALIAS";
 pub const POLICY_FILE: &str = "POLICY_FILE";
 pub const POLICY_HISTORY_SQLITE_PATH: &str = "POLICY_HISTORY_SQLITE_PATH";
@@ -4587,8 +4588,8 @@ fn admin_login_exempt_paths(admin_prefix: &str) -> [String; 2] {
     ]
 }
 
-fn admin_session_exempt_paths(admin_prefix: &str) -> [String; 2] {
-    ["logout", "config"].map(|route| format!("/v1{admin_prefix}/auth/{route}"))
+fn admin_session_exempt_paths(admin_prefix: &str) -> [String; 3] {
+    ["logout", "config", "session"].map(|route| format!("/v1{admin_prefix}/auth/{route}"))
 }
 
 fn append_admin_login_exempt_paths(paths: &mut Vec<String>, admin_prefix: &str, enabled: bool) {

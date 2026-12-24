@@ -564,6 +564,22 @@ pub(super) fn add_admin_api_routes(
                         .patch(policy_draft_patch_endpoint)
                         .delete(policy_draft_delete_endpoint),
                 )
+                .route(
+                    routes.admin.policy_approvals_route.as_str(),
+                    get(policy_approvals_list_endpoint),
+                )
+                .route(
+                    routes.admin.policy_approval_route.as_str(),
+                    get(policy_approval_get_endpoint),
+                )
+                .route(
+                    routes.admin.policy_approval_decision_route.as_str(),
+                    post(policy_approval_decision_endpoint),
+                )
+                .route(
+                    routes.admin.policy_approval_publish_route.as_str(),
+                    post(policy_approval_publish_endpoint),
+                )
                 .with_state(admin_api_states.policy),
         )
         .merge(
@@ -881,6 +897,10 @@ pub(super) const KEYED_ROUTES: &[KeyedRoute] = &[
     },
     KeyedRoute {
         method: "POST",
+        route: "/v1{ADMIN_PREFIX}/policy/approvals/{id}/publish",
+    },
+    KeyedRoute {
+        method: "POST",
         route: "/v1{ADMIN_PREFIX}/tools/openapi/register",
     },
     KeyedRoute {
@@ -966,6 +986,10 @@ pub(super) fn admin_auth_router(routes: &GatewayRoutes, state: Option<AdminAuthS
     let router = if state.sessions.is_some() {
         Router::new()
             .route(
+                format!("/v1{}/auth/session", state.admin_prefix).as_str(),
+                post(admin_auth_token_session_endpoint),
+            )
+            .route(
                 format!("/v1{}/auth/logout", state.admin_prefix).as_str(),
                 post(admin_auth_logout_endpoint),
             )
@@ -976,15 +1000,21 @@ pub(super) fn admin_auth_router(routes: &GatewayRoutes, state: Option<AdminAuthS
     } else {
         Router::new()
     };
+    // Without a login provider the pair is neither served nor exempt.
+    let router = if state.login.is_some() {
+        router
+            .route(
+                routes.admin.auth_login_route.as_str(),
+                get(admin_auth_login_endpoint),
+            )
+            .route(
+                routes.admin.auth_callback_route.as_str(),
+                get(admin_auth_callback_endpoint).post(admin_auth_completion_endpoint),
+            )
+    } else {
+        router
+    };
     router
-        .route(
-            routes.admin.auth_login_route.as_str(),
-            get(admin_auth_login_endpoint),
-        )
-        .route(
-            routes.admin.auth_callback_route.as_str(),
-            get(admin_auth_callback_endpoint).post(admin_auth_completion_endpoint),
-        )
         .layer(axum::middleware::map_response(admin_auth_no_store))
         .with_state(state)
 }

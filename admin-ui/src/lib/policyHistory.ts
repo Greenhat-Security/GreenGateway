@@ -7,6 +7,12 @@ export type PolicyDiffSummary =
       action: 'policy_replaced';
     }
   | {
+      action: 'policy_draft_published';
+    }
+  | {
+      action: 'policy_approval_published';
+    }
+  | {
       action: 'policy_rolled_back';
       target_version: number;
     }
@@ -67,6 +73,20 @@ export async function fetchPolicyHistory(
   return adminFetchJson<PolicyHistoryPage>(
     `${adminApiUrl('/policy/history')}${query ? `?${query}` : ''}`,
   );
+}
+
+/** The policy one version recorded, or null when that version is gone. */
+export async function fetchPolicyVersion(version: number): Promise<PolicyDocument | null> {
+  // Versions are listed newest first from below the cursor.
+  const params = new URLSearchParams({
+    cursor: String(version + 1),
+    limit: '1',
+    include_policy: 'true',
+  });
+  const page = await adminFetchJson<PolicyHistoryPage>(
+    `${adminApiUrl('/policy/history')}?${params.toString()}`,
+  );
+  return page.versions.find((entry) => entry.version === version)?.policy ?? null;
 }
 
 export async function rollbackPolicy(

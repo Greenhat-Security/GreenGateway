@@ -21,6 +21,15 @@ pub const POLICY_DRAFT_CHANGED: &str = "policy.draft_changed";
 pub const POLICY_DRAFT_PUBLISHED: &str = "policy.draft_published";
 /// A publication of a draft its owner holds was refused without writing.
 pub const POLICY_DRAFT_PUBLISH_REFUSED: &str = "policy.draft_publish_refused";
+/// A policy change was sent for a second person's approval
+/// (`POLICY_APPROVAL_REQUIRED`). This and the three decisions below name the
+/// request, the person who asked and the two ETags, never the candidate; none
+/// of them changes enforcement.
+pub const POLICY_APPROVAL_REQUESTED: &str = "policy.approval_requested";
+pub const POLICY_APPROVAL_APPROVED: &str = "policy.approval_approved";
+pub const POLICY_APPROVAL_REJECTED: &str = "policy.approval_rejected";
+/// The person who asked took the request back.
+pub const POLICY_APPROVAL_WITHDRAWN: &str = "policy.approval_withdrawn";
 /// A discovery suggestion's rule was written into a policy draft for review
 /// (issue #243, slice 19). Emitted beside the draft's own
 /// `policy.draft_changed`; it binds the suggestion and the revision it was

@@ -116,7 +116,10 @@ describe('TokensView', () => {
     vi.stubGlobal('fetch', fetcher.fetch);
     const rendered = renderTokensView();
 
-    fireEvent.change(await screen.findByLabelText('Scopes'), {
+    fireEvent.change(await screen.findByLabelText('Name'), {
+      target: { value: 'Nightly export' },
+    });
+    fireEvent.change(screen.getByLabelText('Scopes'), {
       target: {
         value: 'admin:tokens:read, admin:tokens:write audit:read',
       },
@@ -129,6 +132,7 @@ describe('TokensView', () => {
     await waitFor(() => {
       expect(fetcher.createBodies).toEqual([
         {
+          name: 'Nightly export',
           scopes: ['admin:tokens:read', 'admin:tokens:write', 'audit:read'],
           expires_at: '2026-12-31T00:00:00.000Z',
         },

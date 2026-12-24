@@ -797,6 +797,133 @@ describe('AdminShell', () => {
     }
   });
 
+  describe('staying signed in with a pasted token', () => {
+    const TOKEN = 'generated-pasted-token';
+
+    /** Issues a cookie for TOKEN, which the browser keeps unless told not to. */
+    function tokenSessionServer({ exchange = 200, keepsCookie = true, sso = false } = {}) {
+      let active = false;
+      const { login_url: _login, completion_url: _completion, ...withoutSso } = ADMIN_SESSION;
+      const fetch = sessionFetchMock({
+        '/version': () => jsonResponse({
+          version: '0.5.0',
+          admin_login_configured: sso,
+          admin_session: { ...(sso ? ADMIN_SESSION : withoutSso), token_url: '/v1/admin/auth/session' },
+        }),
+        '/v1/admin/auth/session': () => {
+          active = exchange === 200 && keepsCookie;
+          return exchange === 200
+            ? jsonResponse({ authenticated: true, expires_in: 3600 })
+            : jsonResponse({ error: 'refused' }, exchange);
+        },
+        '/v1/admin/auth/logout': () => { active = false; return new Response(null, { status: 204 }); },
+        '/v1/admin/capabilities': (init) => {
+          const bearer = new Headers(init?.headers).get('Authorization');
+          return bearer === `Bearer ${TOKEN}` || (active && init?.credentials === 'same-origin')
+            ? jsonResponse({ permissions: ['admin:traffic:read'] })
+            : jsonResponse({ error: 'unauthorized' }, 401);
+        },
+        '/v1/admin/traffic/endpoints': () => jsonResponse({ endpoints: [], next_cursor: null }),
+      });
+      vi.stubGlobal('fetch', fetch);
+      return { fetch, exchanges: () => fetch.mock.calls.filter(([url]) => url === '/v1/admin/auth/session') };
+    }
+
+    async function paste() {
+      fireEvent.change(await screen.findByLabelText('Token', { exact: true }), { target: { value: TOKEN } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    }
+
+    it('swaps the token for a session cookie and forgets it', async () => {
+      document.cookie = 'csrf_token=browser-csrf; Path=/';
+      const server = tokenSessionServer();
+      render(<MemoryRouter><AdminShell /></MemoryRouter>);
+      expect(await screen.findByRole('heading', { level: 2, name: 'Sign in with a token' })).toBeTruthy();
+      expect(screen.queryByRole('link', { name: 'Log in with SSO' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Log out' })).toBeNull();
+      expect((screen.getByLabelText('Keep me signed in after a reload') as HTMLInputElement).checked).toBe(true);
+      await paste();
+
+      await screen.findByText('Signed in. You stay signed in after a reload until you log out or the session expires.');
+      expect(getMemoryToken()).toBeNull();
+      expect(isBearerSelected()).toBe(false);
+      expect(server.exchanges()).toHaveLength(1);
+      const init = server.exchanges()[0][1];
+      expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+      const headers = new Headers(init?.headers);
+      expect(headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
+      expect(headers.get('x-csrf-token')).toBe('browser-csrf');
+      expect(headers.get('content-type')).toBe('application/json');
+      expect(window.sessionStorage).toHaveLength(0);
+      expect(JSON.stringify(window.localStorage)).not.toContain(TOKEN);
+      expect(document.documentElement.outerHTML).not.toContain(TOKEN);
+
+      // Signed in, the form makes way for Log out, which brings it back.
+      expect(await screen.findByRole('heading', { level: 2, name: 'Admin session' })).toBeTruthy();
+      expect(screen.queryByLabelText('Token', { exact: true })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
+      expect(await screen.findByLabelText('Token', { exact: true })).toBeTruthy();
+    });
+
+    it('keeps the token in memory only when the operator unticks the box', async () => {
+      const server = tokenSessionServer();
+      render(<MemoryRouter><AdminShell /></MemoryRouter>);
+      fireEvent.click(await screen.findByLabelText('Keep me signed in after a reload'));
+      await paste();
+      expect(getMemoryToken()).toBe(TOKEN);
+      expect(server.exchanges()).toHaveLength(0);
+    });
+
+    it.each([
+      [{ exchange: 401 }, 'The token is active in this tab until reload. The gateway keeps no session for it.'],
+      [{ exchange: 403 }, 'The token is active in this tab until reload. To stay signed in after one, open this console at the gateway’s configured public address.'],
+      [{ exchange: 503 }, 'The token is active in this tab until reload. The gateway could not start a session; save the token again to retry.'],
+      [{ keepsCookie: false }, 'The token is active in this tab until reload. This browser did not keep the session cookie, which needs HTTPS.'],
+    ])('falls back to this tab and says why (%j)', async (server, message) => {
+      tokenSessionServer(server);
+      render(<MemoryRouter><AdminShell /></MemoryRouter>);
+      await paste();
+      await screen.findByText(message);
+      expect(getMemoryToken()).toBe(TOKEN);
+      expect(isBearerSelected()).toBe(true);
+    });
+
+    it('does not bring the token back after the page was hidden', async () => {
+      const server = tokenSessionServer({ exchange: 503 });
+      let answer!: (response: Response) => void;
+      const pass = server.fetch.getMockImplementation()!;
+      server.fetch.mockImplementation((input, init) => input === '/v1/admin/auth/session'
+        ? new Promise<Response>((resolve) => { answer = resolve; })
+        : pass(input, init));
+      render(<MemoryRouter><AdminShell /></MemoryRouter>);
+      await paste();
+      await act(async () => { window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })); });
+      await act(async () => { answer(jsonResponse({ error: 'unavailable' }, 503)); });
+      expect(getMemoryToken()).toBeNull();
+    });
+
+    it('offers it beside SSO in bearer mode', async () => {
+      const server = tokenSessionServer({ sso: true });
+      render(<MemoryRouter><AdminShell /></MemoryRouter>);
+      fireEvent.click(await screen.findByRole('button', { name: 'Use bearer token' }));
+      await paste();
+      expect(await screen.findByRole('heading', { level: 2, name: 'SSO session' })).toBeTruthy();
+      expect(server.exchanges()).toHaveLength(1);
+      expect(getMemoryToken()).toBeNull();
+    });
+  });
+
+  it('says where a first token comes from until there is one', async () => {
+    vi.stubGlobal('fetch', sessionFetchMock({
+      '/version': () => jsonResponse({ version: '0.5.0', admin_login_configured: false }),
+    }));
+    render(<MemoryRouter><AdminShell /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Where do I get a token?'));
+    expect(screen.getByText('node scripts/dev-token.mjs')).toBeTruthy();
+    expect(await screen.findByText(/does not keep you signed in after a reload/)).toBeTruthy();
+    expect(screen.queryByLabelText('Keep me signed in after a reload')).toBeNull();
+  });
+
   it('registers the traffic inventory route and navigation entry', async () => {
     vi.stubGlobal(
       'fetch',

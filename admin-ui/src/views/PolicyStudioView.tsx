@@ -16,6 +16,7 @@ import { AdminCapabilitiesNotice } from '../lib/AdminCapabilitiesNotice';
 import { subscribeAdminSession } from '../lib/adminSession';
 import { fetchPolicy, type PolicyDocument } from '../lib/policy';
 import { POLICY_ANALYZE_PERMISSION } from '../lib/policyAnalyses';
+import { POLICY_APPROVAL_REQUIRED_REASON } from '../lib/policyApprovals';
 import { POLICY_EVIDENCE_EXPORT, POLICY_EVIDENCE_READ } from '../lib/policyEvidence';
 import {
   POLICY_TESTS_REQUIRED_FAILED_REASON,
@@ -133,6 +134,7 @@ import {
   type ReviewVerification,
 } from './policy-studio/suggestions/SuggestionsPanel';
 import { useSuggestionList } from './policy-studio/suggestions/useSuggestionList';
+import { PolicyComparison } from './PolicyComparison';
 import { RuleWorkspaceNav } from './RuleWorkspaceNav';
 import { EventTime } from './EventTime';
 
@@ -215,6 +217,9 @@ type PublishReview = Readonly<{
   // The suggestion this publication also accepts, chosen in the
   // confirmation; null publishes without accepting one.
   binding: SuggestionBinding | null;
+  // Both sides of the comparison the confirmation shows.
+  livePolicy: PolicyDocument;
+  candidate: PolicyDocument;
 }>;
 
 export function PolicyStudioView() {
@@ -1020,6 +1025,8 @@ export function PolicyStudioView() {
         (diagnostic) => diagnostic.severity === 'risk',
       ),
       binding: acceptable.length > 0 ? acceptable[acceptable.length - 1] : null,
+      livePolicy: live.policy,
+      candidate: draft.policy,
     });
     setConfirming('publish');
   }
@@ -1424,6 +1431,18 @@ export function PolicyStudioView() {
           message:
             'Accepting a suggestion with a publication needs admin:suggestions:write, which this session does not hold. Nothing was published; you can publish without accepting the suggestion.',
           tone: 'error',
+        },
+      });
+      return;
+    }
+    if (reason === POLICY_APPROVAL_REQUIRED_REASON) {
+      setProblem({
+        kind: 'alert',
+        alert: {
+          title: 'Not published yet: a second person has to approve',
+          message:
+            'The gateway keeps this candidate as a request on the Approvals page, and the live policy is unchanged. Once another person approves it, publish it there or publish this draft again.',
+          tone: 'info',
         },
       });
       return;
@@ -3118,6 +3137,9 @@ function ConfirmationPanel({
     >
       <h3 id="policy-studio-confirmation-title">{title}</h3>
       <p id="policy-studio-confirmation-message">{message}</p>
+      {kind === 'publish' && review !== null ? (
+        <PolicyComparison before={review.livePolicy} after={review.candidate} />
+      ) : null}
       {kind === 'publish' && review?.roleSourceChange && <p role="note">{review.roleSourceChange}</p>}
       {kind === 'publish' && acceptance !== null && review !== null ? (
         <fieldset className="rule-fieldset policy-studio-acceptance">

@@ -1016,6 +1016,20 @@ pub const FIELDS: &[Field] = &[
         cloudflare: Cloudflare::Forwarded,
     },
     Field {
+        id: "policy_approval_required",
+        environment: "POLICY_APPROVAL_REQUIRED",
+        domain: Domain::Storage,
+        field_type: FieldType::Boolean,
+        default: DefaultValue::Literal("false"),
+        blank: Blank::Refused,
+        sensitivity: Sensitivity::Public,
+        state_backends: StateBackends::Both,
+        bundle: BundleMapping::Deployment {
+            path: Some("/spec/policy_approval/required"),
+        },
+        cloudflare: Cloudflare::Forwarded,
+    },
+    Field {
         id: "policy_evidence_signing_key_alias",
         environment: "POLICY_EVIDENCE_SIGNING_KEY_ALIAS",
         domain: Domain::Storage,

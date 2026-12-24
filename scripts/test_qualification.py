@@ -1915,7 +1915,7 @@ class FakeUpgrade:
     STARTED = {"temp": "2026-12-10 15:11:58.120513+00", "real": "2026-12-10 15:12:00.402771+00",
                "again": "2026-12-10 15:12:09.861207+00"}
 
-    def __init__(self, *, pull=None, jobs=None, ledger=37, release_schema=38, lost=(), policy_changed=False,
+    def __init__(self, *, pull=None, jobs=None, ledger=38, release_schema=39, lost=(), policy_changed=False,
                  ungranted=0, check_again="Complete", rollout=0, exists=False, deletable=True, observe=None, rto=50.5,
                  warm_up=("error:connection", 503), serving=True, ready=None, kept=40, gap=0, settled=40,
                  baseline=None, drain_polls=1, startup=(), server="real", roles_exits=()):
@@ -4965,10 +4965,10 @@ class ReferenceUpgradeTests(DriverHarness):
         self.assertEqual((drill["verdict"], drill["namespace"], drill["observation_run_id"], drill["from_schema"],
                           drill["to_schema"], drill["schema_step_migration"], drill["backup_tables"],
                           drill["predecessor_tables"], drill["markers_sent"], drill["markers_recorded"]),
-                         ("passed", "gg-ref-upgrade", observed_as, 37, 38, "policy_evidence_runs", 60, 60, 120, 70))
+                         ("passed", "gg-ref-upgrade", observed_as, 38, 39, "policy_approvals_and_token_names", 60, 60, 120, 70))
         self.assertEqual((drill["state_before"]["ledger"], drill["state_after"]["ledger"],
                           drill["state_after"]["applied_by"], drill["state_after"]["kept"]),
-                         (37, 38, "greengateway_migrator", 40))
+                         (38, 39, "greengateway_migrator", 40))
         self.assertNotIn("policy_etag", json.dumps(drill))
         self.assertNotIn("ab" * 32, json.dumps(drill))
         self.assertEqual(q.secret_findings(drill), [])
@@ -4979,7 +4979,7 @@ class ReferenceUpgradeTests(DriverHarness):
         upgrade = evidence["drills"]["upgrade"]
         self.assertEqual(upgrade["status"], "passed")
         self.assertEqual(upgrade["measured"], {"from_image_digest": PREDECESSOR, "to_image_digest": RELEASE,
-                                               "schema_change": "37 to 38", "procedure": "coordinated",
+                                               "schema_change": "38 to 39", "procedure": "coordinated",
                                                "unavailable_seconds": 50.5})
         self.assertEqual(upgrade["records"], ["upgrade.json", "upgrade/observe-upgrade.json",
                                               "upgrade/upgrade-procedure.json", "upgrade/reconcile-upgrade.json",
@@ -4990,7 +4990,7 @@ class ReferenceUpgradeTests(DriverHarness):
                      "mixed-version and zero-downtime operation are not inferred.",
                      f"The predecessor {PREDECESSOR}, built and promoted by main's CI from {PREDECESSOR_SHA} "
                      "(refs/heads/main), passed the release's own verification",
-                     "lists the step from schema 37, which the predecessor's own migrate built, to schema 38, this "
+                     "lists the step from schema 38, which the predecessor's own migrate built, to schema 39, this "
                      "build's, which the release must reach, as coordinated.",
                      "Runbook step 1: a pg_dump of the predecessor's database held all 60",
                      "Runbook step 2: every predecessor replica was gone before anything migrated.",
@@ -4998,7 +4998,7 @@ class ReferenceUpgradeTests(DriverHarness):
                      "Runbook step 4: one release replica started and became ready, then two.",
                      "The observer required a disruption and saw it 1.5 s after the procedure began",
                      "50.5 s after it began (unavailable_seconds, measured and not judged against a reference target)",
-                     "After the upgrade 6 of 6 checks passed: schema passed, the ledger is at 38",
+                     "After the upgrade 6 of 6 checks passed: schema passed, the ledger is at 39",
                      "The deploy verification passed against the release's digest after the upgrade.",
                      "The scratch namespace gg-ref-upgrade was deleted."):
             self.assertIn(said, upgrade["notes"])
@@ -5006,7 +5006,7 @@ class ReferenceUpgradeTests(DriverHarness):
         self.assertEqual(quietly(q.main, ["evidence", str(self.records / "evidence.json"), "--records-dir",
                                           str(self.records)]), 0)
         self.assertIn(f"reference upgrade: passed; from_image_digest={PREDECESSOR}, to_image_digest={RELEASE}, "
-                      "schema_change=37 to 38, procedure=coordinated, unavailable_seconds=50.5", output)
+                      "schema_change=38 to 39, procedure=coordinated, unavailable_seconds=50.5", output)
         # The scratch namespace was deleted once, at the end, and nothing needed a diagnostic.
         self.assertEqual((tools.upgrade.deleted, tools.upgrade.exists), (1, False))
         self.assertNotIn("diagnostics of gg-ref-upgrade", output)
@@ -5281,27 +5281,27 @@ class ReferenceUpgradeTests(DriverHarness):
         # The runbook names the pair the evidence points to.
         runbook = (ROOT / "docs/deployment/qualification.md").read_text(encoding="utf-8")
         section = " ".join(runbook.split("### Upgrade (`upgrade`)", 1)[1].split("\n### ", 1)[0].split())
-        for said in ("ffa32b34b6151cf1fb4955514fdfaab9727ef40d", "46284363581",
-                     "sha256:dc030f1f97ff8d033593c436e45be3caa14cd7654788f3d3c912da9b9e43afc5", "schema 37",
+        for said in ("f505d474ca775fe1f55c542ac97d5c8ca892a02e", "51515987609",
+                     "sha256:cd6239f5307386d123beb98a6fc1ee8765b087133e2bb97d6ff1027b9a27ba7f", "schema 38",
                      "coordinated", "zero-downtime", "mixed-version", "rolling"):
             self.assertIn(said, section)
 
     def test_upgrade_needs_the_matrix_step_from_the_measured_schema(self):
         matrix = self.qr.read_matrix()
-        self.assertEqual(matrix[0], 38)
-        self.assertEqual(self.qr.upgrade_step(matrix, 37), {"from": 37, "to": 38, "procedure": "coordinated",
-                                                             "migration": "policy_evidence_runs"})
+        self.assertEqual(matrix[0], 39)
+        self.assertEqual(self.qr.upgrade_step(matrix, 38), {"from": 38, "to": 39, "procedure": "coordinated",
+                                                             "migration": "policy_approvals_and_token_names"})
         document = json.loads(self.qr.MATRIX.read_text(encoding="utf-8"))
         rolling = copy.deepcopy(document)
         for step in rolling["schema_steps"]:
-            if (step["from"], step["to"]) == (37, 38):
+            if (step["from"], step["to"]) == (38, 39):
                 step["procedure"] = "rolling"
         # Refused (exit 2) before anything is drained: no listed step from the schema the predecessor's own migrate
         # built, the release's own schema, and a listed step that another procedure takes.
-        cases = {"no-step": (36, document, "docs/deployment/upgrade-support-matrix.json lists no step from schema 36, "
-                                           "which the predecessor's own migrate built, to schema 38, this build's"),
-                 "same-schema": (38, document, "the predecessor already runs schema 38, this build's"),
-                 "rolling-step": (37, rolling, "the matrix's step from schema 37 to 38 is rolling, and the reference "
+        cases = {"no-step": (37, document, "docs/deployment/upgrade-support-matrix.json lists no step from schema 37, "
+                                           "which the predecessor's own migrate built, to schema 39, this build's"),
+                 "same-schema": (39, document, "the predecessor already runs schema 39, this build's"),
+                 "rolling-step": (38, rolling, "the matrix's step from schema 38 to 39 is rolling, and the reference "
                                                "drill implements the coordinated procedure only")}
         for case, (ledger, content, said) in cases.items():
             with self.subTest(case=case):
@@ -5316,7 +5316,7 @@ class ReferenceUpgradeTests(DriverHarness):
                 self.assertEqual((drill["verdict"], self.failed_steps(drill)), ("inconclusive", ["from-schema"]))
                 self.assertIn(said, drill["reasons"][0])
                 self.assertTrue(drill["reasons"][0].endswith("nothing was drained"))
-                self.assertEqual((drill["from_schema"], drill["to_schema"]), (ledger, 38))
+                self.assertEqual((drill["from_schema"], drill["to_schema"]), (ledger, 39))
                 self.assertFalse([event for event in tools.upgrade.events if event.startswith(("scale", "set image"))])
                 self.assertNotIn("40-upgrade.yaml", tools.upgrade.applied)
                 self.assertFalse(any(self.kit(call, "observe", "upgrade") for call in tools.calls))
@@ -5325,12 +5325,12 @@ class ReferenceUpgradeTests(DriverHarness):
                 self.assertEqual((upgrade["status"], upgrade["measured"]["schema_change"],
                                   upgrade["measured"]["procedure"]), ("failed", None, None))
                 self.assertEqual(q.evidence_problems(self.evidence(records)), [])
-        self.assertIn("The predecessor's own migrate built schema 36; docs/deployment/upgrade-support-matrix.json lists "
-                      "no coordinated step from it to schema 38, this build's, so nothing was drained.",
+        self.assertIn("The predecessor's own migrate built schema 37; docs/deployment/upgrade-support-matrix.json lists "
+                      "no coordinated step from it to schema 39, this build's, so nothing was drained.",
                       self.evidence(self.directory / "no-step")["drills"]["upgrade"]["notes"])
         # A matrix without this build's schema or its steps is no matrix.
-        for broken in ({}, {"this_build": {"manifest_versions": "38"}, "schema_steps": []},
-                       {"this_build": {"manifest_versions": 38}}):
+        for broken in ({}, {"this_build": {"manifest_versions": "39"}, "schema_steps": []},
+                       {"this_build": {"manifest_versions": 39}}):
             with self.subTest(broken=broken):
                 path = self.directory / "broken.json"
                 path.write_text(json.dumps(broken), encoding="utf-8")
@@ -5338,11 +5338,11 @@ class ReferenceUpgradeTests(DriverHarness):
                     self.qr.read_matrix(path)
         # A step the matrix lists twice is ambiguous, and refused too.
         twice = copy.deepcopy(document)
-        twice["schema_steps"].append({"from": 37, "to": 38, "procedure": "coordinated"})
+        twice["schema_steps"].append({"from": 38, "to": 39, "procedure": "coordinated"})
         path = self.directory / "twice.json"
         path.write_text(json.dumps(twice), encoding="utf-8")
-        with self.assertRaisesRegex(q.InputError, "lists no step from schema 37"):
-            self.qr.upgrade_step(self.qr.read_matrix(path), 37)
+        with self.assertRaisesRegex(q.InputError, "lists no step from schema 38"):
+            self.qr.upgrade_step(self.qr.read_matrix(path), 38)
 
     def test_a_failed_upgrade_keeps_its_measurements_and_deletes_the_scratch_namespace(self):
         # The release's migrate up fails: no new replica starts, the scratch deployment stays down, and the drill
@@ -5383,7 +5383,7 @@ class ReferenceUpgradeTests(DriverHarness):
         upgrade = self.evidence()["drills"]["upgrade"]
         self.assertEqual(upgrade["status"], "failed")
         self.assertEqual(upgrade["measured"], {"from_image_digest": PREDECESSOR, "to_image_digest": RELEASE,
-                                               "schema_change": "37 to 38", "procedure": "coordinated",
+                                               "schema_change": "38 to 39", "procedure": "coordinated",
                                                "unavailable_seconds": None})
         for said in ("Runbook step 2: every predecessor replica was gone before anything migrated.",
                      "Runbook step 3 failed, so no new replica started.", "The observation failed",
@@ -5396,7 +5396,7 @@ class ReferenceUpgradeTests(DriverHarness):
         self.assertEqual(quietly(q.main, ["evidence", str(self.records / "evidence.json"), "--records-dir",
                                           str(self.records)]), 0)
         self.assertIn(f"reference upgrade: measured from_image_digest={PREDECESSOR}, to_image_digest={RELEASE}, "
-                      "schema_change=37 to 38, procedure=coordinated, unavailable_seconds=None", output)
+                      "schema_change=38 to 39, procedure=coordinated, unavailable_seconds=None", output)
         # A check after the upgrade that fails keeps the measured window: here another policy is active afterwards.
         tools = FakeTools(upgrade=FakeUpgrade(policy_changed=True))
         records = self.directory / "policy-changed"
@@ -5687,7 +5687,7 @@ class ReferenceUpgradeTests(DriverHarness):
         # from the audit stream, a gap in it, a marker sent after recovery that the database does not hold (the
         # reconcile verdict, which judges the markers acknowledged before the drain, still passes), and no marker
         # sent after recovery at all.
-        cases = {"release-schema": (FakeUpgrade(release_schema=39), "schema", "the ledger is at 39, migration 38"),
+        cases = {"release-schema": (FakeUpgrade(release_schema=40), "schema", "the ledger is at 40, migration 39"),
                  "position-lost": (FakeUpgrade(kept=39), "audit stream", "39 of the 40 positions from before the "
                                                                          "upgrade kept"),
                  "gap": (FakeUpgrade(gap=1), "audit stream", "119 rows, span 120"),
@@ -5716,10 +5716,10 @@ class ReferenceUpgradeTests(DriverHarness):
                 self.assertEqual(q.evidence_problems(self.evidence(records)), [])
 
     def test_the_upgrade_helpers_read_states_matrices_and_pull_failures_exactly(self):
-        answer = ("SET\nledger|37\nbinding|1|qualification-reference-upgrade\npolicy_active|1|3|" + UPGRADE_ETAG + "\n"
+        answer = ("SET\nledger|38\nbinding|1|qualification-reference-upgrade\npolicy_active|1|3|" + UPGRADE_ETAG + "\n"
                   "audit_stream|40|40|52\n")
         state = self.qr.parse_upgrade_state(answer)
-        self.assertEqual(state, {"ledger": 37, "binding_rows": 1, "binding_named": True, "policy_rows": 1,
+        self.assertEqual(state, {"ledger": 38, "binding_rows": 1, "binding_named": True, "policy_rows": 1,
                                  "policy_version": 3, "policy_etag": UPGRADE_ETAG, "audit_rows": 40, "audit_span": 40,
                                  "audit_head": 52})
         self.assertNotIn("policy_etag", self.qr.recorded_state(state))
@@ -5727,13 +5727,13 @@ class ReferenceUpgradeTests(DriverHarness):
         self.assertEqual((after["applied_by"], after["kept"]), ("greengateway_migrator", 40))
         self.assertEqual(self.qr.parse_upgrade_state(answer + "applied_by|Robert'); DROP\nkept|40\n")["applied_by"],
                          "unknown")
-        for broken in (answer + "ledger|38\n", answer.replace("ledger|37", "ledger|-1"), "SET\nledger|37\n",
+        for broken in (answer + "ledger|39\n", answer.replace("ledger|38", "ledger|-1"), "SET\nledger|38\n",
                        answer + "other|1\n", answer.replace("binding|1|", "binding|1|x|")):
             with self.subTest(broken=broken[-25:]), self.assertRaises(self.qr.StepFailed):
                 self.qr.parse_upgrade_state(broken)
-        sql = self.qr.upgrade_state_sql(38, 52)
+        sql = self.qr.upgrade_state_sql(39, 52)
         self.assertTrue(sql.startswith("SET ROLE greengateway_migrator;\n"))
-        self.assertIn("WHERE version = 38;", sql)
+        self.assertIn("WHERE version = 39;", sql)
         self.assertIn("WHERE position <= 52;", sql)
         self.assertNotIn("applied_by", self.qr.upgrade_state_sql())
         # Pull failures: only the reasons that mean an image cannot be pulled, in init and app containers.

@@ -381,6 +381,33 @@ input[type="radio"] {
   background: var(--gh-sys-danger-subtle);
 }
 
+.token-form .token-keep {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+}
+
+.token-help {
+  margin-top: 16px;
+  color: var(--gh-sys-fg-muted);
+  font-size: var(--gh-type-body-sm);
+}
+
+.token-help summary {
+  width: fit-content;
+  color: var(--gh-sys-fg);
+  cursor: pointer;
+}
+
+.token-help ul {
+  display: grid;
+  gap: 8px;
+  max-width: 72ch;
+  margin: 12px 0;
+  padding-left: 20px;
+}
+
 .token-state {
   display: flex;
   min-height: 24px;
@@ -1908,7 +1935,7 @@ input[type="file"]::file-selector-button {
   }
 }
 
-/* On a phone the menu lists the same five pages, so the rules tabs only push
+/* On a phone the menu lists the same pages, so the rules tabs only push
    the page down. */
 @media (max-width: 640px) {
   .rule-workspace-nav {
@@ -2256,6 +2283,77 @@ input[type="file"]::file-selector-button {
 .policy-history-footer {
   display: flex;
   justify-content: flex-start;
+}
+
+.policy-comparison,
+.policy-approval-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gh-ref-space-3);
+  min-width: 0;
+}
+
+.policy-approval-review {
+  border: 1px solid var(--gh-sys-border);
+  border-radius: var(--gh-comp-card-radius);
+  margin-block: var(--gh-ref-space-4);
+  padding: var(--gh-ref-space-4);
+  background: var(--gh-sys-bg-canvas);
+}
+
+.policy-comparison {
+  border: 1px solid var(--gh-sys-border);
+  border-radius: var(--gh-ref-radius-md);
+  padding: var(--gh-ref-space-3) var(--gh-ref-space-4);
+  color: var(--gh-sys-fg);
+  background: var(--gh-sys-bg-canvas);
+}
+
+.policy-comparison :is(h4, p, ul, dl, dd) {
+  margin: 0;
+  font-size: var(--gh-type-body-sm);
+  line-height: var(--gh-lh-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.policy-comparison ul {
+  display: grid;
+  gap: var(--gh-ref-space-3);
+  margin-top: var(--gh-ref-space-2);
+  padding: 0;
+  color: inherit;
+  list-style: none;
+}
+
+.policy-comparison li,
+.policy-comparison dl {
+  display: grid;
+  gap: var(--gh-ref-space-1);
+}
+
+.policy-comparison dl div {
+  display: grid;
+  grid-template-columns: 4em minmax(0, 1fr);
+  gap: var(--gh-ref-space-2);
+}
+
+.policy-comparison dt,
+.policy-comparison .policy-comparison-detail {
+  color: var(--gh-sys-fg-muted);
+  font-size: var(--gh-type-body-sm);
+}
+
+.policy-comparison .policy-comparison-name {
+  font-weight: 650;
+}
+
+.policy-approval-json {
+  overflow: auto;
+  max-height: 400px;
+}
+
+.filed-approval-notice {
+  margin-bottom: var(--gh-ref-space-4);
 }
 
 .shadow-review-content {

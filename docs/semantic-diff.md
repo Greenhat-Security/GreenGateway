@@ -232,7 +232,7 @@ prefixes and `EGRESS_DENY_PRIVATE_IPS`; the global rate limits, bucket
 bounds and `RATE_LIMIT_KEYRING`; `ADMIN_LOGIN_KEYRING`, the Connections
 keyring, secret aliases and the five secret providers; the authority event
 sink, format, durability, pseudonym key aliases, journal capacity and
-retention; and `POLICY_TESTS_REQUIRED`. A gateway test holds the list to the
+retention; `POLICY_TESTS_REQUIRED`; and `POLICY_APPROVAL_REQUIRED`. A gateway test holds the list to the
 fingerprint: for every setting cluster mode reads, a change is classed a
 cutover exactly when it moves the fingerprint. Some settings enter only in
 part (a route's traffic-shaping members, a provider's client secret beyond
@@ -271,6 +271,7 @@ record of them, and anything no detector can classify, are `high`.
 | `risk.limits_loosened` | low | a size, rate, time, concurrency or validation bound was raised, removed or relaxed | request, egress, TLS, tool runtime, rate-limit and database bounds; policy rate overrides and tool timeouts |
 | `risk.listener_exposed` | high | a listener is reachable beyond loopback, or another listener was opened | `LISTEN_ADDR`, `ADMIN_LISTEN_ADDR`, `GRPC_LISTEN_ADDR` |
 | `risk.plaintext_transport` | high | a connection that used TLS no longer does | listener TLS, `DATABASE_TLS_MODE`, `http://` upstreams |
+| `risk.policy_approval_not_required` | high | a policy change may be activated without a second person's approval | `POLICY_APPROVAL_REQUIRED` moving from `true` to `false`; turning it on tightens and carries no code. No online request can acknowledge it |
 | `risk.policy_broadened` | high | a policy role or tool entry grants more or restricts less | `policy.roles`, `policy.tools` |
 | `risk.policy_default_allow` | high | requests no policy rule matches are allowed, or no policy is enforced at all | `policy.default_action`, removing `POLICY_FILE` |
 | `risk.policy_tests_not_required` | high | a policy change may be activated without passing the stored policy test suite | `POLICY_TESTS_REQUIRED` moving from `true` to `false`; turning it on tightens and carries no code |

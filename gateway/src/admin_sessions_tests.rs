@@ -112,7 +112,6 @@ fn assert_matches(schema: &str, body: &Value) {
 async fn a_reader_sees_who_is_signed_in_and_only_a_writer_ends_their_sessions() {
     let capture = audit::sink::tests::CaptureSink::new();
     let audit = audit::AuditLog::new(Arc::new(capture.clone()) as Arc<dyn audit::AuditSink>);
-    let audit_drain = audit.clone();
     let sessions = new_sessions();
     let app = router(Some(Arc::clone(&sessions)), audit);
     let mut headers = Vec::new();
@@ -189,11 +188,14 @@ async fn a_reader_sees_who_is_signed_in_and_only_a_writer_ends_their_sessions() 
     let (status, body) = ask(&app, Some(writer()), Some(&end)).await;
     assert_eq!((status, body), (StatusCode::OK, json!({"ended": 0})));
 
-    // A writer thread delivers the events, so wait for it before counting them.
-    audit_drain
-        .close_and_drain(Duration::from_secs(5))
-        .await
-        .expect("admin session audit events should drain");
+    // The audit log hands events to its sink after the request was answered.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while capture.len() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("both requests should be recorded");
     let events = capture.events();
     assert_eq!(events.len(), 2, "one event for each accepted request");
     let event = serde_json::to_value(&events[0]).unwrap();
