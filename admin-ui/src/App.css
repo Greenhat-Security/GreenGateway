@@ -3749,3 +3749,54 @@ input[type="file"]::file-selector-button {
 .studio-metadata > .studio-element-fields > .rule-hint {
   grid-column: 1 / -1;
 }
+
+/* Named for the gateway's own traffic, which the observation screens leave out. */
+.gateway-traffic-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--gh-ref-space-2);
+  width: fit-content;
+  min-height: 40px;
+  font-size: var(--gh-type-body-sm);
+  font-weight: 500;
+}
+
+.gateway-traffic-count {
+  color: var(--gh-sys-fg-muted);
+}
+
+/* A laptop beside the sidebar: a long path wraps and the actions stack, so
+   every signal button stays in view. */
+@container page (width > 920px) {
+  .signals-table :is(td, th):is([data-label="Signal"], [data-label="Target"]) {
+    overflow-wrap: anywhere;
+  }
+
+  .signals-table .signal-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+@container page (920px < width <= 1200px) {
+  .signals-table :is(td, th)[data-label="Signal"] {
+    min-width: 200px;
+  }
+
+  .signals-table [data-label="Target"] {
+    min-width: 140px;
+  }
+
+  .signals-table :is(th, td) {
+    padding-inline: 8px;
+  }
+}
+
+.session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gh-ref-space-3);
+  margin-top: var(--gh-ref-space-4);
+}

@@ -108,7 +108,19 @@ describe('AdminShell', () => {
     await act(async () => { await expect(adminFetchJson('/expired')).rejects.toMatchObject({ status: 401 }); });
     expect(input.value).toBe('');
     expect(getMemoryToken()).toBeNull();
-    await screen.findByText('Session ended. Sign in again.');
+    // The gateway never accepted this token, so no session of its own ended.
+    await screen.findByText('The gateway did not accept that token. It may be mistyped or expired.');
+  });
+
+  it('says a first visit is signed out, not that a session expired', async () => {
+    vi.resetModules();
+    const { AdminShell: FreshShell } = await import('./App');
+    const { adminFetchJson: freshFetch } = await import('./lib/api');
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response('{}', { status: 401 }))));
+    render(<MemoryRouter initialEntries={['/tokens']}><FreshShell /></MemoryRouter>);
+    await act(async () => { await freshFetch('/anything').catch(() => undefined); });
+    expect((await screen.findByRole('alert')).textContent).toContain('Sign in to continue');
+    expect(screen.queryByText(/expired/i)).toBeNull();
   });
 
   it('does not restore an SSO token after the active identity changed during completion', async () => {

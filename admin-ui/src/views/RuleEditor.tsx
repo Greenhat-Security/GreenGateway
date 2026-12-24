@@ -30,6 +30,7 @@ import {
   emptyTrafficFilters,
   fetchTrafficEndpoints,
 } from '../lib/traffic';
+import { useUnsavedChanges } from '../lib/unsavedChanges';
 import { RuleWorkspaceNav } from './RuleWorkspaceNav';
 import { EventTime } from './EventTime';
 
@@ -139,6 +140,8 @@ export function RuleEditor() {
     message: 'Enter a path pattern to preview matched traffic.',
   });
   const [errors, setErrors] = useState<FormErrors>({});
+  const [canWrite, setCanWrite] = useState(true);
+  const { markChanged, markSaved } = useUnsavedChanges();
   const [previewWindowHours, setPreviewWindowHours] = useState(
     DEFAULT_PREVIEW_WINDOW_HOURS,
   );
@@ -169,7 +172,9 @@ export function RuleEditor() {
         }
 
         setPolicyEtag(response.etag);
+        setCanWrite(response.canWrite);
         setRoleOptions(policyRoleNames(response.policy));
+        markSaved();
 
         if (requestedRuleId !== null) {
           const existingRule = response.policy.rules.find(
@@ -458,6 +463,8 @@ export function RuleEditor() {
     setErrors(nextErrors);
     setSaveState({ kind: 'idle' });
     if (Object.keys(nextErrors).length > 0) {
+      // The field with the error is usually off screen from the Save button.
+      document.getElementById(nextErrors.path ? 'rule-path' : 'rule-tool-name')?.focus();
       return;
     }
 
@@ -498,6 +505,7 @@ export function RuleEditor() {
         persistedRuleIdRef.current = createdId;
         setSearchParams({ rule_id: createdId }, { replace: true });
       }
+      markSaved();
       setSaveState({ kind: 'saved', message: 'Rule saved.' });
     } catch (error) {
       setSaveState(toSaveError(error));
@@ -541,9 +549,17 @@ export function RuleEditor() {
           />
         ) : null}
 
+        {canRenderForm && !canWrite ? (
+          <EditorAlert
+            title="Policy write permission required"
+            message="You can read the policy but not change it: this session does not include admin:policy:write."
+            tone="warning"
+          />
+        ) : null}
+
         {canRenderForm ? (
           <div className="rule-editor-layout">
-            <form className="rule-form" onSubmit={saveRule} noValidate>
+            <form onChange={markChanged} className="rule-form" onSubmit={saveRule} noValidate>
               <section
                 className="rule-form-section"
                 aria-labelledby="rule-match-heading"
@@ -797,7 +813,7 @@ export function RuleEditor() {
                 <button
                   type="submit"
                   className="primary-button"
-                  disabled={saveState.kind === 'saving'}
+                  disabled={saveState.kind === 'saving' || !canWrite}
                 >
                   {saveState.kind === 'saving' ? 'Saving rule' : 'Save rule'}
                 </button>

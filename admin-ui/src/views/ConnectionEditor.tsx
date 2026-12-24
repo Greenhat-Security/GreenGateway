@@ -8,6 +8,7 @@ import {
 import { Link, useNavigate, useParams } from 'react-router-dom';
 
 import { AdminApiError, CallerOperationIntent } from '../lib/api';
+import { useUnsavedChanges } from '../lib/unsavedChanges';
 import {
   ConnectionContractError,
   createConnection,
@@ -74,6 +75,7 @@ export function ConnectionEditor() {
     kind: 'loading',
   });
   const [form, setForm] = useState<ConnectionFormState>(DEFAULT_FORM);
+  const { markChanged, markSaved } = useUnsavedChanges();
   const [etag, setEtag] = useState<string | null>(null);
   const [collectionEtag, setCollectionEtag] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -118,6 +120,7 @@ export function ConnectionEditor() {
           setCollectionEtag(nextCollectionEtag);
           setEtag(null);
           if (!preserveCreateDraft) {
+            markSaved();
             setForm(DEFAULT_FORM);
           }
           setLoadState({
@@ -141,6 +144,7 @@ export function ConnectionEditor() {
 
         setEtag(resource.etag);
         setCollectionEtag(resource.collectionEtag);
+        markSaved();
         setForm(formFromDetail(resource.value));
         setLoadState({
           kind: 'ready',
@@ -157,7 +161,7 @@ export function ConnectionEditor() {
         setLoadState(toLoadError(error));
       }
     },
-    [id],
+    [id, markSaved],
   );
 
   useEffect(() => {
@@ -419,6 +423,7 @@ export function ConnectionEditor() {
         kind: 'saved',
         message: id === undefined ? 'Connection created.' : 'Connection saved.',
       });
+      markSaved();
       navigate(
         `/connections/${encodeURIComponent(resource.value.id)}`,
         { replace: id === undefined },
@@ -436,6 +441,7 @@ export function ConnectionEditor() {
         setEtag(null);
         setCollectionEtag(null);
         if (ambiguousCreate) {
+          markSaved();
           setForm(DEFAULT_FORM);
         }
         setSaveState({
@@ -668,6 +674,7 @@ export function ConnectionEditor() {
           (id === undefined ? loadState.canCreate : detail !== null) ? (
           <form
             className="connection-form"
+            onChange={markChanged}
             onSubmit={(event) => {
               void saveConnection(event);
             }}

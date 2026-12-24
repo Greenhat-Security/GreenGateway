@@ -602,6 +602,13 @@ describe('RuleEditor', () => {
     expect(screen.queryByText('1')).toBeNull();
   });
 
+  it('says up front that a read-only session cannot save', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(200, { rules: [] }, { ETag: '"policy-1"' }))));
+    render(<MemoryRouter><RuleEditor /></MemoryRouter>);
+    expect(await screen.findByText('Policy write permission required')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Save rule' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('updates the created rule on a second save using its returned ID and ETag', async () => {
     const baseFetch = policyBackedFetch(policyFixture(), '"policy-1"');
     const fetcher = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -913,7 +920,7 @@ function policyBackedFetch(
     const method = init?.method ?? 'GET';
 
     if (url.pathname === '/v1/admin/policy' && method === 'GET') {
-      return Promise.resolve(jsonResponse(200, policy, { ETag: policyEtag }));
+      return Promise.resolve(jsonResponse(200, policy, { ETag: policyEtag, 'x-greengateway-policy-write': 'true' }));
     }
 
     if (url.pathname === '/v1/admin/traffic/endpoints' && method === 'GET') {

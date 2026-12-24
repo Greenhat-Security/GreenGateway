@@ -386,7 +386,7 @@ async function studio(browser: Browser, origin: Origin, token: string): Promise<
   const context = await browser.newContext({ timezoneId: 'UTC' });
   const page = await context.newPage();
   await page.goto(`${origin}/admin/`);
-  await expect(page.getByRole('status').filter({ hasText: 'Session ended. Sign in again.' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Not signed in.' })).toBeVisible();
   await page.getByLabel('Token', { exact: true }).fill(token);
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(

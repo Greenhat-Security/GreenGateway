@@ -14,6 +14,8 @@ import {
 } from '../lib/policy';
 import { Icon } from '../navigation';
 import { EventTime } from './EventTime';
+import { GatewayTrafficToggle } from './GatewayTrafficToggle';
+import { withoutRoutineGatewayEvents } from '../lib/gatewayTraffic';
 
 export const LIVE_TAIL_EVENT_LIMIT = 500;
 export const LIVE_TAIL_RECONNECT_DELAY_MS = 500;
@@ -45,6 +47,7 @@ export function LiveTail() {
     useState<ConnectionState>('connecting');
   const [error, setError] = useState<LiveTailError | null>(null);
   const [isPaused, setIsPaused] = useState(false);
+  const [showGateway, setShowGateway] = useState(false);
   const [canCreateRules, setCanCreateRules] = useState(false);
   const isPausedRef = useRef(false);
 
@@ -203,6 +206,10 @@ export function LiveTail() {
   }
 
   const visibleConnectionState = isPaused ? 'paused' : connectionState;
+  // A search is never narrowed: only the unfiltered tail leaves anything out.
+  const unfiltered = filters.eventType.trim() === '' && filters.path.trim() === '';
+  const quiet = unfiltered ? withoutRoutineGatewayEvents(events) : events;
+  const visible = showGateway ? events : quiet;
 
   return (
     <main className="logs-page">
@@ -212,7 +219,7 @@ export function LiveTail() {
             <h2 id="live-heading">Live tail</h2>
           </div>
           <div className="live-summary">
-            <span className="result-count">{events.length} events</span>
+            <span className="result-count">{visible.length} events</span>
             <span
               className={`stream-state badge ${connectionBadgeClass(visibleConnectionState)} ${visibleConnectionState}`}
             >
@@ -268,13 +275,16 @@ export function LiveTail() {
           </div>
         </div>
 
+        {unfiltered ? (
+          <GatewayTrafficToggle hidden={events.length - quiet.length} shown={showGateway} noun="requests" onChange={setShowGateway} />
+        ) : null}
         {error ? <LiveTailErrorMessage error={error} /> : null}
 
-        {events.length === 0 && !error ? (
+        {visible.length === 0 && !error ? (
           <div className="empty-state">Waiting for audit events.</div>
         ) : null}
 
-        {events.length > 0 ? (
+        {visible.length > 0 ? (
           <div className="table-scroll">
             <table className="logs-table stack-table">
               <thead>
@@ -292,7 +302,7 @@ export function LiveTail() {
                 </tr>
               </thead>
               <tbody>
-                {events.map((event, index) => {
+                {visible.map((event, index) => {
                   const isExpanded = expandedEventIds.has(event.event_id);
                   return (
                     <Fragment key={event.event_id}>

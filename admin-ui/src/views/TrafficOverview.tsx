@@ -5,6 +5,9 @@ import { hasAdminPermission, useAdminCapabilities, useAdminIdentityVersion } fro
 import { emptyTrafficFilters, fetchTrafficEndpoints, type TrafficEndpoint } from '../lib/traffic';
 import { endpointKey, flowDiagram, summarizeDestinations, trafficFlows, type Flow } from '../lib/trafficFlow';
 import './TrafficOverview.css';
+import { GatewayTrafficToggle } from './GatewayTrafficToggle';
+import { isGatewayEndpoint } from '../lib/gatewayTraffic';
+import { utcTime } from './EventTime';
 
 const number = (value: number) => value.toLocaleString();
 const COLORS = ['#329d83', '#558de3', '#aa83d6', '#dc9860', '#d67198', '#56a5b2', '#869b4a', '#878ca9'];
@@ -62,7 +65,10 @@ export function TrafficOverviewData() {
     }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
   }, [request]);
-  const allFlows = useMemo(() => trafficFlows(endpoints), [endpoints]);
+  const [showGateway, setShowGateway] = useState(false);
+  const protectedEndpoints = useMemo(() => endpoints.filter(e => !isGatewayEndpoint(e)), [endpoints]);
+  const visible = showGateway ? endpoints : protectedEndpoints;
+  const allFlows = useMemo(() => trafficFlows(visible), [visible]);
   const destinations = useMemo(() => summarizeDestinations(allFlows), [allFlows]);
   const flows = useMemo(() => allFlows.filter(f => (!method || f.source === method) && (!destination || f.destination === destination)
     && (!search.trim() || endpointKey(f.endpoint).toLowerCase().includes(search.trim().toLowerCase()))), [allFlows, method, destination, search]);
@@ -80,9 +86,11 @@ export function TrafficOverviewData() {
       <button type="button" className="secondary-button" disabled={loading} onClick={() => setRequest({ revision: request.revision + 1 })}>Refresh</button>
     </div>
     {error && <div className="flow-notice alert error" role="alert">{error} <button type="button" disabled={loading} onClick={() => setRequest({ ...request, revision: request.revision + 1 })}>Retry</button></div>}
+    <GatewayTrafficToggle hidden={endpoints.length - protectedEndpoints.length} shown={showGateway} noun="endpoints" onChange={value => { setShowGateway(value); setSelected(''); }} />
     {loading && <p role="status">Loading traffic observations…</p>}
     {!loading && !error && !endpoints.length && <div className="flow-empty"><h3>No traffic observed yet</h3><p>Once requests pass through a gateway with discovery enabled, their paths appear here.</p><Link to="/status">Check gateway status →</Link></div>}
-    {endpoints.length > 0 && <>
+    {!loading && !error && endpoints.length > 0 && !visible.length && !cursor && <div className="flow-empty"><h3>No traffic observed yet</h3><p>Only the gateway’s own requests have been seen so far.</p></div>}
+    {(visible.length > 0 || (endpoints.length > 0 && cursor)) && <>
       <div className="flow-stats" role="group" aria-label="Loaded traffic summary">
         <div><span>Observed requests</span><strong>{number(total)}</strong></div>
         <div><span>Endpoints in view</span><strong>{number(new Set(flows.map(f => endpointKey(f.endpoint))).size)}</strong></div>
@@ -101,7 +109,7 @@ export function TrafficOverviewData() {
         <span className="flow-distribution"><strong>{number(group.total)} requests</strong><span className="flow-stacked" aria-hidden="true">{(['covered', 'uncovered', 'unknown'] as const).map(key => <span key={key} className={key} style={{ width: `${group[key] / group.total * 100}%` }} />)}</span>
           <small>{number(group.covered)} covered · {number(group.uncovered)} no rule · {number(group.unknown)} partial / unknown</small></span><span aria-hidden="true">{selected === group.name ? '−' : '+'}</span></button>)}</div>
       {detail && <section className="flow-detail" aria-label={`Endpoints for ${detail.name}`}><h4>Endpoints for {detail.name}</h4><ul>{[...detail.endpoints.values()].map(e => <li key={endpointKey(e)}><Link to={`/traffic/detail?${new URLSearchParams({ method: e.method, endpoint_template: e.endpoint_template })}`}>{endpointKey(e)}</Link></li>)}</ul></section>}
-      <div className="flow-footer"><p>Lifetime observations for {endpoints.length} loaded endpoints{cursor ? ' · more endpoints available' : ''}. {updated && <>Updated {updated.toLocaleTimeString()}.</>}<br />Unknown destinations include observations without routing context. Counts describe requests, not bytes or unique users.</p>
+      <div className="flow-footer"><p>Lifetime observations for {visible.length} loaded endpoints{cursor ? ' · more endpoints available' : ''}. {updated && <>Updated {utcTime(updated.toISOString())}.</>}<br />Unknown destinations include observations without routing context. Counts describe requests, not bytes or unique users.</p>
         {cursor && endpoints.length < MAX_ENDPOINTS && <button type="button" disabled={loading} className="secondary-button" onClick={() => setRequest({ cursor, revision: request.revision + 1 })}>Load more endpoints</button>}
         {cursor && endpoints.length >= MAX_ENDPOINTS && <Link to="/traffic">Showing up to 500 endpoints. Explore inventory →</Link>}
       </div>

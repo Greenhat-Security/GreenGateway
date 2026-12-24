@@ -706,7 +706,7 @@ function RuleDeleteControl({
           disabled={!canWritePolicy || isMutating}
           onClick={onDelete}
         >
-          Confirm
+          Confirm delete
         </button>
         <button
           type="button"

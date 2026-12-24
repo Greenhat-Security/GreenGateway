@@ -581,7 +581,7 @@ function ShadowRulePromoteControl({
           disabled={control.disabled}
           onClick={onPromote}
         >
-          {isMutating ? 'Promoting' : 'Confirm'}
+          {isMutating ? 'Promoting' : 'Confirm promote'}
         </button>
         <button
           type="button"
