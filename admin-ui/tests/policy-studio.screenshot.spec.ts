@@ -87,6 +87,8 @@ test('edits identity mappings by keyboard on a narrow screen', async ({ page }) 
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto('/admin/policy/studio');
   await page.getByRole('button', { name: `Open draft ${DRAFT_ID}` }).click();
+  // The menu lists the same pages, so a phone does not repeat them as tabs.
+  await expect(page.locator('.rule-workspace-nav')).toBeHidden();
   await page.getByRole('tab', { name: 'Roles', exact: true }).focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('tab', { name: 'Identity mappings' })).toBeFocused();

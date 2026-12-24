@@ -1935,6 +1935,14 @@ input[type="file"]::file-selector-button {
   }
 }
 
+/* On a phone the menu lists the same pages, so the rules tabs only push
+   the page down. */
+@media (max-width: 640px) {
+  .rule-workspace-nav {
+    display: none;
+  }
+}
+
 /* Forced colours replace the border, text and background colours that mark
    the selected tab, so it keeps an underline instead. */
 @media (forced-colors: active) {
