@@ -76,7 +76,8 @@ spec:
               type: RuntimeDefault
             capabilities:
               drop: ["ALL"]
-              add: ["CHOWN", "DAC_OVERRIDE"]
+              # FOWNER: chmod what the gateway's account owns, now and on a restart.
+              add: ["CHOWN", "DAC_OVERRIDE", "FOWNER"]
             readOnlyRootFilesystem: true
             runAsNonRoot: false
             runAsUser: 0
