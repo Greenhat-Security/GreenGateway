@@ -271,6 +271,10 @@ async fn policy_put_with_valid_if_match_updates_live_policy_and_emits_audit_even
     assert_eq!(event.payload["before"]["routes"], json!(6));
     assert_eq!(event.payload["after"]["routes"], json!(6));
     assert_eq!(event.payload["changed_sections"], json!(["id", "routes"]));
+    // What kind of change, without the policy's contents (ADR-0004).
+    let changes = &event.payload["changes"];
+    assert!(changes["routes"].is_object(), "{changes}");
+    assert!(changes["access_changes"].is_array(), "{changes}");
 }
 
 #[tokio::test]

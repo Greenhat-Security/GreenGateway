@@ -172,6 +172,7 @@ mod policy_analysis;
 #[cfg(test)]
 #[path = "../tests/support/policy_benchmark.rs"]
 mod policy_benchmark;
+mod policy_change_detail;
 mod policy_eval;
 mod policy_evidence;
 mod policy_replay;
