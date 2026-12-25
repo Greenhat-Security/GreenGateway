@@ -23,8 +23,8 @@
 //! `description`, which is the operation `policy.role_descriptions`. The
 //! second had a `schema_step` instead: a prepared release that approved
 //! migration 25 by its exact checksum, and its successor, the merge that
-//! applies it. The pair pinned today says `same_contract`: it is 2.0.0-rc.1
-//! and the first commit after it, which adds neither an operation nor a
+//! applies it. The pair pinned today says `same_contract`: it is the newest
+//! release and the first commit after it, which adds neither an operation nor a
 //! migration. `scripts/build_upgrade_pair.py` builds
 //! each from its own commit and the release gate passes both to this suite
 //! ([`harness::pair`]), which verifies the commits and hashes before it
