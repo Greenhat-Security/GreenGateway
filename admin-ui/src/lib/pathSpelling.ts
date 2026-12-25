@@ -6,7 +6,7 @@
  * stay escaped as upper-case `%XX`, and an escaped `@ : + , =` is decoded. A
  * rule path is compared with that spelling as written, so a rule written any
  * other way is accepted and never matches. This mirrors
- * `gateway_config::path_match::canonical_encoded_path` for the text of a rule.
+ * `gateway_config::encoded_path::canonical_encoded_path` for the text of a rule.
  */
 export type PathSpelling =
   /** Written another way: `canonical` is the spelling that matches. */

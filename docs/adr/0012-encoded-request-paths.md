@@ -14,7 +14,7 @@ It also refuses ordinary traffic. A file called `annual report.pdf`, a user addr
 
 An upstream route may set `allow_encoded_path: true`. It is off by default, and nothing changes for a route that does not set it.
 
-For a request that route classification sends to such a route, the gateway computes one canonical spelling of the path (`gateway_config::path_match::canonical_encoded_path`):
+For a request that route classification sends to such a route, the gateway computes one canonical spelling of the path (`gateway_config::encoded_path::canonical_encoded_path`):
 
 1. An escape is accepted only when it stands for a space, for one of `@ : + , =`, or for part of a well-formed UTF-8 character outside ASCII.
 2. Every other escape refuses the request as before. That covers an escaped slash, backslash, dot, semicolon, percent sign, question mark or hash, any control character, and any letter or digit. Letters and digits have a literal spelling, so an escape of one has no purpose but to avoid a match.
