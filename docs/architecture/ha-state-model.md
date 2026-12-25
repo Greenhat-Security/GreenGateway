@@ -304,7 +304,7 @@ This is the first adjacent pair proven by running both binaries against one data
 
 ### The pair across migration 25
 
-The first pair across a schema change is the prepared release that approved migration 25 and its successor, the release that applies it. It is qualified from its recorded runs: the matrix publishes the pair as the step's `qualified_pair` with the evidence its row had to record, and the `ha-release-gate (ha_rolling_upgrade)` leg ran both builds and checked that evidence while the pin named them. The pin has since moved to [the pair that starts from the newest release](#the-pair-that-starts-from-200-rc2).
+The first pair across a schema change is the prepared release that approved migration 25 and its successor, the release that applies it. It is qualified from its recorded runs: the matrix publishes the pair as the step's `qualified_pair` with the evidence its row had to record, and the `ha-release-gate (ha_rolling_upgrade)` leg ran both builds and checked that evidence while the pin named them. The pin has since moved to [the pair that starts from the newest release](#the-pair-that-starts-from-200-rc3).
 
 | Side | Pinned commit | Contract | Advertises | Registered operations |
 | --- | --- | --- | --- | --- |
@@ -327,7 +327,7 @@ The successor's one change is the migration: it adds no capability and registers
 
 ### The pair that starts from 2.0.0-rc.1
 
-`v2.0.0-rc.1` is the first release that can join a PostgreSQL deployment, so the pin started there until 2.0.0-rc.2. Its successor was the commit `2.0.0-rc.2` was prepared from. The pair is published from its recorded runs; the gate now runs [the pair that starts from 2.0.0-rc.2](#the-pair-that-starts-from-200-rc2).
+`v2.0.0-rc.1` is the first release that can join a PostgreSQL deployment, so the pin started there until 2.0.0-rc.2. Its successor was the commit `2.0.0-rc.2` was prepared from. The pair is published from its recorded runs; the gate now runs [the pair that starts from the newest release](#the-pair-that-starts-from-200-rc3).
 
 | Side | Pinned commit | Contract |
 | --- | --- | --- |
@@ -342,7 +342,7 @@ The pin said `"same_contract": true`, and the published pair must too, so a pin 
 
 ### The pair that starts from 2.0.0-rc.2
 
-The pin now starts from `v2.0.0-rc.2`, the newest release that can join a cluster.
+The pin started from `v2.0.0-rc.2` until 2.0.0-rc.3. The pair is published from its recorded runs.
 
 | Side | Pinned commit | Contract |
 | --- | --- | --- |
@@ -350,6 +350,17 @@ The pin now starts from `v2.0.0-rc.2`, the newest release that can join a cluste
 | Successor | `4b92434286c067c5ed114fd13931bd6efb0bdb57`: the first commit after the release | The same: it adds no migration, no capability and no operation |
 
 The row takes the steps of [the pair that starts from 2.0.0-rc.1](#the-pair-that-starts-from-200-rc1), and proves and leaves out the same things.
+
+### The pair that starts from 2.0.0-rc.3
+
+The pin now starts from `v2.0.0-rc.3`, the newest release that can join a cluster. It is the first released side at schema 39; the step to it from 2.0.0-rc.2 is [coordinated](../deployment/postgres.md#coordinated-upgrade-schema-38-to-39).
+
+| Side | Pinned commit | Contract |
+| --- | --- | --- |
+| Prepared | `61c1b9784ac9f53907488d7d312cdeb87f12a7dd`: the commit of `v2.0.0-rc.3` | Manifest 39; read/write exactly 39; no approved extension |
+| Successor | `07f4ea7e2f03e96d61986285c9140529bef6f7b8`: the first commit after the release | The same: it adds no migration, no capability and no operation |
+
+The row takes the steps of [the pair that starts from 2.0.0-rc.1](#the-pair-that-starts-from-200-rc1) at schema 39, with migration 40 as the one both builds refuse, and proves and leaves out the same things.
 
 ### The published support matrix (issue #426, PR 4)
 
@@ -369,4 +380,4 @@ The remaining slices of #426 must satisfy all of these requirements before an op
 4. **Implement contract eligibility.** Before contraction, require completed and verified backfills, compatible live member advertisements using database-clock liveness, and a monotonic durable minimum-version/capability fence. Persist and recheck the fence at startup, rejoin and admission so a stopped or swept old member cannot return after contract. A stale membership row disappearing is not proof of retirement. Serialize migration/fence decisions, bound locks and statement timeouts, and refuse ambiguous membership, interrupted backfills, or competing migrations. Keep all DDL in the migrator role. *Done. The fence, its checks at startup, rejoin and admission, and the raise as the eligibility decision are [above](#the-durable-contract-fence-issue-426-pr-3). The migrator's side is [above](#contracting-through-the-migrator-issue-426-requirement-4): a migration that declares a contraction raises the fence in its own transaction, refuses while a build the fence would exclude is live or its backfill is unverified, and rolls back whole on abort. A test-only fixture proves it end to end against PostgreSQL. No runtime path holds DDL. No shipped migration contracts yet, so no release has exercised the protocol.*
 5. **Publish the rollout and abort boundary.** Record the supported binary/schema/operation matrix and expand/backfill/activate/contract order in release evidence. Before contraction, rollback replaces binaries while retaining the security database. After contraction, the durable fence forbids the prepared binary; recover forward with an eligible build. Never rewind the database solely to make an older binary start: doing so can resurrect revoked authority. Feed target-environment evidence into #389. *Published [above](#the-published-support-matrix-issue-426-pr-4) and in the deployment guide, and the release gate checks the pinned pair's evidence against it. The order's prepare, expand and roll phases exist for migration 25, whose pair requirement 3's pinned run qualifies; the contract phase's mechanism exists (requirement 4), and no shipped migration uses it; the target-environment record is the operator's, on the intended platform.*
 
-Four rolling pairs are qualified: the schema-18 pair, the pair across migration 25 and the pair that starts from 2.0.0-rc.1, from their recorded runs, and the pair that starts from 2.0.0-rc.2, which the gate pins and runs. The step from 24 to 25 rolls from the prepared release only, and its qualification covers the two pinned commits; a later build on either side is covered only once a re-pin names it. No backfill, no shipped schema contraction and no general zero-downtime guarantee is established, and the published matrix claims none. The approved-mutation enrollment fence ships at schema 34. The two historical rolling pairs predate it.
+Five rolling pairs are qualified: the schema-18 pair, the pair across migration 25 and the pairs that start from 2.0.0-rc.1 and 2.0.0-rc.2, from their recorded runs, and the pair that starts from 2.0.0-rc.3, which the gate pins and runs. The step from 24 to 25 rolls from the prepared release only, and its qualification covers the two pinned commits; a later build on either side is covered only once a re-pin names it. No backfill, no shipped schema contraction and no general zero-downtime guarantee is established, and the published matrix claims none. The approved-mutation enrollment fence ships at schema 34. The two historical rolling pairs predate it.
