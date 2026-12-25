@@ -1721,8 +1721,8 @@ fn the_approval_repeats_only_what_the_gateway_records_in_its_own_shapes() {
         "action": "policy_approval_published",
         "approval_id": SUMMARY_CANARY,
         "requested_action": "rule_updated",
-        "requested_by": format!("asker-{SUMMARY_CANARY}"),
-        "approved_by": format!("approver-{SUMMARY_CANARY}"),
+        "requested_by": { "issuer": SUMMARY_CANARY, "subject": format!("asker-{SUMMARY_CANARY}") },
+        "approved_by": { "issuer": SUMMARY_CANARY, "subject": format!("approver-{SUMMARY_CANARY}") },
         "approved_at": "2026-10-28T10:59:00Z",
     }));
     assert_eq!(approved["operation"], "policy_approval_published");
@@ -1741,6 +1741,23 @@ fn the_approval_repeats_only_what_the_gateway_records_in_its_own_shapes() {
         "approved_at": SUMMARY_CANARY,
     }));
     assert_eq!(unshaped["second_approval"], json!({}));
+    // The same person under both names is said to be the same person, and a
+    // person stored in any other shape is not compared at all.
+    let same = approval(json!({
+        "action": "policy_approval_published",
+        "requested_by": { "issuer": "https://issuer.example", "subject": "one" },
+        "approved_by": { "issuer": "https://issuer.example", "subject": "one" },
+    }));
+    assert_eq!(
+        same["second_approval"],
+        json!({ "approved_by_another_person": false })
+    );
+    let strings = approval(json!({
+        "action": "policy_approval_published",
+        "requested_by": "one",
+        "approved_by": "two",
+    }));
+    assert_eq!(strings["second_approval"], json!({}));
 
     let unknown = approval(json!({ "action": SUMMARY_CANARY, "note": SUMMARY_CANARY }));
     assert_eq!(unknown["operation"], "unrecognized");
