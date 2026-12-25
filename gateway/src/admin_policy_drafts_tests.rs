@@ -1803,6 +1803,7 @@ impl storage::PolicyHistory for ParkedHistory {
         Ok(rbac::PolicyHistoryPage {
             versions: Vec::new(),
             next_cursor: None,
+            baseline: None,
         })
     }
 

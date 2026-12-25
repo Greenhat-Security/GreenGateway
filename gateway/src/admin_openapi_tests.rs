@@ -1531,6 +1531,10 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
     ("#/components/schemas/SuggestionDraftRequest", "draft_id"),
     ("#/components/schemas/SuggestionRefused", "freshness"),
     ("#/components/schemas/PolicyVersion", "policy"),
+    // Only the page that ends a history carries the policy it started from,
+    // and only a standalone history keeps one.
+    ("#/components/schemas/PolicyHistoryPage", "baseline"),
+    ("#/components/schemas/PolicyBaseline", "policy"),
     ("#/components/schemas/PolicyRulePatch", "enabled"),
     ("#/components/schemas/PolicyRulePatch", "methods"),
     ("#/components/schemas/PolicyRulePatch", "path"),

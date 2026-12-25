@@ -1241,9 +1241,18 @@ fn build_query(filters: &AuditQueryFilters) -> (String, Vec<SqlValue>) {
         clauses.push("payload_method = ?");
         params.push(SqlValue::Text(method.clone()));
     }
-    if let Some(path) = &filters.path {
-        clauses.push("payload_path = ?");
-        params.push(SqlValue::Text(path.clone()));
+    match filters.path.as_deref().map(path_filter) {
+        Some(PathFilter::Exact(path)) => {
+            clauses.push("payload_path = ?");
+            params.push(SqlValue::Text(path.to_owned()));
+        }
+        Some(PathFilter::Prefix { from, below }) => {
+            clauses.push("payload_path >= ?");
+            params.push(SqlValue::Text(from.to_owned()));
+            clauses.push("payload_path < ?");
+            params.push(SqlValue::Text(below));
+        }
+        None => {}
     }
     if let Some(status) = filters.status {
         clauses.push("payload_status = ?");
@@ -1355,6 +1364,29 @@ pub(crate) fn exact_method_filters(methods: &[String]) -> Vec<String> {
     exact.sort();
     exact.dedup();
     exact
+}
+
+/// How the audit query's `path` filter matches.
+pub(crate) enum PathFilter<'a> {
+    Exact(&'a str),
+    /// Every path from `from` up to, not including, `below`.
+    Prefix {
+        from: &'a str,
+        below: String,
+    },
+}
+
+/// A `path` filter ending in `*` matches every path that starts with what
+/// precedes it; any other value matches that path alone.
+pub(crate) fn path_filter(path: &str) -> PathFilter<'_> {
+    match path
+        .strip_suffix('*')
+        .filter(|prefix| !prefix.is_empty())
+        .and_then(|prefix| Some((prefix, string_prefix_upper_bound(prefix)?)))
+    {
+        Some((from, below)) => PathFilter::Prefix { from, below },
+        None => PathFilter::Exact(path),
+    }
 }
 
 fn string_prefix_upper_bound(prefix: &str) -> Option<String> {
@@ -2474,6 +2506,25 @@ mod tests {
             .expect("shadow reports summary should be present");
         assert_eq!(reports.would_deny_count, 1);
         assert_eq!(reports.samples[0].event_id, "valid-shadow");
+    }
+
+    #[test]
+    fn a_path_filter_ending_in_a_star_matches_every_path_under_it() {
+        match path_filter("/orders/*") {
+            PathFilter::Prefix { from, below } => {
+                assert_eq!(from, "/orders/");
+                assert_eq!(below, "/orders0");
+                assert!("/orders/42" >= from && "/orders/42" < below.as_str());
+                assert!("/orders".cmp(from).is_lt());
+            }
+            PathFilter::Exact(_) => panic!("a trailing star asks for a prefix"),
+        }
+        assert!(matches!(
+            path_filter("/orders/42"),
+            PathFilter::Exact("/orders/42")
+        ));
+        // A lone star has nothing before it to match under.
+        assert!(matches!(path_filter("*"), PathFilter::Exact("*")));
     }
 
     /// Run with:

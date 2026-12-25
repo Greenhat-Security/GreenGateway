@@ -770,6 +770,9 @@ async fn policy_approval_publish(
             "action": "policy_approval_published",
             "approval_id": record.summary.approval_id,
             "requested_action": record.summary.action,
+            // History outlives the approval request, which lapses.
+            "requested_by": record.summary.requested_by,
+            "approved_by": record.summary.decided_by,
         }),
     )
     .await?;

@@ -922,6 +922,48 @@ describe('RuleEditor', () => {
     ).toBeTruthy();
   });
 
+  it('shows the reason the gateway gave for refusing a rule', async () => {
+    const fetchMock = policyBackedFetch(policyFixture(), 'W/"policy-1"', {
+      createStatus: 400,
+      createBody: {
+        valid: false,
+        errors: ['the principal making this change could not replace the policy after it'],
+      },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderRuleEditor();
+
+    await screen.findByLabelText('Path pattern');
+    fireEvent.change(screen.getByLabelText('Path pattern'), { target: { value: '/**' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+
+    expect(await screen.findByText('The gateway refused this rule')).toBeTruthy();
+    expect(
+      screen.getByText('the principal making this change could not replace the policy after it'),
+    ).toBeTruthy();
+  });
+
+  it('says a rule held for a second person is waiting, not that the save failed', async () => {
+    const fetchMock = policyBackedFetch(policyFixture(), 'W/"policy-1"', {
+      createStatus: 409,
+      createBody: {
+        error: 'policy_approval_required',
+        approval: { approval_id: `pa_${'a'.repeat(32)}`, state: 'pending' },
+      },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderRuleEditor();
+
+    await screen.findByLabelText('Path pattern');
+    fireEvent.change(screen.getByLabelText('Path pattern'), { target: { value: '/admin/**' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+
+    expect(await screen.findByText(/this rule was sent for approval/)).toBeTruthy();
+    expect(screen.queryByText('Rule save failed')).toBeNull();
+  });
+
   it('treats audit-unavailable preview responses as non-fatal', async () => {
     const fetchMock = policyBackedFetch(policyFixture(), 'W/"policy-1"', {
       previewStatus: 503,

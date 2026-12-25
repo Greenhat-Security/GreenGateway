@@ -6,9 +6,12 @@ import { utcTime } from './EventTime';
 import { fetchPolicy, type PolicyDocument } from '../lib/policy';
 import { POLICY_APPROVAL_REQUIRED_REASON } from '../lib/policyApprovals';
 import {
+  fetchPolicyBaseline,
   fetchPolicyHistory,
   fetchPolicyVersion,
+  restorePolicy,
   rollbackPolicy,
+  type PolicyBaseline,
   type PolicyDiffSummary,
   type PolicyVersion,
 } from '../lib/policyHistory';
@@ -31,6 +34,9 @@ type HistoryViewError = {
 
 // What a rollback would replace and restore, read when it was asked for.
 // Confirming rolls back over exactly this live policy, or not at all.
+// Version 0 stands for the starting policy, which is not a version.
+const STARTING_POLICY = 0;
+
 type RollbackReview = Readonly<{
   version: number;
   live: PolicyDocument;
@@ -45,6 +51,8 @@ const POLICY_CHANGED_MESSAGE =
 export function PolicyHistoryView() {
   const [versions, setVersions] = useState<PolicyVersion[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  // Known once the page that ends the history has been loaded.
+  const [baseline, setBaseline] = useState<PolicyBaseline | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<HistoryViewError | null>(null);
@@ -83,6 +91,7 @@ export function PolicyHistoryView() {
         setCanWritePolicy(policyResult.canWrite);
         setVersions(historyPage.versions);
         setNextCursor(historyPage.next_cursor);
+        setBaseline(historyPage.baseline ?? null);
       } catch (error) {
         if (!isCurrent) {
           return;
@@ -131,6 +140,7 @@ export function PolicyHistoryView() {
       });
       setVersions((current) => [...current, ...page.versions]);
       setNextCursor(page.next_cursor);
+      setBaseline(page.baseline ?? null);
     } catch (error) {
       setLoadError(toHistoryLoadError(error));
     } finally {
@@ -152,7 +162,7 @@ export function PolicyHistoryView() {
     try {
       const [policyResult, target] = await Promise.all([
         fetchPolicy(),
-        fetchPolicyVersion(version),
+        version === STARTING_POLICY ? fetchPolicyBaseline() : fetchPolicyVersion(version),
       ]);
       if (!policyResult.etag) {
         throw new Error('Current policy ETag was not returned; refresh and retry.');
@@ -160,7 +170,10 @@ export function PolicyHistoryView() {
       if (target === null) {
         setRollbackError({
           kind: 'not-found',
-          message: `Version ${version} is no longer in the history.`,
+          message:
+            version === STARTING_POLICY
+              ? 'The starting policy is no longer kept.'
+              : `Version ${version} is no longer in the history.`,
         });
         return;
       }
@@ -177,7 +190,7 @@ export function PolicyHistoryView() {
     }
   }
 
-  async function confirmRollback({ version, liveEtag }: RollbackReview) {
+  async function confirmRollback({ version, liveEtag, target }: RollbackReview) {
     if (!canWritePolicy || rollingBackVersion !== null) {
       return;
     }
@@ -186,11 +199,16 @@ export function PolicyHistoryView() {
     setRollbackError(null);
 
     try {
-      const rollback = await rollbackPolicy(version, liveEtag);
+      const rollback =
+        version === STARTING_POLICY
+          ? await restorePolicy(target, liveEtag)
+          : await rollbackPolicy(version, liveEtag);
       setCanWritePolicy(false);
       const refreshedPolicy = await fetchPolicy().catch(() => null);
       setCanWritePolicy(refreshedPolicy?.canWrite ?? false);
-      setRollbackNotice('Rollback applied.');
+      setRollbackNotice(
+        version === STARTING_POLICY ? 'Starting policy restored.' : 'Rollback applied.',
+      );
       setRollbackWarning(
         rollback.historyAppendWarning
           ? 'Rollback applied, but it could not be recorded in version history.'
@@ -213,6 +231,7 @@ export function PolicyHistoryView() {
     const page = await fetchPolicyHistory({ limit: HISTORY_PAGE_SIZE });
     setVersions(page.versions);
     setNextCursor(page.next_cursor);
+    setBaseline(page.baseline ?? null);
   }
 
   return (
@@ -251,7 +270,11 @@ export function PolicyHistoryView() {
         ) : null}
 
         {!isLoading && versions.length === 0 && !loadError ? (
-          <div className="empty-state">No policy versions have been recorded.</div>
+          <div className="empty-state">
+            {baseline !== null
+              ? 'Nobody has changed the policy yet. The first change will appear here as version 1.'
+              : 'No policy versions have been recorded.'}
+          </div>
         ) : null}
 
         {versions.length > 0 ? (
@@ -275,6 +298,24 @@ export function PolicyHistoryView() {
               />
             ))}
           </ol>
+        ) : null}
+
+        {baseline !== null && nextCursor === null && !isLoading ? (
+          <StartingPolicy
+            baseline={baseline}
+            canWritePolicy={canWritePolicy}
+            isBusy={rollingBackVersion !== null}
+            isComparing={rollingBackVersion === STARTING_POLICY}
+            isLive={versions.length === 0}
+            review={review?.version === STARTING_POLICY ? review : null}
+            onReview={() => {
+              void reviewRollback(STARTING_POLICY);
+            }}
+            onConfirm={(reviewed) => {
+              void confirmRollback(reviewed);
+            }}
+            onCancel={() => setReview(null)}
+          />
         ) : null}
 
         {nextCursor ? (
@@ -343,7 +384,16 @@ function PolicyHistoryEntry({
             <dt>Created</dt>
             <dd>{utcTime(version.created_at)}</dd>
           </div>
+          {version.diff_summary.action === 'policy_approval_published' &&
+          version.diff_summary.approved_by ? (
+            <div>
+              <dt>Approved by</dt>
+              <dd>{version.diff_summary.approved_by.subject}</dd>
+            </div>
+          ) : null}
         </dl>
+
+        <VersionChanges version={version.version} />
 
         {review !== null ? (
           <RollbackConfirmation
@@ -393,12 +443,18 @@ function RollbackConfirmation({
       aria-labelledby="policy-rollback-heading"
     >
       <h4 id="policy-rollback-heading" ref={heading} tabIndex={-1}>
-        Roll back to version {review.version}?
+        {review.version === STARTING_POLICY
+          ? 'Restore the starting policy?'
+          : `Roll back to version ${review.version}?`}
       </h4>
       <PolicyComparison before={review.live} after={review.target} />
       <div className="rule-delete-confirmation">
         <button type="button" className="primary-button" disabled={busy} onClick={onConfirm}>
-          {busy ? 'Rolling back' : 'Confirm rollback'}
+          {busy
+            ? 'Rolling back'
+            : review.version === STARTING_POLICY
+              ? 'Confirm restore'
+              : 'Confirm rollback'}
         </button>
         <button type="button" className="secondary-button" disabled={busy} onClick={onCancel}>
           Cancel
@@ -408,8 +464,135 @@ function RollbackConfirmation({
   );
 }
 
+/** The policy the gateway started with, shown where the history ends. */
+function StartingPolicy({
+  baseline,
+  canWritePolicy,
+  isBusy,
+  isComparing,
+  isLive,
+  review,
+  onReview,
+  onConfirm,
+  onCancel,
+}: {
+  baseline: PolicyBaseline;
+  canWritePolicy: boolean;
+  isBusy: boolean;
+  isComparing: boolean;
+  /** Nothing has changed since, so there is nothing to restore. */
+  isLive: boolean;
+  review: RollbackReview | null;
+  onReview: () => void;
+  onConfirm: (review: RollbackReview) => void;
+  onCancel: () => void;
+}) {
+  return (
+    <section className="policy-history-start" aria-labelledby="policy-history-start-heading">
+      <h3 id="policy-history-start-heading">Starting policy</h3>
+      <p className="policy-history-note">
+        The policy this gateway started with, kept on {utcTime(baseline.created_at)} before anyone
+        changed it. Version 1 is compared with it.
+      </p>
+      {review !== null ? (
+        <RollbackConfirmation
+          busy={isBusy}
+          review={review}
+          onConfirm={() => onConfirm(review)}
+          onCancel={onCancel}
+        />
+      ) : !isLive ? (
+        <div className="policy-history-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            title={canWritePolicy ? undefined : 'Requires admin:policy:write'}
+            disabled={!canWritePolicy || isBusy}
+            onClick={onReview}
+          >
+            {isComparing ? 'Comparing' : 'Restore starting policy'}
+          </button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+type VersionChangesState =
+  | { kind: 'closed' }
+  | { kind: 'loading' }
+  | { kind: 'ready'; before: PolicyDocument; after: PolicyDocument }
+  | { kind: 'unavailable'; message: string };
+
+/** What one recorded version changed, compared with the version before it. */
+function VersionChanges({ version }: { version: number }) {
+  const [state, setState] = useState<VersionChangesState>({ kind: 'closed' });
+  const requestRef = useRef(0);
+
+  async function toggle() {
+    const request = ++requestRef.current;
+    if (state.kind !== 'closed') {
+      setState({ kind: 'closed' });
+      return;
+    }
+    setState({ kind: 'loading' });
+    try {
+      const [after, before] = await Promise.all([
+        fetchPolicyVersion(version),
+        version > 1 ? fetchPolicyVersion(version - 1) : fetchPolicyBaseline(),
+      ]);
+      if (request !== requestRef.current) return;
+      if (after === null) {
+        setState({ kind: 'unavailable', message: 'This version is no longer in the history.' });
+      } else if (before === null) {
+        setState({
+          kind: 'unavailable',
+          message:
+            'The history does not hold the policy from before this version, so there is nothing to compare it with.',
+        });
+      } else {
+        setState({ kind: 'ready', before, after });
+      }
+    } catch (error) {
+      if (request !== requestRef.current) return;
+      setState({
+        kind: 'unavailable',
+        message:
+          error instanceof Error
+            ? `Could not load this change: ${error.message}`
+            : 'Could not load this change.',
+      });
+    }
+  }
+
+  const open = state.kind !== 'closed';
+  return (
+    <div className="policy-history-changes">
+      <button
+        type="button"
+        className="secondary-button"
+        aria-expanded={open}
+        aria-label={`${open ? 'Hide' : 'Show'} what version ${version} changed`}
+        onClick={() => {
+          void toggle();
+        }}
+      >
+        {open ? 'Hide changes' : 'What changed'}
+      </button>
+      {state.kind === 'loading' ? (
+        <p role="status">Comparing with the version before</p>
+      ) : null}
+      {state.kind === 'unavailable' ? <p role="status">{state.message}</p> : null}
+      {state.kind === 'ready' ? (
+        <PolicyComparison before={state.before} after={state.after} basis="previous" />
+      ) : null}
+    </div>
+  );
+}
+
 function diffSummarySentence(summary: PolicyDiffSummary): string {
   switch (summary.action) {
+
     case 'policy_replaced':
       return 'Full policy replaced';
     case 'policy_draft_published':
@@ -439,6 +622,7 @@ function ruleUpdatedSentence(ruleId: string, changedFields: string[]): string {
 
 function diffActionLabel(action: PolicyDiffSummary['action']): string {
   switch (action) {
+
     case 'policy_replaced':
     case 'policy_draft_published':
     case 'policy_approval_published':
@@ -518,10 +702,10 @@ function HistoryLoadErrorMessage({ error }: { error: HistoryViewError }) {
 
 function PolicyWritePermissionNotice() {
   return (
-    <div className="error-panel alert warning" role="alert">
-      <h3>Policy write permission required</h3>
-      <p>This token can read policy history but does not include admin:policy:write.</p>
-    </div>
+    <p className="policy-history-note" role="note">
+      You can read the history. Rolling back needs the admin:policy:write permission, which
+      your sign-in does not have.
+    </p>
   );
 }
 

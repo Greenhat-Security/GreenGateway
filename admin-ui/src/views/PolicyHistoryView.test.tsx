@@ -67,6 +67,95 @@ describe('PolicyHistoryView', () => {
     expect(screen.getByText('Rules reordered')).toBeTruthy();
   });
 
+  it('shows what a version changed, compared with the version before it', async () => {
+    const withAuditor = policyDocument({
+      roles: { admin: { permissions: ['*'] }, auditor: { permissions: ['admin:audit:read'] } },
+    });
+    vi.stubGlobal(
+      'fetch',
+      policyHistoryFetchMock({
+        policy: withAuditor,
+        versionPolicies: { 1: policyDocument(), 2: withAuditor },
+        pages: [
+          {
+            versions: [
+              historyVersion(2, {
+                action: 'policy_approval_published',
+                requested_by: { issuer: 'https://idp.example', subject: 'dana' },
+                approved_by: { issuer: 'https://idp.example', subject: 'lee' },
+              }),
+              historyVersion(1, { action: 'policy_replaced' }),
+            ],
+            next_cursor: null,
+          },
+        ],
+      }).fetch,
+    );
+
+    renderPolicyHistoryView();
+
+    // An approved change names its approver for as long as the history lasts.
+    expect(await screen.findByText('Approved by')).toBeTruthy();
+    expect(screen.getByText('lee')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show what version 2 changed' }));
+    expect(await screen.findByText(/Compared with the version before:/)).toBeTruthy();
+    expect(screen.getByText(/auditor/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide what version 2 changed' }));
+    expect(screen.queryByText(/Compared with the version before:/)).toBeNull();
+  });
+
+  it('compares version 1 with the starting policy and offers to restore it', async () => {
+    const starting = policyDocument({ default_action: 'allow' });
+    const fetcher = policyHistoryFetchMock({
+      policy: policyDocument(),
+      versionPolicies: { 1: policyDocument() },
+      baseline: starting,
+      pages: [
+        {
+          versions: [historyVersion(1, { action: 'policy_replaced' })],
+          next_cursor: null,
+          baseline: { created_at: '2026-07-01T00:00:00Z' },
+        },
+      ],
+    });
+    vi.stubGlobal('fetch', fetcher.fetch);
+
+    renderPolicyHistoryView();
+
+    expect(await screen.findByRole('heading', { name: 'Starting policy' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show what version 1 changed' }));
+    expect(await screen.findByText(/Compared with the version before:/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore starting policy' }));
+    expect(await screen.findByText('Restore the starting policy?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm restore' }));
+
+    expect(await screen.findByText('Starting policy restored.')).toBeTruthy();
+    // Restoring replaces the live policy with the kept one, over the policy compared.
+    expect(fetcher.replaced).toEqual([{ ifMatch: '"etag-initial"', policy: starting }]);
+  });
+
+  it('says so when the history holds nothing to compare a version with', async () => {
+    vi.stubGlobal(
+      'fetch',
+      policyHistoryFetchMock({
+        policy: policyDocument(),
+        versionPolicies: { 1: policyDocument() },
+        pages: [{ versions: [historyVersion(1, { action: 'policy_replaced' })], next_cursor: null }],
+      }).fetch,
+    );
+
+    renderPolicyHistoryView();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Show what version 1 changed' }));
+    expect(
+      await screen.findByText(/does not hold the policy from before this version/),
+    ).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Starting policy' })).toBeNull();
+  });
+
   it('loads the next history page and appends entries to the timeline', async () => {
     const fetcher = policyHistoryFetchMock({
       policy: policyDocument(),
@@ -308,7 +397,7 @@ describe('PolicyHistoryView', () => {
 
     renderPolicyHistoryView({ token: jwtWithRoles(['reader']) });
 
-    expect(await screen.findByText('Policy write permission required')).toBeTruthy();
+    expect(await screen.findByText(/Rolling back needs the admin:policy:write permission/)).toBeTruthy();
     const rollbackButtons = screen.getAllByRole('button', { name: /Rollback to version/ });
     expect(rollbackButtons.length).toBeGreaterThan(0);
     expect(rollbackButtons.every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
@@ -340,7 +429,13 @@ function policyHistoryFetchMock({
   rollbackStatus = 200,
   rollbackBody = { error: 'If-Match does not match the current policy ETag' },
   rollbackWarning = false,
+  versionPolicies,
+  baseline,
 }: {
+  /** The starting policy the gateway kept, served where the history ends. */
+  baseline?: PolicyDocument;
+  /** What each version recorded, where a test compares versions. */
+  versionPolicies?: Record<number, PolicyDocument>;
   canWrite?: boolean;
   policy: PolicyDocument;
   pages: PolicyHistoryPageFixture[];
@@ -353,6 +448,7 @@ function policyHistoryFetchMock({
   let firstPageRequestCount = 0;
   const historyQueries: string[] = [];
   const rollbackHeaders: Array<string | null> = [];
+  const replaced: Array<{ ifMatch: string | null; policy: unknown }> = [];
 
   const fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
@@ -364,9 +460,31 @@ function policyHistoryFetchMock({
       return Promise.resolve(jsonResponse(200, policy, { ...(etag ? { ETag: etag } : {}), 'x-greengateway-policy-write': String(canWrite) }));
     }
 
+    if (url.pathname === '/v1/admin/policy' && init?.method === 'PUT') {
+      replaced.push({
+        ifMatch: requestHeader(init.headers, 'If-Match'),
+        policy: JSON.parse(String(init.body)),
+      });
+      return Promise.resolve(jsonResponse(200, policy, { ETag: '"etag-restored"' }));
+    }
+
     if (url.pathname === '/v1/admin/policy/history') {
       if (url.searchParams.get('include_policy') === 'true') {
         const version = Number(url.searchParams.get('cursor')) - 1;
+        if (versionPolicies) {
+          const recorded = versionPolicies[version];
+          return Promise.resolve(
+            jsonResponse(200, {
+              versions: recorded
+                ? [{ ...historyVersion(version, { action: 'policy_replaced' }), policy: recorded }]
+                : [],
+              next_cursor: null,
+              ...(baseline && !recorded
+                ? { baseline: { created_at: '2026-07-01T00:00:00Z', policy: baseline } }
+                : {}),
+            }),
+          );
+        }
         return Promise.resolve(
           jsonResponse(200, {
             versions: [
@@ -417,12 +535,13 @@ function policyHistoryFetchMock({
     return Promise.reject(new Error(`unexpected fetch: ${url.pathname}`));
   });
 
-  return { fetch, historyQueries, rollbackHeaders };
+  return { fetch, historyQueries, rollbackHeaders, replaced };
 }
 
 type PolicyHistoryPageFixture = {
   versions: PolicyVersionFixture[];
   next_cursor: string | null;
+  baseline?: { created_at: string };
 };
 
 type PolicyVersionFixture = {

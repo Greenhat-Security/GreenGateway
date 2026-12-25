@@ -815,7 +815,7 @@ impl Code {
             ),
             Self::PlaintextRefused => (
                 "remote.plaintext_refused",
-                "plain http is accepted only for a loopback IP literal; use https",
+                "plain http is accepted only for a loopback IP literal: write http://127.0.0.1:PORT in place of localhost, or use https",
                 Usage,
             ),
             Self::UserinfoRefused => (

@@ -476,14 +476,24 @@ function createRuleEventLabel(event: AuditEvent): string {
   if (method && path) {
     return `Create rule from ${method} ${path}`;
   }
+  const tool = event.event_type.startsWith('tool.') ? payloadStringField(event, 'tool_name') : null;
+  if (tool !== null) {
+    return `Create rule for tool ${tool}`;
+  }
 
   return `Create rule from event ${event.event_id}`;
 }
 
 function ruleEditorPathForAuditEvent(event: AuditEvent): string {
   const params = new URLSearchParams();
-  appendTrimmed(params, 'prefill_method', payloadStringField(event, 'method'));
-  appendTrimmed(params, 'prefill_path', payloadStringField(event, 'path'));
+  // A tool event names its tool and has no path: the rule is about the tool.
+  const tool = event.event_type.startsWith('tool.') ? payloadStringField(event, 'tool_name') : null;
+  if (tool !== null) {
+    params.set('prefill_tool_name', tool);
+  } else {
+    appendTrimmed(params, 'prefill_method', payloadStringField(event, 'method'));
+    appendTrimmed(params, 'prefill_path', payloadStringField(event, 'path'));
+  }
 
   const actor = event.actor;
   if (actor) {

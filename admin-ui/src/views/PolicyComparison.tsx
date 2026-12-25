@@ -19,25 +19,29 @@ const KINDS: Readonly<Record<PolicyChangeKind, { label: string; badge: string }>
 export function PolicyComparison({
   before,
   after,
+  basis = 'live',
 }: {
   before: PolicyDocument;
   after: PolicyDocument;
+  /** What `before` is: the live policy, or the version before a recorded one. */
+  basis?: 'live' | 'previous';
 }) {
+  const basisName = basis === 'live' ? 'the live policy' : 'the version before';
   const sections = useMemo(() => comparePolicies(before, after), [before, after]);
   if (sections.length === 0) {
-    return <p className="policy-comparison-summary">Nothing differs from the live policy.</p>;
+    return <p className="policy-comparison-summary">Nothing differs from {basisName}.</p>;
   }
   return (
     <div className="policy-comparison" role="group" aria-label="What changes">
       <p className="policy-comparison-summary">
-        Compared with the live policy: {comparisonSummary(sections)}.
+        Compared with {basisName}: {comparisonSummary(sections)}.
       </p>
       {sections.map((section) => (
         <section key={section.member} aria-label={section.label}>
           <h4>{section.label}</h4>
           <ul>
             {section.changes.map((change, index) => (
-              <Change change={change} key={`${index}:${change.name}`} />
+              <Change basis={basis} change={change} key={`${index}:${change.name}`} />
             ))}
           </ul>
         </section>
@@ -46,7 +50,7 @@ export function PolicyComparison({
   );
 }
 
-function Change({ change }: { change: PolicyChange }) {
+function Change({ change, basis }: { change: PolicyChange; basis: 'live' | 'previous' }) {
   const kind = KINDS[change.kind];
   const both = change.before !== null && change.after !== null;
   return (
@@ -57,7 +61,7 @@ function Change({ change }: { change: PolicyChange }) {
       {both ? (
         <dl>
           <div>
-            <dt>Now</dt>
+            <dt>{basis === 'live' ? 'Now' : 'Before'}</dt>
             <dd>{change.before}</dd>
           </div>
           <div>

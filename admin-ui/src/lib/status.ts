@@ -28,6 +28,25 @@ export type GatewayStatus = {
     nat64_prefixes_count: number;
     deny_private_ips: boolean;
   };
+  /** Absent on gateways that predate it. */
+  lifecycle?: { phase: string; accepting_work: boolean };
+  /** The proxy's upstream pools; absent when the gateway proxies nothing. */
+  upstream?: { ready: boolean; pools: UpstreamPoolStatus[] };
+};
+
+export type UpstreamPoolStatus = {
+  pool_id: string;
+  required_for_readiness: boolean;
+  minimum_healthy: number;
+  eligible_endpoints: number;
+  total_endpoints: number;
+  ready: boolean;
+  endpoints: {
+    endpoint_id: string;
+    state: string;
+    last_checked: string | null;
+    last_failure_category: string | null;
+  }[];
 };
 
 export type RateLimitStatus = {

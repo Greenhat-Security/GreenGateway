@@ -1019,9 +1019,24 @@ impl AuditEventStore for PostgresAuditEventStore {
             params.push(Box::new(method.to_owned()));
             clauses.push(format!("payload_method = ${}", params.len()));
         }
-        if let Some(path) = filters.path.as_deref() {
-            params.push(Box::new(path.to_owned()));
-            clauses.push(format!("payload_path = ${}", params.len()));
+        match filters
+            .path
+            .as_deref()
+            .map(crate::audit::query::path_filter)
+        {
+            Some(crate::audit::query::PathFilter::Exact(path)) => {
+                params.push(Box::new(path.to_owned()));
+                clauses.push(format!("payload_path = ${}", params.len()));
+            }
+            Some(crate::audit::query::PathFilter::Prefix { from, below }) => {
+                params.push(Box::new(from.to_owned()));
+                // The range is a bytewise one, so the database's own
+                // collation must not order it.
+                clauses.push(format!("payload_path COLLATE \"C\" >= ${}", params.len()));
+                params.push(Box::new(below));
+                clauses.push(format!("payload_path COLLATE \"C\" < ${}", params.len()));
+            }
+            None => {}
         }
         if let Some(status) = filters.status {
             params.push(Box::new(status as i32));

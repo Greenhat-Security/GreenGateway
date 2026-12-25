@@ -9,6 +9,7 @@ import {
   fetchAuditEvents,
 } from '../lib/audit';
 import { LogExport } from './LogExport';
+import { COMMON_AUDIT_EVENT_TYPES, summarizeAuditEvent } from '../lib/auditSummary';
 import { FilterBar } from './FilterBar';
 import { Icon } from '../navigation';
 import { EventTime } from './EventTime';
@@ -27,12 +28,12 @@ type AuditLoadError = {
 };
 
 export function LogExplorer() {
-  // `?request_id=` opens the page on one request, so a link can name it.
+  // The applied filters live in the address, so a link opens the same search:
+  // `?request_id=` names one request, `?event_type=authz.denied&path=/orders/*` a view.
   const [searchParams, setSearchParams] = useSearchParams();
-  const linkedRequestId = searchParams.get('request_id')?.trim() ?? '';
-  const [filters, setFilters] = useState<AuditFilters>(() =>
-    ({ ...emptyAuditFilters(), requestId: linkedRequestId }),
-  );
+  const linked = filtersFromParams(searchParams);
+  const linkedKey = JSON.stringify(linked);
+  const [filters, setFilters] = useState<AuditFilters>(linked);
   const [appliedFilters, setAppliedFilters] = useState<AuditFilters>(filters);
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [nextCursor, setNextCursor] = useState<number | null>(null);
@@ -49,12 +50,11 @@ export function LogExplorer() {
   const visible = showGateway ? events : quiet;
 
   useEffect(() => {
-    if (linkedRequestId === '' || linkedRequestId === appliedFilters.requestId) return;
-    const linked = { ...emptyAuditFilters(), requestId: linkedRequestId };
+    if (linkedKey === JSON.stringify(appliedFilters)) return;
     setFilters(linked);
     setAppliedFilters(linked);
-    // Only a new link changes the filters, not the filters changing.
-  }, [linkedRequestId]);
+    // Only a new address changes the filters, not the filters changing.
+  }, [linkedKey]);
 
   useEffect(() => {
     let isCurrent = true;
@@ -101,18 +101,14 @@ export function LogExplorer() {
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setAppliedFilters({ ...filters });
-    if (filters.requestId.trim() !== linkedRequestId) forgetLink();
-  }
-
-  function forgetLink() {
-    if (searchParams.has('request_id')) setSearchParams({}, { replace: true });
+    setSearchParams(paramsFromFilters(filters), { replace: true });
   }
 
   function clearFilters() {
     const empty = emptyAuditFilters();
     setFilters(empty);
     setAppliedFilters(empty);
-    forgetLink();
+    setSearchParams({}, { replace: true });
   }
 
   async function loadMore() {
@@ -179,11 +175,19 @@ export function LogExplorer() {
               <input
                 type="text"
                 value={filters.eventType}
-                placeholder="http.request_observed"
+                placeholder="Choose or type, such as authz.denied"
+                list="log-event-types"
+                autoComplete="off"
+                spellCheck={false}
                 onChange={(event) =>
                   updateFilter('eventType', event.target.value)
                 }
               />
+              <datalist id="log-event-types">
+                {COMMON_AUDIT_EVENT_TYPES.map((type) => (
+                  <option key={type} value={type} />
+                ))}
+              </datalist>
             </label>
             <label>
               Principal
@@ -199,7 +203,9 @@ export function LogExplorer() {
               <input
                 type="text"
                 value={filters.path}
-                placeholder="/admin"
+                placeholder="/orders/42 or /orders/*"
+                autoComplete="off"
+                spellCheck={false}
                 onChange={(event) => updateFilter('path', event.target.value)}
               />
             </label>
@@ -319,6 +325,7 @@ export function LogExplorer() {
                         {isExpanded ? (
                           <tr className="event-json-row">
                             <td colSpan={7}>
+                              <EventSummary event={event} />
                               <pre data-testid={`event-json-${event.event_id}`}>
                                 {JSON.stringify(event, null, 2)}
                               </pre>
@@ -351,6 +358,58 @@ export function LogExplorer() {
       </section>
     </main>
   );
+}
+
+const FILTER_PARAMS: ReadonlyArray<[keyof AuditFilters, string]> = [
+  ['from', 'from'],
+  ['to', 'to'],
+  ['eventType', 'event_type'],
+  ['actor', 'actor'],
+  ['path', 'path'],
+  ['status', 'status'],
+  ['requestId', 'request_id'],
+];
+
+function filtersFromParams(params: URLSearchParams): AuditFilters {
+  const filters = emptyAuditFilters();
+  for (const [name, param] of FILTER_PARAMS) {
+    const value = params.get(param)?.trim() ?? '';
+    filters[name] = name === 'from' || name === 'to' ? localInputFromInstant(value) : value;
+  }
+  return filters;
+}
+
+function paramsFromFilters(filters: AuditFilters): Record<string, string> {
+  const params: Record<string, string> = {};
+  for (const [name, param] of FILTER_PARAMS) {
+    const value = filters[name].trim();
+    if (value === '') continue;
+    params[param] = name === 'from' || name === 'to' ? instantFromLocalInput(value) : value;
+  }
+  return params;
+}
+
+// The address carries an absolute time, so a shared search covers the same
+// events in every time zone; the form shows it in the reader's own.
+function instantFromLocalInput(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toISOString();
+}
+
+function localInputFromInstant(value: string): string {
+  if (value === '') return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const pad = (part: number) => String(part).padStart(2, '0');
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const seconds = date.getSeconds();
+  return `${day}T${time}${seconds === 0 ? '' : `:${pad(seconds)}`}`;
+}
+
+function EventSummary({ event }: { event: AuditEvent }) {
+  const summary = summarizeAuditEvent(event);
+  return summary === null ? null : <p className="event-summary">{summary}</p>;
 }
 
 function AuditErrorMessage({ error }: { error: AuditLoadError }) {

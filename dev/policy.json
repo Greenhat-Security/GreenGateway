@@ -6,6 +6,51 @@
     "admin": {
       "permissions": ["*"]
     },
+    "auditor": {
+      "permissions": [
+        "admin:audit:read",
+        "admin:audit:stream",
+        "admin:cluster:read",
+        "admin:config:read",
+        "admin:connections:read",
+        "admin:mcp:clients:read",
+        "admin:policy:analyze",
+        "admin:policy:read",
+        "admin:policy:simulate",
+        "admin:policy:evidence:read",
+        "admin:principals:read",
+        "admin:schema:read",
+        "admin:signals:read",
+        "admin:status:read",
+        "admin:suggestions:read",
+        "admin:tokens:read",
+        "admin:tools:read",
+        "admin:traffic:read"
+      ]
+    },
+    "approver": {
+      "permissions": [
+        "admin:audit:read",
+        "admin:audit:stream",
+        "admin:cluster:read",
+        "admin:config:read",
+        "admin:connections:read",
+        "admin:mcp:clients:read",
+        "admin:policy:analyze",
+        "admin:policy:read",
+        "admin:policy:simulate",
+        "admin:policy:evidence:read",
+        "admin:principals:read",
+        "admin:schema:read",
+        "admin:signals:read",
+        "admin:status:read",
+        "admin:suggestions:read",
+        "admin:tokens:read",
+        "admin:tools:read",
+        "admin:traffic:read",
+        "admin:policy:approve"
+      ]
+    },
     "reader": {
       "permissions": []
     }

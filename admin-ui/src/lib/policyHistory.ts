@@ -2,6 +2,8 @@ import { adminFetchJson, adminFetchJsonResponse } from './api';
 import { adminApiUrl } from './config';
 import type { PolicyDocument } from './policy';
 
+export type PolicyHistoryPerson = Readonly<{ issuer: string; subject: string }>;
+
 export type PolicyDiffSummary =
   | {
       action: 'policy_replaced';
@@ -11,7 +13,11 @@ export type PolicyDiffSummary =
     }
   | {
       action: 'policy_approval_published';
+      /** Absent on versions recorded before the gateway kept them. */
+      requested_by?: PolicyHistoryPerson | null;
+      approved_by?: PolicyHistoryPerson | null;
     }
+
   | {
       action: 'policy_rolled_back';
       target_version: number;
@@ -44,9 +50,20 @@ export type PolicyVersion = {
   policy?: PolicyDocument;
 };
 
+/**
+ * The policy the gateway started with, kept when its history was new. It is
+ * not a version: nobody made it, and the first version is compared with it.
+ */
+export type PolicyBaseline = {
+  created_at: string;
+  policy?: PolicyDocument;
+};
+
 export type PolicyHistoryPage = {
   versions: PolicyVersion[];
   next_cursor: string | null;
+  /** On the page that ends the history, where the gateway kept one. */
+  baseline?: PolicyBaseline | null;
 };
 
 type FetchPolicyHistoryOptions = {
@@ -87,6 +104,33 @@ export async function fetchPolicyVersion(version: number): Promise<PolicyDocumen
     `${adminApiUrl('/policy/history')}?${params.toString()}`,
   );
   return page.versions.find((entry) => entry.version === version)?.policy ?? null;
+}
+
+/** The policy the history started from, or null where none was kept. */
+export async function fetchPolicyBaseline(): Promise<PolicyDocument | null> {
+  // No version is below 1, so this is the page that ends the history.
+  const params = new URLSearchParams({ cursor: '1', limit: '1', include_policy: 'true' });
+  const page = await adminFetchJson<PolicyHistoryPage>(
+    `${adminApiUrl('/policy/history')}?${params.toString()}`,
+  );
+  return page.baseline?.policy ?? null;
+}
+
+/** Replace the live policy with a recorded one, exactly as it was recorded. */
+export async function restorePolicy(
+  policy: PolicyDocument,
+  etag: string,
+): Promise<{ historyAppendWarning: boolean }> {
+  const response = await adminFetchJsonWithHeaders<PolicyDocument>(adminApiUrl('/policy'), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', 'If-Match': etag },
+    body: JSON.stringify(policy),
+  });
+  return {
+    historyAppendWarning:
+      response.headers.get('X-GreenGateway-Policy-History-Warning') ===
+      'policy_history_append_failed',
+  };
 }
 
 export async function rollbackPolicy(

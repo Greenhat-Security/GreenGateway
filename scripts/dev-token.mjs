@@ -6,13 +6,19 @@ import { randomUUID, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 
-const USAGE = `Usage: node scripts/dev-token.mjs [--role ROLE] [--hours N]
+const ROLES = ['admin', 'auditor', 'approver', 'agent', 'reader'];
+const USAGE = `Usage: node scripts/dev-token.mjs [--role ROLE] [--user NAME] [--hours N]
 
 Prints a token for the local development stack: paste it into the admin UI, or
 send it as "Authorization: Bearer <token>". Run scripts/init-dev-jwks.mjs first.
 
-  --role   admin or reader (dev/policy.json); admin, auditor or agent
-           (dev/quickstart/policy.json). Default: admin
+  --role   A role in the policy the stack runs (dev/quickstart/policy.json or
+           dev/policy.json). Default: admin
+           admin: everything. auditor: reads every admin page, changes nothing.
+           approver: auditor, and may approve another person's policy change.
+           agent: calls tools on the MCP endpoint (quick start only).
+           reader: signs in, holds no permission (dev/policy.json only).
+  --user   Who the token names, to sign in as a second person. Default: <role>-dev-user
   --hours  Hours until the token expires, 1 to 24. Default: 8`;
 
 function fail(message) {
@@ -25,6 +31,7 @@ try {
   options = parseArgs({
     options: {
       role: { type: 'string', default: 'admin' },
+      user: { type: 'string' },
       hours: { type: 'string', default: '8' },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -38,13 +45,16 @@ if (options.help) {
 }
 const hours = Number(options.hours);
 if (!Number.isInteger(hours) || hours < 1 || hours > 24) fail('--hours must be a whole number from 1 to 24.');
-if (!['admin', 'reader', 'auditor', 'agent'].includes(options.role)) fail('--role must be admin, reader, auditor or agent.');
+if (!ROLES.includes(options.role)) fail(`--role must be one of: ${ROLES.join(', ')}.`);
+if (options.user !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(options.user)) {
+  fail('--user must be 1 to 64 letters, digits, dots, dashes or underscores.');
+}
 
 const key = await readFile(new URL('../dev/jwks/generated/dev-signing-key.pem', import.meta.url)).catch(() =>
   fail('No development signing key yet. Run: node scripts/init-dev-jwks.mjs'));
 
 const now = Math.floor(Date.now() / 1000);
-const subject = `${options.role}-dev-user`;
+const subject = options.user ?? `${options.role}-dev-user`;
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const input = [
   encode({ alg: 'RS256', typ: 'JWT', kid: 'greengateway-dev-jwks-2026-07-03' }),

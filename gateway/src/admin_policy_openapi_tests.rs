@@ -14,7 +14,7 @@ use super::*;
 use std::collections::BTreeSet;
 
 /// Every component schema this family adds.
-pub(super) const POLICY_FAMILY_SCHEMAS: [&str; 96] = [
+pub(super) const POLICY_FAMILY_SCHEMAS: [&str; 97] = [
     "PolicyDiagnosticBlocks",
     "PolicyDiagnostic",
     "PolicyEvaluatorVersions",
@@ -30,6 +30,7 @@ pub(super) const POLICY_FAMILY_SCHEMAS: [&str; 96] = [
     "PolicyRule",
     "PolicyVersion",
     "PolicyHistoryPage",
+    "PolicyBaseline",
     "PolicyErrors",
     "PolicyPublicationRefused",
     "PolicyResourceSnapshotStale",
