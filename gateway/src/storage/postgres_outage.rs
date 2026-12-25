@@ -34,7 +34,7 @@ use std::{
 use deadpool_postgres::{Pool, Timeouts};
 use tokio::time::Instant;
 
-use super::{RepositoryError, RepositoryErrorKind};
+use super::{postgres_answered::forget_answers, RepositoryError, RepositoryErrorKind};
 
 /// The most requests one replica holds at a time. Each one keeps its
 /// connection and its headers in memory; past this, a request is refused.
@@ -162,9 +162,16 @@ impl DatabaseOutage {
     }
 
     /// When the current outage began: now, if this is the first sign of it.
+    ///
+    /// The first sign also ends the pool's trust in recent answers. Otherwise
+    /// a dead connection could be handed out unchecked, to a probe that would
+    /// take it for an answer or to the call that is made again.
     fn begin(&self) -> Instant {
         let mut since = self.since();
-        let began = *since.get_or_insert_with(Instant::now);
+        let began = *since.get_or_insert_with(|| {
+            forget_answers(&self.pool);
+            Instant::now()
+        });
         self.out.store(true, Ordering::Release);
         began
     }
