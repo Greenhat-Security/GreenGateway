@@ -64,7 +64,7 @@ In a rule's path, `*` stands for one segment, `**` for any number of segments, a
 ## Changing a policy safely
 
 1. **Preview.** The rule editor shows which past requests a rule matches.
-2. **Shadow.** Save the rule with the action **Shadow** and read **Shadow review** after a few days.
+2. **Shadow.** Save the rule with the action **Shadow**, confirm it, and read **Shadow review** after a few days.
 3. **Enforce.** Promote it to **Deny**.
 4. **Roll back** from **History** if you need to.
 
