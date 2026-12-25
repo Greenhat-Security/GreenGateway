@@ -114,6 +114,19 @@ A refused **connection** is a plain HTTP error. A refused **tool call** is HTTP 
 
 Every response has an `X-Request-Id` header. Give it to the administrator, who can find the whole request under **Logs**.
 
+## What works and what does not
+
+The gateway serves tools, and only tools.
+
+| MCP feature | Status |
+| --- | --- |
+| `initialize`, `ping`, `tools/list`, `tools/call` | Work |
+| Resources, prompts, completion, log levels, tasks | Not served. Their methods answer `-32601` |
+| Streamed answers and progress | Not sent. Each call gets one JSON answer when it is done |
+| Protocol versions after 2025-11-25 | Not served |
+
+Resources that a connected MCP server offers are listed for administrators in the admin UI, but not for agents.
+
 ## What agents can and cannot see
 
 - `tools/list` leaves out tools the role may not call. It never says why.
@@ -124,8 +137,9 @@ Every response has an `X-Request-Id` header. Give it to the administrator, who c
 
 | You have | Use |
 | --- | --- |
-| An HTTP API with an OpenAPI document | **OpenAPI tools** in the admin UI, or a [Connection](connections/operator-guide.md) |
+| An HTTP API with an OpenAPI document | **OpenAPI tools** in the admin UI, or a [Connection](connections/openapi-catalogs.md) |
 | An HTTP API without one | A [tools file](reference/tools-file.md), like [the quick start's](../dev/quickstart/tools.json) |
+| Several APIs, each with its own credential | [One credential per API](connections/one-credential-per-api.md) |
 | Another MCP server | An MCP [Connection](connections/admin-guide.md) |
 
 Then name each tool in the [policy](policy.md). A tool the policy does not name is not offered to anyone.

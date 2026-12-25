@@ -26,6 +26,8 @@
 
 > **2.0.0 is a release candidate.** Try it, pilot it, and tell us what breaks. It is not ready to be the only thing protecting something critical. See [project status](#project-status).
 
+GreenGateway decides **who may call what**. It is not a web application firewall: it does not look for attacks such as SQL injection inside requests. Keep yours in front of it.
+
 ## Quick start
 
 You need [Docker](https://docs.docker.com/get-started/get-docker/) and Git.
@@ -55,11 +57,11 @@ Remove everything with `docker compose -f docker-compose.quickstart.yml down --v
 
 ## What can you do with GreenGateway?
 
-- **Control what AI agents can do.** Decide which role may [list and call each MCP tool](docs/mcp-for-agents.md), and turn an [OpenAPI document into tools](docs/connections/operator-guide.md) without writing a server.
-- **Protect APIs you can't change.** Add sign-in through [your identity provider](docs/auth/README.md), roles and [firewall rules](docs/policy.md) in front of any HTTP or [gRPC](docs/deployment/grpc.md) service.
+- **Control what AI agents can do.** Decide which role may [list and call each MCP tool](docs/mcp-for-agents.md), and turn an [OpenAPI document into tools](docs/connections/openapi-catalogs.md) without writing a server.
+- **Protect APIs you can't change.** Add sign-in through [your identity provider](docs/auth/README.md), roles and [access rules](docs/policy.md) in front of any HTTP or [gRPC](docs/deployment/grpc.md) service.
 - **Roll out rules without breaking anyone.** Preview a rule against past traffic, run it in shadow mode to record what it would have blocked, then enforce it.
 - **Answer "who did that?"** Every request, decision and policy change is [recorded](docs/audit-and-siem.md) with the caller's identity. Search it, export it or send it to your SIEM.
-- **Keep credentials away from callers.** The gateway [holds the upstream secrets](docs/connections/operator-guide.md), adds them on the way out, and refuses destinations you have not allowed.
+- **Keep credentials away from callers.** The gateway [holds the upstream secrets](docs/connections/one-credential-per-api.md), adds them on the way out, and refuses destinations you have not allowed.
 - **Review policy like code.** Compare versions in plain words, roll back, [require a second approver](docs/configuration.md#policy_approval_required), or [keep it all in Git](docs/gitops.md).
 
 See where traffic goes and which rules cover it:

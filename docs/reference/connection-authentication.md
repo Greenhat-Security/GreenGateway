@@ -28,7 +28,7 @@ Issued tokens are cached in memory per Connection revision, per caller and per e
 
 Rotating the client secret does not drop them: the gateway cannot see a rotation behind an operator alias or an external provider, so save the Connection to stop serving tokens obtained before it. Each exchange emits `connection.delegated_token_exchange` with the caller as actor and no token material.
 
-An optional HTTPS `revocation_url` (same rules as `token_exchange_url`, egress-allowlisted) names the issuer's RFC 7009 endpoint: a principal's tokens are purged from the cache by `POST /v1{ADMIN_PREFIX}/principal/delegated-tokens/revoke` (on every replica in cluster mode) or when a JWT validator refuses one of the principal's tokens as revoked, and each purged token is then revoked there once, best effort, with `connection.delegated_token_purge` and `connection.delegated_token_revocation` audited; without the endpoint a purged token is only dropped. See [Delegated issuer tokens](../connections/operator-guide.md#delegated-issuer-tokens).
+An optional HTTPS `revocation_url` (same rules as `token_exchange_url`, egress-allowlisted) names the issuer's RFC 7009 endpoint: a principal's tokens are purged from the cache by `POST /v1{ADMIN_PREFIX}/principal/delegated-tokens/revoke` (on every replica in cluster mode) or when a JWT validator refuses one of the principal's tokens as revoked, and each purged token is then revoked there once, best effort, with `connection.delegated_token_purge` and `connection.delegated_token_revocation` audited; without the endpoint a purged token is only dropped. See [Delegated issuer tokens](../connections/per-caller-credentials.md#delegated-issuer-tokens).
 
 ## Google domain-wide delegation
 
@@ -48,4 +48,4 @@ Tokens are cached in memory per Connection revision, per caller (issuer, subject
 
 A delegated service account can act as every user of the domain for its scopes: use a dedicated account with no key, keep the scopes read-only and as few as the tools need, and keep the Workspace administrator's scope list equally short.
 
-Google requires app verification for restricted scopes (most Gmail scopes and full Drive access among them) used by apps outside the organisation; an internal Workspace app is normally exempt, but Google decides, so check it before relying on such a scope. The admin UI creates and edits these Connections. See [Google domain-wide delegation](../connections/operator-guide.md#google-domain-wide-delegation) for the setup steps.
+Google requires app verification for restricted scopes (most Gmail scopes and full Drive access among them) used by apps outside the organisation; an internal Workspace app is normally exempt, but Google decides, so check it before relying on such a scope. The admin UI creates and edits these Connections. See [Google domain-wide delegation](../connections/per-caller-credentials.md#google-domain-wide-delegation) for the setup steps.
