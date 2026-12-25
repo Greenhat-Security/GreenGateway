@@ -106,6 +106,9 @@ services:
       POLICY_FILE: /tmp/greengateway-dev-policy.json
       AUDIT_SQLITE_PATH: /tmp/greengateway-dev-audit.sqlite
       AUDIT_SQLITE_RETENTION_DAYS: "7"
+      # The Identities and Tokens pages of the admin UI.
+      PRINCIPAL_SQLITE_PATH: /tmp/greengateway-dev-principals.sqlite
+      SERVICE_TOKEN_SQLITE_PATH: /tmp/greengateway-dev-service-tokens.sqlite
       CORS_ALLOW_ORIGINS: http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173
       EGRESS_ALLOWED_HOSTS: dev-jwks
       EGRESS_DENY_PRIVATE_IPS: "false"

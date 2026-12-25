@@ -883,6 +883,10 @@ async fn a_pasted_token_begins_a_session_without_a_login_provider() {
                 "session_issued",
             ]
     });
+    assert!(capture.events().iter().any(|event| {
+        event.payload["reason"] == "access_token_rejected"
+            && event.payload["detail"] == "malformed token"
+    }));
     for event in capture.events() {
         assert!(!serde_json::to_string(&event).unwrap().contains(&token));
     }

@@ -520,7 +520,7 @@ async fn expired_token_is_rejected() {
         .await
         .expect_err("expired token should be rejected");
 
-    assert_invalid_session(error, INVALID_TOKEN);
+    assert_invalid_session(error, refusal::EXPIRED);
 }
 
 #[tokio::test]
@@ -557,7 +557,7 @@ async fn a_token_typed_as_something_else_is_not_a_credential() {
         } else {
             assert_invalid_session(
                 result.expect_err("another token type should be refused"),
-                INVALID_TOKEN,
+                refusal::WRONG_TOKEN_TYPE,
             );
         }
     }
@@ -577,7 +577,7 @@ async fn wrong_issuer_is_rejected() {
         .await
         .expect_err("wrong issuer should be rejected");
 
-    assert_invalid_session(error, INVALID_TOKEN);
+    assert_invalid_session(error, refusal::WRONG_ISSUER);
 }
 
 #[tokio::test]
@@ -594,7 +594,7 @@ async fn wrong_audience_is_rejected() {
         .await
         .expect_err("wrong audience should be rejected");
 
-    assert_invalid_session(error, INVALID_TOKEN);
+    assert_invalid_session(error, refusal::WRONG_AUDIENCE);
 }
 
 #[tokio::test]
@@ -609,7 +609,7 @@ async fn missing_audience_is_rejected_when_audience_is_configured() {
         .await
         .expect_err("missing audience should be rejected when audience is configured");
 
-    assert_invalid_session(error, INVALID_TOKEN);
+    assert_invalid_session(error, refusal::unusable_claim("aud"));
 }
 
 #[tokio::test]
@@ -624,7 +624,7 @@ async fn missing_issuer_is_rejected_when_issuer_is_configured() {
         .await
         .expect_err("missing issuer should be rejected when issuer is configured");
 
-    assert_invalid_session(error, INVALID_TOKEN);
+    assert_invalid_session(error, refusal::unusable_claim("iss"));
 }
 
 #[tokio::test]
@@ -658,7 +658,7 @@ async fn resource_audience_is_required_when_validating_for_resource() {
         .validate_session_for_resource(&SessionCredential::Bearer(missing_audience), Some(resource))
         .await
         .expect_err("missing resource audience should be rejected");
-    assert_invalid_session(missing_error, INVALID_TOKEN);
+    assert_invalid_session(missing_error, refusal::WRONG_RESOURCE);
 
     let mut wrong_claims = base_claims();
     wrong_claims["aud"] = json!("https://other-api.example.test");
@@ -669,7 +669,7 @@ async fn resource_audience_is_required_when_validating_for_resource() {
         )
         .await
         .expect_err("wrong resource audience should be rejected");
-    assert_invalid_session(wrong_error, INVALID_TOKEN);
+    assert_invalid_session(wrong_error, refusal::WRONG_RESOURCE);
 
     let mut matching_claims = base_claims();
     matching_claims["aud"] = json!(["https://other-api.example.test", resource]);
@@ -698,7 +698,7 @@ async fn bad_signature_is_rejected() {
         .await
         .expect_err("bad signature should be rejected");
 
-    assert_invalid_session(error, INVALID_TOKEN);
+    assert_invalid_session(error, refusal::INVALID_SIGNATURE);
 }
 
 #[tokio::test]
@@ -1478,7 +1478,7 @@ fn an_exp_inside_the_leeway_is_accepted_and_one_past_it_is_rejected() {
     let error = validator
         .decode_with_key(&signed_token(claims, TEST_PRIVATE_KEY), &key)
         .expect_err("an exp that lapsed more than the leeway ago is rejected");
-    assert_invalid_session(error, INVALID_TOKEN);
+    assert_invalid_session(error, refusal::EXPIRED);
 }
 
 #[test]
@@ -1502,15 +1502,15 @@ fn an_nbf_inside_the_leeway_is_accepted_and_one_past_it_is_rejected() {
     let error = validator
         .decode_with_key(&signed_token(claims, TEST_PRIVATE_KEY), &key)
         .expect_err("an nbf more than the leeway ahead is rejected");
-    assert_invalid_session(error, INVALID_TOKEN);
+    assert_invalid_session(error, refusal::NOT_YET_VALID);
 }
 
 /// `exp` and `nbf` must be non-negative integers that fit a `u64`. Each
 /// malformed spelling replaces an integer the validator accepts in the same
 /// payload, so only its form can refuse it, and most are what a wrapping,
 /// saturating, rounding or string-coercing parse would read as an accepted
-/// instant. Every one is the generic invalid token, refused before the
-/// revocation store is asked and without a JWKS fetch.
+/// instant. Every one is refused for its form, never as expired or early,
+/// before the revocation store is asked and without a JWKS fetch.
 #[tokio::test]
 async fn malformed_numeric_exp_and_nbf_fail_closed_with_the_generic_error() {
     let dns_calls = Arc::new(AtomicUsize::new(0));
@@ -1534,6 +1534,7 @@ async fn malformed_numeric_exp_and_nbf_fail_closed_with_the_generic_error() {
     let now = now_seconds();
 
     for (claim, valid) in [("exp", now + 3600), ("nbf", now - 3600)] {
+        let expected = [refusal::MALFORMED_TOKEN, refusal::unusable_claim(claim)];
         let token_with = |value: &str| {
             signed_raw_payload(&match claim {
                 "exp" => format!(r#"{{"sub":"user-123","jti":"session-123","exp":{value}}}"#),
@@ -1556,7 +1557,7 @@ async fn malformed_numeric_exp_and_nbf_fail_closed_with_the_generic_error() {
                 .err()
                 .unwrap_or_else(|| panic!("{claim} = {form} must be rejected"));
             assert!(
-                matches!(&error, AuthError::InvalidSession(message) if message == INVALID_TOKEN),
+                matches!(&error, AuthError::InvalidSession(message) if expected.contains(&message.as_str())),
                 "{claim} = {form}: {error:?}"
             );
             let error = validator
@@ -1565,7 +1566,7 @@ async fn malformed_numeric_exp_and_nbf_fail_closed_with_the_generic_error() {
                 .err()
                 .unwrap_or_else(|| panic!("{claim} = {form} must not authenticate"));
             assert!(
-                matches!(&error, AuthError::InvalidSession(message) if message == INVALID_TOKEN),
+                matches!(&error, AuthError::InvalidSession(message) if expected.contains(&message.as_str())),
                 "{claim} = {form}: {error:?}"
             );
         }

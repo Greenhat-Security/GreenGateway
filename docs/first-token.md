@@ -25,6 +25,8 @@ The same token works for the API:
 curl -H "Authorization: Bearer $(node scripts/dev-token.mjs)" http://localhost:8080/v1/admin/status
 ```
 
+It also works for the MCP endpoint, `http://localhost:8080/mcp`, because its `aud` names that address as well.
+
 ## With your identity provider
 
 A token signs you in when all of these hold:
@@ -44,7 +46,7 @@ There are two ways to get one:
 1. **Let the gateway fetch it.** Set [`ADMIN_LOGIN_PROVIDER`](configuration.md#admin_login_provider) and the UI shows **Log in with SSO**. This is the way to run a shared or production gateway.
 2. **Ask the provider for one** with its command line or console, and paste it. Your identity team knows the exact command; ask for an access token for the audience above.
 
-If the UI answers **Token not accepted**, look at the newest `auth.failure` event in the audit log. If you are signed in but pages say you lack permission, the token is fine and its roles are not: compare the roles claim with the policy's `roles`.
+If the UI answers **Token not accepted**, look at the newest `auth.failure` event in the audit log. Its `reason` names the check that failed, such as `token expired` or `token audience does not match`; the answer to the caller never does. If you are signed in but pages say you lack permission, the token is fine and its roles are not: compare the roles claim with the policy's `roles`.
 
 Service tokens (the **Tokens** page) are for software. You need to be signed in to create one, so they are not the way to a first sign-in, and the gateway keeps no session for them.
 
@@ -58,5 +60,7 @@ With [`ADMIN_SESSION_MODE=standalone_memory`](configuration.md#admin_session_mod
 ADMIN_SESSION_MODE=standalone_memory
 GATEWAY_PUBLIC_URL=https://gateway.example.com
 ```
+
+Setting `GATEWAY_PUBLIC_URL` has one more effect: the MCP endpoint then accepts only tokens whose `aud` also names it, here `https://gateway.example.com/mcp`. If software already calls `/mcp`, have your identity provider add that audience first. See [`GATEWAY_PUBLIC_URL`](configuration.md#gateway_public_url).
 
 Open the admin UI at exactly that address: the gateway starts sessions for no other origin. The address must use HTTPS, except on `localhost`. The local development stack has both settings.

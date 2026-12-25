@@ -1253,3 +1253,83 @@ async fn a_cookie_session_studio_draft_create_needs_the_csrf_pair() {
 
     introspection_server.finish();
 }
+
+/// The audit log says which check refused a token; the caller gets one answer
+/// for all of them, so that it cannot tell a near miss from a wild guess.
+#[tokio::test]
+async fn a_refused_token_is_explained_to_the_audit_log_and_not_to_the_caller() {
+    let mut config = test_config(Vec::new());
+    configure_test_jwt_provider(&mut config, spawn_test_jwks_server().await);
+    config.egress_deny_private_ips = false;
+    config.gateway_public_url = Some("http://localhost:8080/".to_owned());
+    let tokens = TempDb::new("refused-token-reasons");
+    config.service_token_sqlite_path = Some(tokens.path.to_string_lossy().into_owned());
+    let capture = audit::sink::tests::CaptureSink::new();
+    let apps = gateway_app_with_process_started_at(
+        config,
+        PrometheusBuilder::new().build_recorder().handle(),
+        audit::AuditLog::new(Arc::new(capture.clone()) as Arc<dyn audit::AuditSink>),
+        test_audit_event_sender(),
+        Instant::now(),
+    )
+    .expect("the app should build");
+    let GatewayApp::Unified(router) = apps.http else {
+        panic!("the app should be unified");
+    };
+
+    let valid = signed_token("operator", &["admin"]);
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let claims = |exp: i64, nbf: i64| {
+        signed_token_with_claims(json!({"sub": "operator", "jti": "j", "exp": exp, "nbf": nbf}))
+    };
+    // Still base64url, so only the signature check can refuse it.
+    let (signed, signature) = valid.rsplit_once('.').unwrap();
+    let other = if signature.starts_with('A') { 'B' } else { 'A' };
+    let forged = format!("{signed}.{other}{}", &signature[1..]);
+    let cases = [
+        ("not-a-token".to_owned(), "malformed token"),
+        (forged, "invalid token signature"),
+        (claims(now - 3600, now - 7200), "token expired"),
+        (claims(now + 7200, now + 3600), "token is not valid yet"),
+        ("ggw_unknown".to_owned(), "service token is not found"),
+    ];
+    let ask = |path: &str, token: &str| {
+        router.clone().oneshot(
+            Request::builder()
+                .uri(path)
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    for (token, _) in &cases {
+        let refused = ask("/v1/admin/status", token).await.unwrap();
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(refused.headers()[header::WWW_AUTHENTICATE], "Bearer");
+        let body = axum::body::to_bytes(refused.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], br#"{"error":"unauthorized"}"#);
+    }
+    // Good for the API, but not made out to the MCP endpoint.
+    let refused = ask("/mcp", &valid).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+
+    let mut expected: Vec<&str> = cases.iter().map(|(_, reason)| *reason).collect();
+    expected.push("token audience does not name this MCP endpoint");
+    wait_for_delivered_audit_events(&capture, "every refusal", |events| {
+        events
+            .iter()
+            .filter(|event| event.event_type == "auth.failure")
+            .count()
+            >= expected.len()
+    })
+    .await;
+    let events = capture.events();
+    let reasons: Vec<&str> = events
+        .iter()
+        .filter(|event| event.event_type == "auth.failure")
+        .map(|event| event.payload["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(reasons, expected);
+}

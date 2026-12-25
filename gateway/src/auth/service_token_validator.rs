@@ -10,7 +10,7 @@ use std::{
 use sha2::{Digest, Sha256};
 
 use super::{
-    protected_resource,
+    protected_resource, refusal,
     tokens::{TokenVerification, TokenVerificationFailure},
     AuthError, AuthMethod, Principal, SessionCredential, SessionValidator,
 };
@@ -82,13 +82,13 @@ impl SessionValidator for ServiceTokenValidator {
     ) -> Result<Principal, AuthError> {
         let SessionCredential::Bearer(token) = credential else {
             return Err(AuthError::InvalidSession(
-                "service tokens require bearer credentials".to_owned(),
+                refusal::NOT_BEARER_FOR_SERVICE_TOKEN.to_owned(),
             ));
         };
 
         if !token.starts_with(SERVICE_TOKEN_PREFIX) {
             return Err(AuthError::InvalidSession(
-                "credential is not a GreenGateway service token".to_owned(),
+                refusal::NOT_A_SERVICE_TOKEN.to_owned(),
             ));
         }
 

@@ -49,7 +49,9 @@ const input = [
   encode({ alg: 'RS256', typ: 'JWT', kid: 'greengateway-dev-jwks-2026-07-03' }),
   encode({
     iss: 'https://greengateway.dev.local',
-    aud: 'greengateway-dev',
+    // JWT_AUDIENCE for the API, and the MCP endpoint's own identifier: with
+    // GATEWAY_PUBLIC_URL set, /mcp accepts only a token that names it.
+    aud: ['greengateway-dev', 'http://localhost:8080/mcp'],
     sub: subject,
     email: `${subject}@greengateway.dev.local`,
     iat: now,

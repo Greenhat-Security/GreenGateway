@@ -87,7 +87,9 @@ the SQLite database, WAL and SHM boundary separately from the master key.
 stack the [README](../../README.md) starts. It adds a JWKS sidecar and three
 echo upstreams, each on the `python:3-slim` image named by tag, not by
 digest, and sets the gateway's `POLICY_FILE` to the mounted `dev/policy.json`
-and its `AUDIT_SQLITE_PATH` to `/tmp/greengateway-dev-audit.sqlite`.
+and its `AUDIT_SQLITE_PATH` to `/tmp/greengateway-dev-audit.sqlite`. It also
+sets `PRINCIPAL_SQLITE_PATH` and `SERVICE_TOKEN_SQLITE_PATH` under `/tmp`, for
+the Identities and Tokens pages; all of these are lost with the container.
 [docker-compose.load.yml](../../docker-compose.load.yml) raises the gateway's
 rate limits for the load harness. Both are for development and measurement.
 
