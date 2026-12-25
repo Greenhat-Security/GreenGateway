@@ -20,9 +20,27 @@ The mapping is a starting point to agree with your auditor.
 ## Set it up for an audit
 
 1. **Give the auditor a read-only role.** The `auditor` role in the [quick start policy](../dev/quickstart/policy.json) can read the admin pages and change nothing.
-2. **Require a second approver** with [`POLICY_APPROVAL_REQUIRED=true`](configuration.md#policy_approval_required). First give `admin:policy:approve` to at least two people.
+2. **Require a second approver** with [`POLICY_APPROVAL_REQUIRED=true`](configuration.md#policy_approval_required). First give `admin:policy:approve` to at least two people. You can [try it](#try-a-second-approver) in the quick start.
 3. **Set a retention period** that matches your policy. By default nothing is deleted. See [retention](audit-and-siem.md#how-complete-is-it).
 4. **Ship the audit log** to a system the gateway's administrators cannot change.
+
+## Try a second approver
+
+Start the [quick start](../README.md#quick-start) with approval turned on. In PowerShell, set the variable with `$env:POLICY_APPROVAL_REQUIRED = "true"` first.
+
+```sh
+POLICY_APPROVAL_REQUIRED=true docker compose -f docker-compose.quickstart.yml run --rm demo
+```
+
+1. Sign in at http://localhost:8080/admin with the token it prints, and save a new rule. The gateway holds it and files a request.
+2. Print a token for a second person:
+
+   ```sh
+   docker compose -f docker-compose.quickstart.yml run --rm --no-deps demo node scripts/dev-token.mjs --role approver --user dana
+   ```
+
+3. Sign in with it in a private window, open **Approvals**, review the change and approve it. This role can't change the policy itself.
+4. Back in the first window, publish the approved change from **Approvals**. **Logs** shows who asked and who approved.
 
 ## Collect evidence
 
@@ -32,6 +50,7 @@ The mapping is a starting point to agree with your auditor.
 | Who changed it and when | **Logs**, event type `policy.changed` |
 | Who asked for a change and who approved it | The `approval` part of the same event |
 | Refused requests in a period | **Logs**, event type `authz.denied`, then **Export** |
+| What each version changed, and who approved it | **History**, after 2.0.0-rc.3 |
 | Who has used the gateway | **Identities** |
 | Service tokens and their scopes | **Tokens** |
 | What a policy version decides for a set of test cases | A [policy evidence package](policy-evidence.md), which can be signed |

@@ -83,6 +83,8 @@ services:
       DISCOVERY_SQLITE_PATH: /state/discovery.sqlite
       PRINCIPAL_SQLITE_PATH: /state/principals.sqlite
       SERVICE_TOKEN_SQLITE_PATH: /state/service-tokens.sqlite
+      # Set to true to make a second person approve every policy change.
+      POLICY_APPROVAL_REQUIRED: ${POLICY_APPROVAL_REQUIRED:-false}
     volumes:
       - ./dev/quickstart/tools.json:/config/tools.json:ro
       - state:/state
