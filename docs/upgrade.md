@@ -19,11 +19,13 @@ Read this before you change the version of a gateway you care about. It covers o
 These steps assume the folder from [Protect your API](protect-an-api.md): `compose.yaml` with the gateway's data in `./state`. Traffic stops for as long as the copy and the restart take.
 
 ```sh
+backup="state-before-$(date +%Y%m%d-%H%M%S)"   # a new folder for every upgrade
 docker compose pull                      # after you put the new image in compose.yaml
 docker compose stop gateway
-sudo cp -a state state-before-upgrade    # policy, audit log, tokens and Connections
+sudo cp -a state "$backup"               # policy, audit log, tokens and Connections
 docker compose up -d gateway
 curl https://gateway.example.com/readyz  # {"status":"ready"}
+echo "$backup"                           # write this name down
 ```
 
 The gateway updates its own database files when it starts. Copy them only while it is stopped, or the copy may be incomplete.
@@ -34,12 +36,13 @@ If the gateway does not start, `docker compose logs gateway` names every setting
 
 ### Go back
 
-Put the old image back in `compose.yaml`, then restore the copy:
+Put the old image back in `compose.yaml`, then restore the copy this upgrade made:
 
 ```sh
+backup=state-before-20261225-093000      # the name you wrote down
 docker compose stop gateway
-sudo mv state state-failed-upgrade
-sudo cp -a state-before-upgrade state
+sudo mv -T state "$backup-failed"
+sudo cp -a "$backup" state
 docker compose up -d gateway
 ```
 
@@ -51,7 +54,7 @@ Restore the copy even if the old version seems to start without it. An older ver
 - policy changes
 - changes to Connections
 
-The audit events recorded after the upgrade are in `state-failed-upgrade`. Keep that folder.
+The audit events recorded after the upgrade are in the folder that ends in `-failed`. Keep that folder.
 
 ## A cluster
 
@@ -59,7 +62,7 @@ What you can do depends on whether the release changes the database. The changel
 
 | The release | How to upgrade | How to go back |
 | --- | --- | --- |
-| Leaves the database schema alone | One replica at a time, if the [upgrade matrix](deployment/postgres.md#the-supported-matrix) lists the pair | Put the old version back, one replica at a time |
+| Leaves the database schema alone | One replica at a time, if the [upgrade matrix](deployment/postgres.md#the-supported-matrix) lists the pair | First undo any change the old version can't read, such as a policy v1 document or a role description. Use a replica of the new version for that. Then put the old version back, one replica at a time. See [aborting a rollout](deployment/postgres.md#aborting-a-rollout) and [the rollback cutoff](deployment/postgres.md#the-rollback-cutoff) |
 | Says **Coordinated upgrade required** | Back up, stop every replica, run `gateway migrate up` with the new version, start one replica, then the rest | You can't. The old version refuses the new schema. Fix the problem with a newer version |
 
 Follow the steps for your pair of versions in the [PostgreSQL guide](deployment/postgres.md#upgrading-a-cluster). A database backup is for disasters, not for going back: restoring it also undoes every later revocation. See [the rollback boundary](deployment/rollback-boundary.md).
