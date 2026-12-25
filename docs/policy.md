@@ -53,7 +53,7 @@ In a rule's path, `*` stands for one segment, `**` for any number of segments, a
 
 ## Things that surprise people
 
-- **Letter case matters.** A deny rule for `/admin` does not match `/Admin`. If your API ignores case, set the default to `deny` instead of relying on deny rules.
+- **Letter case matters.** A deny rule for `/admin` does not match `/Admin`. If your API ignores case, turn on **Ignore upper and lower case** in the rule editor, or add `"case_insensitive": true` to the rule (after 2.0.0-rc.3). Setting the default to `deny` is still the safer choice.
 - **A role name must match exactly.** `Admin` from your identity provider is not `admin` in the policy.
 - **MCP needs two grants.** The caller needs the permission of the `/mcp` route and must be allowed for the tool.
 - **A tool the policy does not name does not exist** for callers. Name every tool you publish under `tools`.

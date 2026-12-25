@@ -190,7 +190,15 @@ A rule with `enabled:false` is skipped entirely during live request evaluation, 
 
 Paths are compared byte for byte, in routes and in direct rules: matching is case-sensitive, as HTTP paths are. A `deny` rule on `/payments/**` does not match `/Payments/1`, which is then judged by the next rule, the routes and `default_action`.
 
-When the upstream behind a route treats paths case-insensitively, a `deny` rule alone does not close every spelling: keep `default_action` at `deny` and grant the route's permission only to the callers who may reach it, so that the allow side is what has to match.
+A `deny` rule on a path may set `"case_insensitive": true` (after 2.0.0-rc.3). It then matches every spelling in upper and lower case:
+
+```json
+{ "id": "block-vault", "action": "deny", "methods": ["*"], "path": "/vault/**", "case_insensitive": true }
+```
+
+This also refuses `/Vault/keys` and `/VAULT/keys`. Only the letters A to Z are folded, so `/É` and `/é` stay different. `*`, `**` and `{name}` match as before. The default is `false`. On an `allow` or `shadow` rule, or on a rule for a tool, the policy is refused with `invalid_value`. In a cluster the policy is refused with `409 capability_not_advertised` until every replica runs a version that knows the setting.
+
+When the upstream behind a route treats paths case-insensitively, a `deny` rule without that setting does not close every spelling. Keep `default_action` at `deny` and grant the route's permission only to the callers who may reach it, so that the allow side is what has to match.
 
 A tool observation `MCP /mcp/tools/<name>` in the audit log and in Traffic is a label for a tool call, not a request: no HTTP path rule sees a tool call, so a rule that should block a tool is a `tool_name` rule.
 
