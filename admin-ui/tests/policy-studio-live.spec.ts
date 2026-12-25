@@ -11,11 +11,6 @@ import { readFile } from 'node:fs/promises';
 
 import { expectStudioAccessible, tabTo } from './fixtures/accessibility';
 
-// These specs cover every view and section, which the simple view hides.
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('greengateway_policy_studio_show_all', '1'));
-});
-
 // The Policy Studio workbench against a real standalone gateway
 // (tests/fixtures/policy-studio-live-server.mjs), driving the admin UI the
 // gateway embeds and serves on its own origin. The gateway was built from
@@ -379,6 +374,10 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
 async function studio(browser: Browser, token: string): Promise<{ page: Page; close: () => Promise<void> }> {
   // UTC, so a window typed into a local date-time field means what it says.
   const context = await browser.newContext({ timezoneId: 'UTC' });
+  // These specs cover every view and section, which the simple view hides.
+  // They open their own context, so the preference is set on it and not on
+  // the test's page.
+  await context.addInitScript(() => localStorage.setItem('greengateway_policy_studio_show_all', '1'));
   const page = await context.newPage();
   await page.goto(STUDIO_URL);
   await expect(page.getByRole('status').filter({ hasText: 'Not signed in.' })).toBeVisible();

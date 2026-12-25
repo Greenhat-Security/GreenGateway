@@ -9,11 +9,6 @@ import {
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
-// These specs cover every view and section, which the simple view hides.
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('greengateway_policy_studio_show_all', '1'));
-});
-
 // The Policy Studio against two real cluster-mode gateways sharing one
 // PostgreSQL database (tests/fixtures/policy-studio-cluster-live-server.mjs).
 // The browser always drives the Studio replica `a` embeds and serves; replica
@@ -389,6 +384,10 @@ test.describe.serial('Policy Studio against a two-replica cluster gateway (#243 
 async function studio(browser: Browser, origin: Origin, token: string): Promise<{ page: Page; close: () => Promise<void> }> {
   // UTC, so a window typed into a local date-time field means what it says.
   const context = await browser.newContext({ timezoneId: 'UTC' });
+  // These specs cover every view and section, which the simple view hides.
+  // They open their own context, so the preference is set on it and not on
+  // the test's page.
+  await context.addInitScript(() => localStorage.setItem('greengateway_policy_studio_show_all', '1'));
   const page = await context.newPage();
   await page.goto(`${origin}/admin/`);
   await expect(page.getByRole('status').filter({ hasText: 'Not signed in.' })).toBeVisible();
