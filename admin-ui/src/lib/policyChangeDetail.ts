@@ -31,6 +31,8 @@ const ACCESS: Record<string, (count: number) => string> = {
   tool_made_callable: (n) => `${plural(n, 'tool')} made callable`,
   tool_callable_by_more_roles: (n) => `${plural(n, 'tool')} opened to more roles`,
   tool_open_to_any_role: (n) => `${plural(n, 'tool')} opened to any role`,
+  identity_mappings_changed: () => 'the identity mappings, which give callers their roles, changed',
+  egress_changed: () => 'the egress list, which says where the gateway may connect, changed',
 };
 
 /** The codes that deserve a second look before anything else. */

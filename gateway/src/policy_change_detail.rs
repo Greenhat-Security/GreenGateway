@@ -84,6 +84,15 @@ pub(crate) fn policy_change_detail(before: &Policy, after: &Policy) -> Value {
     if !other.is_empty() {
         changes.insert("sections_without_detail".to_owned(), json!(other));
     }
+    // Neither section is compared entry by entry, and either can let more
+    // through: a mapping gives callers a role, and egress names where the
+    // gateway may connect. So any change to one is flagged.
+    if before.identity_mappings != after.identity_mappings {
+        access.insert("identity_mappings_changed", 1);
+    }
+    if before.egress != after.egress {
+        access.insert("egress_changed", 1);
+    }
     if !changes.is_empty() {
         let access: Vec<Value> = access
             .into_iter()
@@ -640,6 +649,52 @@ mod tests {
             .filter(|(_, count)| *count > 0)
             .collect::<Vec<_>>()
         );
+    }
+
+    /// The sections without detail that can let more through are flagged, so
+    /// an alert on a non-empty `access_changes` does not miss them.
+    #[test]
+    fn a_change_to_egress_or_identity_mappings_is_an_access_change() {
+        let mut after = base();
+        after["egress"] = json!({ "hosts": ["api.example.test"] });
+        let detail = policy_change_detail(&policy(base()), &policy(after));
+        assert_eq!(detail["sections_without_detail"], json!(["egress"]));
+        assert_eq!(codes(&detail), [("egress_changed".to_owned(), 1)]);
+
+        let mapped = |grant: &str| {
+            policy(json!({
+                "schema_version": "1.0.0",
+                "id": "mapped",
+                "default_action": "deny",
+                "roles": {
+                    "admin": { "permissions": ["data:write"] },
+                    "reader": { "permissions": ["data:read"] }
+                },
+                "identity_mappings": [{
+                    "id": "acme",
+                    "issuer": "https://idp.example.test",
+                    "organizations": ["acme"],
+                    "grant_roles": [grant]
+                }]
+            }))
+        };
+        let detail = policy_change_detail(&mapped("reader"), &mapped("admin"));
+        assert_eq!(
+            detail["sections_without_detail"],
+            json!(["identity_mappings"])
+        );
+        assert_eq!(
+            codes(&detail),
+            [("identity_mappings_changed".to_owned(), 1)]
+        );
+        assert!(!detail.to_string().contains("acme"), "{detail}");
+
+        // A rate limit is no grant.
+        let mut limited = base();
+        limited["rate_limits"] = json!([{ "requests_per_second": 1.0, "burst": 1 }]);
+        let detail = policy_change_detail(&policy(base()), &policy(limited));
+        assert_eq!(detail["sections_without_detail"], json!(["rate_limits"]));
+        assert_eq!(detail["access_changes"], json!([]));
     }
 
     #[test]
