@@ -74,11 +74,25 @@ function IntegrityText({ state }: { state: State }) {
       </span>
     );
   }
+  // Nothing checked proves nothing. Events outside the chain are what a
+  // deleted chain leaves behind, so that count is never read as a clean bill.
+  if (result.eventsChecked === 0) {
+    return (
+      <span className="field-error">
+        Nothing could be checked: the chain covers no events
+        {result.eventsBeforeChain > 0
+          ? `, and ${result.eventsBeforeChain.toLocaleString()} events are outside it`
+          : ''}
+        . That is expected only right after the log was first turned on. If the chain covered
+        events before, it has been removed.
+      </span>
+    );
+  }
   return (
     <>
       No sign of tampering: {result.eventsChecked.toLocaleString()} events match the chain
       {result.eventsBeforeChain > 0
-        ? `. ${result.eventsBeforeChain.toLocaleString()} older events were written before it was turned on and are not covered`
+        ? `. ${result.eventsBeforeChain.toLocaleString()} events are outside the chain and not covered; that number should only ever be the events written before the chain was turned on, so compare it with your last check`
         : ''}
       {result.prunedThrough !== null
         ? `. Retention has removed the entries up to ${result.prunedThrough.toLocaleString()}`

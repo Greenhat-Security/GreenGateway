@@ -936,3 +936,26 @@ async fn the_admin_openapi_capabilities_permissions_match_the_handler() {
 
     assert_eq!(listed, ADMIN_PERMISSIONS);
 }
+
+#[test]
+fn the_reported_audit_retention_is_that_of_the_store_in_use() {
+    let mut config = test_config(Vec::new());
+    config.audit_sqlite_retention_days = Some(30);
+    assert_eq!(
+        audit_retention_days_in_force(&config),
+        None,
+        "a single gateway with no audit store prunes nothing"
+    );
+
+    config.audit_sqlite_path = Some("/var/lib/greengateway/audit.sqlite".to_owned());
+    assert_eq!(audit_retention_days_in_force(&config), Some(30));
+    config.audit_sqlite_retention_days = Some(0);
+    assert_eq!(audit_retention_days_in_force(&config), None);
+
+    // Cluster mode keeps its audit in PostgreSQL and ignores the SQLite setting.
+    config.audit_sqlite_retention_days = Some(30);
+    config.state_backend = config::StateBackend::Postgres;
+    assert_eq!(audit_retention_days_in_force(&config), None);
+    config.audit_postgres_retention_days = Some(90);
+    assert_eq!(audit_retention_days_in_force(&config), Some(90));
+}
