@@ -50,6 +50,7 @@ POLICY_APPROVAL_REQUIRED=true docker compose -f docker-compose.quickstart.yml ru
 | Who changed it and when | **Logs**, event type `policy.changed` |
 | Who asked for a change and who approved it | The `approval` part of the same event |
 | Refused requests in a period | **Logs**, event type `authz.denied`, then **Export** |
+| What each version changed, and who approved it | **History**, after 2.0.0-rc.3 |
 | Who has used the gateway | **Identities** |
 | Service tokens and their scopes | **Tokens** |
 | What a policy version decides for a set of test cases | A [policy evidence package](policy-evidence.md), which can be signed |

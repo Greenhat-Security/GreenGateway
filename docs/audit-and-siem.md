@@ -53,6 +53,8 @@ The envelope has a [JSON schema](schemas/audit_event.v0.schema.json).
 
 There is no built-in syslog, webhook or OpenTelemetry output for audit events. Use the file or standard output with your collector.
 
+After 2.0.0-rc.3, **Logs** explains each event in a sentence above its JSON, and keeps the applied filters in the page address, so you can share a search as a link.
+
 ### With a collector
 
 For example, [Vector](https://vector.dev) with the file:
