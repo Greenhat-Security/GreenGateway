@@ -218,7 +218,7 @@ The same `issuers` and `auth_methods` constraints can be set on each `roles.<nam
 
 A `roles.<name>` entry may also carry a `description`: free text saying what the role is for, for the people who maintain the policy. It grants and restricts nothing. It must not be blank, must be at most 512 UTF-8 bytes, and must not contain control characters; omit it rather than sending an empty string. A gateway built before the field refuses any document that sets it, because a role entry's fields are closed.
 
-In cluster mode the policy API therefore commits a document with a role description only while every live replica, draining ones included, advertises the `policy_role_descriptions` capability (issue #426); until then the write is refused with `409` and reason `capability_not_advertised`, nothing is written, and the refusal is audited as `cluster.operation_refused`. A roster that cannot be read refuses the same write with `503`. Documents without role descriptions are unaffected. See [the compatibility protocol](../architecture/ha-state-model.md#operation-requirements-and-capability-advertisements-issue-426).
+In cluster mode the policy API therefore commits a document with a role description only while every live replica, draining ones included, advertises the `policy_role_descriptions` capability; until then the write is refused with `409` and reason `capability_not_advertised`, nothing is written, and the refusal is audited as `cluster.operation_refused`. A roster that cannot be read refuses the same write with `503`. Documents without role descriptions are unaffected. See [the compatibility protocol](../architecture/ha-state-model.md#operation-requirements-and-capability-advertisements-issue-426).
 
 ## Metadata
 
@@ -268,7 +268,7 @@ A policy installed while requests are in flight applies to the next request, wit
 
 ## Cluster and older releases
 
-Nothing rewrites a policy file from one format to the other: moving to v1 is an explicit step, an edit or a call to the [conversion endpoint](policy-api.md#converting-a-0x-policy), and a release that predates v1 refuses a v1 document outright. In cluster mode (`STATE_BACKEND=postgres`) replicas of this release read and write both formats: each advertises document formats `0..1` and the `policy_document_v1` capability on the roster. Committing a v1 document is the gated operation `policy.document_v1` (issue #243).
+Nothing rewrites a policy file from one format to the other: moving to v1 is an explicit step, an edit or a call to the [conversion endpoint](policy-api.md#converting-a-0x-policy), and a release that predates v1 refuses a v1 document outright. In cluster mode (`STATE_BACKEND=postgres`) replicas of this release read and write both formats: each advertises document formats `0..1` and the `policy_document_v1` capability on the roster. Committing a v1 document is the gated operation `policy.document_v1`.
 
 Every policy write that would commit one -- `PUT /v1{ADMIN_PREFIX}/policy`, a rollback to a v1 revision, the rule-management routes over a v1 policy (bound shadow promotion included), policy draft publication, and discovery suggestion acceptance -- first asks the cluster's operation gate, and commits only while every live replica, draining ones included, advertises the capability and a document range reaching format 1.
 

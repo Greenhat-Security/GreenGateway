@@ -5,8 +5,7 @@ policy candidate: a **publication** (one version of the policy history) or a
 **draft** (a server-side policy draft you own).
 `POST /v1{ADMIN_PREFIX}/policy/evidence` assembles it on the server from what
 the candidate's authority holds and what this gateway build recomputes from
-it, and returns it as canonical JSON (issue #243;
-[ADR-0004](adr/0004-policy-studio-authority-and-evidence.md)).
+it, and returns it as canonical JSON ([ADR-0004](adr/0004-policy-studio-authority-and-evidence.md)).
 
 A package can cover:
 

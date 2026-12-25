@@ -1,18 +1,25 @@
 # Recovery and lockout
 
-This guide says what an operator can do when nobody can administer a
-gateway, or it will not start. It first covers environment mode
+What to do when nobody can administer a gateway, or it will not start.
+
+| What happened | Go to |
+| --- | --- |
+| A policy change locked everyone out, on one gateway | [Correct the policy file](#standalone-state_backendsqlite) |
+| The same, in a cluster | [Cluster](#cluster-state_backendpostgres) |
+| The gateway is configured by a bundle | [Bundle mode](#bundle-mode) |
+| The gateway is configured in the Setup Center or with `ggctl` | [Ledger mode](#ledger-mode) |
+| The data is lost or damaged | [Restoring from a backup](#restoring-from-a-backup) |
+
+There is no recovery password and no hidden administrator. Whoever controls the
+host or the database controls the gateway.
+
+The guide first covers environment mode
 (`GATEWAY_CONFIG_SOURCE` unset or `environment`,
 [configuration.md](../configuration.md#gateway_config_source)) in both state
 backends: standalone (`STATE_BACKEND=sqlite`) and cluster
 (`STATE_BACKEND=postgres`). A gateway configured by a bundle or a ledger
 differs only in where its policy and settings are kept:
-[bundle mode](#bundle-mode) and [ledger mode](#ledger-mode).
-It is a status view of main:
-it says how admin access works, what the gateway refuses, and what an
-operator can do when admin access is lost or a gateway will not start, using
-only the commands and routes main has. It proposes no recovery credential and
-no recovery route. Each section ends with the tests that check its
+[bundle mode](#bundle-mode) and [ledger mode](#ledger-mode). Each section ends with the tests that check its
 statements, and the [last section](#not-covered-by-tests) lists the
 statements that rest on code or configuration alone.
 
@@ -75,7 +82,7 @@ before anything is published. Publishing a draft runs the same checks and is
 refused the same way; the draft is kept.
 
 **A configuration the gateway cannot start with.** A startup refusal is
-printed to standard error and the process exits unsuccessfully. On main,
+printed to standard error and the process exits unsuccessfully.
 `AUTHORITY_EVIDENCE_DURABILITY=required` refuses to start in either mode
 ([configuration.md](../configuration.md#authority_evidence_durability)), and
 that refusal exits with status `1`.

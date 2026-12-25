@@ -86,6 +86,30 @@ groups:
           summary: Gateway lifecycle has remained in drain
           runbook_url: https://github.com/Greenhat-Security/GreenGateway/blob/main/docs/deployment/operational-alerts.md#lifecycle-stalls
 
+      # A load balancer has stopped sending traffic to a replica that is neither starting nor draining.
+      - alert: GreenGatewayNotReady
+        expr: |
+          max by (job, instance, deployment_mode) (greengateway_readyz_ready{job="greengateway"} == 0)
+          and on (job, instance) (greengateway_gateway_ready{job="greengateway"} == 1)
+          and on (job, instance) (up{job="greengateway"} == 1)
+        for: 2m
+        labels: {severity: critical, owner: gateway-operations}
+        annotations:
+          summary: Gateway is running but /readyz refuses traffic
+          runbook_url: https://github.com/Greenhat-Security/GreenGateway/blob/main/docs/deployment/operational-alerts.md#not-ready-and-server-errors
+
+      # At least 20 responses in the window, so one failure on a quiet gateway does not alert.
+      - alert: GreenGatewayServerErrors
+        expr: |
+          sum by (job, instance, deployment_mode) (increase(greengateway_http_responses_total{job="greengateway",status_class="5xx"}[5m]))
+          / sum by (job, instance, deployment_mode) (increase(greengateway_http_responses_total{job="greengateway"}[5m])) > 0.05
+          and sum by (job, instance, deployment_mode) (increase(greengateway_http_responses_total{job="greengateway"}[5m])) >= 20
+        for: 5m
+        labels: {severity: warning, owner: gateway-operations}
+        annotations:
+          summary: More than 5% of responses are server errors
+          runbook_url: https://github.com/Greenhat-Security/GreenGateway/blob/main/docs/deployment/operational-alerts.md#not-ready-and-server-errors
+
       # Audit loss, flush failures and durability refusals are not suppressed during startup/drain.
       - alert: GreenGatewayAuditLoss
         expr: |

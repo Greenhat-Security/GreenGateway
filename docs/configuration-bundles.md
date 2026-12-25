@@ -1,8 +1,7 @@
 # Configuration bundles (`v1alpha1`)
 
 **Status: alpha.** This page is the reference for the
-versioned configuration bundle format and the reader that validates it (issue
-#242). The reader lives in the shared `gateway-config` crate, so the gateway and
+versioned configuration bundle format and the reader that validates it. The reader lives in the shared `gateway-config` crate, so the gateway and
 [`ggctl validate` and `ggctl doctor`](ggctl.md#validate) run the same code, and
 `ggctl` checks a bundle offline today. [`ggctl init`](ggctl.md#init) creates a
 new bundle for a deployment profile ([generated bundles](#generated-bundles)) and

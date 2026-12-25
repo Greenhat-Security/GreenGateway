@@ -7,8 +7,7 @@ destinations, before anything changes.
 active policy and a candidate -- the active policy itself, position-aware edits
 over it, a complete document you send, one of your server-side drafts, or a
 version of the policy history -- and explains each decision at the trace level
-you ask for, as written and with every shadow projected as enforced (issue
-#243, slice 10; tool and rate stage traces, isolated rate sequences and egress
+you ask for, as written and with every shadow projected as enforced (tool and rate stage traces, isolated rate sequences and egress
 cases in slice 12).
 
 A simulation is the exploratory sibling of a [policy test suite](policy-tests.md):
@@ -465,8 +464,7 @@ plus `empty_simulation`, `empty_edits`, `too_many_edits`,
   `components`, `complete`, `unavailable` when a component could not be read,
   and `digest`. The same resources give the same snapshot, so two identical
   requests report the same one.
-- `resource_freshness` is `{"status", "reasons"}`, the form suggestions use
-  (#835). After evaluation the gateway reads the snapshot again and names a
+- `resource_freshness` is `{"status", "reasons"}`, the form suggestions use. After evaluation the gateway reads the snapshot again and names a
   reason for each component that differs, in this order:
   `gateway_build_changed`, `evaluator_changed`, `configuration_changed`,
   `egress_changed`, `tools_changed`, `connections_changed`; then

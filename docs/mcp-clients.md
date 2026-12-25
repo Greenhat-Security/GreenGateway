@@ -64,7 +64,7 @@ Three different authorities are involved, and none implies another.
   {"methods": ["GET"], "path_prefix": "/v1/admin/mcp", "permission": "admin:mcp:clients:read"}
   ```
 
-- **Using the MCP endpoint** needs a principal whose roles pass the policy route for `/mcp` (whatever permission the deployment routes it to, `admin:mcp:use` in the [development policy](../dev/policy.json)) and appear in the `allowed_roles` of each tool the client should call. Give an MCP client a dedicated role that grants only that route's permission and is listed only for the tools it needs, for example:
+- **Using the MCP endpoint** needs a principal whose roles pass the policy route for `/mcp` (whatever permission the deployment routes it to, `mcp:use` in the quick start and `admin:mcp:use` in the [development policy](../dev/policy.json); the name is yours to choose) and appear in the `allowed_roles` of each tool the client should call. Give an MCP client a dedicated role that grants only that route's permission and is listed only for the tools it needs, for example:
 
   ```json
   {

@@ -33,7 +33,7 @@ with `source.mode_unavailable` and rejects an unrecognized or blank source with
 unset. Either binding, even when blank, causes `source.selector_without_mode`
 in environment mode. The Worker also refuses `AUTHORITY_EVIDENCE_DURABILITY=required`
 with `authority_evidence.activation_unevidenced`: the gateway refuses to start in
-that mode until configuration activation is evidenced (#1007), so the Worker
+that mode until configuration activation is evidenced, so the Worker
 refuses it before it starts a container that would exit.
 
 The default deploy is intentionally conservative:

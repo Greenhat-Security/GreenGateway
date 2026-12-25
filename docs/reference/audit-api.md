@@ -8,7 +8,9 @@ The admin routes behind the Logs page. For a shorter introduction, read [Audit l
 
 A reason must contain 1–64 lowercase ASCII letters, digits, or underscores; invalid values return `400 Bad Request` with `{"error":"invalid query parameter: reason"}`. The filter reads existing JSON payloads, so it requires no audit schema migration. Pair it with an `event_type` or time range to narrow searches through a large audit history.
 
-The `request_id` filter returns every event of one request: its authentication, the policy decision and the observed answer. It matches exactly, and combines and pages like `reason`. The value is the `X-Request-Id` header of the gateway's response, so a caller who reports a failure can give it to you. It must be 1 to 128 letters, digits or `-_.:/+=`, which is what the gateway accepts from callers; write `+` as `%2B`. A caller may send its own request ID, so one ID can name more than one request.
+The `request_id` filter returns every event of one request: its authentication, the policy decision and the observed answer. It matches exactly, and combines and pages like `reason`. The value is the `X-Request-Id` header of the gateway's response, so a caller who reports a failure can give it to you. It must be 1 to 128 letters, digits or `-_.:/+=`; write `+` as `%2B`. After 2.0.0-rc.3 the gateway makes this ID itself for every request. Until then, it keeps a valid ID that the caller sends, so one ID can name more than one request.
+
+The `client_request_id` filter (after 2.0.0-rc.3) finds requests by the `X-Request-Id` their caller sent. It takes the same characters, and matches only `http.request_observed` events, which keep the value as `payload.client_request_id`. To see everything about such a request, search again with the `request_id` of the event it finds. The gateway keeps the value only when the caller sent one valid header. Callers can send any value, so two requests can share one.
 
 ## Exporting events
 

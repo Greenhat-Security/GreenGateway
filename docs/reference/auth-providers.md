@@ -42,7 +42,7 @@ Claim mapping: `roles_claim`, `org_claim`, and cookie-session-only `user_id_clai
 
 Role arrays must contain only strings. String-valued role claims are split only when `roles_claim_delimiter` is set; each split piece is trimmed and empty pieces are dropped. `org_claim` is used only when it resolves to a string.
 
-Verified scopes and claims (issue #243): JWT validation also records, as policy facts and never as roles, the OAuth scopes the token's top-level `scope` and `scp` claims grant (their union, each a space-delimited string or an array of RFC 6749 scope tokens, sorted and de-duplicated; a token without either granted none), and the claims its provider's `verified_claims` allowlist names.
+Verified scopes and claims: JWT validation also records, as policy facts and never as roles, the OAuth scopes the token's top-level `scope` and `scp` claims grant (their union, each a space-delimited string or an array of RFC 6749 scope tokens, sorted and de-duplicated; a token without either granted none), and the claims its provider's `verified_claims` allowlist names.
 
 `verified_claims` is an array of at most 16 claim names or dotted paths, resolved exactly as `org_claim` is; each is trimmed, must be 1 to 256 bytes without control characters, may appear once, and may not be an identity, scope, email or credential claim (`iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, `sid`, `nonce`, `at_hash`, `c_hash`, `s_hash`, `cnf`, `scope`, `scp`, `email`, or a name containing `token`, `secret`, `passw` or `credential`); startup refuses any other entry, and refuses the member on a `cookie_session` provider, which verifies no token.
 

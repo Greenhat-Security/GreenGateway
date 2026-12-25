@@ -41,7 +41,9 @@ A request the policy refused, as `authz.denied`:
 
 The envelope has a [JSON schema](schemas/audit_event.v0.schema.json). For the fields inside `payload`, see [what each event contains](reference/audit-events.md).
 
-> **A caller can choose the request ID.** In 2.0.0-rc.3, the gateway keeps an `X-Request-Id` that the caller sends, so two requests can share one. Don't use it as proof of anything. Use `event_id` to tell events apart, and `actor` and `source_ip` to tell callers apart. If a proxy of yours sits in front, have it replace the header.
+**Request IDs.** After 2.0.0-rc.3, the gateway makes a new ID for every request, whatever the caller sends. If the caller sent its own `X-Request-Id`, that value is on the request's `http.request_observed` event as `client_request_id`. Search for it in **Logs** with **Caller's request ID**. A caller can send any value, so it proves nothing about who called.
+
+> **On 2.0.0-rc.3 and earlier, a caller can choose the request ID.** The gateway keeps the `X-Request-Id` a caller sends, so two requests can share one. Use `event_id` to tell events apart. If a proxy of yours sits in front, have it replace the header.
 
 ## Get events out
 
@@ -55,7 +57,7 @@ The envelope has a [JSON schema](schemas/audit_event.v0.schema.json). For the fi
 
 Tool arguments are not recorded, with [one exception](mcp-for-agents.md#what-agents-can-and-cannot-see). There is no built-in syslog, webhook or OpenTelemetry output for audit events. Use the file or standard output with your collector.
 
-After 2.0.0-rc.3, **Logs** explains each event in a sentence above its JSON, and keeps the applied filters in the page address, so you can share a search as a link. It also counts the refusals in the events it has loaded, and can show one row per request.
+After 2.0.0-rc.3, **Logs** explains each event in a sentence above its JSON, and keeps the applied filters in the page address, so you can share a search as a link. It also counts the refusals in the events it has loaded, ranks the callers, addresses and paths refused most, and can show one row per request.
 
 ### With a collector
 
@@ -81,7 +83,7 @@ curl -H "Authorization: Bearer $TOKEN" \
   'https://gateway.example.com/v1/admin/audit?event_type=authz.denied&from=2026-12-25T00:00:00Z&limit=500'
 ```
 
-Filters are `from`, `to`, `event_type`, `actor`, `path`, `status`, `reason` and `request_id`. All match exactly. After 2.0.0-rc.3 there is also `method`, in capitals; a `path` ending in `*` matches everything under it, such as `/orders/*`; and a parameter the gateway does not know gets `400`. In 2.0.0-rc.3 a misspelled filter is ignored, so check the names. Events come newest first. For the next page, send the `next_cursor` of the answer as `before_id`, with the same filters.
+Filters are `from`, `to`, `event_type`, `actor`, `path`, `status`, `reason` and `request_id`. All match exactly. After 2.0.0-rc.3 there is also `method`, in capitals; a `path` ending in `*` matches everything under it, such as `/orders/*`; `client_request_id` finds a request by the ID its caller sent; and a parameter the gateway does not know gets `400`. In 2.0.0-rc.3 a misspelled filter is ignored, so check the names. Events come newest first. For the next page, send the `next_cursor` of the answer as `before_id`, with the same filters.
 
 The caller needs `admin:audit:read`, or `admin:audit:stream` for the stream. Give the collector a role of its own with nothing else.
 
@@ -114,6 +116,7 @@ These are the events most teams use. [What each event contains](reference/audit-
 | --- | --- |
 | Token guessing | Many `auth.failure` events from one `source_ip` |
 | An agent out of bounds | Any `tool.invoke_rejected` for a production agent |
+| A caller over its limit | After 2.0.0-rc.3: many `http.request_observed` events with `policy_reason` `rate_limited` from one `source_ip` |
 | Probing | Many `authz.denied` events for one `actor` on different paths |
 | Policy changed outside the admin UI | Any `policy.file_reloaded` |
 | Unexpected administration | `policy.changed`, `service_token.changed` or `connection.changed` outside your change window |

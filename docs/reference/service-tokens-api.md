@@ -26,7 +26,7 @@ During a rolling upgrade, send keyed requests only to replicas that serve this r
 
 ## Retrying safely
 
-Issue and rotation take an optional `Idempotency-Key` too (issue #425): `POST /v1{ADMIN_PREFIX}/tokens` and `POST /v1{ADMIN_PREFIX}/tokens/{id}/rotate` with one header holding a fresh, lowercase, hyphenated UUIDv7. The key is bound to the action, the caller (including issuer and authentication method), the token ID for a rotation, and for an issue the requested `scopes` and `expires_at` as given; it is reserved with the change and its evidence in one transaction.
+Issue and rotation take an optional `Idempotency-Key` too: `POST /v1{ADMIN_PREFIX}/tokens` and `POST /v1{ADMIN_PREFIX}/tokens/{id}/rotate` with one header holding a fresh, lowercase, hyphenated UUIDv7. The key is bound to the action, the caller (including issuer and authentication method), the token ID for a rotation, and for an issue the requested `scopes` and `expires_at` as given; it is reserved with the change and its evidence in one transaction.
 
 The first response is the usual one, with the plaintext token. An exact retry with the same key, caller and request is answered `200` with `Cache-Control: no-store` and the receipt `{operation_id, operation, resource_id, revision, committed_at, secret_returned: false}`, where `resource_id` is the token ID; it never carries the plaintext, which was returned once and is not stored, and it changes nothing and emits no audit event.
 
