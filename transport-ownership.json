@@ -17807,7 +17807,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::admin_observability::audit_integrity_endpoint#1",
-      "sha256": "eafdc41fce0fc112cf14f330822f708c6ad1a893cacf7dcd87076d87115fbbfb",
+      "sha256": "03f15b437df626d3bab24492ca2ecd3f1af24af92c39ffb7242675d48f50c1dd",
       "owner": "GreenGateway maintainers",
       "purpose": "Checks the standalone audit log against its tamper-evident chain (ADR-0011) through a read-only SQLite connection to the configured local audit file; opens no network connection."
     },
