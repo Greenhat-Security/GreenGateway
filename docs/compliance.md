@@ -32,7 +32,7 @@ Start the [quick start](../README.md#quick-start) with approval turned on. In Po
 POLICY_APPROVAL_REQUIRED=true docker compose -f docker-compose.quickstart.yml run --rm demo
 ```
 
-1. Sign in at http://localhost:8080/admin with the token it prints, and save a new rule. The gateway holds it and files a request.
+1. Sign in at http://localhost:8080/admin with the token it prints, and save a new rule. After 2.0.0-rc.3 the editor asks you to confirm it first. The gateway holds it and files a request.
 2. Print a token for a second person:
 
    ```sh
@@ -51,6 +51,7 @@ POLICY_APPROVAL_REQUIRED=true docker compose -f docker-compose.quickstart.yml ru
 | Who asked for a change and who approved it | The `approval` part of the same event |
 | Refused requests in a period | **Logs**, event type `authz.denied`, then **Export** |
 | What each version changed, and who approved it | **History**, after 2.0.0-rc.3 |
+| What each role may do, for an access review | **Roles**, then **Download as CSV**, after 2.0.0-rc.3 |
 | Who has used the gateway | **Identities** |
 | Service tokens and their scopes | **Tokens** |
 | What a policy version decides for a set of test cases | A [policy evidence package](policy-evidence.md), which can be signed |
@@ -61,6 +62,6 @@ An export stops at 20,000 events and says so when there are more. For more, narr
 
 - **Changes made on the host.** Someone who can edit the policy file or the settings needs no approval. The file change is recorded as `policy.file_reloaded`, without a name.
 - **Tamper evidence.** The audit log is not signed or chained. That is why you ship it elsewhere.
-- **Who holds which role.** Your identity provider knows. Review access there.
+- **Who holds which role.** The gateway knows what a role may do, and your identity provider knows who has it. An access review needs both.
 - **People with two accounts.** Someone with accounts at two of your identity providers counts as two people for approval.
 - **A service level or support contract.** Version 2.0 is a [release candidate](../README.md#project-status).
