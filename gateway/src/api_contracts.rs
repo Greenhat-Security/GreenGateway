@@ -864,6 +864,10 @@ pub(super) struct RulePatch {
     /// Sets or clears the rule's `case_insensitive`. The policy's own
     /// validation refuses `true` on anything but a deny rule on a path.
     pub(super) case_insensitive: Option<bool>,
+    /// Replaces the rule's name, description, owner, status and tags. A
+    /// value with no member set clears them. Policy v1 only: the policy's
+    /// own validation refuses metadata on a 0.x document.
+    pub(super) metadata: Option<gateway_config::rbac::element_metadata::ElementMetadata>,
     pub(super) principal: Option<rbac::PrincipalMatcher>,
     pub(super) action: Option<rbac::RuleAction>,
     /// Present only when this patch promotes or disables a shadow rule from
@@ -2200,6 +2204,7 @@ impl RulePatch {
             && self.path.is_none()
             && self.tool_name.is_none()
             && self.case_insensitive.is_none()
+            && self.metadata.is_none()
             && self.principal.is_none()
             && self.action.is_none()
     }

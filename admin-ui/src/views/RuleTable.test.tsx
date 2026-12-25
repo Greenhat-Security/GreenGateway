@@ -135,6 +135,30 @@ describe('RuleTable', () => {
     expect(screen.getByText('Deny').className).toContain('danger');
   });
 
+  it('shows a named rule by its name, with its id, owner and reason beneath', async () => {
+    vi.stubGlobal(
+      'fetch',
+      policyFetchMock({
+        policy: policyDocument({
+          schema_version: '1.0.0',
+          rules: [
+            rule({
+              id: 'rule-0',
+              metadata: { name: 'Block exports', owner: 'platform', description: 'March review' },
+            }),
+            rule({ id: 'plain-rule' }),
+          ],
+        }),
+      }).fetch,
+    );
+    renderRuleTable();
+    const named = await screen.findByRole('link', { name: 'Edit rule rule-0' });
+    expect(named.textContent).toBe('Block exports');
+    expect(named.parentElement?.textContent).toContain('rule-0, owned by platform');
+    expect(named.parentElement?.textContent).toContain('March review');
+    expect(screen.getByRole('link', { name: 'Edit rule plain-rule' }).textContent).toBe('plain-rule');
+  });
+
   it('lists the routes that let traffic through when the policy has no rules', async () => {
     vi.stubGlobal('fetch', policyFetchMock({policy: policyDocument({
       enforcement_mode: 'enforce',

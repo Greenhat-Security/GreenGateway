@@ -88,6 +88,8 @@ export type PolicyRulePatch = {
   methods?: string[];
   path?: string | null;
   case_insensitive?: boolean;
+  /** Policy v1 only. An empty object clears the rule's metadata. */
+  metadata?: unknown;
   tool_name?: string | null;
   principal?: PrincipalMatcher;
   action?: PolicyRuleAction;

@@ -17063,6 +17063,9 @@
             ],
             "description": "Whether the path's literal segments ignore ASCII letter case. Only a deny rule on a path may have it true."
           },
+          "metadata": {
+            "description": "Replaces the rule's name, description, owner, status and tags: the `element_metadata` definition of [policy.v1](../schemas/policy.v1.schema.json). An empty object clears them. Policy v1 only. Never evaluated."
+          },
           "principal": {
             "description": "The `principal_matcher` definition of [policy.v1](../schemas/policy.v1.schema.json)."
           },
