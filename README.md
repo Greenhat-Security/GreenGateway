@@ -147,4 +147,4 @@ AUDIT_SQLITE_PATH=target/dev-audit.sqlite cargo run -p gateway
 
 ## License
 
-[Apache 2.0](LICENSE). Built by [Greenhat Security](https://github.com/Greenhat-Security).
+[Apache 2.0](LICENSE), with [third-party packages](THIRD_PARTY_LICENSES.md) under their own licenses. Built by [Greenhat Security](https://github.com/Greenhat-Security).
