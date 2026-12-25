@@ -2046,7 +2046,11 @@ pub async fn rbac_middleware(
         let principal = req.extensions().get::<auth::Principal>().cloned();
         let receipt = emit_denied(&state, &context, principal.as_ref(), "unsafe_path", None);
         return RecordedRefusal::forbidden(&state.audit, receipt, "unsafe_path")
-            .explained_to(proxy_context.is_some())
+            .explained_to(
+                req.extensions()
+                    .get::<ProxyRouteObservationContext>()
+                    .is_some(),
+            )
             .answer()
             .await;
     }
@@ -2337,7 +2341,10 @@ impl RecordedRefusal {
     /// Tells the caller of a protected API route why an unsafe path was
     /// refused: the refusal is about the shape of their own request, and
     /// names no route, role or permission. The gateway's own routes keep the
-    /// bare body their published contract gives.
+    /// bare body their published contract gives. `proxied` is whether the
+    /// request carries a `ProxyRouteObservationContext`, which every request
+    /// the proxy would take has; the authorization context is there only for
+    /// a route that names a host.
     fn explained_to(mut self, proxied: bool) -> Self {
         if proxied && self.decision.reason == "unsafe_path" {
             self.response = unsafe_path_forbidden();
@@ -2513,7 +2520,7 @@ pub(crate) fn refuse_unevaluated(
     let receipt = emit_denial_event(audit, &context, principal, reason, None, AUTHZ_DENIED);
     RecordedRefusal::forbidden(audit, receipt, reason).explained_to(
         req.extensions()
-            .get::<ProxyRouteAuthorizationContext>()
+            .get::<ProxyRouteObservationContext>()
             .is_some(),
     )
 }
