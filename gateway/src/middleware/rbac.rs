@@ -1782,6 +1782,11 @@ async fn reload_policy_file_and_audit(
                         "previous_roles": before.roles.len(),
                         "previous_routes": before.routes.len(),
                         "previous_rules": before.rules.len(),
+                        // What the edit changed: nobody is named on this
+                        // record, so the change itself has to be.
+                        "changes": crate::policy_change_detail::policy_change_detail(
+                            &before, &after,
+                        ),
                     }),
                 ));
             }

@@ -737,6 +737,7 @@ pub(super) fn policy_change_payload(before: &rbac::Policy, after: &rbac::Policy)
         "before": policy_audit_summary(before),
         "after": policy_audit_summary(after),
         "changed_sections": changed_policy_sections(before, after),
+        "changes": crate::policy_change_detail::policy_change_detail(before, after),
     })
 }
 

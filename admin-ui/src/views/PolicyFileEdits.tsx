@@ -1,3 +1,4 @@
+import { policyChangeSentence } from '../lib/policyChangeDetail';
 import { useEffect, useState } from 'react';
 
 import { type AuditEvent, emptyAuditFilters, fetchAuditEvents } from '../lib/audit';
@@ -35,7 +36,7 @@ export function fileEditSentence(event: AuditEvent): string {
   ) {
     parts.push(`default ${p.previous_default_action} to ${p.default_action}`);
   }
-  return `The policy in force was replaced from the file${parts.length > 0 ? `: ${parts.join(', ')}` : ''}.`;
+  return `The policy in force was replaced from the file${parts.length > 0 ? `: ${parts.join(', ')}` : ''}.${policyChangeSentence(p.changes)}`;
 }
 
 /**

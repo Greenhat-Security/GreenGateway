@@ -1,4 +1,5 @@
 import type { AuditEvent } from './audit';
+import { policyChangeSentence } from './policyChangeDetail';
 
 const REASONS: Readonly<Record<string, string>> = {
   missing_permission: 'no role of the caller holds the permission this route requires',
@@ -74,9 +75,9 @@ export function summarizeAuditEvent(event: AuditEvent): string | null {
         Array.isArray(p.changed_sections) && p.changed_sections.length > 0
           ? ` (${p.changed_sections.join(', ')})`
           : ''
-      }. Policy history shows what changed.`;
+      }.${policyChangeSentence(p.changes)} Policy history shows what changed.`;
     case 'policy.file_reloaded':
-      return 'The policy file on disk changed and the gateway loaded it.';
+      return `The policy file on disk changed and the gateway loaded it.${policyChangeSentence(p.changes)}`;
     case 'policy.file_reload_failed':
       return `The policy file on disk changed but was refused${because}. The earlier policy is still live.`;
     case 'policy.approval_requested':
