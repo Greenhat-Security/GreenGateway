@@ -9,6 +9,11 @@ import {
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
+// These specs cover every view and section, which the simple view hides.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('greengateway_policy_studio_show_all', '1'));
+});
+
 // The Policy Studio against two real cluster-mode gateways sharing one
 // PostgreSQL database (tests/fixtures/policy-studio-cluster-live-server.mjs).
 // The browser always drives the Studio replica `a` embeds and serves; replica

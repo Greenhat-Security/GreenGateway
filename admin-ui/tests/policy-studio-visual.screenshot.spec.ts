@@ -4,6 +4,11 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { routeStudio, routeWorkbench, STUDIO_DRAFT_ID, WORKBENCH_DRAFT_ID } from './fixtures/policy-studio-mocks';
 
+// These specs cover every view and section, which the simple view hides.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('greengateway_policy_studio_show_all', '1'));
+});
+
 // Visual and accessibility-tree regression gates for the Policy Studio (#243
 // item 22). Each state is compared with a committed baseline: its pixels
 // (__screenshots__/*.png) and what a screen reader is given, the roles, names,
@@ -79,6 +84,17 @@ test.describe('Policy Studio baselines (#243 item 22)', () => {
     await expect(page.getByLabel('Path pattern')).toBeVisible();
     await expectLooksLikeBaseline(page, 'edit-rules');
     await expectReadsLikeBaseline(page, 'edit-rules');
+  });
+
+  test('rule editor in the simple view', async ({ page }) => {
+    // Registered after the file's own script, so this value is the one read.
+    await page.addInitScript(() => localStorage.removeItem('greengateway_policy_studio_show_all'));
+    await openWorkbench(page);
+    await page.getByRole('tab', { name: /^HTTP and MCP rules/ }).click();
+    await expect(page.getByLabel('Path pattern')).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Evidence', exact: true })).toHaveCount(0);
+    await expectLooksLikeBaseline(page, 'edit-rules-simple');
+    await expectReadsLikeBaseline(page, 'edit-rules-simple');
   });
 
   test('rule editor with a gateway diagnostic', async ({ page }) => {

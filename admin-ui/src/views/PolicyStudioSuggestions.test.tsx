@@ -7,7 +7,7 @@ import {
   within,
 } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { clearMemoryToken } from '../lib/auth';
 import { releaseHeldPolicyEdits } from './policy-studio/heldEdits';
@@ -26,6 +26,11 @@ const SIMULATE = 'admin:policy:simulate';
 const ANALYZE = 'admin:policy:analyze';
 const ALL = [READ, WRITE, SUGGESTIONS_READ, SUGGESTIONS_WRITE, SIMULATE, ANALYZE];
 const WAIT = { timeout: 4000 };
+
+// These tests cover every view and section, which the simple view hides.
+beforeEach(() => {
+  window.localStorage.setItem('greengateway_policy_studio_show_all', '1');
+});
 
 afterEach(() => {
   cleanup();

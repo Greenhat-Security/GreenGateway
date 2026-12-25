@@ -11,6 +11,11 @@ import { readFile } from 'node:fs/promises';
 
 import { expectStudioAccessible, tabTo } from './fixtures/accessibility';
 
+// These specs cover every view and section, which the simple view hides.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('greengateway_policy_studio_show_all', '1'));
+});
+
 // The Policy Studio workbench against a real standalone gateway
 // (tests/fixtures/policy-studio-live-server.mjs), driving the admin UI the
 // gateway embeds and serves on its own origin. The gateway was built from

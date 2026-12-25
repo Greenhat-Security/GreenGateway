@@ -1,0 +1,143 @@
+- main:
+  - region "Policy Studio":
+    - heading "Policy Studio" [level=2]
+    - text: Draft saved
+    - button "Show all tools"
+    - text: "Showing what most edits need: Edit and Simulate, and roles, routes, rules and tools. Testing, impact, evidence, identity mappings, rate limits, egress and the JSON source are under “Show all tools”."
+    - navigation "Rules workspace":
+      - link "Rulebase":
+        - /url: /admin/rules
+      - link "Builder":
+        - /url: /admin/policy/rules/editor
+      - link "Studio":
+        - /url: /admin/policy/studio
+      - link "Shadow review":
+        - /url: /admin/policy/shadow-review
+      - link "Approvals":
+        - /url: /admin/policy/approvals
+      - link "History":
+        - /url: /admin/policy/history
+    - status
+    - region "Your drafts":
+      - heading "Your drafts" [level=3]
+      - text: 1 of 8
+      - paragraph: Drafts are kept on the gateway, visible only to you, and expire 24 hours after their last save. Editing one changes nothing live; only publishing does.
+      - list "Your policy drafts":
+        - listitem:
+          - code: pd_dddddddddddddddddddddddddddddddd
+          - text: Open Revision 2, saved
+          - time: 2026-10-28 09:30:00 UTC
+          - text: ", expires"
+          - time: 2026-10-29 09:30:00 UTC
+          - button "Open draft pd_dddddddddddddddddddddddddddddddd" [disabled]: Open now
+      - button "New draft from live policy"
+      - paragraph: Copies the live policy into a new draft pinned to its current revision.
+    - tablist "Policy Studio views":
+      - tab "Edit" [selected]
+      - tab "Simulate"
+    - tabpanel "Edit":
+      - paragraph: You are editing a private draft of the live policy. Nothing changes for callers until you publish it.
+      - button "Save draft" [disabled]
+      - button "Discard edits" [disabled]
+      - button "Rebase onto live policy" [disabled]
+      - button "Publish draft"
+      - button "Delete draft"
+      - tablist "Policy sections":
+        - tab "Overview, 1 problem": Overview
+        - tab "Roles"
+        - tab "Routes"
+        - tab "HTTP and MCP rules" [selected]
+        - tab "Tools"
+      - tabpanel "HTTP and MCP rules":
+        - paragraph: HTTP path rules and MCP tool-name rules are each evaluated top to bottom; the first match of its kind wins. A disabled rule is skipped as if it were absent.
+        - article "#1 watch-billing-exports":
+          - heading "#1 watch-billing-exports" [level=4]
+          - text: Enabled
+          - button "Move rule watch-billing-exports up" [disabled]: Up
+          - button "Move rule watch-billing-exports down" [disabled]: Down
+          - button "Remove rule watch-billing-exports": Remove
+          - text: Id
+          - textbox "Id":
+            - /placeholder: allow-billing-read
+            - text: watch-billing-exports
+          - checkbox "Enabled" [checked]
+          - text: Enabled
+          - group "Rule target":
+            - text: Rule target
+            - radio "HTTP path Inbound requests and rendered tool HTTP operations." [checked]
+            - text: HTTP path Inbound requests and rendered tool HTTP operations.
+            - radio "MCP tool MCP tool calls with this exact name."
+            - text: MCP tool MCP tool calls with this exact name.
+          - text: Methods
+          - combobox "Methods"
+          - button "Add to Methods" [disabled]: Add
+          - group "Methods values":
+            - text: GET
+            - button "Remove GET from Methods": x
+          - text: Path pattern
+          - textbox "Path pattern":
+            - /placeholder: "/api/users/{id}"
+            - text: /billing/exports/**
+          - paragraph: "Segment-based and anchored: * is one segment, ** zero or more, {name} one named segment."
+          - group "Principal constraints":
+            - text: Principal constraints
+            - paragraph: Leave a list empty to match any value.
+            - text: Roles
+            - combobox "Roles"
+            - button "Add to Roles" [disabled]: Add
+            - group "Roles values": Any role
+            - text: Issuers
+            - textbox "Issuers":
+              - /placeholder: https://idp.example/
+            - button "Add to Issuers" [disabled]: Add
+            - group "Issuers values": Any issuer
+            - group "Auth methods":
+              - text: Auth methods
+              - checkbox "Bearer token"
+              - text: Bearer token
+              - checkbox "Session cookie"
+              - text: Session cookie
+              - checkbox "Service token"
+              - text: Service token
+              - checkbox "Client certificate"
+              - text: Client certificate
+              - paragraph: Leave every method unchecked for any auth method.
+            - text: Principal ids
+            - textbox "Principal ids":
+              - /placeholder: user-123
+            - button "Add to Principal ids" [disabled]: Add
+            - group "Principal ids values": Any principal id
+          - group "Additional policy condition":
+            - text: Additional policy condition
+            - paragraph: This rule has no additional condition.
+            - button "Add source network condition"
+            - button "Add time window condition"
+          - group "Action":
+            - text: Action
+            - radio "Allow Forward matching requests."
+            - text: Allow Forward matching requests.
+            - radio "Deny Reject matching requests."
+            - text: Deny Reject matching requests.
+            - radio "Shadow Only record what a deny would do. The request is decided by the rest of the policy." [checked]
+            - text: Shadow Only record what a deny would do. The request is decided by the rest of the policy.
+          - group: Name, owner and tags
+        - button "Add rule"
+      - complementary "Validation and changes":
+        - region "Diagnostics":
+          - heading "Diagnostics" [level=3]
+          - status: Valid, with 1 risk.
+          - list "Policy diagnostics":
+            - listitem:
+              - text: Risk
+              - code: default_action_allow
+              - paragraph: Requests that no rule or route matches are allowed.
+              - paragraph: Set default_action to deny and add routes for what should be reachable.
+              - paragraph:
+                - text: At
+                - code: /default_action
+                - text: .
+              - 'button "Show in editor: /default_action"': Show in editor
+          - button "Validate again"
+        - region "Changes":
+          - heading "Changes" [level=3]
+          - paragraph: No changes yet. This draft is the same as the live policy.
