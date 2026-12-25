@@ -391,7 +391,24 @@ pub async fn observation_middleware(
 
     let response = next.run(req).await;
     let status = response.status().as_u16();
-    let latency_ms = duration_millis(start.elapsed());
+    let rate_limited = response
+        .extensions()
+        .get::<crate::middleware::rate_limit::RateLimited>()
+        .is_some();
+    let elapsed = start.elapsed();
+    let latency_ms = duration_millis(elapsed);
+    let status_class = crate::metrics::status_class_label(status);
+    ::metrics::counter!(
+        crate::metrics::HTTP_RESPONSES_TOTAL,
+        "method" => crate::metrics::method_label(&method),
+        "status_class" => status_class,
+    )
+    .increment(1);
+    ::metrics::histogram!(
+        crate::metrics::HTTP_REQUEST_DURATION_SECONDS,
+        "status_class" => status_class,
+    )
+    .record(elapsed.as_secs_f64());
     let auth_outcome = response.extensions().get::<AuthOutcome>();
     let policy_decision = response.extensions().get::<PolicyDecision>();
     let upstream_outcome = response.extensions().get::<UpstreamOutcome>();
@@ -447,6 +464,7 @@ pub async fn observation_middleware(
             method: &method,
             path: &path,
             status,
+            rate_limited,
             latency_ms,
             auth_outcome,
             policy_decision,
@@ -471,6 +489,8 @@ struct ObservationPayloadInput<'a> {
     method: &'a str,
     path: &'a str,
     status: u16,
+    /// The gateway's own rate limiter refused the request.
+    rate_limited: bool,
     latency_ms: u64,
     auth_outcome: Option<&'a AuthOutcome>,
     policy_decision: Option<&'a PolicyDecision>,
@@ -525,6 +545,15 @@ fn observation_payload(input: ObservationPayloadInput<'_>) -> Value {
         }
         if let Some(path_prefix) = route.route_path_prefix.as_deref() {
             payload.insert("upstream_route_path_prefix".to_owned(), json!(path_prefix));
+        }
+    }
+
+    if input.rate_limited {
+        // The limiter runs before sign-in, so the record names no caller.
+        // The reason is searchable like any other refusal reason.
+        payload.insert("rate_limited".to_owned(), json!(true));
+        if input.policy_decision.is_none() {
+            payload.insert("policy_reason".to_owned(), json!("rate_limited"));
         }
     }
 
@@ -1846,6 +1875,33 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let event = one_observation_event(&capture).await;
         assert!(event.payload.get("payload_shape").is_none());
+    }
+
+    #[test]
+    fn a_request_the_rate_limiter_refused_records_why() {
+        let input = |rate_limited| ObservationPayloadInput {
+            method: "GET",
+            path: "/orders",
+            status: 429,
+            rate_limited,
+            latency_ms: 0,
+            auth_outcome: None,
+            policy_decision: None,
+            upstream_outcome: None,
+            routing_context_known: false,
+            request_host: None,
+            upstream_route: None,
+            payload_shape: None,
+            body_capture_status: None,
+            schema_mismatch: None,
+        };
+        let limited = observation_payload(input(true));
+        assert_eq!(limited["rate_limited"], json!(true));
+        assert_eq!(limited["policy_reason"], json!("rate_limited"));
+        // A 429 an upstream answered is not the limiter's.
+        let upstream = observation_payload(input(false));
+        assert!(upstream.get("rate_limited").is_none());
+        assert!(upstream.get("policy_reason").is_none());
     }
 
     #[test]

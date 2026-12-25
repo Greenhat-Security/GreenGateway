@@ -12630,6 +12630,7 @@
           "eligible_endpoints",
           "total_endpoints",
           "ready",
+          "health_checked",
           "endpoints"
         ],
         "properties": {
@@ -12654,6 +12655,10 @@
           },
           "ready": {
             "description": "false only when the pool is required for readiness and has fewer eligible endpoints than minimum_healthy.",
+            "type": "boolean"
+          },
+          "health_checked": {
+            "description": "false when the pool has no health_check. Nothing then probes its endpoints or takes a failing one out of rotation, so eligible_endpoints and each endpoint's state say nothing about whether the upstream answers.",
             "type": "boolean"
           },
           "endpoints": {

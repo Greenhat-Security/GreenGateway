@@ -359,6 +359,7 @@ pub(super) async fn readyz(State(state): State<Arc<AppState>>) -> Response {
         state.proxy.as_ref(),
     )
     .await;
+    ::metrics::gauge!(crate::metrics::READYZ_READY).set(if reason.is_none() { 1.0 } else { 0.0 });
     let response = match reason {
         Some(reason) => (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -392,6 +393,17 @@ pub(super) async fn version(State(state): State<Arc<AppState>>) -> Json<VersionR
 pub(super) async fn metrics_endpoint(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     record_request("/metrics");
     publish_scrape_gauges(&state);
+    // The same answer `/readyz` would give, so the gauge is current at every
+    // scrape even where nothing probes readiness.
+    let blocked = readiness_blocked_reason(
+        &state.lifecycle,
+        state.cluster_readiness.as_ref(),
+        state.readiness_probe.as_ref(),
+        state.standalone_storage_readiness.as_ref(),
+        state.proxy.as_ref(),
+    )
+    .await;
+    ::metrics::gauge!(crate::metrics::READYZ_READY).set(if blocked.is_none() { 1.0 } else { 0.0 });
     operational_response((
         [(
             header::CONTENT_TYPE,

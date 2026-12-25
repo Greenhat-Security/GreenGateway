@@ -97,6 +97,22 @@ fn finding(
 }
 
 #[test]
+fn a_key_close_to_a_setting_is_pointed_at_by_line_and_never_echoed() {
+    let file = EnvFixture::new(&format!("{}POLICY_FLIE=/srv/{CANARY}.json\n", accepted()));
+    let (exit, captured) = run(&["validate", "--env", file.path()]);
+    assert_eq!(exit, Exit::Success, "{}", captured.stderr());
+    assert!(
+        captured
+            .stdout()
+            .contains("  check line 9: its key is not a setting, and is close to POLICY_FILE\n"),
+        "{}",
+        captured.stdout()
+    );
+    assert!(!captured.stdout().contains("POLICY_FLIE"));
+    assert_no_canary(&captured);
+}
+
+#[test]
 fn a_valid_file_exits_0_and_names_only_the_settings_it_sets() {
     let file = EnvFixture::new(&accepted());
     let (exit, captured) = run(&["validate", "--env", file.path()]);

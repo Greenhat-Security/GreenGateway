@@ -1,3 +1,5 @@
+import { hasAdminPermission, useAdminCapabilities } from '../lib/adminCapabilities';
+import { PolicyFileEdits } from './PolicyFileEdits';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -47,6 +49,12 @@ type RollbackReview = Readonly<{
 const HISTORY_PAGE_SIZE = 20;
 const POLICY_CHANGED_MESSAGE =
   'Policy changed since this page loaded — refresh and retry.';
+
+/** Asks who is signed in only here, so the page's own loading stays as it was. */
+function PolicyFileEditsForReader() {
+  const capabilities = useAdminCapabilities();
+  return <PolicyFileEdits canReadAudit={hasAdminPermission(capabilities, 'admin:audit:read')} />;
+}
 
 export function PolicyHistoryView() {
   const [versions, setVersions] = useState<PolicyVersion[]>([]);
@@ -250,6 +258,7 @@ export function PolicyHistoryView() {
         <RuleWorkspaceNav />
 
         {loadError ? <HistoryLoadErrorMessage error={loadError} /> : null}
+        <PolicyFileEditsForReader />
         {showWritePermissionNotice ? <PolicyWritePermissionNotice /> : null}
         {rollbackError ? <RollbackErrorMessage error={rollbackError} /> : null}
         {rollbackNotice ? (
@@ -272,7 +281,7 @@ export function PolicyHistoryView() {
         {!isLoading && versions.length === 0 && !loadError ? (
           <div className="empty-state">
             {baseline !== null
-              ? 'Nobody has changed the policy yet. The first change will appear here as version 1.'
+              ? 'Nobody has changed the policy through the gateway yet. The first change made here will appear as version 1.'
               : 'No policy versions have been recorded.'}
           </div>
         ) : null}
@@ -385,10 +394,23 @@ function PolicyHistoryEntry({
             <dd>{utcTime(version.created_at)}</dd>
           </div>
           {version.diff_summary.action === 'policy_approval_published' &&
+          version.diff_summary.requested_by ? (
+            <div>
+              <dt>Requested by</dt>
+              <dd>{version.diff_summary.requested_by.subject}</dd>
+            </div>
+          ) : null}
+          {version.diff_summary.action === 'policy_approval_published' &&
           version.diff_summary.approved_by ? (
             <div>
               <dt>Approved by</dt>
-              <dd>{version.diff_summary.approved_by.subject}</dd>
+              <dd>
+                <span>{version.diff_summary.approved_by.subject}</span>{' '}
+                <span className="rule-hint">
+                  at {utcTime(version.created_at)}: a change is published the moment it is
+                  approved
+                </span>
+              </dd>
             </div>
           ) : null}
         </dl>

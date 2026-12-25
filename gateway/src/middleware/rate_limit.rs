@@ -1056,6 +1056,12 @@ fn retry_after_seconds(requests_per_second: f64) -> u64 {
     }
 }
 
+/// Marks a 429 the rate limiter itself answered, so the request record can
+/// say why the request was refused. Never inferred from the status alone: an
+/// upstream may answer 429 too.
+#[derive(Clone, Copy)]
+pub(crate) struct RateLimited;
+
 fn too_many_requests(requests_per_second: f64) -> Response {
     let mut response = (
         StatusCode::TOO_MANY_REQUESTS,
@@ -1064,6 +1070,7 @@ fn too_many_requests(requests_per_second: f64) -> Response {
         }),
     )
         .into_response();
+    response.extensions_mut().insert(RateLimited);
     response.headers_mut().insert(
         axum::http::header::RETRY_AFTER,
         axum::http::HeaderValue::from(retry_after_seconds(requests_per_second)),
@@ -1688,6 +1695,8 @@ mod tests {
         assert!(response
             .headers()
             .contains_key(axum::http::header::RETRY_AFTER));
+        // The request record reads this to say the limiter refused it.
+        assert!(response.extensions().get::<RateLimited>().is_some());
         assert_eq!(retry_after_seconds(50.0), 1);
         assert_eq!(retry_after_seconds(0.2), 5);
         assert_eq!(retry_after_seconds(0.0), 3600);

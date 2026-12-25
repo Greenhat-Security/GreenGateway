@@ -281,6 +281,47 @@ describe('policy studio section editors', () => {
     });
   });
 
+  it('keeps every role card in place while a name is typed across the sort order', () => {
+    const latest = renderSection(RolesSection, {
+      roles: { reader: { permissions: ['r'] }, role: { permissions: [] }, admin: { permissions: ['*'] } },
+    });
+    // Cards start in name order: admin, reader, role. Type a name for the last one that sorts first.
+    const fieldAt = (index: number) => (screen.getAllByLabelText('Role name') as HTMLInputElement[])[index];
+    for (const typed of ['a', 'a-', 'a-b', 'a-bo', 'a-bot']) {
+      fireEvent.change(fieldAt(2), { target: { value: typed } });
+    }
+    expect(latest().roles).toEqual({
+      reader: { permissions: ['r'] },
+      'a-bot': { permissions: [] },
+      admin: { permissions: ['*'] },
+    });
+    expect(fieldAt(0).value).toBe('admin');
+    expect(fieldAt(1).value).toBe('reader');
+    expect(fieldAt(2).value).toBe('a-bot');
+  });
+
+  it('warns when a route asks for a permission no role names', () => {
+    const routes = [
+      { path_prefix: '/billing', permission: 'biling:read' },
+      { path_prefix: '/ok', permission: 'billing:read' },
+    ];
+    renderSection(RoutesSection, {
+      roles: { billing: { permissions: ['billing:read'] } },
+      routes,
+    });
+    const refused = screen.getAllByText(/so every request to this\s+route is refused/);
+    expect(refused).toHaveLength(1);
+    expect(refused[0].textContent).toContain('biling:read');
+    cleanup();
+
+    // A role that holds everything still gets through, which hides a misspelling.
+    renderSection(RoutesSection, {
+      roles: { billing: { permissions: ['billing:read'] }, admin: { permissions: ['*'] } },
+      routes,
+    });
+    expect(screen.getAllByText(/Only a role that holds\s+every permission/)).toHaveLength(1);
+  });
+
   it('renames a role in place and never merges two roles', () => {
     const latest = renderSection(RolesSection, {
       roles: { admin: { permissions: ['a'] }, support: { permissions: ['s'] } },

@@ -91,6 +91,31 @@ describe('capability inventory API client', () => {
     });
   });
 
+  it('reads a tool whose body takes only the arguments no path or query mapping used', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          jsonResponse(200, {
+            ...capabilitySummary(),
+            input_json_schema: { type: 'object' },
+            mapping: {
+              type: 'http',
+              method: 'POST',
+              path_template: '/tickets/{id}',
+              query_params: [],
+              body: { mode: 'body_args_json' },
+            },
+            actions: capabilityActions(),
+          }),
+        ),
+      ),
+    );
+
+    const result = await getCapability('cap_abc');
+    expect(result.value.mapping).toMatchObject({ body: { mode: 'body_args_json' } });
+  });
+
   it('projects list and detail responses onto fresh safe DTOs', async () => {
     const canary = 'UNEXPECTED_CAPABILITY_RESPONSE_CANARY';
     const summary = {

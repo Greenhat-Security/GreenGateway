@@ -269,6 +269,15 @@ export function RuleEditor() {
     () => JSON.stringify(candidateRule),
     [candidateRule],
   );
+  // An allow rule cannot add a tool: only the policy's `tools` member makes one callable.
+  const unnamedTool = useMemo(() => {
+    const tool = candidateRule.tool_name?.trim();
+    if (!policy || !tool || candidateRule.action !== 'allow') return null;
+    const named = policy.tools;
+    const known = typeof named === 'object' && named !== null && !Array.isArray(named) && tool in named;
+    return known ? null : tool;
+  }, [candidateRule, policy]);
+
   const matcherError = validateMatcher(form);
   const matcherValue =
     form.matcherType === 'tool' ? form.toolName.trim() : form.path.trim();
@@ -826,6 +835,15 @@ export function RuleEditor() {
               </section>
 
               {caseGap ? <PathCaseWarning gap={caseGap} /> : null}
+              {unnamedTool ? (
+                <div className="alert warning" role="status">
+                  <strong>This rule will not let anyone call {unnamedTool} yet.</strong> The
+                  policy does not name that tool, and a tool the policy does not name is refused
+                  for everyone as “not defined”. Add it under <strong>Tools</strong> in{' '}
+                  <Link to="/policy/studio">Policy Studio</Link> with the roles that may call it;
+                  a rule can then narrow who gets through.
+                </div>
+              ) : null}
 
               <RuleLogicSummary rule={candidateRule} />
               {candidateRule.conditions != null && requestedRuleId !== null ? (

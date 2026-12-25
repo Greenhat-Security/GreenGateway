@@ -70,10 +70,32 @@ describe('IdentitiesView', () => {
     expect(screen.getByText('Service token').className).toContain('badge');
     expect(screen.getByText('3 requests')).toBeTruthy();
     expect(screen.getAllByText('Not set')).toHaveLength(2);
-    expect(screen.getAllByText('—')).toHaveLength(2);
+    // Roles come from the audit log, which this reader may not open.
+    expect(screen.getAllByText('Not shown')).toHaveLength(2);
     expect(
       screen.getByText('2 principals, plus 7 anonymous/failed requests'),
     ).toBeTruthy();
+  });
+
+  it('shows the roles each identity carried on its last logged request', async () => {
+    vi.stubGlobal(
+      'fetch',
+      principalsFetchMock({
+        permissions: ['admin:principals:read', 'admin:audit:read'],
+        page: principalPage({
+          principals: [
+            principalRecord({ subject: 'alice', issuer: 'https://idp.example' }),
+            principalRecord({ subject: 'bob', issuer: 'https://idp.example' }),
+          ],
+        }),
+      }).fetch,
+    );
+
+    renderIdentitiesView();
+
+    expect(await screen.findByText('admin')).toBeTruthy();
+    expect(screen.getByText('reader')).toBeTruthy();
+    expect(await screen.findByText('None recorded')).toBeTruthy();
   });
 
   it('refetches with issuer and principal type filters', async () => {
@@ -282,6 +304,23 @@ function principalsFetchMock({
 
     if (url.pathname === '/v1/admin/capabilities' && !init?.method) {
       return Promise.resolve(jsonResponse(200, { permissions }));
+    }
+
+    if (url.pathname === '/v1/admin/audit' && !init?.method) {
+      const actor = url.searchParams.get('actor');
+      return Promise.resolve(
+        jsonResponse(200, {
+          events: actor === 'alice'
+            ? [{
+                event_id: '9', event_type: 'http.request_observed',
+                timestamp: '2026-12-25T00:00:00Z', schema_version: 1, request_id: 'r',
+                source_ip: '127.0.0.1', payload: {},
+                actor: { user_id: 'alice', issuer: 'https://idp.example', roles: ['reader', 'admin'], auth_mode: 'bearer' },
+              }]
+            : [],
+          next_cursor: null,
+        }),
+      );
     }
 
     if (url.pathname === '/v1/admin/principals/sessions') {

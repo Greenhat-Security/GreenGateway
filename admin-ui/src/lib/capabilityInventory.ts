@@ -103,7 +103,8 @@ export type CapabilityQueryParamMapping = {
 };
 
 export type CapabilityBodyMapping = {
-  mode: 'whole_args_json';
+  // `body_args_json` sends the arguments that no path or query mapping took.
+  mode: 'whole_args_json' | 'body_args_json';
 };
 
 export type CapabilityMapping =
@@ -621,10 +622,10 @@ function projectQueryParamMapping(value: unknown): CapabilityQueryParamMapping {
 
 function projectBodyMapping(value: unknown): CapabilityBodyMapping {
   const source = responseObject(value, 'body mapping');
-  if (source.mode !== 'whole_args_json') {
+  if (source.mode !== 'whole_args_json' && source.mode !== 'body_args_json') {
     throw invalidCapabilityResponse('body mapping');
   }
-  return { mode: 'whole_args_json' };
+  return { mode: source.mode };
 }
 
 /**

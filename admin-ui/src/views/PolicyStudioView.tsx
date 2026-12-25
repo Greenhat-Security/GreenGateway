@@ -2715,7 +2715,8 @@ function RevisionSummary({
 }) {
   const summary = draft.summary;
   return (
-    <dl className="policy-studio-revisions" aria-label="Draft revisions">
+    <div className="policy-studio-revision-summary">
+    <dl className="policy-studio-revisions" aria-label="Draft status">
       <div>
         <dt>Draft</dt>
         <dd>
@@ -2734,6 +2735,51 @@ function RevisionSummary({
           </span>
         </dd>
       </div>
+      {summary.state !== 'published' && summary.resource_freshness !== null ? (
+        <div>
+          <dt>Resources since last save</dt>
+          <dd>
+            {summary.resource_freshness.status === 'current' ? (
+              <span className="badge success">Unchanged</span>
+            ) : (
+              <>
+                <span className="badge warning">
+                  {summary.resource_freshness.status === 'unbound' ? 'Not recorded' : 'Review again'}
+                </span>{' '}
+                {summary.resource_freshness.status === 'unbound'
+                  ? null
+                  : summary.resource_freshness.reasons.map(freshnessReasonText).join('; ')}
+              </>
+            )}
+          </dd>
+        </div>
+      ) : null}
+      {summary.state === 'published' ? null : (
+        <div>
+          <dt>Based on the live policy</dt>
+          <dd>
+            {baseStale ? (
+              <span className="badge warning">Stale: the live policy changed</span>
+            ) : (
+              <span className="badge success">Current</span>
+            )}
+          </dd>
+        </div>
+      )}
+      <div>
+        <dt>Expires</dt>
+        <dd>
+          <EventTime value={summary.expires_at} />
+        </dd>
+      </div>
+    </dl>
+    <details className="policy-studio-fingerprints">
+      <summary>Revision fingerprints</summary>
+      <p className="rule-hint">
+        Short digests that identify each version exactly. They matter when you compare this draft
+        with a record elsewhere, such as an audit event or a ticket.
+      </p>
+      <dl className="policy-studio-revisions" aria-label="Revision fingerprints">
       <div>
         <dt>Live policy</dt>
         <dd>
@@ -2743,12 +2789,7 @@ function RevisionSummary({
       <div>
         <dt>Pinned base</dt>
         <dd>
-          <code title={summary.base_etag}>{shortEtag(summary.base_etag)}</code>{' '}
-          {summary.state === 'published' ? null : baseStale ? (
-            <span className="badge warning">Stale: the live policy changed</span>
-          ) : (
-            <span className="badge success">Current</span>
-          )}
+          <code title={summary.base_etag}>{shortEtag(summary.base_etag)}</code>
         </dd>
       </div>
       <div>
@@ -2775,25 +2816,6 @@ function RevisionSummary({
           )}
         </dd>
       </div>
-      {summary.state !== 'published' && summary.resource_freshness !== null ? (
-        <div>
-          <dt>Resources since last save</dt>
-          <dd>
-            {summary.resource_freshness.status === 'current' ? (
-              <span className="badge success">Unchanged</span>
-            ) : (
-              <>
-                <span className="badge warning">
-                  {summary.resource_freshness.status === 'unbound' ? 'Not recorded' : 'Review again'}
-                </span>{' '}
-                {summary.resource_freshness.status === 'unbound'
-                  ? null
-                  : summary.resource_freshness.reasons.map(freshnessReasonText).join('; ')}
-              </>
-            )}
-          </dd>
-        </div>
-      ) : null}
       <div>
         <dt>Resource snapshot</dt>
         <dd>
@@ -2810,13 +2832,9 @@ function RevisionSummary({
           )}
         </dd>
       </div>
-      <div>
-        <dt>Expires</dt>
-        <dd>
-          <EventTime value={summary.expires_at} />
-        </dd>
-      </div>
-    </dl>
+      </dl>
+    </details>
+    </div>
   );
 }
 

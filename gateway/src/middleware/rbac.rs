@@ -587,6 +587,15 @@ struct ForbiddenBody {
     error: &'static str,
 }
 
+/// The body of a path the gateway refuses to interpret. `error` stays
+/// `forbidden` for clients that switch on it.
+#[derive(Serialize)]
+struct UnsafePathBody {
+    error: &'static str,
+    reason: &'static str,
+    detail: &'static str,
+}
+
 struct AuditContext {
     request_id: String,
     source_ip: String,
@@ -1769,6 +1778,10 @@ async fn reload_policy_file_and_audit(
                         "roles": after.roles.len(),
                         "routes": after.routes.len(),
                         "rules": after.rules.len(),
+                        "previous_default_action": before.default_action,
+                        "previous_roles": before.roles.len(),
+                        "previous_routes": before.routes.len(),
+                        "previous_rules": before.rules.len(),
                     }),
                 ));
             }
@@ -2033,6 +2046,7 @@ pub async fn rbac_middleware(
         let principal = req.extensions().get::<auth::Principal>().cloned();
         let receipt = emit_denied(&state, &context, principal.as_ref(), "unsafe_path", None);
         return RecordedRefusal::forbidden(&state.audit, receipt, "unsafe_path")
+            .explained_to(proxy_context.is_some())
             .answer()
             .await;
     }
@@ -2320,6 +2334,17 @@ impl RecordedRefusal {
         }
     }
 
+    /// Tells the caller of a protected API route why an unsafe path was
+    /// refused: the refusal is about the shape of their own request, and
+    /// names no route, role or permission. The gateway's own routes keep the
+    /// bare body their published contract gives.
+    fn explained_to(mut self, proxied: bool) -> Self {
+        if proxied && self.decision.reason == "unsafe_path" {
+            self.response = unsafe_path_forbidden();
+        }
+        self
+    }
+
     pub(crate) async fn answer(self) -> Response {
         match self.audit.confirm(self.receipt).await {
             Ok(()) => with_policy_decision(self.response, self.decision),
@@ -2460,7 +2485,8 @@ fn evaluation_failed(
 }
 
 /// Refuse a request that no policy evaluation answered, the way this stage
-/// refuses one before it evaluates: `403 {"error":"forbidden"}`, an
+/// refuses one before it evaluates: `403 {"error":"forbidden"}` (with a
+/// `reason` and `detail` for an unsafe path on a proxied route), an
 /// `authz.denied` record with `reason` and no rule, and a denied policy
 /// decision with the same reason.
 ///
@@ -2485,7 +2511,11 @@ pub(crate) fn refuse_unevaluated(
 ) -> RecordedRefusal {
     let context = audit_context(req, client_ip_policy);
     let receipt = emit_denial_event(audit, &context, principal, reason, None, AUTHZ_DENIED);
-    RecordedRefusal::forbidden(audit, receipt, reason)
+    RecordedRefusal::forbidden(audit, receipt, reason).explained_to(
+        req.extensions()
+            .get::<ProxyRouteAuthorizationContext>()
+            .is_some(),
+    )
 }
 
 fn audit_context(req: &Request, client_ip_policy: &ClientIpPolicy) -> AuditContext {
@@ -2690,6 +2720,18 @@ fn emit_host_policy_required(
         actor,
         payload,
     ))
+}
+
+fn unsafe_path_forbidden() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(UnsafePathBody {
+            error: "forbidden",
+            reason: "unsafe_path",
+            detail: "The request path contains percent-encoding, a backslash, a semicolon, a dot segment or a doubled slash. The gateway refuses such paths before any policy is checked.",
+        }),
+    )
+        .into_response()
 }
 
 fn forbidden() -> Response {

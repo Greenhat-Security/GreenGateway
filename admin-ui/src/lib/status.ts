@@ -41,6 +41,8 @@ export type UpstreamPoolStatus = {
   eligible_endpoints: number;
   total_endpoints: number;
   ready: boolean;
+  /** false when the pool has no health check; absent on gateways that predate it. */
+  health_checked?: boolean;
   endpoints: {
     endpoint_id: string;
     state: string;

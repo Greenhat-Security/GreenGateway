@@ -1260,6 +1260,8 @@ fn a_simulation_has_no_side_effect_but_its_own_audit_record() {
         let own_envelope = (name == format!("{REQUEST_COUNTER}_total")
             && label("route") == Some(SIMULATIONS))
             || name == metrics::INFLIGHT_REQUESTS
+            || name.starts_with(metrics::HTTP_RESPONSES_TOTAL)
+            || name.starts_with(metrics::HTTP_REQUEST_DURATION_SECONDS)
             || (name == metrics::RATE_LIMIT_BUCKETS && label("limiter") == Some("write"))
             || (name == metrics::POLICY_SIMULATIONS_TOTAL && label("outcome") == Some("completed"))
             || name == format!("{duration}_sum")

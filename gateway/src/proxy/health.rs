@@ -44,6 +44,9 @@ pub(crate) struct UpstreamPoolHealthAdminResponse {
     eligible_endpoints: usize,
     total_endpoints: usize,
     ready: bool,
+    /// false when the pool has no `health_check`: nothing then probes its
+    /// endpoints or takes a failing one out, and the counts say nothing.
+    health_checked: bool,
     endpoints: Vec<UpstreamEndpointHealthAdminResponse>,
 }
 
@@ -419,6 +422,7 @@ pub(super) async fn upstream_health_admin_response(
                 eligible_endpoints: 0,
                 total_endpoints: 0,
                 ready: true,
+                health_checked: config.is_some(),
                 endpoints: Vec::new(),
             }
         });
