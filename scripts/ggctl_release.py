@@ -4,8 +4,8 @@
 and docs/ggctl.md describe the release and its verification.
 
   version    print ggctl's version; for a tag ref, require refs/tags/ggctl-v<version>
-  package    archive one built binary with LICENSE, its man pages and its
-             completion scripts, then write that archive's SPDX 2.3 SBOM
+  package    archive one built binary with LICENSE, the third-party license
+             texts, its man pages and its completion scripts, then write that archive's SPDX 2.3 SBOM
   compare    require two package outputs to be byte-identical (reproducibility)
   glibc      require a Linux binary to need no glibc newer than a floor
   artifact   check one target's archive and SBOM before they are attested
@@ -291,6 +291,24 @@ def members(binary, target, version, license_text, run=run_binary):
     return sorted(files)
 
 
+def rust_library_notices(root=ROOT):
+    """The license texts of the Rust standard library the binary links, as the
+    compiler that built it ships them."""
+    sysroot = subprocess.run(["rustc", "--print", "sysroot"], cwd=root, check=True,
+                             capture_output=True, encoding="utf-8", timeout=60).stdout.strip()
+    return (Path(sysroot) / "share/doc/rust/COPYRIGHT-library.html").read_bytes()
+
+
+def notice_files(root, rust_library):
+    """The license texts of what the binary is built from: the committed ones
+    of its packages, and the standard library's."""
+    packages = (root / "THIRD_PARTY_NOTICES.txt").read_bytes().replace(b"\r\n", b"\n")
+    if not packages.strip() or not rust_library.strip():
+        raise ValueError("a third-party license text file is empty")
+    return [("THIRD_PARTY_NOTICES.txt", packages, 0o644),
+            ("RUST_STANDARD_LIBRARY.html", rust_library, 0o644)]
+
+
 def entries(files):
     """Every file and the directories that hold them, sorted by path."""
     directories = {""}
@@ -509,13 +527,16 @@ def cargo_metadata(target, root=ROOT):
     return json.loads(output)
 
 
-def package(binary, target, output, repository, sha, root=ROOT, run=run_binary, metadata=None):
+def package(binary, target, output, repository, sha, root=ROOT, run=run_binary, metadata=None,
+            rust_library=None):
     """Writes the target's archive and SBOM into output, which must not yet
     hold either."""
     version = cargo_version(root)
     epoch = source_date_epoch(root)
     license_text = (root / "LICENSE").read_text(encoding="utf-8")
-    files = members(binary, target, version, license_text, run)
+    if rust_library is None:
+        rust_library = rust_library_notices(root)
+    files = members(binary, target, version, license_text, run) + notice_files(root, rust_library)
     name = archive_name(version, target)
     top = f"ggctl-{version}-{target}"
     data = zip_archive(top, files, epoch) if TARGETS[target] == "zip" else tar_gz(top, files, epoch)

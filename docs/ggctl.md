@@ -69,6 +69,7 @@ Pushing a `ggctl-vMAJOR.MINOR.PATCH` tag runs [`.github/workflows/release-ggctl.
 The Linux binaries link the system's glibc dynamically; they are not static musl binaries. They are built on Ubuntu 22.04, and the release fails if one needs a glibc symbol version newer than 2.35. The C code `ggctl` compiles in (SQLite and AWS-LC) is linked statically on every platform, and the Windows binary also links the C runtime statically, so it needs no Visual C++ redistributable. Each archive holds one directory, `ggctl-VERSION-TARGET/`, with:
 
 - `ggctl` (`ggctl.exe` on Windows) and `LICENSE`;
+- `THIRD_PARTY_NOTICES.txt` and `RUST_STANDARD_LIBRARY.html`, the license texts of the packages and the standard library it is built from (after 0.1.0);
 - `man/man1/ggctl.1` and a page for every command and command family (`ggctl-validate.1`, `ggctl-ledger.1`, `ggctl-ledger-seed.1`, ...), written by that binary's `ggctl help --man` and refused at packaging unless each says everything its `ggctl help` says;
 - `completion/ggctl.bash`, `completion/_ggctl` (zsh), `completion/ggctl.fish` and `completion/ggctl.ps1`, written by that binary's `ggctl completion`.
 

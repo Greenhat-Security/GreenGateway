@@ -55,6 +55,8 @@ def runtime_check(image, output):
                              'usr/bin/apt', 'usr/bin/mount', 'bin/mount'} & paths.keys()))
                 require('var/lib/dpkg/status.d/libc6' in paths)
                 require('var/lib/dpkg/status.d/libgcc-s1' in paths)
+                require(all(f'usr/share/doc/greengateway/{name}' in paths for name in (
+                    'LICENSE', 'THIRD_PARTY_NOTICES.txt', 'RUST_STANDARD_LIBRARY.html')))
                 require(not any(name.startswith('var/lib/dpkg/status.d/libssl')
                                 or '/libssl.so' in name or '/libcrypto.so' in name
                                 for name in paths))

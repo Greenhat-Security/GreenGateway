@@ -4,10 +4,11 @@ GreenGateway is licensed under [Apache-2.0](LICENSE). It is built from the open 
 
 - **What is listed:** every package the released programs are compiled or bundled from, on any platform. Some are used only on platforms other than yours. Tools used only for development and tests are left out.
 - **Where a license comes from:** it is what the package declares, as an [SPDX expression](https://spdx.org/licenses/). With `OR`, you may choose. With `AND`, all of them apply.
-- **What is not listed:** the versions, which are in [`Cargo.lock`](Cargo.lock) and the `package-lock.json` files, the license texts, which are in each package, and the Debian packages in the container image's base.
+- **What is not listed:** the versions, which are in [`Cargo.lock`](Cargo.lock) and the `package-lock.json` files, and the Debian packages in the container image's base.
+- **Where the license texts are:** in [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt). The container image has it in `/usr/share/doc/greengateway`, and each `ggctl` archive has it beside the program. Both also carry the notices of the Rust standard library.
 - **Which licenses are allowed:** the [dependency policy](docs/deployment/cargo-dependency-policy.md) checks every Rust package.
 
-This file is generated, and CI fails when it is out of date. Do not edit it. Run `python scripts/third_party_licenses.py write`.
+Both files are generated, and CI fails when one is out of date. Do not edit them. Run `python scripts/third_party_licenses.py write`.
 
 ## Rust packages
 
