@@ -47,7 +47,8 @@ session lasts `ADMIN_SESSION_TTL_SECS` (one hour) at most and ends earlier after
 being valid. One person may hold several sessions; only the total is limited
 (`ADMIN_SESSION_MAX_ENTRIES`), and a full store refuses new sign-ins rather than
 ending old sessions. The identity provider stays the authority: end a person's
-access there. The gateway does not list one person's sessions or end them all.
+access there. **Identities** lists who is signed in and ends one person's
+sessions, which does not stop them signing in again.
 
 ## What is logged
 

@@ -1,0 +1,73 @@
+# Writing a policy
+
+A policy is one JSON file that says who may do what. You can edit it in the admin UI or as a file. This page covers what most policies need. Every field is in the [reference](configuration.md#policy_file).
+
+## Roles, routes and rules
+
+| Part | Says | Example |
+| --- | --- | --- |
+| **Role** | Which permissions a group of callers has | `reporting` has `orders:read` |
+| **Route** | Which permission a path needs | `GET /orders` needs `orders:read` |
+| **Rule** | An exception, checked before the routes | Deny `DELETE /orders/**` to everyone |
+| **Tool** | Which roles may call an MCP tool | `lookup_order` is for `agent` |
+| **Default action** | What happens when nothing matches | `deny` |
+
+Use **routes** for the normal case and **rules** for exceptions. A permission is any name you choose; it means something only because a route asks for it. The names that start with `admin:` are the exception, because the [admin API](admin-api.md) checks those itself.
+
+## What decides a request
+
+The gateway goes from top to bottom and stops at the first match:
+
+1. **Rules**, in order. The first enabled rule that matches allows or denies the request. A `shadow` rule records what it would have denied and forwards the request.
+2. **Routes**, in order. The first route that matches the path and method names the permission. A caller whose role has it is allowed. Anyone else is denied.
+3. **The default action.**
+
+So an administrator with the permission `*` is still refused on a path that has no route when the default is `deny`. `*` means every permission, and no route has asked for one. Add a route for the path.
+
+## Examples
+
+Only `admin` may delete anything under `/orders`:
+
+```json
+{ "methods": ["DELETE"], "path_prefix": "/orders", "permission": "orders:delete" }
+```
+
+Block one path for one role, whatever its permissions are:
+
+```json
+{
+  "id": "no-exports-for-agents",
+  "path": "/orders/export",
+  "principal": { "roles": ["agent"] },
+  "action": "deny"
+}
+```
+
+Allow a tool to two roles:
+
+```json
+"tools": { "lookup_order": { "allowed_roles": ["admin", "agent"] } }
+```
+
+In a rule's path, `*` stands for one segment, `**` for any number of segments, and `{id}` for one named segment. A route's `path_prefix` covers the path and everything below it.
+
+## Things that surprise people
+
+- **Letter case matters.** A deny rule for `/admin` does not match `/Admin`. If your API ignores case, set the default to `deny` instead of relying on deny rules.
+- **A role name must match exactly.** `Admin` from your identity provider is not `admin` in the policy.
+- **MCP needs two grants.** The caller needs the permission of the `/mcp` route and must be allowed for the tool.
+- **A tool the policy does not name does not exist** for callers. Name every tool you publish under `tools`.
+- **A shadow rule lets the request through,** even one that a route would refuse. Use it to try a new block on traffic that is allowed today, not on traffic that is already blocked.
+- **Shadow mode covers HTTP routes and rules only.** With `enforcement_mode` set to `shadow`, a tool call that `allowed_roles` refuses is still refused, and so is an admin action without its permission.
+- **HTTP rules see tool calls too.** When a tool calls an HTTP API, rules also check the method and path it calls. They don't for tools of another MCP server. Write a `tool_name` rule for those.
+
+## Changing a policy safely
+
+1. **Preview.** The rule editor shows which past requests a rule matches.
+2. **Shadow.** Save the rule with the action **Shadow** and read **Shadow review** after a few days.
+3. **Enforce.** Promote it to **Deny**.
+4. **Roll back** from **History** if you need to.
+
+For larger changes, [Policy Studio](policy-studio-guide.md) keeps a draft, simulates it and lists what will change before you publish. To make a second person approve every change, set [`POLICY_APPROVAL_REQUIRED=true`](configuration.md#policy_approval_required).
+
+You can also edit the file. The gateway picks up the change and records `policy.file_reloaded`. A file it cannot accept leaves the old policy in place and records `policy.file_reload_failed`.

@@ -1,0 +1,126 @@
+# Audit log and SIEM
+
+GreenGateway records every request, every decision and every administrative change as one JSON object. This page shows what an event looks like, how to get events out, and what to alert on.
+
+## One event
+
+A request the policy refused, as `authz.denied`:
+
+```json
+{
+  "event_id": "755ac77c-5818-4d18-9a85-e5f3fdb9215a",
+  "event_type": "authz.denied",
+  "timestamp": "2026-12-25T03:57:33.155488068Z",
+  "schema_version": "0.2.0",
+  "request_id": "fe46ef64-685d-421e-9dae-89ca6e57cb39",
+  "source_ip": "203.0.113.7",
+  "actor": {
+    "user_id": "54fc0d84-290b-41c6-a53b-a3b5002e31a0",
+    "issuer": "https://idp.example.com",
+    "email": "bob@example.com",
+    "roles": ["auditor"],
+    "auth_mode": "bearer_token"
+  },
+  "payload": {
+    "method": "GET",
+    "path": "/orders/1",
+    "path_prefix": "/orders",
+    "permission": "orders:read",
+    "reason": "missing_permission"
+  }
+}
+```
+
+| Field | Use it to |
+| --- | --- |
+| `event_id` | Remove duplicates |
+| `event_type` | Filter. See the [catalog](#event-catalog) |
+| `request_id` | Join the events of one request. The caller sees it as `X-Request-Id` |
+| `actor` | Identify the caller. Use `issuer` and `user_id` together. It is `null` when nobody was authenticated |
+| `payload` | See what happened. Its fields depend on the event type |
+
+The envelope has a [JSON schema](schemas/audit_event.v0.schema.json).
+
+## Get events out
+
+| Way | Good for | How |
+| --- | --- | --- |
+| **File** | A log collector on the same host | Set [`AUDIT_LOG_FILE`](configuration.md#audit_log_file). One event per line, and nothing else in the file |
+| **Standard output** | Containers | Always on. The gateway's own text log shares it, so keep the lines that start with `{"event_id"` |
+| **API** | Scheduled pulls, investigations | `GET /v1/admin/audit` |
+| **Live stream** | Dashboards | `GET /v1/admin/events/stream`, as server-sent events |
+| **Admin UI** | People | **Logs**, then **Export** as JSON Lines or CSV, up to 20,000 events at a time |
+
+There is no built-in syslog, webhook or OpenTelemetry output for audit events. Use the file or standard output with your collector.
+
+### With a collector
+
+For example, [Vector](https://vector.dev) with the file:
+
+```toml
+[sources.greengateway]
+type = "file"
+include = ["/var/log/greengateway/audit.jsonl"]
+
+[transforms.parsed]
+type = "remap"
+inputs = ["greengateway"]
+source = ". = parse_json!(string!(.message))"
+```
+
+The gateway creates the file so that only its own user can read it. If the collector runs as another user, create the file first with the access it needs. Rotate it with your usual tool in copy-and-truncate mode, because the gateway keeps the file open.
+
+### With the API
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" \
+  'https://gateway.example.com/v1/admin/audit?event_type=authz.denied&from=2026-12-25T00:00:00Z&limit=500'
+```
+
+Filters are `from`, `to`, `event_type`, `actor`, `path`, `status`, `reason` and `request_id`. All match exactly. Events come newest first. For the next page, send the `next_cursor` of the answer as `before_id`, with the same filters.
+
+The caller needs `admin:audit:read`, or `admin:audit:stream` for the stream. Give the collector a role of its own with nothing else.
+
+## Event catalog
+
+These are the events most teams use.
+
+| Event | Recorded when |
+| --- | --- |
+| `http.request_observed` | A request ends. Has the status, latency, decision and upstream |
+| `auth.success`, `auth.failure` | A credential is accepted or refused. `reason` says why |
+| `authz.allowed`, `authz.denied` | The policy decides |
+| `authz.would_deny` | Shadow mode or a shadow rule lets a request through that it would have refused |
+| `tool.invoke_start`, `tool.invoke_success`, `tool.invoke_failure` | An MCP tool runs |
+| `tool.invoke_rejected` | A tool call is refused |
+| `policy.changed` | A new policy is live. Names who changed it |
+| `policy.file_reloaded`, `policy.file_reload_failed` | The policy file was edited on the host |
+| `policy.approval_requested`, `policy.approval_approved`, `policy.approval_rejected`, `policy.approval_withdrawn` | A change waits for a second person, and the outcome |
+| `service_token.changed` | A service token is issued, rotated or revoked |
+| `connection.changed`, `connection.secret_changed` | An upstream or its credential changes |
+| `tool_registry.changed` | The published tools change |
+| `admin_login.transaction`, `admin_session.ended` | Someone signs in to the admin UI, or their sessions are ended |
+| `signal.opened` | The gateway notices something unusual, such as a new endpoint or a jump in errors |
+| `config.activated`, `config.rolled_back` | A new configuration takes effect |
+| `gateway.startup`, `gateway.shutdown_completed` | The gateway starts or stops |
+
+## What to alert on
+
+| Alert | Rule |
+| --- | --- |
+| Token guessing | Many `auth.failure` events from one `source_ip` |
+| An agent out of bounds | Any `tool.invoke_rejected` for a production agent |
+| Probing | Many `authz.denied` events for one `actor` on different paths |
+| Policy changed outside the admin UI | Any `policy.file_reloaded` |
+| Unexpected administration | `policy.changed`, `service_token.changed` or `connection.changed` outside your change window |
+| Lost events | The metric `audit_events_dropped_total` rises |
+
+[Prometheus alert rules and first response](deployment/operational-alerts.md) cover the gateway's own health.
+
+## How complete is it?
+
+- **Sign-in and policy decisions are stored before the request goes on.** If they can't be stored, the request is refused with `503`. This is [`AUDIT_DURABILITY=required`](configuration.md#audit_durability), the default.
+- **Other events are written just after.** That includes the final `http.request_observed` and the tool events. A crash can lose the newest ones.
+- **The log is not tamper-evident.** Whoever controls the host can change it. Ship it to a system they don't control.
+- **Nothing is deleted by default.** Set [`AUDIT_SQLITE_RETENTION_DAYS`](configuration.md#audit_sqlite_retention_days), or [`AUDIT_POSTGRES_RETENTION_DAYS`](configuration.md#audit_postgres_retention_days) in a cluster.
+- **It holds personal data:** names, email addresses and IP addresses. It holds no tokens, passwords, request bodies or tool arguments.

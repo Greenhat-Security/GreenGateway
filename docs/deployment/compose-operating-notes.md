@@ -84,7 +84,7 @@ the SQLite database, WAL and SHM boundary separately from the master key.
 ## Development overlays
 
 [docker-compose.dev.yml](../../docker-compose.dev.yml) is the development
-stack the [README](../../README.md) starts. It adds a JWKS sidecar and three
+stack for work on the gateway itself. It adds a JWKS sidecar and three
 echo upstreams, each on the `python:3-slim` image named by tag, not by
 digest, and sets the gateway's `POLICY_FILE` to the mounted `dev/policy.json`
 and its `AUDIT_SQLITE_PATH` to `/tmp/greengateway-dev-audit.sqlite`. It also
@@ -93,7 +93,12 @@ the Identities and Tokens pages; all of these are lost with the container.
 [docker-compose.load.yml](../../docker-compose.load.yml) raises the gateway's
 rate limits for the load harness. Both are for development and measurement.
 
-**Verified by:** `.github/workflows/ci.yml#dev-traffic-smoke` (the development overlay only)
+[docker-compose.quickstart.yml](../../docker-compose.quickstart.yml) stands
+alone and is what the README's quick start runs. It uses the published image
+and keeps its policy and records in a volume. Its other images are named by
+tag. It is for evaluation on one machine.
+
+**Verified by:** `.github/workflows/ci.yml#dev-traffic-smoke` (the development overlay and the quick start)
 
 ## What CI runs
 

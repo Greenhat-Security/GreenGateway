@@ -1,0 +1,52 @@
+# GreenGateway documentation
+
+New here? Run the [quick start](../README.md#quick-start), then follow **Get started** from top to bottom.
+
+## Get started
+
+| Guide | What you get |
+| --- | --- |
+| [Protect your API](protect-an-api.md) | The gateway in front of one of your APIs, with your sign-in, in an afternoon |
+| [Your first sign-in token](first-token.md) | Into the admin UI |
+| [Writing a policy](policy.md) | Roles, routes and rules, and which one decides |
+| [MCP for agent developers](mcp-for-agents.md) | An agent that lists and calls tools, and knows every way it can be refused |
+
+## I am a…
+
+- **Security engineer:** [security guide](security-guide.md), [security inventory](security-inventory.md), [writing a policy](policy.md), [Policy Studio](policy-studio-guide.md)
+- **Analyst or SOC:** [audit log and SIEM](audit-and-siem.md), [alerts and first response](deployment/operational-alerts.md)
+- **Compliance lead:** [compliance guide](compliance.md), [policy evidence packages](policy-evidence.md)
+- **Platform engineer:** [choose a deployment](#choose-a-deployment), [settings](configuration.md), [`ggctl`](ggctl.md)
+- **Agent developer:** [MCP for agent developers](mcp-for-agents.md), [MCP client setup](mcp-clients.md)
+
+## Choose a deployment
+
+| | One host | Cluster | Cloudflare |
+| --- | --- | --- | --- |
+| **Use it for** | A pilot or one team | High availability | A hosted evaluation |
+| **Stores its records in** | SQLite files on a volume | PostgreSQL 16 that you run | The container's temporary disk |
+| **When a gateway stops** | Traffic stops | Another replica serves | Traffic stops, and records are lost |
+| **Upgrades** | A short restart | One replica at a time. Some releases change the database and need every replica stopped; the changelog says so | Deploy again |
+| **Start with** | [Protect your API](protect-an-api.md) | [PostgreSQL guide](deployment/postgres.md) | [Cloudflare guide](deployment/cloudflare.md) |
+
+You can start on one host and [move to a cluster](deployment/cutover.md) later.
+
+## Guides
+
+**Identity:** [Keycloak](auth/keycloak.md) · [Auth0](auth/auth0.md) · [Microsoft Entra ID](auth/entra-id.md) · [Okta](auth/okta.md)
+
+**Upstreams and tools:** [Connections in the admin UI](connections/admin-guide.md) · [Connections in depth](connections/operator-guide.md) · [gRPC](deployment/grpc.md) · [pools, retries and health checks](deployment/production-data-plane.md) · [secrets from Vault](secrets/vault-kv-v2.md)
+
+**Policy changes:** [Policy Studio](policy-studio-guide.md) · [tests](policy-tests.md) · [simulation](policy-simulation.md) · [replay on past traffic](policy-replay.md) · [analysis](policy-analysis.md) · [moving to policy v1](policy-migration.md)
+
+**Configuration as files:** [what a bundle is](configuration-bundles.md) · [move to one](moving-to-a-bundle.md) · [keep it in Git](gitops.md) · [roll it out](deployment/bundle-rollouts.md) · [Setup Center](setup-center.md)
+
+**Operations:** [back up one host](standalone-backup.md) · [back up a cluster](deployment/backup-and-recovery.md) · [locked out?](deployment/recovery-and-lockout.md) · [alerts](deployment/operational-alerts.md) · [database TLS](deployment/tls.md) · [pool sizing](deployment/pool-sizing.md) · [failover](deployment/failover.md) · [test before go-live](deployment/qualification.md)
+
+## Reference
+
+[Settings](configuration.md) · [settings catalog](configuration-catalog.md) · [admin API](admin-api.md) · [`ggctl` commands](ggctl.md) · [configuration events](configuration-events.md) · [JSON schemas](schemas/) · [example files](examples/)
+
+## How it is built
+
+For contributors: [architecture](architecture.md) · [decision records](adr/README.md) · [application modules](architecture/application-modules.md) · [cluster state model](architecture/ha-state-model.md) · [security test coverage](testing/security-coverage.md) · [releasing](RELEASING.md)

@@ -1,0 +1,114 @@
+# Try GreenGateway with sample data. Needs only Docker:
+#
+#   docker compose -f docker-compose.quickstart.yml run --rm demo
+#
+# It starts the published gateway image in front of a sample orders API, makes a
+# few calls and prints a token for http://localhost:8080/admin. Run it again for
+# a new token. Everything it keeps is in two volumes that this removes:
+#
+#   docker compose -f docker-compose.quickstart.yml down --volumes
+#
+# For evaluation on your own machine only: traffic is plain HTTP and the sign-in
+# key is generated here instead of by an identity provider.
+name: greengateway-quickstart
+
+services:
+  # Runs once: makes a signing key and gives the gateway its own copy of the
+  # policy, so that rules edited in the admin UI can be saved.
+  setup:
+    image: node:24-slim
+    working_dir: /app
+    command:
+      - sh
+      - -c
+      - >-
+        node scripts/init-dev-jwks.mjs
+        && mkdir -p /state
+        && { test -e /state/policy.json || cp dev/quickstart/policy.json /state/policy.json; }
+        && chown -R 10001:10001 /state
+    volumes:
+      - ./scripts:/app/scripts:ro
+      - ./dev/quickstart:/app/dev/quickstart:ro
+      - keys:/app/dev/jwks/generated
+      - state:/state
+
+  # Stands in for an identity provider: serves the public key.
+  jwks:
+    image: python:3-slim
+    command: python -m http.server 8080 --bind 0.0.0.0 --directory /keys/public
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    volumes:
+      - keys:/keys:ro
+
+  # The API behind the gateway. It answers every request with what it received.
+  orders-api:
+    image: python:3-slim
+    command: python /srv/echo-server.py
+    environment:
+      UPSTREAM_ID: orders-api
+    volumes:
+      - ./dev/echo-server.py:/srv/echo-server.py:ro
+
+  gateway:
+    image: ${GREENGATEWAY_IMAGE:-ghcr.io/greenhat-security/greengateway:2.0.0-rc.3}
+    # The image is published for this platform only; Docker emulates it on Arm.
+    platform: linux/amd64
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+      jwks:
+        condition: service_started
+      orders-api:
+        condition: service_started
+    environment:
+      GATEWAY_PUBLIC_URL: http://localhost:8080
+      # What sits behind the gateway: one API, and two MCP tools made from it.
+      UPSTREAM_URL: http://orders-api:8080
+      TOOLS_FILE: /config/tools.json
+      # Who may do what.
+      POLICY_FILE: /state/policy.json
+      # Whose tokens are accepted.
+      AUTH_ENABLED: "true"
+      JWT_JWKS_URL: http://jwks:8080/jwks.json
+      JWT_ISSUER: https://greengateway.dev.local
+      JWT_AUDIENCE: greengateway-dev
+      EGRESS_DENY_PRIVATE_IPS: "false"
+      # Stay signed in to the admin UI after a reload.
+      ADMIN_SESSION_MODE: standalone_memory
+      ADMIN_SESSION_TTL_SECS: "28800"
+      # Where the gateway keeps its records.
+      AUDIT_SQLITE_PATH: /state/audit.sqlite
+      DISCOVERY_SQLITE_PATH: /state/discovery.sqlite
+      PRINCIPAL_SQLITE_PATH: /state/principals.sqlite
+      SERVICE_TOKEN_SQLITE_PATH: /state/service-tokens.sqlite
+    volumes:
+      - ./dev/quickstart/tools.json:/config/tools.json:ro
+      - state:/state
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/gateway", "healthcheck", "http://127.0.0.1:8080/readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  # Started only by `run`: makes the sample calls and prints the token.
+  demo:
+    image: node:24-slim
+    profiles: [demo]
+    working_dir: /app
+    command: node scripts/quickstart-demo.mjs
+    environment:
+      GATEWAY_URL: http://gateway:8080
+    depends_on:
+      gateway:
+        condition: service_healthy
+    volumes:
+      - ./scripts:/app/scripts:ro
+      - keys:/app/dev/jwks/generated:ro
+
+volumes:
+  keys:
+  state:

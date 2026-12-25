@@ -25,7 +25,8 @@ A bundle never holds a secret. What was one, or could be one, becomes a placehol
 | Placeholder | It was | Replace it with |
 | --- | --- | --- |
 | `{ unresolved: legacy_inline_secret }` on a client secret | A secret written in `AUTH_PROVIDERS` | `{ secret: ALIAS }`, and a secret file (below) |
-| `{ unresolved: legacy_inline_secret }` on a URL | A URL with a user name, a query or a fragment, any of which can hold a credential | The plain URL if nothing in it is secret, otherwise `{ secret: ALIAS }` |
+| `{ unresolved: legacy_inline_secret }` on an upstream address | Any upstream address, even one that holds no secret | `{ secret: ALIAS }`. A bundle never holds an upstream address itself |
+| `{ unresolved: legacy_inline_secret }` on another URL | A URL with a user name, a query or a fragment, any of which can hold a credential | The plain URL if nothing in it is secret, otherwise `{ secret: ALIAS }` |
 | `{ unresolved: legacy_inline_secret }` on `add_request_headers` | A fixed header sent to an upstream, often an API key | `{}`, and a [managed Connection](connections/admin-guide.md) that sends the credential |
 | `{ unresolved: not_representable }` | A value this document version has no form for, such as a host path | What [the settings reference](configuration-bundles.md#settings) says for that field |
 | `{ unresolved: template_value }` | A value that names one environment, left out because you asked for `--template` | This environment's value |

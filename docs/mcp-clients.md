@@ -1,5 +1,7 @@
 # MCP client configuration templates
 
+Writing your own agent? Start with [MCP for agent developers](mcp-for-agents.md).
+
 GreenGateway generates configuration templates for MCP clients that connect to its own MCP endpoint (issue #242, [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md#mcp-client-templates)). Templates are offered for a generic Streamable HTTP client, Claude Desktop, Cursor and VS Code. None of them holds a credential, and GreenGateway never edits a client's configuration file: an operator reads a template and puts it where the client expects it.
 
 **Status: alpha.** The template document is `greengateway.dev/v1alpha1` and may change before the release that ends the alpha. The client formats below are the ones these clients documented when this release was written; check them against the client version you run.

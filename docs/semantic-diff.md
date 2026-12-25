@@ -16,7 +16,8 @@ and [`ggctl plan`](ggctl.md#plan-apply-and-rollback) report those comparisons.
 `ggctl diff --env FILE --against-env FILE` compiles both files with the
 gateway's own configuration compiler (`gateway_config::compiler`) and
 compares the two plans ([environment files](ggctl.md#environment-files));
-`ggctl diff --server` is a later #242 slice. Nothing here changes how a gateway
+`ggctl diff --server` checks that a running gateway serves a bundle
+([`ggctl diff`](ggctl.md#diff)). Nothing here changes how a gateway
 is configured, started or reloaded.
 
 ## What it compares

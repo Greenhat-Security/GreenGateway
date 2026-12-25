@@ -1,5 +1,7 @@
 # Starter RBAC Policy
 
+For a policy with roles and routes to start from, see [Protect your API](../protect-an-api.md#3-write-a-first-policy).
+
 `policy.starter.json` is a suggested starting point for real GreenGateway deployments.
 It is not used by the local dev harness; the dev stack has its own stricter policy in `dev/policy.json`.
 

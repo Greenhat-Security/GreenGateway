@@ -6,12 +6,13 @@ import { randomUUID, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 
-const USAGE = `Usage: node scripts/dev-token.mjs [--role admin|reader] [--hours N]
+const USAGE = `Usage: node scripts/dev-token.mjs [--role ROLE] [--hours N]
 
 Prints a token for the local development stack: paste it into the admin UI, or
 send it as "Authorization: Bearer <token>". Run scripts/init-dev-jwks.mjs first.
 
-  --role   Role in dev/policy.json. Default: admin
+  --role   admin or reader (dev/policy.json); admin, auditor or agent
+           (dev/quickstart/policy.json). Default: admin
   --hours  Hours until the token expires, 1 to 24. Default: 8`;
 
 function fail(message) {
@@ -37,7 +38,7 @@ if (options.help) {
 }
 const hours = Number(options.hours);
 if (!Number.isInteger(hours) || hours < 1 || hours > 24) fail('--hours must be a whole number from 1 to 24.');
-if (!['admin', 'reader'].includes(options.role)) fail('--role must be admin or reader.');
+if (!['admin', 'reader', 'auditor', 'agent'].includes(options.role)) fail('--role must be admin, reader, auditor or agent.');
 
 const key = await readFile(new URL('../dev/jwks/generated/dev-signing-key.pem', import.meta.url)).catch(() =>
   fail('No development signing key yet. Run: node scripts/init-dev-jwks.mjs'));

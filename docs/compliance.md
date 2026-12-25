@@ -1,0 +1,47 @@
+# Compliance guide
+
+How GreenGateway can support an audit, which evidence to collect, and what it does not cover.
+
+GreenGateway holds no certification. Running it does not make you compliant. It gives you controls, and records you can show to an auditor.
+
+## Which control helps where
+
+The mapping is a starting point to agree with your auditor.
+
+| What the auditor asks | What the gateway does | SOC 2 | ISO 27001:2022, Annex A |
+| --- | --- | --- | --- |
+| Who can reach this system? | Roles, routes and tool permissions in one policy | CC6.1, CC6.3 | 5.15, 8.3 |
+| How do people prove who they are? | Sign-in through your identity provider | CC6.1 | 5.16, 8.5 |
+| How is access removed? | Revoked tokens, ended sessions, roles from your identity provider | CC6.2 | 5.18 |
+| Who approved this change? | A second approver, with every version kept | CC8.1 | 8.32 |
+| Can you show what happened? | The audit log | CC7.2, CC7.3 | 8.15, 8.16 |
+| How is data protected on the way? | TLS in, TLS to upstreams, an allowlist of destinations | CC6.6, CC6.7 | 8.20, 8.24 |
+
+## Set it up for an audit
+
+1. **Give the auditor a read-only role.** The `auditor` role in the [quick start policy](../dev/quickstart/policy.json) can read the admin pages and change nothing.
+2. **Require a second approver** with [`POLICY_APPROVAL_REQUIRED=true`](configuration.md#policy_approval_required). First give `admin:policy:approve` to at least two people.
+3. **Set a retention period** that matches your policy. By default nothing is deleted. See [retention](audit-and-siem.md#how-complete-is-it).
+4. **Ship the audit log** to a system the gateway's administrators cannot change.
+
+## Collect evidence
+
+| Evidence | Where |
+| --- | --- |
+| The policy in force, and every earlier version | **History** |
+| Who changed it and when | **Logs**, event type `policy.changed` |
+| Who asked for a change and who approved it | The `approval` part of the same event |
+| Refused requests in a period | **Logs**, event type `authz.denied`, then **Export** |
+| Who has used the gateway | **Identities** |
+| Service tokens and their scopes | **Tokens** |
+| What a policy version decides for a set of test cases | A [policy evidence package](policy-evidence.md), which can be signed |
+
+An export stops at 20,000 events and says so when there are more. For more, narrow the dates or use the [API](audit-and-siem.md#with-the-api).
+
+## What it does not cover
+
+- **Changes made on the host.** Someone who can edit the policy file or the settings needs no approval. The file change is recorded as `policy.file_reloaded`, without a name.
+- **Tamper evidence.** The audit log is not signed or chained. That is why you ship it elsewhere.
+- **Who holds which role.** Your identity provider knows. Review access there.
+- **People with two accounts.** Someone with accounts at two of your identity providers counts as two people for approval.
+- **A service level or support contract.** The project is [pre-GA](../README.md#project-status).
