@@ -896,7 +896,11 @@ async fn a_short_outage_holds_requests_and_then_decides_them() {
     let metrics = cluster.metrics("b").await;
     assert!(
         metrics.contains("greengateway_database_outage_waits_total{outcome=\"answered\"} 1"),
-        "the wait should be counted"
+        "the wait should be counted once: {:?}",
+        metrics
+            .lines()
+            .filter(|line| line.starts_with("greengateway_database_outage"))
+            .collect::<Vec<_>>()
     );
 
     cluster.shutdown();
