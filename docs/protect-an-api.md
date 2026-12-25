@@ -150,8 +150,9 @@ These apply from the first request, in shadow mode too. Change what does not fit
 | `415` on a form, file upload or XML | `POST`, `PUT` and `PATCH` may only send `application/json` | [`VALIDATION_ALLOWED_CONTENT_TYPES`](configuration.md#validation_allowed_content_types) |
 | `429` on a burst of writes | Each client address gets 10 writes a second, with bursts of 20. Reads get 50, with bursts of 100. Clients behind one shared address share it | [`RATE_LIMIT_WRITE_RPS`](configuration.md#rate_limit_write_rps) and the settings after it |
 | `413` on a large body | Bodies stop at 1 MiB | [`MAX_BODY_SIZE`](configuration.md#max_body_size) |
-| `403` with `unsafe_path` | The path has an encoded character, such as `%20` | No setting. Put the value in the query string or the body |
+| `403` with `unsafe_path` | The path has an encoded character, such as `%20`, or a double slash. In 2.0.0-rc.3 the answer says only `forbidden`, and the reason is under **Logs** | No setting. Put the value in the query string or the body |
 | `503` with `audit unavailable` | A decision could not be recorded within 5 seconds, so the request was refused | Fix the storage first. [`AUDIT_DURABILITY`](configuration.md#audit_durability) can trade records for availability |
+| **Status** says an API is "Not checked" | Without a health check, the gateway can't tell that an API is down | [`health_check`](reference/upstream-routes.md) on the route's pool |
 | The API can't be reached at a `10.x` address | Private addresses are refused | [`EGRESS_DENY_PRIVATE_IPS`](configuration.md#egress_deny_private_ips) |
 
 ## 6. Turn on enforcement

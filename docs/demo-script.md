@@ -66,7 +66,8 @@ POLICY_APPROVAL_REQUIRED=true docker compose -f docker-compose.quickstart.yml ru
 ## 4. It is all on record (2 minutes)
 
 1. Open **History**. Each version says what changed, who changed it, and that Dana approved the last one. **Rollback** restores an earlier one.
-2. Open **Logs**, filter by event type `policy.changed`, and choose **Export**. This is the file an auditor gets.
+2. Open **Roles** and choose **Download as CSV**. It lists what each role may do, for an access review.
+3. Open **Logs**, filter by event type `policy.changed`, and choose **Export**. This is the file an auditor gets.
 
 ## Questions you may get
 

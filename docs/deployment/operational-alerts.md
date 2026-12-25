@@ -68,6 +68,9 @@ below have no application labels; scrape labels identify the replica.
 | Existing signal | Emission and meaning | Limit |
 | --- | --- | --- |
 | `greengateway_gateway_ready`, `greengateway_gateway_draining` | [Lifecycle](../../gateway/src/lifecycle.rs), at construction, transitions and scrape. `(0,0)` means starting, `(1,0)` lifecycle ready, `(0,1)` draining. | Lifecycle ready does **not** mean the authority, security gate or required upstream is ready. |
+| `greengateway_readyz_ready` | [Probes](../../gateway/src/probes.rs), on every `/readyz` answer and every scrape. `1` exactly when `/readyz` would answer `200`. After 2.0.0-rc.3. | A pool without a `health_check` is not checked, so its API can be down while this stays `1`. |
+| `greengateway_http_responses_total{method,status_class}` | [Observation](../../gateway/src/middleware/observation.rs): responses sent, with `status_class` `1xx` to `5xx`. After 2.0.0-rc.3. | Created on the first response of each kind. It does not say which route or API. |
+| `greengateway_http_request_duration_seconds{status_class}` | The same place: a histogram of the time from a request's arrival to its response headers. After 2.0.0-rc.3. | It does not include the time to send the body. |
 | `greengateway_audit_queue_depth`, `greengateway_audit_queue_capacity`, `greengateway_audit_queue_oldest_age_seconds` | [Audit writer](../../gateway/src/audit/mod.rs), sampled on scrape. Includes queued work and asynchronous sink backlog; oldest age also captures an in-flight delivery stuck with an empty channel. | Queue capacity depends on the configured sink. Use the exported capacity, not a hard-coded event count. |
 | `audit_events_dropped_total{reason=...}` | Audit admission and sink delivery failures; `reason` is a fixed classification. Every `reason` is exported at `0` from startup (`postgres` only in cluster mode). | A loss counter, not a recoverable backlog. Process restarts limit what a scrape sees. |
 | `greengateway_audit_flush_total{outcome="failure"}` | Audit sink flush failures, including terminal flush. Exported at `0` from startup. | Failure requires investigation; the rule does not identify which records remain durable. A process may exit before its final counter is scraped. |
@@ -127,6 +130,8 @@ environment variable that changes a Prometheus threshold.
 | `GreenGatewayMetricsMissing` | critical | Successful scrape lacks a required lifecycle or audit gauge, 2 minutes | [Monitoring](#metrics-availability): inspect the exporter/version and relabel filters. |
 | `GreenGatewayStartupStalled` | warning | Both lifecycle gauges zero for 10 minutes | [Lifecycle](#lifecycle-stalls): inspect startup configuration and dependencies. |
 | `GreenGatewayDrainStalled` | warning | Draining remains set for 10 minutes | [Lifecycle](#lifecycle-stalls): inspect in-flight work and shutdown evidence. |
+| `GreenGatewayNotReady` | critical | Lifecycle ready, but `/readyz` would refuse, 2 minutes | [Not ready](#not-ready-and-server-errors): read the reason `/readyz` gives. |
+| `GreenGatewayServerErrors` | warning | More than 5% of at least 20 responses in 5 minutes are `5xx`, held for 5 minutes | [Server errors](#not-ready-and-server-errors): find whether the API or the gateway fails. |
 | `GreenGatewayAuditLoss` | critical | Observed drop-counter increase over 5 minutes, held for 2 minutes | [Audit](#audit-delivery): page the audit/security owner and preserve the loss window. |
 | `GreenGatewayAuditBacklog` | warning | On a lifecycle-ready replica, depth exceeds 80% of capacity or oldest age exceeds 30 seconds, for 5 minutes | [Audit](#audit-delivery): restore sink progress before capacity is exhausted. |
 | `GreenGatewayAuditFlushFailures` | warning | Observed failed-flush increase over 5 minutes, held for 2 minutes | [Audit](#audit-delivery): investigate durable sink failures and reconcile the affected window. |
@@ -249,6 +254,27 @@ elapsed time with `SHUTDOWN_DRAIN_DELAY_MS`, `SHUTDOWN_TIMEOUT_MS` and the audit
 drain budget. Follow [deliberate replica maintenance](failover.md#deliberate-replica-maintenance).
 Do not force-kill solely to clear an alert: first assess unfinished work and audit
 loss and preserve the bounded shutdown outcome.
+
+### Not ready and server errors
+
+**Not ready.** Load balancers have stopped sending traffic to this gateway. Open
+`/readyz` on it. The answer names the reason, and
+[Readiness diagnosis](#readiness-diagnosis) says what each one means. If a required
+upstream is down, **Status** in the admin UI shows which.
+
+**Server errors.** In **Logs**, filter by event type `http.request_observed` and the
+status you see, such as `502` or `503`. If the event has an `upstream_status`, the API
+answered with the error. If it has none, the gateway could not reach the API or refused
+the request itself. A `503` with `audit unavailable` is an
+[audit durability refusal](#audit-durability-refusals).
+
+For a dashboard, these give the error rate and the time within which 95% of requests
+are answered:
+
+```promql
+sum(rate(greengateway_http_responses_total{status_class="5xx"}[5m])) / sum(rate(greengateway_http_responses_total[5m]))
+histogram_quantile(0.95, sum by (le) (rate(greengateway_http_request_duration_seconds_bucket[5m])))
+```
 
 ### Audit delivery
 

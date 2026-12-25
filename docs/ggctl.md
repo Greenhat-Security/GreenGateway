@@ -35,6 +35,7 @@ ggctl policy lint dev/quickstart/policy.json \
 
 | If you see | Do this |
 | --- | --- |
+| `check line 4: its key is not a setting, and is close to POLICY_FILE` | Fix the spelling on that line. This hint comes after `ggctl` 0.1.0 |
 | `remote.plaintext_refused` | Plain `http` works only with an IP address of your own machine. Write `127.0.0.1`, not `localhost`. Use `https` for anything else |
 | `remote.invalid_server_url` | Add `/v1/admin` to the address |
 | A complaint about the token file's permissions | Run `chmod 600 ~/gg-token` |

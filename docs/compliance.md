@@ -52,8 +52,9 @@ POLICY_APPROVAL_REQUIRED=true docker compose -f docker-compose.quickstart.yml ru
 | Refused requests in a period | **Logs**, event type `authz.denied`, then **Export** |
 | What each version changed, and who approved it | **History**, after 2.0.0-rc.3 |
 | What each role may do, for an access review | **Roles**, then **Download as CSV**, after 2.0.0-rc.3 |
-| Who has used the gateway | **Identities** |
-| Service tokens and their scopes | **Tokens** |
+| Who has used the gateway, and with which roles | **Identities**. After 2.0.0-rc.3, it shows the roles each one had on its latest logged request, and downloads as CSV |
+| Service tokens and their scopes | **Tokens**. After 2.0.0-rc.3, it downloads as CSV |
+| Changes made directly to the policy file | **History**, after 2.0.0-rc.3 |
 | What a policy version decides for a set of test cases | A [policy evidence package](policy-evidence.md), which can be signed |
 
 An export stops at 20,000 events and says so when there are more. For more, narrow the dates or use the [API](audit-and-siem.md#with-the-api).
@@ -62,6 +63,6 @@ An export stops at 20,000 events and says so when there are more. For more, narr
 
 - **Changes made on the host.** Someone who can edit the policy file or the settings needs no approval. The file change is recorded as `policy.file_reloaded`, without a name.
 - **Tamper evidence.** The audit log is not signed or chained. That is why you ship it elsewhere.
-- **Who holds which role.** The gateway knows what a role may do, and your identity provider knows who has it. An access review needs both.
+- **Who holds which role.** The gateway knows what a role may do, and your identity provider knows who has it. An access review needs both. **Identities** shows only the roles of people who have used the gateway.
 - **People with two accounts.** Someone with accounts at two of your identity providers counts as two people for approval.
 - **A service level or support contract.** Version 2.0 is a [release candidate](../README.md#project-status).

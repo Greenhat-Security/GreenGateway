@@ -55,7 +55,7 @@ The envelope has a [JSON schema](schemas/audit_event.v0.schema.json). For the fi
 
 Tool arguments are not recorded, with [one exception](mcp-for-agents.md#what-agents-can-and-cannot-see). There is no built-in syslog, webhook or OpenTelemetry output for audit events. Use the file or standard output with your collector.
 
-After 2.0.0-rc.3, **Logs** explains each event in a sentence above its JSON, and keeps the applied filters in the page address, so you can share a search as a link. It also counts the refusals in the events it has loaded, and can show one row per request.
+After 2.0.0-rc.3, **Logs** explains each event in a sentence above its JSON, and keeps the applied filters in the page address, so you can share a search as a link. It also counts the refusals in the events it has loaded, ranks the callers, addresses and paths refused most, and can show one row per request.
 
 ### With a collector
 
@@ -114,6 +114,7 @@ These are the events most teams use. [What each event contains](reference/audit-
 | --- | --- |
 | Token guessing | Many `auth.failure` events from one `source_ip` |
 | An agent out of bounds | Any `tool.invoke_rejected` for a production agent |
+| A caller over its limit | After 2.0.0-rc.3: many `http.request_observed` events with `policy_reason` `rate_limited` from one `source_ip` |
 | Probing | Many `authz.denied` events for one `actor` on different paths |
 | Policy changed outside the admin UI | Any `policy.file_reloaded` |
 | Unexpected administration | `policy.changed`, `service_token.changed` or `connection.changed` outside your change window |
