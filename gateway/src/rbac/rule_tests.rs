@@ -152,6 +152,7 @@ fn principal_matcher_separates_colliding_subjects_and_roles_by_issuer() {
 #[test]
 fn rule_matcher_supports_method_wildcards() {
     let rule = Rule {
+        case_insensitive: false,
         id: None,
         metadata: None,
         enabled: true,
@@ -169,6 +170,7 @@ fn rule_matcher_supports_method_wildcards() {
     assert!(!rule.matches("POST", "/data", None));
 
     let wildcard_rule = Rule {
+        case_insensitive: false,
         id: None,
         metadata: None,
         enabled: true,
@@ -187,6 +189,7 @@ fn rule_matcher_supports_method_wildcards() {
 #[test]
 fn rule_matcher_supports_literals_globs_and_params() {
     let user_item = Rule {
+        case_insensitive: false,
         id: None,
         metadata: None,
         enabled: true,
@@ -199,6 +202,7 @@ fn rule_matcher_supports_literals_globs_and_params() {
         conditions: None,
     };
     let one_asset_segment = Rule {
+        case_insensitive: false,
         id: None,
         metadata: None,
         enabled: true,
@@ -211,6 +215,7 @@ fn rule_matcher_supports_literals_globs_and_params() {
         conditions: None,
     };
     let any_admin_depth = Rule {
+        case_insensitive: false,
         id: None,
         metadata: None,
         enabled: true,
@@ -234,6 +239,7 @@ fn rule_matcher_supports_literals_globs_and_params() {
 #[test]
 fn rule_matcher_is_anchored_to_whole_path() {
     let rule = Rule {
+        case_insensitive: false,
         id: None,
         metadata: None,
         enabled: true,

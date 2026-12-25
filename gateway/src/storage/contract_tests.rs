@@ -15873,7 +15873,7 @@ pub(crate) mod postgres_audit_tests {
             members[0].capabilities,
             "caller_operation_keys,delegated_token_purges,managed_http_mutation_v1,openapi_discovery_catalogs,openapi_repeated_query,openapi_swagger2_catalogs,\
              operation_requirements,policy_document_v1,policy_element_metadata,policy_role_descriptions,\
-             policy_rule_conditions,policy_tool_argument_conditions"
+             policy_rule_case_insensitive,policy_rule_conditions,policy_tool_argument_conditions"
         );
         assert!(RecognizedCapabilities::parse(&members[0].capabilities)
             .contains(Capability::OperationRequirements));
@@ -15926,7 +15926,7 @@ pub(crate) mod postgres_audit_tests {
             store.members(window).await.expect("members")[0].capabilities,
             "caller_operation_keys,delegated_token_purges,managed_http_mutation_v1,openapi_discovery_catalogs,openapi_repeated_query,openapi_swagger2_catalogs,\
              operation_requirements,policy_document_v1,policy_element_metadata,policy_role_descriptions,\
-             policy_rule_conditions,policy_tool_argument_conditions"
+             policy_rule_case_insensitive,policy_rule_conditions,policy_tool_argument_conditions"
         );
 
         let older = insert_pre_protocol_member(&pool).await;
@@ -19232,6 +19232,7 @@ pub(crate) mod postgres_audit_tests {
     async fn seed_open_suggestion(pool: &deadpool_postgres::Pool, id: &str, identity_bound: bool) {
         use crate::rbac::{PrincipalMatcher, Rule, RuleAction, RuleDispatchMatcher};
         let rule = Rule {
+            case_insensitive: false,
             id: None,
             metadata: None,
             enabled: true,

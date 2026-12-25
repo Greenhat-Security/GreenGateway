@@ -2516,6 +2516,7 @@ fn rule_suggestion_for_endpoint(
 ) -> Rule {
     if let Some(tool_name) = tool_name_from_mcp_endpoint(method, endpoint_template) {
         Rule {
+            case_insensitive: false,
             id: None,
             metadata: None,
             enabled: true,
@@ -2529,6 +2530,7 @@ fn rule_suggestion_for_endpoint(
         }
     } else {
         Rule {
+            case_insensitive: false,
             id: None,
             metadata: None,
             enabled: true,
@@ -3612,6 +3614,7 @@ mod tests {
         );
         let mut policy = empty_policy();
         policy.rules.push(Rule {
+            case_insensitive: false,
             id: Some("existing-reader-allow".to_owned()),
             metadata: None,
             enabled: true,
@@ -3872,6 +3875,7 @@ mod tests {
         );
         let mut policy = empty_policy();
         policy.rules.push(Rule {
+            case_insensitive: false,
             id: Some("shadow-alice".to_owned()),
             metadata: None,
             enabled: true,

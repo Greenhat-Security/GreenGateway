@@ -144,6 +144,8 @@ function methodsOverlap(left: string[], right: string[]): boolean {
 export function pathCaseGap(policy: PolicyDocument, index: number): PathCaseGap | null {
   const rule = policy.rules[index];
   if (!rule || rule.action !== 'deny' || rule.enabled === false || rule.tool_name || !rule.path) return null;
+  // The rule already matches every spelling.
+  if (rule.case_insensitive === true) return null;
   const denied = patternSegments(rule.path);
   if (!denied || denied.some((segment) => segment.kind === 'never')
     || !denied.some((segment) => segment.kind === 'literal' && /[A-Za-z]/.test(segment.text))) return null;

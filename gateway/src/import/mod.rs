@@ -749,6 +749,18 @@ pub(crate) async fn run(
         .await?;
     }
 
+    // One with a case-insensitive deny rule needs every live replica to
+    // enforce it.
+    if source.writes_policy_case_insensitive_rules() {
+        preflight::live_members_admit(
+            &pool,
+            &deployment_id,
+            target.cluster_member_stale_window(),
+            &crate::storage::compatibility::POLICY_RULE_CASE_INSENSITIVE,
+        )
+        .await?;
+    }
+
     if source.writes_repeated_query_mappings() {
         preflight::live_members_admit(
             &pool,

@@ -12,7 +12,10 @@ export function PathCaseWarning({ gap }: { gap: PathCaseGap }) {
         <code>{gap.passes}</code> is not, and <PassedBy through={gap.through} />. If your API server
         ignores upper and lower case, it serves both as the same page.
       </span>
-      <span>{REMEDY[gap.through.kind]}</span>
+      <span>
+        To close the gap, turn on <strong>Ignore upper and lower case</strong> under the path
+        pattern. {REMEDY[gap.through.kind]}
+      </span>
     </div>
   );
 }
@@ -58,7 +61,7 @@ export function PathCaseSummary({ gaps }: { gaps: Array<{ id: string; gap: PathC
 }
 
 const REMEDY = {
-  rule: 'To close the gap, narrow that rule to the paths callers need, or make the API server treat paths as case-sensitive.',
-  route: 'To close the gap, split that route into the paths callers need, or make the API server treat paths as case-sensitive.',
-  default: 'To close the gap, deny by default and allow the paths callers need, or make the API server treat paths as case-sensitive.',
+  rule: 'You can also narrow that rule to the paths callers need, or make the API server treat paths as case-sensitive.',
+  route: 'You can also split that route into the paths callers need, or make the API server treat paths as case-sensitive.',
+  default: 'You can also deny by default and allow the paths callers need, or make the API server treat paths as case-sensitive.',
 } as const;

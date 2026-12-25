@@ -39,6 +39,8 @@ export type PolicyRule = {
   enabled?: boolean;
   methods?: string[];
   path?: string;
+  /** A deny rule on a path only: its literal segments ignore ASCII letter case. */
+  case_insensitive?: boolean;
   tool_name?: string;
   dispatch?: PolicyRuleDispatchMatcher;
   conditions?: unknown;
@@ -85,6 +87,7 @@ export type PolicyRulePatch = {
   enabled?: boolean;
   methods?: string[];
   path?: string | null;
+  case_insensitive?: boolean;
   tool_name?: string | null;
   principal?: PrincipalMatcher;
   action?: PolicyRuleAction;

@@ -1240,6 +1240,7 @@ mod tests {
                 "policy_document_v1",
                 "policy_element_metadata",
                 "policy_role_descriptions",
+                "policy_rule_case_insensitive",
                 "policy_rule_conditions",
                 "policy_tool_argument_conditions"
             ],

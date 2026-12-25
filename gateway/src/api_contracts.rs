@@ -861,6 +861,9 @@ pub(super) struct RulePatch {
     pub(super) path: Option<RulePathPatch>,
     #[serde(default, deserialize_with = "deserialize_rule_tool_name_patch")]
     pub(super) tool_name: Option<RuleToolNamePatch>,
+    /// Sets or clears the rule's `case_insensitive`. The policy's own
+    /// validation refuses `true` on anything but a deny rule on a path.
+    pub(super) case_insensitive: Option<bool>,
     pub(super) principal: Option<rbac::PrincipalMatcher>,
     pub(super) action: Option<rbac::RuleAction>,
     /// Present only when this patch promotes or disables a shadow rule from
@@ -2196,6 +2199,7 @@ impl RulePatch {
             && self.enabled.is_none()
             && self.path.is_none()
             && self.tool_name.is_none()
+            && self.case_insensitive.is_none()
             && self.principal.is_none()
             && self.action.is_none()
     }

@@ -4913,6 +4913,7 @@ mod tests {
 
     fn tool_rule(id: Option<&str>, tool_name: &str, roles: &[&str], action: RuleAction) -> Rule {
         Rule {
+            case_insensitive: false,
             id: id.map(str::to_owned),
             metadata: None,
             enabled: true,

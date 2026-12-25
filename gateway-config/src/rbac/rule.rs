@@ -183,6 +183,16 @@ pub struct Rule {
     #[serde(default)]
     #[serde(skip_serializing_if = "String::is_empty")]
     pub path: String,
+    /// Whether the literal segments of `path` match without regard to ASCII
+    /// letter case, so a deny rule on `/vault/**` also refuses `/Vault/keys`
+    /// when the upstream treats the two as one resource. Off unless set.
+    ///
+    /// Only a deny rule on a path may set it: it can then only refuse more,
+    /// never allow more. Only the 26 ASCII letters fold; nothing else is
+    /// normalized, and wildcards and captures are unaffected.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "is_false")]
+    pub case_insensitive: bool,
     /// Exact MCP tool name this rule matches. Tool-name rules apply only to
     /// MCP tool calls and never to HTTP requests.
     #[serde(default)]
@@ -217,6 +227,10 @@ where
     T: Deserialize<'de>,
 {
     T::deserialize(deserializer).map(Some)
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 pub fn default_rule_enabled() -> bool {

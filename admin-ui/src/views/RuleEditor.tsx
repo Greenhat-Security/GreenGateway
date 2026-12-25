@@ -85,6 +85,8 @@ type RuleFormState = {
   methods: string[];
   path: string;
   toolName: string;
+  /** Kept while the action changes, sent only for a deny rule on a path. */
+  caseInsensitive: boolean;
   roles: string[];
   roleDraft: string;
   issuers: string[];
@@ -249,6 +251,7 @@ export function RuleEditor() {
       form.matcherType,
       form.methods,
       form.path,
+      form.caseInsensitive,
       form.principalIds,
       form.roles,
       form.toolName,
@@ -698,6 +701,25 @@ export function RuleEditor() {
                         <code>{'{name}'}</code> for a named segment.
                       </p>
                     )}
+                    <label className="rule-checkbox" htmlFor="rule-case-insensitive">
+                      <input
+                        id="rule-case-insensitive"
+                        type="checkbox"
+                        checked={form.action === 'deny' && form.caseInsensitive}
+                        disabled={form.action !== 'deny'}
+                        onChange={(event) =>
+                          setForm((current) => ({ ...current, caseInsensitive: event.target.checked }))
+                        }
+                      />
+                      <span>
+                        Ignore upper and lower case
+                        <small className="rule-hint">
+                          {form.action === 'deny'
+                            ? 'The rule then also denies /Admin and /ADMIN for /admin. Use it when your API server treats them as the same path.'
+                            : 'Only a deny rule can ignore case, so that it can only ever refuse more.'}
+                        </small>
+                      </span>
+                    </label>
                   </>
                 ) : (
                   <>
@@ -1228,6 +1250,7 @@ function EditorAlert({
 function emptyRuleForm(): RuleFormState {
   return {
     matcherType: 'path',
+    caseInsensitive: false,
     methods: [],
     path: '',
     toolName: '',
@@ -1402,7 +1425,7 @@ function plainEnglishRuleSummary(rule: PolicyRule): string {
       ? `MCP tool calls to ${rule.tool_name.trim()}`
       : `${formatMethodsForSummary(rule.methods ?? [])} requests to ${
           rule.path?.trim() || '(path not set)'
-        }`;
+        }${rule.case_insensitive === true ? ', in any upper or lower case' : ''}`;
   const principal = principalSummary(rule.principal);
   const dispatch = dispatchSummary(rule.dispatch);
 
@@ -1597,6 +1620,7 @@ function formFromRule(rule: PolicyRule): RuleFormState {
     matcherType: toolName.length > 0 ? 'tool' : 'path',
     methods: normalizeMethods(rule.methods ?? []),
     path: rule.path ?? '',
+    caseInsensitive: rule.case_insensitive === true,
     toolName,
     roles: normalizeStrings(rule.principal?.roles ?? []),
     roleDraft: '',
@@ -1626,6 +1650,7 @@ function ruleFromForm(form: RuleFormState): PolicyRule {
   return {
     methods: normalizeMethods(form.methods),
     path: form.path.trim(),
+    ...(form.action === 'deny' && form.caseInsensitive ? { case_insensitive: true } : {}),
     principal: principalFromForm(form),
     action: form.action,
     dispatch: form.dispatch,
@@ -1640,9 +1665,10 @@ function rulePatchFromRule(rule: PolicyRule) {
     action: rule.action,
   };
 
+  // Always stated, so that changing a deny rule to another action also clears it.
   return rule.tool_name
-    ? { ...patch, path: null, tool_name: rule.tool_name }
-    : { ...patch, path: rule.path, tool_name: null };
+    ? { ...patch, path: null, tool_name: rule.tool_name, case_insensitive: false }
+    : { ...patch, path: rule.path, tool_name: null, case_insensitive: rule.case_insensitive === true };
 }
 
 function principalFromForm(form: RuleFormState): PrincipalMatcher {

@@ -163,6 +163,11 @@ pub(crate) enum Capability {
     /// carry a `description` (issue #426, PR 2). A member without it refuses
     /// such a document, so [`POLICY_ROLE_DESCRIPTIONS`] waits for it.
     PolicyRoleDescriptions,
+    /// The member reads, validates and enforces a policy document in which a
+    /// deny rule sets `case_insensitive`, folding ASCII letter case in the
+    /// rule's path. A member without it refuses such a document, so
+    /// [`POLICY_RULE_CASE_INSENSITIVE`] waits for it.
+    PolicyRuleCaseInsensitive,
     /// The member reads, validates and enforces a policy v1 document whose
     /// direct rules carry `conditions` over the organization, the verified
     /// scopes and allowlisted claims, the source network, headers, query
@@ -179,7 +184,7 @@ pub(crate) enum Capability {
 
 impl Capability {
     /// Every capability, in name order.
-    pub(crate) const KNOWN: [Self; 12] = [
+    pub(crate) const KNOWN: [Self; 13] = [
         Self::CallerOperationKeys,
         Self::DelegatedTokenPurges,
         Self::ManagedHttpMutationV1,
@@ -190,6 +195,7 @@ impl Capability {
         Self::PolicyDocumentV1,
         Self::PolicyElementMetadata,
         Self::PolicyRoleDescriptions,
+        Self::PolicyRuleCaseInsensitive,
         Self::PolicyRuleConditions,
         Self::PolicyToolArgumentConditions,
     ];
@@ -206,6 +212,7 @@ impl Capability {
             Self::PolicyDocumentV1 => "policy_document_v1",
             Self::PolicyElementMetadata => "policy_element_metadata",
             Self::PolicyRoleDescriptions => "policy_role_descriptions",
+            Self::PolicyRuleCaseInsensitive => "policy_rule_case_insensitive",
             Self::PolicyRuleConditions => "policy_rule_conditions",
             Self::PolicyToolArgumentConditions => "policy_tool_argument_conditions",
         }
@@ -230,6 +237,7 @@ pub(crate) const BINARY_CAPABILITIES: &[Capability] = &[
     Capability::PolicyDocumentV1,
     Capability::PolicyElementMetadata,
     Capability::PolicyRoleDescriptions,
+    Capability::PolicyRuleCaseInsensitive,
     Capability::PolicyRuleConditions,
     Capability::PolicyToolArgumentConditions,
 ];
@@ -312,8 +320,8 @@ pub(crate) use gate::{
     OperationAdmission, OperationRefusal, OperationRequirement, CALLER_OPERATION_KEYS,
     DELEGATED_TOKEN_PURGES, MANAGED_HTTP_MUTATION_V1, OPENAPI_DISCOVERY_CATALOGS,
     OPENAPI_REPEATED_QUERY, OPENAPI_SWAGGER2_CATALOGS, OPERATION_REQUIREMENTS, POLICY_DOCUMENT_V1,
-    POLICY_ELEMENT_METADATA, POLICY_ROLE_DESCRIPTIONS, POLICY_RULE_CONDITIONS,
-    POLICY_TOOL_ARGUMENT_CONDITIONS,
+    POLICY_ELEMENT_METADATA, POLICY_ROLE_DESCRIPTIONS, POLICY_RULE_CASE_INSENSITIVE,
+    POLICY_RULE_CONDITIONS, POLICY_TOOL_ARGUMENT_CONDITIONS,
 };
 
 #[cfg(feature = "postgres")]
@@ -586,6 +594,26 @@ mod gate {
         activation: Activation::LiveMembers,
     };
 
+    /// Committing a policy document, of either format, in which a deny rule
+    /// sets `case_insensitive`: through the same writes as
+    /// [`POLICY_ROLE_DESCRIPTIONS`].
+    ///
+    /// A gateway that predates the member refuses the whole document
+    /// (`unknown field`); none reads the rule as case-sensitive. That fails
+    /// closed, never a misreading, so live-roster agreement is enough
+    /// ([`Activation::LiveMembers`]) and the durable fence is not raised.
+    /// The member lives inside the policy document, so no schema object is
+    /// added, the document format stays major 0, and `minimum_schema` is 17
+    /// for the same reason as [`POLICY_ROLE_DESCRIPTIONS`].
+    pub(crate) const POLICY_RULE_CASE_INSENSITIVE: OperationRequirement = OperationRequirement {
+        operation: "policy.rule_case_insensitive",
+        minimum_schema: 17,
+        document_format: Some(0),
+        capability: Capability::PolicyRuleCaseInsensitive,
+        backfill: Backfill::NotRequired,
+        activation: Activation::LiveMembers,
+    };
+
     /// Opting into per-mutation approval changes what may send on a Connection.
     /// Returning replicas must understand that requirement even after every
     /// enrolled Connection has since been removed.
@@ -643,6 +671,7 @@ mod gate {
         POLICY_ELEMENT_METADATA,
         MANAGED_HTTP_MUTATION_V1,
         CALLER_OPERATION_KEYS,
+        POLICY_RULE_CASE_INSENSITIVE,
     ];
 
     /// What this binary serves and advertises: the left-hand side of every

@@ -364,6 +364,14 @@ impl Policy {
         self.rules.iter().any(|rule| rule.conditions.is_some())
     }
 
+    /// Whether any direct rule sets `case_insensitive`, which a gateway that
+    /// predates the member refuses (`unknown field`). Cluster-mode writers
+    /// ask the operation gate before committing such a document (the
+    /// gateway's `storage::compatibility::POLICY_RULE_CASE_INSENSITIVE`).
+    pub fn uses_case_insensitive_rules(&self) -> bool {
+        self.rules.iter().any(|rule| rule.case_insensitive)
+    }
+
     /// Whether any direct rule's conditions contain a `tool_argument` leaf,
     /// which a gateway that enforces the other conditions but predates
     /// tool-argument conditions refuses. Cluster-mode writers ask the
@@ -782,6 +790,20 @@ fn validate_rules(rules: &[Rule]) -> Result<(), PolicyIssue> {
                     }
                 }
             }
+        }
+
+        // Folding letter case can only make a rule match more requests, so
+        // only a rule that refuses may ask for it: a deny rule then refuses
+        // more, where an allow or shadow rule would let more through.
+        if rule.case_insensitive && (has_tool_name || rule.action != super::RuleAction::Deny) {
+            return Err(PolicyIssue::new(
+                IssueCode::InvalidValue,
+                format!("{pointer}/case_insensitive"),
+                format!(
+                    "rules[{rule_index}].case_insensitive may be true only on a deny rule that \
+                     sets path"
+                ),
+            ));
         }
 
         if has_path && !rule.path.starts_with('/') {

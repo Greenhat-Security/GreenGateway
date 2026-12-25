@@ -1539,6 +1539,7 @@ const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
     ("#/components/schemas/PolicyRulePatch", "methods"),
     ("#/components/schemas/PolicyRulePatch", "path"),
     ("#/components/schemas/PolicyRulePatch", "tool_name"),
+    ("#/components/schemas/PolicyRulePatch", "case_insensitive"),
     ("#/components/schemas/PolicyRulePatch", "principal"),
     ("#/components/schemas/PolicyRulePatch", "action"),
     ("#/components/schemas/PolicyRulePatch", "shadow_review"),
