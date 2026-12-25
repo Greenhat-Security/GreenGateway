@@ -161,7 +161,8 @@ pub fn canonical_encoded_path(path: &str) -> Option<String> {
 
 /// Whether `path` is safe apart from escapes in the one spelling
 /// [`canonical_encoded_path`] produces: `%20`, or upper-case escapes that
-/// together form well-formed UTF-8 outside ASCII.
+/// together form well-formed UTF-8 outside ASCII. A space is accepted only
+/// inside a segment, never as its first or last character.
 ///
 /// A path without `%` passes exactly when [`is_unsafe_request_path`] is
 /// false, so this accepts everything the gateway accepted before and nothing
@@ -169,6 +170,13 @@ pub fn canonical_encoded_path(path: &str) -> Option<String> {
 pub fn is_canonical_encoded_path(path: &str) -> bool {
     if !path.contains('%') {
         return !is_unsafe_request_path(path);
+    }
+    // A space at either end of a segment is refused. Some servers drop it,
+    // and `/files/private%20/secrets` would then reach `/files/private/`
+    // past a rule written for that prefix. A space inside a segment has no
+    // such second reading.
+    if path.contains("/%20") || path.contains("%20/") || path.ends_with("%20") {
+        return false;
     }
     let bytes = path.as_bytes();
     let mut literal = String::with_capacity(bytes.len());
@@ -302,6 +310,13 @@ mod tests {
             "/files/.%20/admin",
             "/files/%20/admin",
             "/files/%20%20/admin",
+            // A space at either end of a segment: a server that drops it
+            // would read a different path than the rules judged.
+            "/files/private%20/secrets",
+            "/files/%20private/secrets",
+            "/files/private/secrets%20",
+            "/files/a%20%20/b",
+            "/files/caf%C3%A9%20/x",
             // Nothing to canonicalise, and not absolute.
             "/files/plain",
             "files/a%20b",
@@ -330,6 +345,9 @@ mod tests {
             "/files/%C3x%A9",
             "/files/..%20/x",
             "/files/%20/x",
+            "/files/private%20/x",
+            "/files/%20private",
+            "/files/x%20",
             "/files/a%",
             "/files//x",
             "/files/a;b",
