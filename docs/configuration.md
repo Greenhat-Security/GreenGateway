@@ -555,7 +555,7 @@ Default: empty, which keeps no chain.
 
 Format and validation: unset, empty, or whitespace-only values become `None`. Otherwise a path to a file of at least 32 and at most 4096 bytes, used as the key as it is. On Unix the file must be a regular file that its group and others cannot read. Startup refuses the setting without [`AUDIT_SQLITE_PATH`](#audit_sqlite_path), and cluster mode refuses it: a cluster's audit store is PostgreSQL, which this release does not chain.
 
-Keep the key away from whoever can write the audit database: the chain proves nothing against someone who holds both. Changing the key starts a new chain, and events stored under the old key then report as unverifiable.
+Keep the key away from whoever can write the audit database: the chain proves nothing against someone who holds both. Don't change the key on an existing store, because every earlier entry then fails the check: move the database file aside first.
 
 ### AUDIT_DURABILITY
 

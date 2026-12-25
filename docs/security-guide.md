@@ -69,7 +69,7 @@ The **Setup Center** in the admin UI checks several of these for you.
 
 **Records and recovery**
 
-- [ ] `AUDIT_DURABILITY` is `required`, and events are [shipped elsewhere](audit-and-siem.md).
+- [ ] `AUDIT_DURABILITY` is `required`, and events are [shipped elsewhere](audit-and-siem.md). A single gateway can also [show that its log was changed](audit-and-siem.md#tamper-evident-audit-log).
 - [ ] [Alerts](deployment/operational-alerts.md) reach someone.
 - [ ] You have restored a backup once ([one host](protect-an-api.md#back-it-up), [cluster](deployment/backup-and-recovery.md)).
 - [ ] You know [how to get back in](deployment/recovery-and-lockout.md) when locked out.

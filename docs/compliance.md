@@ -62,7 +62,7 @@ An export stops at 20,000 events and says so when there are more. For more, narr
 ## What it does not cover
 
 - **Changes made on the host.** Someone who can edit the policy file or the settings needs no approval. The file change is recorded as `policy.file_reloaded`, without a name.
-- **Tamper evidence.** The audit log is not signed or chained. That is why you ship it elsewhere.
+- **Proof that the log is untouched, by default.** Ship the log elsewhere. After 2.0.0-rc.3, a single gateway can also [show that its log was changed](audit-and-siem.md#tamper-evident-audit-log), if you turn that on. A cluster can't.
 - **Who holds which role.** The gateway knows what a role may do, and your identity provider knows who has it. An access review needs both. **Identities** shows only the roles of people who have used the gateway.
 - **People with two accounts.** Someone with accounts at two of your identity providers counts as two people for approval.
 - **A service level or support contract.** Version 2.0 is a [release candidate](../README.md#project-status).

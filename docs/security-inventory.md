@@ -59,8 +59,9 @@ sessions, which does not stop them signing in again.
 | Operational log | Startup, warnings and errors, by category | Text | Standard output | The host's or cluster's log readers |
 | Metrics | Counters and timings with bounded labels, no identities | Prometheus | `/metrics`, unauthenticated by default | Anyone who can reach the listener: restrict it at the network or proxy |
 
-Send standard output or the audit file to a separate system. The gateway does not
-make its own log tamper-evident.
+Send standard output or the audit file to a separate system. By default the
+gateway does not make its own log tamper-evident. A single gateway can, with
+[`AUDIT_CHAIN_KEY_FILE`](audit-and-siem.md#tamper-evident-audit-log).
 
 ## What the gateway connects to
 
