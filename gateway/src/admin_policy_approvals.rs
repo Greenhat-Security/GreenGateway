@@ -418,6 +418,8 @@ pub(super) fn approval_evidence(approval: &PolicyApprovalSummary) -> Value {
         "approval_id": approval.approval_id,
         "requested_by": approval.requested_by,
         "approved_by": approval.decided_by,
+        // The change itself is recorded when it is published, which is later.
+        "approved_at": approval.decided_at.and_then(rfc3339_from_unix),
     })
 }
 
@@ -773,6 +775,9 @@ async fn policy_approval_publish(
             // History outlives the approval request, which lapses.
             "requested_by": record.summary.requested_by,
             "approved_by": record.summary.decided_by,
+            // The approval and the publication are two steps, by two
+            // people at two times; the version's own time is the second.
+            "approved_at": record.summary.decided_at.and_then(rfc3339_from_unix),
         }),
     )
     .await?;

@@ -685,6 +685,10 @@ pub(crate) fn safe_error_alias_id(value: &str) -> String {
 pub enum SecretPurpose {
     HeaderApiKey,
     StaticBearer,
+    /// Named by hand: `snake_case` alone spells this `o_auth_client_secret`,
+    /// which no document, store or client uses. The old spelling is still
+    /// read, since requests were accepted with it.
+    #[serde(rename = "oauth_client_secret", alias = "o_auth_client_secret")]
     OAuthClientSecret,
     TlsPrivateKey,
     TlsCertificate,
@@ -859,6 +863,39 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+
+    #[test]
+    fn every_secret_purpose_is_spelt_as_the_admin_ui_and_documents_spell_it() {
+        let spelt = [
+            (SecretPurpose::HeaderApiKey, "header_api_key"),
+            (SecretPurpose::StaticBearer, "static_bearer"),
+            (SecretPurpose::OAuthClientSecret, "oauth_client_secret"),
+            (SecretPurpose::TlsPrivateKey, "tls_private_key"),
+            (SecretPurpose::TlsCertificate, "tls_certificate"),
+            (SecretPurpose::TlsCaBundle, "tls_ca_bundle"),
+            (SecretPurpose::AssertionSigningKey, "assertion_signing_key"),
+            (
+                SecretPurpose::TokenExchangeClientSecret,
+                "token_exchange_client_secret",
+            ),
+        ];
+        for (purpose, name) in spelt {
+            assert_eq!(
+                serde_json::to_value(purpose).unwrap(),
+                serde_json::json!(name)
+            );
+            assert_eq!(
+                serde_json::from_value::<SecretPurpose>(serde_json::json!(name)).unwrap(),
+                purpose
+            );
+        }
+        // Requests were accepted with this spelling before; they still are.
+        assert_eq!(
+            serde_json::from_value::<SecretPurpose>(serde_json::json!("o_auth_client_secret"))
+                .unwrap(),
+            SecretPurpose::OAuthClientSecret
+        );
+    }
 
     /// Every provider kind, kept exhaustive by the match below: adding a
     /// variant breaks compilation here until this list and the published

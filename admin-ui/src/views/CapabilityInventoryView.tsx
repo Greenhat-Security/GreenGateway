@@ -676,6 +676,15 @@ export function CapabilityDetail() {
                 {humanizeIdentifier(detail.actions.reason)}
               </div>
             ) : null}
+            {detail.policy.reason === 'not_in_policy' ? (
+              <div className="alert warning" role="status">
+                <strong>Nobody can call {detail.name} yet.</strong> It is registered, but the
+                policy does not name it, and a tool the policy does not name is refused for
+                everyone. To allow it, open <Link to="/policy/studio">Policy Studio</Link>, add{' '}
+                <code>{detail.name}</code> under <strong>Tools</strong> with the roles that may
+                call it, and publish.
+              </div>
+            ) : null}
             <CapabilitySummarySection detail={detail} />
             <CapabilityProvenanceSection detail={detail} />
             <CapabilityMappingSection detail={detail} />

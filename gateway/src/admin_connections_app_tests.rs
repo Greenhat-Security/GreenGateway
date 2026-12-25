@@ -3705,6 +3705,12 @@ async fn connection_secret_admin_crud_is_safe_permissioned_and_preconditioned() 
         operator["compatible_purposes"].as_array().map(Vec::len),
         Some(8)
     );
+    assert!(
+        operator["compatible_purposes"]
+            .as_array()
+            .is_some_and(|purposes| purposes.contains(&json!("oauth_client_secret"))),
+        "the admin UI refuses the whole list on a purpose it does not know"
+    );
     let operator_etag = operator["etag"]
         .as_str()
         .expect("operator alias should include a safe ETag")

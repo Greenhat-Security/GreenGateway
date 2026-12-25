@@ -322,6 +322,26 @@ describe('policy studio section editors', () => {
     expect(screen.getAllByText(/Only a role that holds\s+every permission/)).toHaveLength(1);
   });
 
+  it('adds a route to a 0.x document without the id that document refuses', () => {
+    const old = { schema_version: '0.1.0', roles: {}, routes: [{ path_prefix: '/a', permission: 'p' }] };
+    const latest = renderSection(RoutesSection, old);
+    fireEvent.click(screen.getByRole('button', { name: 'Add route' }));
+    expect(latest().routes).toEqual([
+      { path_prefix: '/a', permission: 'p' },
+      { methods: [], path_prefix: '/', permission: '' },
+    ]);
+    // Typing an id and clearing it again leaves no id member behind.
+    const id = screen.getAllByLabelText('Id')[0];
+    fireEvent.change(id, { target: { value: 'x' } });
+    fireEvent.change(screen.getAllByLabelText('Id')[0], { target: { value: '' } });
+    expect((latest().routes as JsonObject[])[0]).toEqual({ path_prefix: '/a', permission: 'p' });
+    cleanup();
+
+    const v1 = renderSection(RoutesSection, { schema_version: '1.0.0', roles: {}, routes: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Add route' }));
+    expect((v1().routes as JsonObject[])[0].id).toBe('route-1');
+  });
+
   it('renames a role in place and never merges two roles', () => {
     const latest = renderSection(RolesSection, {
       roles: { admin: { permissions: ['a'] }, support: { permissions: ['s'] } },

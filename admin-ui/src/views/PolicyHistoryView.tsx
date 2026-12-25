@@ -406,10 +406,16 @@ function PolicyHistoryEntry({
               <dt>Approved by</dt>
               <dd>
                 <span>{version.diff_summary.approved_by.subject}</span>{' '}
-                <span className="rule-hint">
-                  at {utcTime(version.created_at)}: a change is published the moment it is
-                  approved
-                </span>
+                {version.diff_summary.approved_at ? (
+                  <span className="rule-hint">
+                    at {utcTime(version.diff_summary.approved_at)}. {version.actor} then
+                    published it at {utcTime(version.created_at)}.
+                  </span>
+                ) : (
+                  <span className="rule-hint">
+                    before {version.actor} published it at {utcTime(version.created_at)}.
+                  </span>
+                )}
               </dd>
             </div>
           ) : null}

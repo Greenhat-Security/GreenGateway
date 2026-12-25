@@ -15,6 +15,32 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
+const DECISION_EVENTS = new Set(['authz.denied', 'auth.failure', 'tool.invoke_rejected']);
+
+/**
+ * The refusals among some events, each request once: its decision event
+ * when the page holds one, its own record otherwise.
+ */
+function refusals(events: readonly AuditEvent[]): Array<[AuditEvent, string]> {
+  const decided = new Set(
+    events.filter((event) => DECISION_EVENTS.has(event.event_type)).map((event) => event.request_id),
+  );
+  const found: Array<[AuditEvent, string]> = [];
+  for (const event of events) {
+    const label = labelFor(event);
+    if (label === null) continue;
+    if (
+      event.event_type === 'http.request_observed' &&
+      event.payload.status !== 429 &&
+      decided.has(event.request_id)
+    ) {
+      continue;
+    }
+    found.push([event, label]);
+  }
+  return found;
+}
+
 function labelFor(event: AuditEvent): string | null {
   const p = event.payload;
   const reason = text(p.reason) ?? text(p.policy_reason) ?? text(p.failure_reason) ?? text(p.auth_reason);
@@ -26,7 +52,12 @@ function labelFor(event: AuditEvent): string | null {
     case 'tool.invoke_rejected':
       return `Tool call refused: ${reason ? auditReasonText(reason) : 'no reason recorded'}`;
     case 'http.request_observed':
-      return p.status === 429 ? 'Rate limited' : null;
+      if (p.status === 429) return 'Rate limited';
+      // The request's own record, for a page that holds no decision events
+      // (a search by status returns only these).
+      if (p.status === 403) return `Refused by policy: ${reason ? auditReasonText(reason) : 'no reason recorded'}`;
+      if (p.status === 401) return `Credential refused: ${reason ? auditReasonText(reason) : 'no reason recorded'}`;
+      return null;
     default:
       return null;
   }
@@ -38,9 +69,7 @@ function labelFor(event: AuditEvent): string | null {
  */
 export function summarizeRefusals(events: readonly AuditEvent[]): RefusalGroup[] {
   const groups = new Map<string, { count: number; callers: Set<string>; paths: Map<string, number> }>();
-  for (const event of events) {
-    const label = labelFor(event);
-    if (label === null) continue;
+  for (const [event, label] of refusals(events)) {
     const group = groups.get(label) ?? { count: 0, callers: new Set(), paths: new Map() };
     group.count += 1;
     group.callers.add(event.actor?.user_id ?? 'unidentified caller');
@@ -79,8 +108,7 @@ export function rankRefusals(events: readonly AuditEvent[], limit = 3): RefusalR
   const bump = (counts: Map<string, number>, key: string | null) => {
     if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
   };
-  for (const event of events) {
-    if (labelFor(event) === null) continue;
+  for (const [event] of refusals(events)) {
     bump(callers, event.actor?.user_id ?? 'not signed in');
     bump(addresses, text(event.source_ip));
     bump(paths, text(event.payload.path));
