@@ -1216,10 +1216,13 @@ fn build_query(filters: &AuditQueryFilters) -> (String, Vec<SqlValue>) {
     if let Some(reason) = &filters.reason {
         clauses.push(
             "((json_type(payload_json, '$.reason') = 'text' AND json_extract(payload_json, '$.reason') = ?) \
-             OR (json_type(payload_json, '$.failure_reason') = 'text' AND json_extract(payload_json, '$.failure_reason') = ?))",
+             OR (json_type(payload_json, '$.failure_reason') = 'text' AND json_extract(payload_json, '$.failure_reason') = ?) \
+             OR (json_type(payload_json, '$.policy_reason') = 'text' AND json_extract(payload_json, '$.policy_reason') = ?) \
+             OR (json_type(payload_json, '$.auth_reason') = 'text' AND json_extract(payload_json, '$.auth_reason') = ?))",
         );
-        params.push(SqlValue::Text(reason.clone()));
-        params.push(SqlValue::Text(reason.clone()));
+        for _ in 0..4 {
+            params.push(SqlValue::Text(reason.clone()));
+        }
     }
     if let Some(request_id) = &filters.request_id {
         clauses.push("request_id = ?");

@@ -1738,7 +1738,7 @@
           "Audit"
         ],
         "summary": "Query retained audit events",
-        "description": "Requires admin:audit:read. Returns the retained audit events that match every given filter, newest first, a page at a time. The store is SQLite (AUDIT_SQLITE_PATH) in standalone mode and PostgreSQL in cluster mode; the body has the same shape in both. Read-only. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check.",
+        "description": "Requires admin:audit:read. Returns the retained audit events that match every given filter, newest first, a page at a time. The store is SQLite (AUDIT_SQLITE_PATH) in standalone mode and PostgreSQL in cluster mode; the body has the same shape in both. Read-only. Without a POLICY_FILE it answers 404. With AUTH_ENABLED=false no principal is injected, so the handler answers 401; a policy whose route rules refuse anonymous requests (for example default_action: deny with no route for this path) answers 403 first. A query string the framework cannot read (for example a repeated parameter) answers 400 with a text/plain body before the handler's permission check. A query parameter this route does not read answers 400, so a mistyped filter is never mistaken for an answer.",
         "x-greengateway-permission": "admin:audit:read",
         "parameters": [
           {
@@ -1776,6 +1776,15 @@
             }
           },
           {
+            "name": "method",
+            "in": "query",
+            "description": "Only events whose payload's method is exactly this, in upper case, such as `POST`.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{1,16}$"
+            }
+          },
+          {
             "name": "path",
             "in": "query",
             "description": "Only events whose payload's path is exactly this. A value ending in `*` matches every path that starts with what precedes it, such as `/orders/*`.",
@@ -1786,7 +1795,7 @@
           {
             "name": "reason",
             "in": "query",
-            "description": "Only events whose top-level string payload.reason or payload.failure_reason is exactly this. 1 to 64 characters, each a-z, 0-9 or _.",
+            "description": "Only events whose top-level string payload.reason, payload.failure_reason, payload.policy_reason or payload.auth_reason is exactly this, such as `missing_permission`. 1 to 64 characters, each a-z, 0-9 or _.",
             "schema": {
               "type": "string",
               "pattern": "^[a-z0-9_]{1,64}$"

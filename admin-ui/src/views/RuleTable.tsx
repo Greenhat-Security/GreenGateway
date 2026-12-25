@@ -30,6 +30,7 @@ type PolicyLoadError = {
     | 'policy-changed'
     | 'bad-request'
     | 'network'
+    | 'held'
     | 'generic';
   message: string;
 };
@@ -804,6 +805,14 @@ function PolicyMutationErrorMessage({ error }: { error: PolicyLoadError }) {
     );
   }
 
+  if (error.kind === 'held') {
+    return (
+      <div className="alert info" role="status">
+        {error.message} <Link to="/policy/approvals">Open approvals</Link>
+      </div>
+    );
+  }
+
   if (error.kind === 'policy-changed') {
     return (
       <div className="error-panel alert warning" role="alert">
@@ -992,6 +1001,10 @@ function actionTitle(action: PolicyRule['action'] | PolicyDefaultAction): string
 
 function toPolicyLoadError(error: unknown): PolicyLoadError {
   if (error instanceof AdminApiError) {
+    // Held for a second person: the gateway took the change, and nothing failed.
+    if (error.details.policy_approval) {
+      return { kind: 'held', message: 'Not live yet: this change was sent for approval, and a second person has to approve it before it takes effect.' };
+    }
     if (error.status === 401) {
       return { kind: 'unauthorized', message: error.message };
     }

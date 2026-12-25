@@ -35,6 +35,7 @@ type ShadowReviewError = {
     | 'evidence-unavailable'
     | 'bad-request'
     | 'network'
+    | 'held'
     | 'generic';
   message: string;
 };
@@ -664,7 +665,7 @@ function ShadowReviewMutationError({ error }: { error: ShadowReviewError }) {
 
   return (
     <div
-      className={`error-panel alert ${isStaleReviewError(error) || error.kind === 'bad-request' ? 'warning' : 'error'}`}
+      className={`error-panel alert ${error.kind === 'held' ? 'info' : isStaleReviewError(error) || error.kind === 'bad-request' ? 'warning' : 'error'}`}
       role="alert"
     >
       <h3>{mutationErrorHeading(error)}</h3>
@@ -692,6 +693,9 @@ function mutationErrorHeading(error: ShadowReviewError): string {
   }
   if (error.kind === 'evidence-unavailable') {
     return 'Shadow evidence unavailable';
+  }
+  if (error.kind === 'held') {
+    return 'Sent for approval';
   }
   return 'Rule update failed';
 }
@@ -851,6 +855,10 @@ function formatUtcTimestamp(value: string): string {
 
 function toShadowReviewError(error: unknown): ShadowReviewError {
   if (error instanceof AdminApiError) {
+    // Held for a second person: the gateway took the change, and nothing failed.
+    if (error.details.policy_approval) {
+      return { kind: 'held', message: 'Not live yet: this change was sent for approval, and a second person has to approve it before it takes effect.' };
+    }
     if (error.status === 401) {
       return { kind: 'unauthorized', message: error.message };
     }

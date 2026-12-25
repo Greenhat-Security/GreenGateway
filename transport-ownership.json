@@ -11739,7 +11739,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::middleware::rate_limit::check_rate_limit#1",
-      "sha256": "2c26310768e5469a875836290af8c459823b67153d3eab9f8ffa834f13254c06",
+      "sha256": "c6944797e6f904d608eaff586c78179dad1ad3388d4991e21ef1806d0be8cd54",
       "owner": "GreenGateway maintainers",
       "purpose": "Existing macro/attribute inputs for this exact application item; changed expansion inputs require explicit review."
     },
@@ -13467,7 +13467,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_audit::impl AuditEventStore PostgresAuditEventStore::query_events#1",
-      "sha256": "5dd4b176c8ee283b71e45d8341aa618e0cb0e6f9f4026d2aba4767e0a3078948",
+      "sha256": "f69e579f516019a24fbb2a3c8759d374f3fbe5edbdfa587db3f141de58fa0447",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },

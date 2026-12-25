@@ -142,6 +142,7 @@ async function main() {
     });
 
     await page.getByRole('button', { name: 'Save rule' }).click();
+    await page.getByRole('button', { name: 'Confirm and publish' }).click();
     await page.waitForSelector('text=Rule saved.');
     const logicSummary = page.locator('.rule-logic-summary');
     await logicSummary.scrollIntoViewIfNeeded();

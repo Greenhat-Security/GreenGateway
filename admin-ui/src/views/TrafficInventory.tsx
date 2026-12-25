@@ -286,7 +286,7 @@ export function TrafficInventory() {
               onClick={() => toggleFilter('isNew')}
             />
             <FilterToggle
-              label="Uncovered only"
+              label="No direct rule only"
               pressed={filters.uncovered}
               onClick={() => toggleFilter('uncovered')}
             />

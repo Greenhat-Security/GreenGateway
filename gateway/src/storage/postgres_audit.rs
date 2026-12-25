@@ -999,7 +999,9 @@ impl AuditEventStore for PostgresAuditEventStore {
             params.push(Box::new(reason.to_owned()));
             clauses.push(format!(
                 "((jsonb_typeof(payload_json->'reason') = 'string' AND payload_json->>'reason' = ${0}) \
-                 OR (jsonb_typeof(payload_json->'failure_reason') = 'string' AND payload_json->>'failure_reason' = ${0}))",
+                 OR (jsonb_typeof(payload_json->'failure_reason') = 'string' AND payload_json->>'failure_reason' = ${0}) \
+                 OR (jsonb_typeof(payload_json->'policy_reason') = 'string' AND payload_json->>'policy_reason' = ${0}) \
+                 OR (jsonb_typeof(payload_json->'auth_reason') = 'string' AND payload_json->>'auth_reason' = ${0}))",
                 params.len()
             ));
         }

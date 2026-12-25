@@ -49,6 +49,7 @@ import { McpClientsView } from './views/McpClientsView';
 import { OpenApiToolsView } from './views/OpenApiToolsView';
 import { FiledApprovalNotice } from './views/FiledApprovalNotice';
 import { PolicyApprovalsView } from './views/PolicyApprovalsView';
+import { AccessReviewView } from './views/AccessReviewView';
 import { PolicyHistoryView } from './views/PolicyHistoryView';
 import { PolicyStudioView } from './views/PolicyStudioView';
 import { releaseHeldPolicyEdits, useHoldsPolicyEdits } from './views/policy-studio/heldEdits';
@@ -357,6 +358,7 @@ export function AdminShell() {
           <Route path="/identities" element={<IdentitiesView />} />
           <Route path="/identities/detail" element={<PrincipalDetail />} />
           <Route path="/policy/history" element={<PolicyHistoryView />} />
+          <Route path="/access-review" element={<AccessReviewView />} />
           <Route path="/policy/approvals" element={<PolicyApprovalsView />} />
           <Route path="/policy/shadow-review" element={<ShadowReviewView />} />
           <Route path="/signals" element={<SignalsView />} />

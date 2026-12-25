@@ -145,7 +145,7 @@ describe('RuleEditor', () => {
     expect(await screen.findByDisplayValue('/local/{id}')).toBeTruthy();
     expect(JSON.parse(screen.getByLabelText('Rule JSON').textContent ?? '').dispatch)
       .toEqual({ kind: 'contextless' });
-    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    clickSave();
     expect(await screen.findByText('Rule saved.')).toBeTruthy();
 
     const createCall = fetchMock.mock.calls.find(
@@ -155,6 +155,32 @@ describe('RuleEditor', () => {
     expect(JSON.parse(String(createCall?.[1]?.body)).dispatch).toEqual({
       kind: 'contextless',
     });
+  });
+
+  it('publishes nothing until the summary of the rule is confirmed', async () => {
+    const fetchMock = policyBackedFetch(policyFixture(), 'W/"policy-1"');
+    vi.stubGlobal('fetch', fetchMock);
+    const created = () => fetchMock.mock.calls.filter(
+      ([input, init]) => String(input).endsWith('/policy/rules') && init?.method === 'POST',
+    );
+
+    renderRuleEditor(
+      '/policy/rules/editor?prefill_method=GET&prefill_path=%2Flocal%2F%7Bid%7D&prefill_dispatch_kind=contextless',
+    );
+    expect(await screen.findByDisplayValue('/local/{id}')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    expect(screen.getByRole('alertdialog', { name: 'Publish this rule?' })).toBeTruthy();
+    expect(created()).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(created()).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm and publish' }));
+    expect(await screen.findByText('Rule saved.')).toBeTruthy();
+    expect(created()).toHaveLength(1);
   });
 
   it('saves a legacy dispatch binding from traffic prefill', async () => {
@@ -168,7 +194,7 @@ describe('RuleEditor', () => {
     expect(await screen.findByDisplayValue('/legacy/{id}')).toBeTruthy();
     expect(JSON.parse(screen.getByLabelText('Rule JSON').textContent ?? '').dispatch)
       .toEqual({ kind: 'legacy', upstream_origin: 'https://legacy.internal' });
-    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    clickSave();
     expect(await screen.findByText('Rule saved.')).toBeTruthy();
 
     const createCall = fetchMock.mock.calls.find(
@@ -222,7 +248,7 @@ describe('RuleEditor', () => {
       screen.getByLabelText('Role constraints selected values').textContent,
     ).toContain('support');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    clickSave();
 
     expect(await screen.findByText('Rule saved.')).toBeTruthy();
     const createCall = fetchMock.mock.calls.find(
@@ -258,7 +284,7 @@ describe('RuleEditor', () => {
     ).toBe(true);
     expect(screen.queryByLabelText('Path pattern')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    clickSave();
 
     expect(await screen.findByText('Rule saved.')).toBeTruthy();
     const createCall = fetchMock.mock.calls.find(
@@ -288,7 +314,7 @@ describe('RuleEditor', () => {
     );
 
     expect(await screen.findByDisplayValue('/mcp/tools/a/b')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    clickSave();
 
     expect(await screen.findByText(/MCP is not an HTTP method/)).toBeTruthy();
     expect(
@@ -404,7 +430,7 @@ describe('RuleEditor', () => {
 
     expect(await screen.findByLabelText('Path pattern')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    clickSave();
 
     expect(await screen.findByText('Path pattern is required.')).toBeTruthy();
     expect(
@@ -417,7 +443,7 @@ describe('RuleEditor', () => {
     fireEvent.change(screen.getByLabelText('Path pattern'), {
       target: { value: '/api/{bad-name}' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    clickSave();
 
     expect(
       (
@@ -712,10 +738,10 @@ describe('RuleEditor', () => {
     renderRuleEditor();
     const path = await screen.findByLabelText('Path pattern');
     fireEvent.change(path, {target: {value: '/orders/**'}});
-    fireEvent.click(screen.getByRole('button', {name: 'Save rule'}));
+    clickSave();
     expect(await screen.findByText('Rule saved.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Path pattern'), {target: {value: '/orders/{id}'}});
-    fireEvent.click(screen.getByRole('button', {name: 'Save rule'}));
+    clickSave();
     expect(await screen.findByText('Rule saved.')).toBeTruthy();
     expect(await screen.findByRole('heading', {name: 'Edit policy rule'})).toBeTruthy();
     const creates = fetcher.mock.calls.filter(([input, init]) => String(input).endsWith('/policy/rules') && init?.method === 'POST');
@@ -751,7 +777,7 @@ describe('RuleEditor', () => {
     fireEvent.change(screen.getByLabelText('Path pattern'), {
       target: { value: '/reports/**' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    clickSave();
 
     expect(await screen.findByText('Rule saved.')).toBeTruthy();
     const createCall = fetchMock.mock.calls.find(
@@ -815,7 +841,7 @@ describe('RuleEditor', () => {
     await advanceTimersByTime(RULE_PREVIEW_DEBOUNCE_MS);
     expect(previewRequests(fetchMock)).toHaveLength(0);
     vi.useRealTimers();
-    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    clickSave();
 
     expect(await screen.findByText('Rule saved.')).toBeTruthy();
     const patchCall = fetchMock.mock.calls.find(
@@ -875,7 +901,7 @@ describe('RuleEditor', () => {
       target: { value: 'reports.export' },
     });
     fireEvent.click(screen.getByRole('radio', { name: /Deny/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    clickSave();
 
     expect(await screen.findByText('Rule saved.')).toBeTruthy();
     const patchCall = fetchMock.mock.calls.find(
@@ -913,7 +939,7 @@ describe('RuleEditor', () => {
     fireEvent.change(screen.getByLabelText('Path pattern'), {
       target: { value: '/admin/**' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    clickSave();
 
     expect(
       await screen.findByText(
@@ -936,7 +962,7 @@ describe('RuleEditor', () => {
 
     await screen.findByLabelText('Path pattern');
     fireEvent.change(screen.getByLabelText('Path pattern'), { target: { value: '/**' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    clickSave();
 
     expect(await screen.findByText('The gateway refused this rule')).toBeTruthy();
     expect(
@@ -958,7 +984,7 @@ describe('RuleEditor', () => {
 
     await screen.findByLabelText('Path pattern');
     fireEvent.change(screen.getByLabelText('Path pattern'), { target: { value: '/admin/**' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    clickSave();
 
     expect(await screen.findByText(/this rule was sent for approval/)).toBeTruthy();
     expect(screen.queryByText('Rule save failed')).toBeNull();
@@ -1269,4 +1295,11 @@ function headerValue(
     ([key]) => key.toLowerCase() === name.toLowerCase(),
   );
   return match?.[1] ?? null;
+}
+
+/** Presses Save rule and, when the editor asks, confirms the publish. */
+function clickSave() {
+  fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+  const confirm = screen.queryByRole('button', { name: 'Confirm and publish' });
+  if (confirm) fireEvent.click(confirm);
 }

@@ -1,4 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
+import { PrincipalLabel } from './PrincipalLabel';
+import { hasServiceToken, NO_TOKEN_NAMES, TokenNamesSource, type TokenNames } from '../lib/tokenNames';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { AdminApiError } from '../lib/api';
@@ -40,6 +42,10 @@ export function LiveTail() {
   const navigate = useNavigate();
   const [filters, setFilters] = useState<AuditEventStreamFilters>(emptyFilters);
   const [events, setEvents] = useState<AuditEvent[]>([]);
+  // Names are asked for once a service token shows up, or someone types a caller.
+  const [tokenNames, setTokenNames] = useState<TokenNames>(NO_TOKEN_NAMES);
+  const wantsTokenNames =
+    hasServiceToken(events.map((event) => event.actor?.user_id));
   const [expandedEventIds, setExpandedEventIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -213,6 +219,7 @@ export function LiveTail() {
 
   return (
     <main className="logs-page">
+      {wantsTokenNames ? <TokenNamesSource onNames={setTokenNames} /> : null}
       <section className="panel logs-panel" aria-labelledby="live-heading">
         <div className="section-heading logs-heading">
           <div>
@@ -324,7 +331,9 @@ export function LiveTail() {
                           <EventTime value={event.timestamp} precise />
                         </td>
                         <td data-label="Event type">{event.event_type}</td>
-                        <td data-label="Principal">{event.actor?.user_id ?? '-'}</td>
+                        <td data-label="Principal">
+                          <PrincipalLabel principal={event.actor?.user_id} names={tokenNames} />
+                        </td>
                         <td data-label="Path">{displayPayloadField(event, 'path')}</td>
                         <td data-label="Status">{displayPayloadField(event, 'status')}</td>
                         <td data-label="Request ID">

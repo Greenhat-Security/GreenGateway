@@ -11,6 +11,9 @@ const REASONS: Readonly<Record<string, string>> = {
   policy_approval_required: 'a second person has to approve it first',
 };
 
+/** The reason codes this has words for, for a filter's suggestions. */
+export const AUDIT_REASON_CODES: readonly string[] = Object.keys(REASONS);
+
 /** A known reason code in words; any other code as it is. */
 export function auditReasonText(reason: string): string {
   return REASONS[reason] ?? reason;

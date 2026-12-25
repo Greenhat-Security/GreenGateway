@@ -6,19 +6,21 @@ import { randomUUID, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 
-const ROLES = ['admin', 'auditor', 'approver', 'agent', 'reader'];
-const USAGE = `Usage: node scripts/dev-token.mjs [--role ROLE] [--user NAME] [--hours N]
+const USAGE = `Usage: node scripts/dev-token.mjs [--role ROLE] [--user NAME] [--url URL] [--hours N]
 
 Prints a token for the local development stack: paste it into the admin UI, or
 send it as "Authorization: Bearer <token>". Run scripts/init-dev-jwks.mjs first.
 
   --role   A role in the policy the stack runs (dev/quickstart/policy.json or
-           dev/policy.json). Default: admin
+           dev/policy.json), or one you added to it. Default: admin
            admin: everything. auditor: reads every admin page, changes nothing.
            approver: auditor, and may approve another person's policy change.
            agent: calls tools on the MCP endpoint (quick start only).
            reader: signs in, holds no permission (dev/policy.json only).
   --user   Who the token names, to sign in as a second person. Default: <role>-dev-user
+  --url    The gateway's public address, when it is not http://localhost:8080.
+           The MCP endpoint accepts only a token made out to <url>/mcp.
+           Default: the GATEWAY_PUBLIC_URL environment variable, else http://localhost:8080
   --hours  Hours until the token expires, 1 to 24. Default: 8`;
 
 function fail(message) {
@@ -32,6 +34,7 @@ try {
     options: {
       role: { type: 'string', default: 'admin' },
       user: { type: 'string' },
+      url: { type: 'string' },
       hours: { type: 'string', default: '8' },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -45,7 +48,16 @@ if (options.help) {
 }
 const hours = Number(options.hours);
 if (!Number.isInteger(hours) || hours < 1 || hours > 24) fail('--hours must be a whole number from 1 to 24.');
-if (!ROLES.includes(options.role)) fail(`--role must be one of: ${ROLES.join(', ')}.`);
+if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(options.role)) {
+  fail('--role must be 1 to 64 letters, digits, dots, colons, dashes or underscores.');
+}
+let publicUrl;
+try {
+  publicUrl = new URL(options.url ?? process.env.GATEWAY_PUBLIC_URL ?? 'http://localhost:8080');
+} catch {
+  fail('--url must be an address such as http://localhost:8080.');
+}
+if (!['http:', 'https:'].includes(publicUrl.protocol)) fail('--url must start with http:// or https://.');
 if (options.user !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(options.user)) {
   fail('--user must be 1 to 64 letters, digits, dots, dashes or underscores.');
 }
@@ -62,7 +74,7 @@ const input = [
     iss: 'https://greengateway.dev.local',
     // JWT_AUDIENCE for the API, and the MCP endpoint's own identifier: with
     // GATEWAY_PUBLIC_URL set, /mcp accepts only a token that names it.
-    aud: ['greengateway-dev', 'http://localhost:8080/mcp'],
+    aud: ['greengateway-dev', `${publicUrl.origin}/mcp`],
     sub: subject,
     email: `${subject}@greengateway.dev.local`,
     iat: now,

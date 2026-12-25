@@ -51,6 +51,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   {
     label: 'Access',
     items: [
+      { to: '/access-review', label: 'Roles', title: 'Roles and access review', description: 'Who can do what, with a file for reviewers', icon: 'identities' },
       { to: '/identities', label: 'Identities', title: 'Identity directory', description: 'Users, bots, issuers, and auth methods', icon: 'identities' },
       { to: '/tokens', label: 'Tokens', title: 'Tokens', description: 'Create, rotate, and revoke service tokens', icon: 'tokens' },
     ],

@@ -350,7 +350,7 @@ export function TokensView() {
               />
             </label>
             <label htmlFor="token-expires-at">
-              Expires at
+              Expires at (optional)
               <input
                 id="token-expires-at"
                 type="date"
@@ -366,9 +366,19 @@ export function TokensView() {
             {policyRoles.length > 0 ? ` Roles in the live policy: ${policyRoles.join(', ')}.` : ''}
           </p>
           {unknownScopes.length > 0 ? (
+            <div className="alert warning" role="status">
+              <strong>
+                {unknownScopes.length === 1 ? 'This scope is' : 'These scopes are'} not a role in
+                the live policy: {unknownScopes.join(', ')}.
+              </strong>{' '}
+              A token gets no permission from a scope that is not a role, so check the spelling
+              before you create it.
+            </div>
+          ) : null}
+          {expiresDate === '' && normalizedScopes.length > 0 ? (
             <p className="rule-hint" role="status">
-              The live policy has no role named {unknownScopes.join(', ')}. A token gets no
-              permission from a scope that is not a role.
+              No expiry date is set, so this token works until someone revokes it. Set a date
+              for anything that is not meant to be permanent.
             </p>
           ) : null}
           <div className="form-actions">

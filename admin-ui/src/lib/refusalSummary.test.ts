@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+
+import type { AuditEvent } from './audit';
+import { summarizeRefusals } from './refusalSummary';
+
+function event(event_type: string, payload: AuditEvent['payload'], user?: string): AuditEvent {
+  return {
+    event_id: `${event_type}-${Math.random()}`,
+    event_type,
+    timestamp: '2026-12-25T00:00:00Z',
+    schema_version: 1,
+    request_id: 'r',
+    source_ip: '127.0.0.1',
+    actor: user ? { user_id: user } as AuditEvent['actor'] : null,
+    payload,
+  };
+}
+
+describe('summarizeRefusals', () => {
+  it('groups refusals by why, most frequent first, and leaves allowed requests out', () => {
+    const groups = summarizeRefusals([
+      event('authz.allowed', { path: '/orders' }, 'alice'),
+      event('authz.denied', { reason: 'missing_permission', path: '/admin' }, 'bob'),
+      event('authz.denied', { reason: 'missing_permission', path: '/admin' }, 'carol'),
+      event('authz.denied', { reason: 'missing_permission', path: '/pay' }, 'bob'),
+      event('auth.failure', { failure_reason: 'token_expired' }),
+      event('http.request_observed', { status: 429, path: '/orders' }),
+      event('http.request_observed', { status: 200, path: '/orders' }, 'alice'),
+    ]);
+    expect(groups.map((group) => [group.label, group.count])).toEqual([
+      ['Refused by policy: no role of the caller holds the permission this route requires', 3],
+      ['Credential refused: token_expired', 1],
+      ['Rate limited', 1],
+    ]);
+    expect(groups[0].callers).toEqual(['bob', 'carol']);
+    expect(groups[0].topPath).toBe('/admin');
+    expect(groups[1].callers).toEqual(['unidentified caller']);
+  });
+
+  it('is empty when nothing was refused', () => {
+    expect(summarizeRefusals([event('authz.allowed', {}, 'alice')])).toEqual([]);
+  });
+});

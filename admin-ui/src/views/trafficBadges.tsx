@@ -75,7 +75,16 @@ export function CoverageBadge({
   if (scope === 'unknown') {
     return <span className="badge warning">UNKNOWN CONTEXT</span>;
   }
-  return <span className="badge warning">UNCOVERED</span>;
+  // No rule names this endpoint. It is still decided, by the policy's routes
+  // or its default, so the badge must not read as "unprotected".
+  return (
+    <span
+      className="badge neutral"
+      title="No rule names this endpoint. The policy's routes, or its default, decide its requests."
+    >
+      NO DIRECT RULE
+    </span>
+  );
 }
 
 export function ReviewBadge({ reviewed }: { reviewed: boolean }) {
