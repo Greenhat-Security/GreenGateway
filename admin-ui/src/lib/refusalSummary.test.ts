@@ -39,7 +39,11 @@ describe('summarizeRefusals', () => {
 
   it('counts a refused request from its own record when the page holds no decision event', () => {
     const observed = (request_id: string, status: number, user?: string) => ({
-      ...event('http.request_observed', { status, path: '/pay', policy_reason: 'missing_permission' }, user),
+      ...event(
+        'http.request_observed',
+        { status, path: '/pay', policy_reason: 'missing_permission', policy_decision: 'denied' },
+        user,
+      ),
       request_id,
     });
     // A search by status returns only request records.
@@ -53,6 +57,17 @@ describe('summarizeRefusals', () => {
       { ...event('authz.denied', { reason: 'missing_permission', path: '/pay' }, 'bob'), request_id: 'a' },
     ]);
     expect(both.map((group) => group.count)).toEqual([1]);
+    // An upstream's own 403 or 401, forwarded by the gateway, is no refusal of the gateway's.
+    expect(
+      summarizeRefusals([
+        event('http.request_observed', { status: 403, policy_decision: 'allowed', upstream_status: 403 }, 'bob'),
+        event(
+          'http.request_observed',
+          { status: 401, auth_outcome: 'authenticated', policy_decision: 'allowed', upstream_status: 401 },
+          'bob',
+        ),
+      ]),
+    ).toEqual([]);
   });
 
   it('is empty when nothing was refused', () => {

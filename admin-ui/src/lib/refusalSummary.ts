@@ -55,8 +55,14 @@ function labelFor(event: AuditEvent): string | null {
       if (p.status === 429) return 'Rate limited';
       // The request's own record, for a page that holds no decision events
       // (a search by status returns only these).
-      if (p.status === 403) return `Refused by policy: ${reason ? auditReasonText(reason) : 'no reason recorded'}`;
-      if (p.status === 401) return `Credential refused: ${reason ? auditReasonText(reason) : 'no reason recorded'}`;
+      // The gateway's own outcome decides, never the status alone: an
+      // upstream's 401 or 403 is forwarded with the same status.
+      if (p.status === 403 && p.policy_decision === 'denied') {
+        return `Refused by policy: ${reason ? auditReasonText(reason) : 'no reason recorded'}`;
+      }
+      if (p.status === 401 && p.auth_outcome === 'anonymous_or_failed' && p.upstream_status === undefined) {
+        return `Credential refused: ${reason ? auditReasonText(reason) : 'no reason recorded'}`;
+      }
       return null;
     default:
       return null;
