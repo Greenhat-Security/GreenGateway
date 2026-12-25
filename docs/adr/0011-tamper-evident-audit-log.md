@@ -18,6 +18,8 @@ A single gateway can keep a keyed hash chain over its audit events. It is off un
 4. Retention removes a whole prefix of the chain together with its events and writes the anchor, which carries its own MAC.
 5. `GET /v1/admin/audit/integrity`, behind `admin:audit:read`, reads the database through a read-only connection and reports the number of events checked, the events that predate the chain, the anchor and the first failure with its kind. It answers `{"enabled": false}` without a key.
 
+6. A check that fails emits `audit.integrity_failed` with the kind of mismatch, where it starts and who ran the check, so the detection reaches whoever collects audit events. The check reads the anchor and the chain in one read transaction, so retention running beside it cannot look like a gap.
+
 The audit event format, the audit API and the PostgreSQL audit store do not change, and there is no cluster migration.
 
 ## Consequences

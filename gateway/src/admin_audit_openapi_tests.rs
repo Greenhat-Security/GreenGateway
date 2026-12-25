@@ -466,10 +466,26 @@ async fn the_audit_integrity_check_matches_its_schema() {
     }
     sink.flush().expect("the events are stored");
 
-    let (router, _log) = audit_openapi_app(chained);
+    let (audit_log, sender) = test_audit_log_with_broadcast();
+    let mut emitted = sender.subscribe();
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let router = app(chained, recorder.handle(), audit_log, sender).expect("app should build");
+    let integrity_failures = |emitted: &mut tokio::sync::broadcast::Receiver<audit::AuditEvent>| {
+        let mut failures = Vec::new();
+        while let Ok(event) = emitted.try_recv() {
+            if event.event_type == audit::event::AUDIT_INTEGRITY_FAILED {
+                failures.push(event);
+            }
+        }
+        failures
+    };
     let (status, body) = audit_integrity(&router, "audit-reader").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_valid(&validator, &body, "a chain that holds");
+    assert!(
+        integrity_failures(&mut emitted).is_empty(),
+        "a clean check is not an audit event"
+    );
     assert_eq!(body["verified"], json!(true), "{body}");
     assert_eq!(body["events_checked"], json!(3));
     assert_eq!(body["head"]["sequence"], json!(3));
@@ -492,6 +508,15 @@ async fn the_audit_integrity_check_matches_its_schema() {
     assert_eq!(body["verified"], json!(false));
     assert_eq!(body["first_failure"]["kind"], json!("event_altered"));
     assert_eq!(body["first_failure"]["sequence"], json!(2));
+    // The detection is itself on the audit stream, with who ran the check.
+    let failures = integrity_failures(&mut emitted);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(
+        failures[0].payload["first_failure"]["kind"],
+        json!("event_altered")
+    );
+    assert_eq!(failures[0].payload["first_failure"]["sequence"], json!(2));
+    assert!(failures[0].actor.is_some());
     let _ = std::fs::remove_file(key_file);
 }
 

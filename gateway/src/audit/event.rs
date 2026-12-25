@@ -11,6 +11,10 @@ pub const POLICY_FILE_RELOADED: &str = "policy.file_reloaded";
 /// A watched or signalled reload of `POLICY_FILE` was rejected and the live
 /// policy stayed as it was.
 pub const POLICY_FILE_RELOAD_FAILED: &str = "policy.file_reload_failed";
+/// An integrity check of the tamper-evident audit log found that the log
+/// does not match its chain (ADR-0011). It names the kind of mismatch and
+/// where it starts, and who ran the check.
+pub const AUDIT_INTEGRITY_FAILED: &str = "audit.integrity_failed";
 pub const POLICY_SHADOW_TRANSITION_REFUSED: &str = "policy.shadow_transition_refused";
 /// A server-side policy draft was created, changed or deleted (issue #243,
 /// slice 9). Drafts are inactive, so this records workspace activity, not an
