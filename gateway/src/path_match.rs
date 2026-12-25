@@ -6,6 +6,7 @@
 //! mutation campaign builds and runs only the gateway's test binary, so they
 //! exercise the shared functions through this re-export.
 
+pub(crate) use gateway_config::encoded_path::{canonical_encoded_path, is_canonical_encoded_path};
 pub(crate) use gateway_config::path_match::{
     exempt_path_matches, is_unsafe_request_path, path_prefix_matches, GATEWAY_EXACT_ROUTE_PATHS,
 };

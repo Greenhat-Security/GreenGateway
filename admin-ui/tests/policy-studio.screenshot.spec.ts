@@ -4,6 +4,11 @@ import path from 'node:path';
 import { expectStudioAccessible } from './fixtures/accessibility';
 import { routeStudio, STUDIO_DRAFT_ID as DRAFT_ID } from './fixtures/policy-studio-mocks';
 
+// These specs cover every view and section, which the simple view hides.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('greengateway_policy_studio_show_all', '1'));
+});
+
 const screenshotDir = path.join(process.cwd(), '.screenshots');
 
 test('opens the selected rule condition and edits a CIDR by keyboard on a narrow screen', async ({ page }) => {
@@ -60,7 +65,7 @@ test('captures the Policy Studio rule editor with live diagnostics', async ({ pa
       local: Object.keys(localStorage),
       session: Object.keys(sessionStorage),
     })),
-  ).toEqual({ local: [], session: [] });
+  ).toEqual({ local: ['greengateway_policy_studio_show_all'], session: [] });
 
   await page.screenshot({
     path: path.join(screenshotDir, 'policy-studio-light.png'),

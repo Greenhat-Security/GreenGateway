@@ -70,7 +70,7 @@ const RULE_ACTIONS: ReadonlyArray<{
   {
     value: 'shadow',
     label: 'Shadow',
-    description: 'Forward, and record a would-deny decision.',
+    description: 'Only record what a deny would do. The request is decided by the rest of the policy.',
   },
 ];
 

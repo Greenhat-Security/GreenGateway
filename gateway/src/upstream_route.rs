@@ -73,6 +73,13 @@ pub(crate) struct ProxyRouteObservationContext {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ProxyRouteClassificationCompleted;
 
+/// The canonical spelling of a percent-encoded request path, present only
+/// when route classification admitted it for a route with
+/// `allow_encoded_path` (ADR-0012). Rate limiting and authorization judge
+/// this spelling; the upstream receives the bytes the client sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CanonicalRequestPath(pub(crate) std::sync::Arc<str>);
+
 impl ProxyRouteObservationContext {
     #[cfg(test)]
     pub(crate) fn new(

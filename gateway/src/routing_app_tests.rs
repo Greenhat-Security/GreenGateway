@@ -5530,3 +5530,155 @@ async fn the_evidence_path_lists_on_get_and_still_generates_on_post() {
         assert_ne!(posted.status(), StatusCode::NOT_FOUND, "{prefix}");
     }
 }
+
+async fn encoded_path_status(
+    router: &Router,
+    path: &str,
+) -> (StatusCode, Option<serde_json::Value>) {
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(path)
+                .body(Body::empty())
+                .expect("request should build"),
+        )
+        .await
+        .expect("request should complete");
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body should read");
+    (status, serde_json::from_slice(&body).ok())
+}
+
+/// ADR-0012: a route that sets `allow_encoded_path` serves a path with
+/// escaped spaces and non-ASCII characters, judges it in one canonical
+/// spelling, and forwards the bytes the client sent. Everything else about
+/// unsafe paths is unchanged, on that route and on every other.
+#[tokio::test]
+async fn a_route_that_allows_encoded_paths_serves_them_and_still_refuses_the_unsafe_ones() {
+    let (upstream_addr, mut captured) = spawn_capture_upstream().await;
+    let policy = TempPolicyFile::new(
+        r#"{
+            "schema_version": "0.1.0",
+            "default_action": "allow",
+            "enforcement_mode": "enforce",
+            "roles": {},
+            "routes": [],
+            "rules": [
+                { "methods": ["GET"], "path": "/files/private/**", "action": "deny" },
+                { "methods": ["GET"], "path": "/files/users/ada@example.com/**", "action": "deny" }
+            ]
+        }"#,
+    );
+    let mut files = path_route("/files", upstream_addr);
+    files.allow_encoded_path = true;
+    let mut config = routing_proxy_config(vec![files, path_route("/plain", upstream_addr)]);
+    config.policy_file = Some(policy.path.to_string_lossy().into_owned());
+    let router = proxy_router(config, test_audit_log());
+
+    // (The capture upstream answers 201.)
+    // Served, and forwarded exactly as sent: the upstream decides what its
+    // own escapes mean, the gateway only decides who may ask.
+    for path in [
+        "/files/annual%20report.pdf",
+        "/files/caf%c3%a9/menu?lang=fr",
+        "/files/%E6%97%A5%E6%9C%AC",
+        "/files/users/bob%40example.com/inbox",
+    ] {
+        let (status, body) = encoded_path_status(&router, path).await;
+        assert_eq!(status, StatusCode::CREATED, "{path}: {body:?}");
+        let forwarded = next_proxied_request(&mut captured, path).await;
+        assert_eq!(forwarded.path_and_query, path);
+    }
+
+    // Rules see the canonical spelling, so an escape cannot step around a
+    // deny rule: not with a space further down, and not by escaping the `@`
+    // the rule was written with.
+    for path in [
+        "/files/private/q3%20forecast.xlsx",
+        "/files/users/ada%40example.com/inbox",
+        "/files/users/ada@example.com/inbox",
+    ] {
+        let (status, body) = encoded_path_status(&router, path).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        assert_ne!(
+            body.as_ref().and_then(|body| body["reason"].as_str()),
+            Some("unsafe_path"),
+            "{path} is refused by its rule"
+        );
+        assert_upstream_receives_no_request(&mut captured, path).await;
+    }
+
+    // Still unsafe on the route that opted in.
+    for path in [
+        "/files/a%2Fb",
+        "/files/%2e%2e/private/x",
+        "/files/.%2E/private/x",
+        "/files/..%20/private/x",
+        "/files/a%5Cb",
+        "/files/a%3Bb",
+        "/files/a%2520b",
+        "/files/a%00b",
+        "/files/priv%61te/x",
+        "/files/%C0%AF",
+        "/files/a%",
+        "/files//a%20b",
+    ] {
+        let (status, body) = encoded_path_status(&router, path).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(
+            body.as_ref().and_then(|body| body["reason"].as_str()),
+            Some("unsafe_path"),
+            "{path}"
+        );
+        assert_upstream_receives_no_request(&mut captured, path).await;
+    }
+
+    // And every encoded path is, on a route that did not.
+    let (status, body) = encoded_path_status(&router, "/plain/annual%20report.pdf").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body.expect("explained")["reason"], "unsafe_path");
+    assert_upstream_receives_no_request(&mut captured, "route without the option").await;
+}
+
+/// Decoding `%40` can lengthen the prefix a path matches. A request whose two
+/// spellings belong to two routes is refused: it would be judged as one and
+/// forwarded as the other.
+#[tokio::test]
+async fn an_encoded_path_whose_canonical_spelling_reaches_another_route_is_refused() {
+    let (broad_addr, mut broad) = spawn_capture_upstream().await;
+    let (narrow_addr, mut narrow) = spawn_capture_upstream().await;
+    let mut users = path_route("/users", broad_addr);
+    users.allow_encoded_path = true;
+    let mut ada = path_route("/users/ada@example.com", narrow_addr);
+    ada.allow_encoded_path = true;
+    let policy = TempPolicyFile::new(
+        r#"{
+            "schema_version": "0.1.0",
+            "default_action": "allow",
+            "enforcement_mode": "enforce",
+            "roles": {},
+            "routes": [],
+            "rules": []
+        }"#,
+    );
+    let mut config = routing_proxy_config(vec![users, ada]);
+    config.policy_file = Some(policy.path.to_string_lossy().into_owned());
+    let router = proxy_router(config, test_audit_log());
+
+    let (status, body) = encoded_path_status(&router, "/users/ada%40example.com/inbox").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body.expect("explained")["reason"], "unsafe_path");
+    assert_upstream_receives_no_request(&mut broad, "broad route").await;
+    assert_upstream_receives_no_request(&mut narrow, "narrow route").await;
+
+    // The literal spelling and an unrelated encoded path are both served.
+    let (status, _) = encoded_path_status(&router, "/users/ada@example.com/inbox").await;
+    assert_eq!(status, StatusCode::CREATED);
+    next_proxied_request(&mut narrow, "literal spelling").await;
+    let (status, _) = encoded_path_status(&router, "/users/bob%40example.com/inbox").await;
+    assert_eq!(status, StatusCode::CREATED);
+    next_proxied_request(&mut broad, "another user").await;
+}

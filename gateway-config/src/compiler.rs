@@ -613,6 +613,11 @@ pub struct UpstreamRouteConfig {
     /// This never forwards an arbitrary Cookie header or a bearer credential.
     #[serde(default)]
     pub forward_cookie_session: bool,
+    /// Serve request paths with percent-encoded spaces, non-ASCII characters
+    /// and a few escaped punctuation marks on this route, in one canonical
+    /// spelling. Off by default: such paths are refused. ADR-0012.
+    #[serde(default)]
+    pub allow_encoded_path: bool,
     /// Reviewed, operation-specific bounds; never a general route-wide override.
     #[serde(default)]
     pub body_limit_profile: Option<UpstreamBodyLimitProfile>,
@@ -3608,6 +3613,17 @@ fn validate_upstream_routes(
                 "{route_name}.body_limit_profile requires the greenpm-owned cookie-session route at /api/greenpm-owned to https://greenpm-api.fly.dev"
             ));
         }
+        // Each of these reads the path it was reviewed against, byte for byte.
+        if route.allow_encoded_path
+            && (route.forward_cookie_session
+                || route.body_limit_profile.is_some()
+                || route.grpc.is_some()
+                || route.websocket.is_some())
+        {
+            problems.push(format!(
+                "{route_name}.allow_encoded_path cannot be combined with forward_cookie_session, body_limit_profile, grpc or websocket"
+            ));
+        }
         if route.forward_cookie_session {
             let setting = format!("{route_name}.forward_cookie_session");
             if id.is_none() || path_prefix.as_deref().is_none_or(|prefix| prefix == "/") {
@@ -4127,6 +4143,7 @@ fn validate_upstream_routes(
         validated.push(UpstreamRouteConfig {
             id,
             forward_cookie_session: route.forward_cookie_session,
+            allow_encoded_path: route.allow_encoded_path,
             body_limit_profile: route.body_limit_profile,
             upstream_csrf_cookie_name: route.upstream_csrf_cookie_name,
             connection_id,

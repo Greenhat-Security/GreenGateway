@@ -3,6 +3,11 @@ import path from 'node:path';
 
 import { expectStudioAccessible } from './fixtures/accessibility';
 
+// These specs cover every view and section, which the simple view hides.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('greengateway_policy_studio_show_all', '1'));
+});
+
 const screenshotDir = path.join(process.cwd(), '.screenshots');
 const LIVE_ETAG = '"sha256:suggestions-live"';
 const DRAFT_ID = `pd_${'f'.repeat(32)}`;
@@ -325,7 +330,7 @@ test('captures the Policy Studio suggestions workspace and a suggestion under re
   // Suggestions, drafts and candidates never reach browser storage.
   expect(
     await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) })),
-  ).toEqual({ local: [], session: [] });
+  ).toEqual({ local: ['greengateway_policy_studio_show_all'], session: [] });
   await assertBasicAccessibility(page);
   await expectStudioAccessible(page, 'suggestions-list');
   await page.screenshot({ path: path.join(screenshotDir, 'policy-suggestions-light.png'), fullPage: true });

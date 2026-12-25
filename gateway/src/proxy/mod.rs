@@ -59,6 +59,7 @@ struct ClassifierRoute {
     path_prefix: Option<String>,
     host: Option<String>,
     upstream_origin: String,
+    allow_encoded_path: bool,
 }
 
 impl upstream_route::RouteMatch for ClassifierRoute {
@@ -79,6 +80,33 @@ impl ProxyClassifier {
     ) -> Option<upstream_route::ProxyRouteObservationContext> {
         let request_host = upstream_route::request_host_without_port(uri, headers);
         self.observation_context_for(uri.path(), request_host.as_deref())
+    }
+
+    /// The one spelling of a percent-encoded request path that the rest of
+    /// the request is judged by, when the route it is proxied to accepts
+    /// encoded paths (`allow_encoded_path`, ADR-0012). `None` refuses it.
+    ///
+    /// The canonical spelling must reach the same route as the bytes the
+    /// client sent. Decoding `%40` can lengthen the prefix a path matches, and
+    /// a request that two spellings would send to two upstreams is refused
+    /// rather than judged as one and forwarded as the other.
+    pub(crate) fn admitted_encoded_path(
+        &self,
+        uri: &Uri,
+        headers: &HeaderMap,
+    ) -> Option<upstream_route::CanonicalRequestPath> {
+        let ClassifierRoutes::RoutingTable { routes } = &self.routes else {
+            return None;
+        };
+        let request_host = upstream_route::request_host_without_port(uri, headers);
+        let host = request_host.as_deref();
+        let raw = upstream_route::matching_route(routes, uri.path(), host)?;
+        if !raw.allow_encoded_path {
+            return None;
+        }
+        let canonical = crate::path_match::canonical_encoded_path(uri.path())?;
+        let judged = upstream_route::matching_route(routes, &canonical, host)?;
+        std::ptr::eq(raw, judged).then(|| upstream_route::CanonicalRequestPath(canonical.into()))
     }
 
     /// The route a request with this path and bare host is proxied to.
@@ -175,6 +203,7 @@ struct ProxyRoute {
     sse: Option<SseResponseConfig>,
     websocket: Option<Arc<websocket::RouteWebSocketRuntime>>,
     grpc: Option<Arc<grpc::RouteGrpcRuntime>>,
+    allow_encoded_path: bool,
 }
 
 impl upstream_route::RouteMatch for ProxyRoute {
@@ -599,6 +628,7 @@ impl ProxyState {
                     sse: route.sse.as_ref().map(Into::into),
                     websocket: websocket_runtime,
                     grpc: grpc_runtime,
+                    allow_encoded_path: route.allow_encoded_path,
                 })
             })
             .collect::<Result<_, egress::EgressError>>()?;
@@ -667,6 +697,7 @@ impl ProxyState {
                         path_prefix: route.path_prefix.clone(),
                         host: route.host.clone(),
                         upstream_origin: route.authorization_origin.clone(),
+                        allow_encoded_path: route.allow_encoded_path,
                     })
                     .collect(),
             },
@@ -1381,6 +1412,7 @@ mod tests {
     #[test]
     fn generated_legacy_route_id_depends_on_logical_matcher_not_endpoint() {
         let mut route = config::UpstreamRouteConfig {
+            allow_encoded_path: false,
             forward_cookie_session: false,
             body_limit_profile: None,
             upstream_csrf_cookie_name: None,
@@ -1420,12 +1452,14 @@ mod tests {
             routes: ClassifierRoutes::RoutingTable {
                 routes: vec![
                     ClassifierRoute {
+                        allow_encoded_path: false,
                         route_id: "first".to_owned(),
                         path_prefix: Some("/api".to_owned()),
                         host: None,
                         upstream_origin: "https://first.example.test".to_owned(),
                     },
                     ClassifierRoute {
+                        allow_encoded_path: false,
                         route_id: "second".to_owned(),
                         path_prefix: Some("/api".to_owned()),
                         host: None,
@@ -1551,6 +1585,7 @@ mod tests {
             None,
         ));
         let connection_route = ProxyRoute {
+            allow_encoded_path: false,
             research_transport: None,
             route_id: "connection-route".to_owned(),
             path_prefix: Some("/secure".to_owned()),
@@ -1642,6 +1677,7 @@ mod tests {
                 .expect("default client should build"),
         );
         let route = config::UpstreamRouteConfig {
+            allow_encoded_path: false,
             forward_cookie_session: false,
             body_limit_profile: None,
             upstream_csrf_cookie_name: None,
@@ -1693,6 +1729,7 @@ mod tests {
         let first_identity_path = write_test_client_identity("first");
         let second_identity_path = write_test_client_identity("second");
         let route = config::UpstreamRouteConfig {
+            allow_encoded_path: false,
             forward_cookie_session: false,
             body_limit_profile: None,
             upstream_csrf_cookie_name: None,

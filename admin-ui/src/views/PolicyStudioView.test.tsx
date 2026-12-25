@@ -9,7 +9,7 @@ import {
 } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AdminShell } from '../App';
 import { clearMemoryToken } from '../lib/auth';
@@ -23,6 +23,11 @@ const WRITE = 'admin:policy:write';
 const WAIT = { timeout: 4000 };
 const SNAPSHOT_DIGEST = `sha256:${'0'.repeat(64)}`;
 
+// These tests cover every view and section, which the simple view hides.
+beforeEach(() => {
+  window.localStorage.setItem('greengateway_policy_studio_show_all', '1');
+});
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -33,6 +38,28 @@ afterEach(() => {
 });
 
 describe('PolicyStudioView', () => {
+  it('opens in a simple view, and shows every view and section on request', async () => {
+    window.localStorage.removeItem('greengateway_policy_studio_show_all');
+    renderStudio(fakeGateway());
+    await openDraft();
+
+    const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent?.trim());
+    expect(tabs()).toEqual(expect.arrayContaining(['Edit', 'Simulate', 'Roles', 'Routes', 'Tools']));
+    for (const hidden of ['Evidence', 'Optimize', 'Egress', 'Source', 'Identity mappings']) {
+      expect(screen.queryByRole('tab', { name: hidden })).toBeNull();
+    }
+    expect(screen.queryByText('Revision fingerprints')).toBeNull();
+    expect(screen.getByText(/You are editing a private draft of the live policy/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all tools' }));
+    for (const shown of ['Evidence', 'Optimize', 'Egress', 'Source', 'Identity mappings']) {
+      expect(screen.getByRole('tab', { name: shown })).toBeTruthy();
+    }
+    expect(screen.getByText('Revision fingerprints')).toBeTruthy();
+    expect(window.localStorage.getItem('greengateway_policy_studio_show_all')).toBe('1');
+    expect(screen.getByRole('button', { name: 'Simple view' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('takes an issuer-bound role mapping through diagnostics, draft save and publication review', async () => {
     const gateway = fakeGateway();
     gateway.validate = source => {

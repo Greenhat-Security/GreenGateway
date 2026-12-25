@@ -486,34 +486,18 @@ async fn the_audit_integrity_check_matches_its_schema() {
     }
     sink.flush().expect("the events are stored");
 
-    let (audit_log, sender) = test_audit_log_with_broadcast();
-    let mut emitted = sender.subscribe();
+    // The audit log hands events to a writer thread, so a record reaches a
+    // subscriber some time after the response. The channel is wide enough to
+    // hold everything this test emits, and the test waits for the record.
+    let (sender, mut emitted) = tokio::sync::broadcast::channel(1024);
+    let audit_log = audit::AuditLog::new(
+        Arc::new(audit::sink::BroadcastSink::new(sender.clone())) as Arc<dyn audit::AuditSink>
+    );
     let recorder = PrometheusBuilder::new().build_recorder();
-    let router =
-        app(chained, recorder.handle(), audit_log, sender.clone()).expect("app should build");
-    let integrity_failures = |emitted: &mut tokio::sync::broadcast::Receiver<audit::AuditEvent>| {
-        let mut failures = Vec::new();
-        loop {
-            match emitted.try_recv() {
-                Ok(event) if event.event_type == audit::event::AUDIT_INTEGRITY_FAILED => {
-                    failures.push(event);
-                }
-                Ok(_) => {}
-                // A receiver that fell behind is told so once and then reads
-                // on from the oldest event the channel still holds.
-                Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
-                Err(_) => break,
-            }
-        }
-        failures
-    };
+    let router = app(chained, recorder.handle(), audit_log, sender).expect("app should build");
     let (status, body) = audit_integrity(&router, "audit-reader").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_valid(&validator, &body, "a chain that holds");
-    assert!(
-        integrity_failures(&mut emitted).is_empty(),
-        "a clean check is not an audit event"
-    );
     assert_eq!(body["verified"], json!(true), "{body}");
     assert_eq!(body["events_checked"], json!(3));
     assert_eq!(body["head"]["sequence"], json!(3));
@@ -530,9 +514,6 @@ async fn the_audit_integrity_check_matches_its_schema() {
         )
         .expect("the event is edited");
     drop(connection);
-    // A receiver of its own, so that nothing emitted before this request can
-    // crowd the record out of the channel.
-    let mut emitted = sender.subscribe();
     let (status, body) = audit_integrity(&router, "audit-reader").await;
     assert_eq!(status, StatusCode::OK);
     assert_valid(&validator, &body, "a chain that does not hold");
@@ -540,14 +521,24 @@ async fn the_audit_integrity_check_matches_its_schema() {
     assert_eq!(body["first_failure"]["kind"], json!("event_altered"));
     assert_eq!(body["first_failure"]["sequence"], json!(2));
     // The detection is itself on the audit stream, with who ran the check.
-    let failures = integrity_failures(&mut emitted);
-    assert_eq!(failures.len(), 1, "{failures:?}");
+    // Events arrive in the order they were emitted, so the first record of
+    // a failed check is this one: the clean check before it emitted none.
+    let failure = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let event = emitted.recv().await.expect("the audit stream stays open");
+            if event.event_type == audit::event::AUDIT_INTEGRITY_FAILED {
+                break event;
+            }
+        }
+    })
+    .await
+    .expect("a failed check reaches the audit stream");
     assert_eq!(
-        failures[0].payload["first_failure"]["kind"],
+        failure.payload["first_failure"]["kind"],
         json!("event_altered")
     );
-    assert_eq!(failures[0].payload["first_failure"]["sequence"], json!(2));
-    assert!(failures[0].actor.is_some());
+    assert_eq!(failure.payload["first_failure"]["sequence"], json!(2));
+    assert!(failure.actor.is_some());
     let _ = std::fs::remove_file(key_file);
 }
 

@@ -4107,3 +4107,15 @@ input[type="file"]::file-selector-button {
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
 }
+
+.policy-studio-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gh-ref-space-3);
+  margin-block: var(--gh-ref-space-2);
+}
+
+.policy-studio-simple .policy-studio-technical {
+  display: none;
+}

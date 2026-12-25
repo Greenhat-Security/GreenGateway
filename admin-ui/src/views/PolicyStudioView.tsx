@@ -164,6 +164,26 @@ const STUDIO_VIEWS: ReadonlyArray<{ id: StudioView; label: string }> = [
   { id: 'evidence', label: 'Evidence' },
 ];
 
+// The simple view: the two views and five sections most edits need. The rest
+// stay one click away, and whichever one is open is always shown.
+const SIMPLE_VIEWS: ReadonlySet<StudioView> = new Set(['edit', 'simulate']);
+const SIMPLE_SECTIONS: ReadonlySet<StudioSection> = new Set([
+  'overview',
+  'roles',
+  'routes',
+  'rules',
+  'tools',
+]);
+export const STUDIO_SHOW_ALL_KEY = 'greengateway_policy_studio_show_all';
+
+function readShowAll(): boolean {
+  try {
+    return window.localStorage.getItem(STUDIO_SHOW_ALL_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 // `canWrite` is the gateway's own answer: false for a caller who may not write,
 // and for every caller while the deployment's configuration source, such as a
 // bundle, is the policy's only writer.
@@ -293,6 +313,25 @@ export function PolicyStudioView() {
   const actionRefs = useRef(new Map<Confirmation, HTMLButtonElement>());
   const restoreFocusTo = useRef<Confirmation | null>(null);
   const [view, setView] = useState<StudioView>('edit');
+  const [showAll, setShowAll] = useState(readShowAll);
+  const visibleViews = showAll
+    ? STUDIO_VIEWS
+    : STUDIO_VIEWS.filter((entry) => SIMPLE_VIEWS.has(entry.id) || entry.id === view);
+  const visibleSections = showAll
+    ? STUDIO_SECTIONS
+    : STUDIO_SECTIONS.filter(
+        (section) => SIMPLE_SECTIONS.has(section.id) || section.id === activeSection,
+      );
+  function toggleShowAll() {
+    setShowAll((current) => {
+      try {
+        window.localStorage.setItem(STUDIO_SHOW_ALL_KEY, current ? '0' : '1');
+      } catch {
+        // The choice then lasts for this visit only.
+      }
+      return !current;
+    });
+  }
   const viewRefs = useRef(new Map<StudioView, HTMLButtonElement>());
   const [candidateChoice, setCandidateChoice] = useState<'draft' | 'live'>('draft');
   // The cases the Simulator and the Test view share, in page memory only.
@@ -1937,23 +1976,23 @@ export function PolicyStudioView() {
   }
 
   function onViewKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    const next = rovingIndex(event.key, index, STUDIO_VIEWS.length);
+    const next = rovingIndex(event.key, index, visibleViews.length);
     if (next === null) {
       return;
     }
     event.preventDefault();
-    const target = STUDIO_VIEWS[next].id;
+    const target = visibleViews[next].id;
     setView(target);
     viewRefs.current.get(target)?.focus();
   }
 
   function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    const last = STUDIO_SECTIONS.length - 1;
+    const last = visibleSections.length - 1;
     const next =
       event.key === 'ArrowRight'
-        ? (index + 1) % STUDIO_SECTIONS.length
+        ? (index + 1) % visibleSections.length
         : event.key === 'ArrowLeft'
-          ? (index + last) % STUDIO_SECTIONS.length
+          ? (index + last) % visibleSections.length
           : event.key === 'Home'
             ? 0
             : event.key === 'End'
@@ -1963,7 +2002,7 @@ export function PolicyStudioView() {
       return;
     }
     event.preventDefault();
-    const section = STUDIO_SECTIONS[next].id;
+    const section = visibleSections[next].id;
     setActiveSection(section);
     tabRefs.current.get(section)?.focus();
   }
@@ -1996,7 +2035,7 @@ export function PolicyStudioView() {
               : null;
 
   return (
-    <main className="logs-page policy-studio-page">
+    <main className={`logs-page policy-studio-page${showAll ? '' : ' policy-studio-simple'}`}>
       <section
         className="panel logs-panel policy-studio-panel"
         aria-labelledby="policy-studio-heading"
@@ -2015,6 +2054,23 @@ export function PolicyStudioView() {
                   : 'Draft saved'}
           </span>
         </div>
+        {canRead ? (
+          <div className="policy-studio-mode">
+            <button
+              type="button"
+              className="secondary-button"
+              aria-pressed={showAll}
+              onClick={toggleShowAll}
+            >
+              {showAll ? 'Simple view' : 'Show all tools'}
+            </button>
+            <span className="rule-hint">
+              {showAll
+                ? 'Every view, section and revision detail is shown.'
+                : 'Showing what most edits need: Edit and Simulate, and roles, routes, rules and tools. Testing, impact, evidence, identity mappings, rate limits, egress and the JSON source are under “Show all tools”.'}
+            </span>
+          </div>
+        ) : null}
 
         <RuleWorkspaceNav />
         <AdminCapabilitiesNotice state={capabilities} />
@@ -2111,7 +2167,7 @@ export function PolicyStudioView() {
             role="tablist"
             aria-label="Policy Studio views"
           >
-            {STUDIO_VIEWS.map((entry, index) => {
+            {visibleViews.map((entry, index) => {
               const selected = view === entry.id;
               return (
                 <button
@@ -2157,13 +2213,21 @@ export function PolicyStudioView() {
           {draft !== null ? (
             <div className="policy-studio-layout">
               <div className="policy-studio-main">
-                <RevisionSummary
-                  draft={draft}
-                  live={live}
-                  baseStale={baseStale}
-                  dirty={dirty}
-                  inspection={currentInspection}
-                />
+                {showAll || baseStale ? (
+                  <RevisionSummary
+                    draft={draft}
+                    live={live}
+                    baseStale={baseStale}
+                    dirty={dirty}
+                    inspection={currentInspection}
+                  />
+                ) : (
+                  <p className="rule-hint policy-studio-plain-status">
+                    {draft.summary.state === 'published'
+                      ? 'This draft was published. Start a new draft to change the policy again.'
+                      : `You are editing a private draft of the live policy. Nothing changes for callers until you publish it.${dirty ? ' You have edits that are not saved yet.' : ''}`}
+                  </p>
+                )}
 
                 {openBindings.map((binding) => (
                   <SuggestionReview
@@ -2206,6 +2270,7 @@ export function PolicyStudioView() {
                     ref={actionRef('rebase')}
                     type="button"
                     className="secondary-button"
+                    hidden={!showAll && !baseStale}
                     disabled={!editable || !baseStale || busy !== null}
                     onClick={() => setConfirming('rebase')}
                   >
@@ -2283,7 +2348,7 @@ export function PolicyStudioView() {
                 ) : null}
 
                 <div className="policy-studio-tabs" role="tablist" aria-label="Policy sections">
-                  {STUDIO_SECTIONS.map((section, index) => {
+                  {visibleSections.map((section, index) => {
                     const count = parsed.ok
                       ? diagnosticsInSection(diagnostics, section.id).length
                       : 0;
@@ -2991,7 +3056,7 @@ function DiagnosticsPanel({
         </p>
       ) : null}
       {inspection?.source_digest ? (
-        <p className="rule-hint">
+        <p className="rule-hint policy-studio-technical">
           Source digest <code title={inspection.source_digest}>{shortEtag(inspection.source_digest)}</code>
         </p>
       ) : null}
@@ -3031,7 +3096,8 @@ function ChangesPanel({
         <p className="rule-hint">Shown again once Source holds a JSON object.</p>
       ) : changed.length === 0 ? (
         <p className="rule-hint">
-          This candidate is the same as live revision {shortEtag(live.etag)}.
+          No changes yet. This draft is the same as the live policy
+          <span className="policy-studio-technical"> ({shortEtag(live.etag)})</span>.
         </p>
       ) : (
         <>

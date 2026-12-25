@@ -128,6 +128,7 @@ pub mod compiler;
 pub mod connections;
 pub mod discovery;
 pub mod documents;
+pub mod encoded_path;
 pub mod env_file;
 pub mod evidence_signature;
 pub mod inbound_tls;

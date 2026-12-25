@@ -8,7 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SIGNATURE_LIMITATION } from '../lib/policyEvidence';
 import { clearMemoryToken } from '../lib/auth';
@@ -33,6 +33,11 @@ const RUN_DIGEST = `sha256:${'a'.repeat(64)}`;
 const RUN_ETAG = `"sha256:${'b'.repeat(64)}"`;
 const RUN_EXPIRES = '2026-12-01T11:00:00Z';
 const STORED_CANARY = 'stored-package-canary-7f3a';
+
+// These tests cover every view and section, which the simple view hides.
+beforeEach(() => {
+  window.localStorage.setItem('greengateway_policy_studio_show_all', '1');
+});
 
 afterEach(() => {
   cleanup();

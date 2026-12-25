@@ -206,6 +206,7 @@ pub(crate) static UPSTREAM_ROUTE: Form = Form {
     members: &[
         optional("id", Kind::Text),
         optional("forward_cookie_session", Kind::Boolean),
+        optional("allow_encoded_path", Kind::Boolean),
         optional("body_limit_profile", Kind::Word(&["greenpm_research_v1"])),
         optional("upstream_csrf_cookie_name", Kind::Text),
         optional("connection_id", Kind::Text),

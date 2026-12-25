@@ -196,6 +196,29 @@ fn a_referenced_route_url_is_the_routes_one_destination() {
 }
 
 #[test]
+fn encoded_paths_cannot_be_allowed_on_a_route_reviewed_against_exact_paths() {
+    const REFUSAL: &str = "allow_encoded_path cannot be combined with";
+    let slot: [(&'static str, &str); 0] = [];
+    let (_, report) = compiled_with_slots(
+        &[(
+            UPSTREAM_ROUTES,
+            r#"[{"id":"files","path_prefix":"/files","upstream_url":"https://files.example","allow_encoded_path":true}]"#,
+        )],
+        &slot,
+    );
+    assert!(!refused_with(&report, REFUSAL), "{:?}", report.problems());
+
+    let (_, report) = compiled_with_slots(
+        &[(
+            UPSTREAM_ROUTES,
+            r#"[{"id":"pm","path_prefix":"/api/pm","upstream_url":"https://pm.example","forward_cookie_session":true,"allow_encoded_path":true}]"#,
+        )],
+        &slot,
+    );
+    assert!(refused_with(&report, REFUSAL), "{:?}", report.problems());
+}
+
+#[test]
 fn a_referenced_route_url_skips_only_the_body_limit_destination() {
     const BODY_LIMIT: &str = "body_limit_profile requires the greenpm-owned cookie-session route";
     let route = |id: &str, url: &str| {

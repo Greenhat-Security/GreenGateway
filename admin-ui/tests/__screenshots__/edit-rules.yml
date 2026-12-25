@@ -2,6 +2,8 @@
   - region "Policy Studio":
     - heading "Policy Studio" [level=2]
     - text: Draft saved
+    - button "Simple view" [pressed]
+    - text: Every view, section and revision detail is shown.
     - navigation "Rules workspace":
       - link "Rulebase":
         - /url: /admin/rules
@@ -135,8 +137,8 @@
             - text: Allow Forward matching requests.
             - radio "Deny Reject matching requests."
             - text: Deny Reject matching requests.
-            - radio "Shadow Forward, and record a would-deny decision." [checked]
-            - text: Shadow Forward, and record a would-deny decision.
+            - radio "Shadow Only record what a deny would do. The request is decided by the rest of the policy." [checked]
+            - text: Shadow Only record what a deny would do. The request is decided by the rest of the policy.
           - group: Name, owner and tags
         - button "Add rule"
       - complementary "Validation and changes":
@@ -160,4 +162,4 @@
           - button "Validate again"
         - region "Changes":
           - heading "Changes" [level=3]
-          - paragraph: This candidate is the same as live revision "sha256:workbench-live".
+          - paragraph: No changes yet. This draft is the same as the live policy ("sha256:workbench-live").

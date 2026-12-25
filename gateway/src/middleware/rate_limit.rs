@@ -42,7 +42,7 @@ use crate::{
     middleware::rbac::{
         pinned_policy_snapshot, refuse_unevaluated, RbacPolicyState, RecordedRefusal,
     },
-    path_match::is_unsafe_request_path,
+    path_match::{is_canonical_encoded_path, is_unsafe_request_path},
     policy_eval::{
         stages::NoStages, EvaluationError, HostFact, HttpTarget, Limitation,
         PolicyEvaluationContext, PrincipalFact, PrincipalIdentity, RateLaneOutcome,
@@ -681,6 +681,7 @@ impl RateLimitPolicyState {
         &self,
         method: &Method,
         path: &str,
+        encoded_path_admitted: bool,
         principal: &auth::Principal,
     ) -> Result<Option<PolicyMatch>, RateLaneRefused> {
         let Some(selector) = &self.selector else {
@@ -693,7 +694,14 @@ impl RateLimitPolicyState {
         };
         // The authorization stage's own guard, applied before it evaluates. A
         // path that fails it is one the evaluator would refuse as malformed.
-        if is_unsafe_request_path(path) {
+        // An encoded path passes only in the canonical spelling that route
+        // classification admitted for an opted-in route (ADR-0012).
+        let unsafe_path = if encoded_path_admitted {
+            !is_canonical_encoded_path(path)
+        } else {
+            is_unsafe_request_path(path)
+        };
+        if unsafe_path {
             return Err(refused(RateLaneRefusal::UnsafePath));
         }
         let compiled = selector.snapshot.compiled();
@@ -868,13 +876,23 @@ pub async fn policy_rate_limit_request(
 ) -> Response {
     let lane = lane_for(req.method());
     let method = req.method().clone();
-    let path = req.uri().path().to_owned();
+    // The spelling authorization judges: the canonical one when route
+    // classification admitted an encoded path, otherwise the request's own.
+    let canonical_path = req
+        .extensions()
+        .get::<crate::upstream_route::CanonicalRequestPath>();
+    let encoded_path_admitted = canonical_path.is_some();
+    let path =
+        canonical_path.map_or_else(|| req.uri().path().to_owned(), |path| path.0.to_string());
     let client_ip = canonical_client_ip(req.headers(), req.extensions(), &state.client_ip_policy);
     let Some(principal) = req.extensions().get::<auth::Principal>() else {
         return next.run(req).await;
     };
     // One load: the selector and the buckets it indexes come from one install.
-    let selection = state.policy.load().select(&method, &path, principal);
+    let selection = state
+        .policy
+        .load()
+        .select(&method, &path, encoded_path_admitted, principal);
     let matched = match selection {
         Ok(Some(matched)) => matched,
         Ok(None) => return next.run(req).await,

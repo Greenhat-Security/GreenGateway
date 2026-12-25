@@ -956,6 +956,7 @@ fn route(
     upstream_addr: std::net::SocketAddr,
 ) -> config::UpstreamRouteConfig {
     config::UpstreamRouteConfig {
+        allow_encoded_path: false,
         id: None,
         forward_cookie_session: false,
         body_limit_profile: None,

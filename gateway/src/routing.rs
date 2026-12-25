@@ -1207,6 +1207,7 @@ pub(super) async fn proxy_dispatch_context_middleware(
         .extensions_mut()
         .insert(upstream_route::ProxyRouteClassificationCompleted);
     let path = request.uri().path();
+    let encoded = path.contains('%');
     let observation_context = if !state.routes.is_gateway_owned_path(path) {
         state.classifier.as_ref().and_then(|classifier| {
             classifier.observation_context_for_request(request.uri(), request.headers())
@@ -1214,6 +1215,18 @@ pub(super) async fn proxy_dispatch_context_middleware(
     } else {
         None
     };
+    // Whatever a client put in this slot is not an admission.
+    request
+        .extensions_mut()
+        .remove::<upstream_route::CanonicalRequestPath>();
+    if observation_context.is_some() && encoded {
+        let admitted = state.classifier.as_ref().and_then(|classifier| {
+            classifier.admitted_encoded_path(request.uri(), request.headers())
+        });
+        if let Some(canonical) = admitted {
+            request.extensions_mut().insert(canonical);
+        }
+    }
     if let Some(context) = observation_context.as_ref() {
         request.extensions_mut().insert(context.clone());
         if let Some(authorization_context) = context.authorization_context() {

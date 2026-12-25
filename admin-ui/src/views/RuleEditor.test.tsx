@@ -51,6 +51,21 @@ describe('RuleEditor', () => {
     expect(screen.queryByRole('note')).toBeNull();
   });
 
+  it('warns about a path that is not in the spelling the gateway matches, and offers that spelling', async () => {
+    vi.stubGlobal('fetch', policyBackedFetch(policyFixture(), 'W/"policy-1"'));
+    renderRuleEditor();
+    const pathInput = (await screen.findByLabelText('Path pattern')) as HTMLInputElement;
+    fireEvent.change(pathInput, { target: { value: '/files/ada%40example.com' } });
+    const notes = () => screen.queryAllByRole('note').map((note) => note.textContent ?? '');
+    expect(notes().some((text) => text.includes('not in the spelling the gateway matches'))).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Use /files/ada@example.com' }));
+    expect(pathInput.value).toBe('/files/ada@example.com');
+    expect(notes().some((text) => text.includes('not in the spelling'))).toBe(false);
+
+    fireEvent.change(pathInput, { target: { value: '/files/a%2Fb' } });
+    expect(notes().some((text) => text.includes('No request can match this path'))).toBe(true);
+  });
+
   it('lets a deny rule ignore upper and lower case, and only a deny rule', async () => {
     const fetchMock = policyBackedFetch(
       { ...policyFixture(), default_action: 'allow', rules: [] }, 'W/"policy-1"');
