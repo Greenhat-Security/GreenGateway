@@ -1477,6 +1477,9 @@ impl Run<'_> {
                 if !is_http_rule(earlier)
                     || !unconditional(earlier)
                     || restrictiveness(&earlier.action) >= restrictiveness(&rule.action)
+                    // A shadow rule above a deny only records: the deny
+                    // still decides every request both match.
+                    || shadow_leaves_deciding(earlier, rule)
                 {
                     continue;
                 }
@@ -1557,6 +1560,7 @@ impl Run<'_> {
             ) if index < position
                 && self.policy.rules.get(index).is_some_and(|decider| {
                     restrictiveness(&decider.action) < restrictiveness(&rule.action)
+                        && !shadow_leaves_deciding(decider, rule)
                 }) =>
             {
                 Some(index)

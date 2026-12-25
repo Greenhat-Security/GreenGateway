@@ -617,6 +617,24 @@ fn rules_an_earlier_rule_does_not_fully_cover_are_not_reported_as_covered() {
 }
 
 #[test]
+fn a_deny_below_a_broader_shadow_rule_still_decides_and_is_not_reported() {
+    let mut document = base(
+        json!([
+            { "id": "watch-api", "path": "/api/**", "action": "shadow" },
+            { "id": "private-deny", "path": "/api/private/**", "action": "deny" }
+        ]),
+        json!([]),
+    );
+    document["schema_version"] = json!("1.0.0");
+    let outcome = run(&policy(document));
+    assert!(
+        !codes(&outcome).contains(&"rule_partially_shadowed"),
+        "a shadow rule only records, so the deny below it decides: {:?}",
+        codes(&outcome)
+    );
+}
+
+#[test]
 fn a_deny_an_earlier_allow_pre_empts_in_part_is_partially_shadowed() {
     let mut document = base(
         json!([
