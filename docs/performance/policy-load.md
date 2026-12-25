@@ -51,10 +51,14 @@ the machine before the gateway starts and again after it has stopped:
 
 - the same request rate, to a server that only commits one small SQLite
   transaction and answers: at most 10 ms at p99;
+- sixty SQLite checkpoints of 1,000 pages, one every 150 ms, which is about what
+  the gateway's audit store does at this rate: at most 25 ms at p95. Requests
+  wait for the checkpoint their audit records meet, so a slower disk alone takes
+  a quiet gateway over its 25 ms limit;
 - one thread a core that only reads the clock: at most 10% of the cores' time
   lost to something else, the host's other tenants included.
 
-A run between checks that did not both hold is void, whatever it found. The
+A run between two checks that did not both pass is void, whatever it found. The
 script waits a minute and tries again, three times in all, and then exits `3`
 with a problem that starts with `inconclusive`. That fails the job too: a
 budget that was not measured has not been met. Run it again; do not read it as
@@ -63,6 +67,12 @@ a regression, and do not raise a budget for it.
 The quiet runs have a limit of their own, 25 ms at p99. When they exceed it on
 a machine that passed both checks, the run fails with exit code `1`: something
 slowed the gateway without any load.
+
+The checks run before the gateway starts and after it stops, so they miss a disk
+that stalls once in between. One 380 ms wait for the disk holds up about 70
+requests, enough to move the p99 of a 20 second phase. To tell that from a slower
+gateway, run the last build that passed and the new one in turns, several times
+each, on one idle machine.
 
 The report holds every figure above, under `machine` and `voided`.
 
