@@ -272,7 +272,7 @@ Before you turn it on:
 - It can't be combined with `forward_cookie_session`, `body_limit_profile`, `grpc` or `websocket`.
 - If unescaping `@` or another of the five characters makes a longer `path_prefix` match, the request is refused.
 - An API that ignores letter case still needs [`case_insensitive`](policy-file.md#direct-rules) on its deny rules.
-- An API that decodes a path twice is safe, because `%25` stays refused.
+- **Logs** shows the path as the client sent it, which may not be the spelling a rule needs.
 - In a cluster, every gateway must have the same setting.
 
 The reasons are in [ADR-0012](../adr/0012-encoded-request-paths.md).
