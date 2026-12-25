@@ -1,5 +1,7 @@
 # MCP client configuration templates
 
+Writing your own agent? Start with [MCP for agent developers](mcp-for-agents.md).
+
 GreenGateway generates configuration templates for MCP clients that connect to its own MCP endpoint (issue #242, [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md#mcp-client-templates)). Templates are offered for a generic Streamable HTTP client, Claude Desktop, Cursor and VS Code. None of them holds a credential, and GreenGateway never edits a client's configuration file: an operator reads a template and puts it where the client expects it.
 
 **Status: alpha.** The template document is `greengateway.dev/v1alpha1` and may change before the release that ends the alpha. The client formats below are the ones these clients documented when this release was written; check them against the client version you run.
@@ -8,7 +10,7 @@ GreenGateway generates configuration templates for MCP clients that connect to i
 
 The same document is available in three places, all rendered by the shared `gateway-config` library:
 
-- **Admin API:** `GET /v1{ADMIN_PREFIX}/mcp/client-configs` returns the `McpClientConfigs` document ([schema](schemas/mcp-client-configs.v1alpha1.schema.json), [OpenAPI](openapi/admin-mcp-client-configs.v1alpha1.openapi.json)). See [the admin route](configuration.md#mcp-client-templates).
+- **Admin API:** `GET /v1{ADMIN_PREFIX}/mcp/client-configs` returns the `McpClientConfigs` document ([schema](schemas/mcp-client-configs.v1alpha1.schema.json), [OpenAPI](openapi/admin-mcp-client-configs.v1alpha1.openapi.json)). See [the admin route](reference/configuration-api.md#mcp-client-templates).
 - **Admin UI:** the **MCP clients** page shows the endpoint, whether OAuth is available, and the template for the chosen client and authentication as read-only text.
 - **`ggctl`:** `ggctl mcp-config --server URL --client generic|claude-desktop|cursor|vscode [--auth oauth|token] [--name NAME]` writes one template to standard output; see [`ggctl mcp-config`](ggctl.md#mcp-config).
 

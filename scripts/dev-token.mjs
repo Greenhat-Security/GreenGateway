@@ -6,16 +6,18 @@ import { randomUUID, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 
-const ROLES = ['admin', 'auditor', 'approver', 'reader'];
-const USAGE = `Usage: node scripts/dev-token.mjs [--role admin|auditor|approver|reader] [--user NAME] [--hours N]
+const ROLES = ['admin', 'auditor', 'approver', 'agent', 'reader'];
+const USAGE = `Usage: node scripts/dev-token.mjs [--role ROLE] [--user NAME] [--hours N]
 
 Prints a token for the local development stack: paste it into the admin UI, or
 send it as "Authorization: Bearer <token>". Run scripts/init-dev-jwks.mjs first.
 
-  --role   Role in dev/policy.json. Default: admin
-           admin: everything. auditor: can read every admin page, change nothing.
+  --role   A role in the policy the stack runs (dev/quickstart/policy.json or
+           dev/policy.json). Default: admin
+           admin: everything. auditor: reads every admin page, changes nothing.
            approver: auditor, and may approve another person's policy change.
-           reader: signs in, holds no permission.
+           agent: calls tools on the MCP endpoint (quick start only).
+           reader: signs in, holds no permission (dev/policy.json only).
   --user   Who the token names, to sign in as a second person. Default: <role>-dev-user
   --hours  Hours until the token expires, 1 to 24. Default: 8`;
 

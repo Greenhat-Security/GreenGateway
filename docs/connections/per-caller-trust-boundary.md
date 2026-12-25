@@ -249,7 +249,7 @@ tester's token.
 To keep callers to reads, request read-only scopes at the issuer or in the
 Workspace delegation list and, as a second layer at the gateway, register
 only read tools on a per-caller Connection and deny other methods with an
-HTTP direct rule (see [`POLICY_FILE`](../configuration.md#policy_file)).
+HTTP direct rule (see [Direct rules](../reference/policy-file.md#direct-rules)).
 Rendered tool egress evaluates only rules without a `dispatch` binding, and a
 tool's rendered path is its `path_template` with arguments substituted,
 without the Connection's `base_path`. An overlay's or tool's `readOnlyHint` is

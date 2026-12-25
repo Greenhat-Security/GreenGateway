@@ -11,9 +11,9 @@
 # `backup-and-recovery.md`, `failover.md`, and `disaster-recovery.md`.
 # ============================================================================
 #
-# Cluster mode is experimental and is not a supported HA configuration until
-# the #241 release gate passes. This file exists so an operator can rehearse
-# the shape and the cutover, not so it can be pointed at production.
+# Cluster mode is supported within the limits "Supported cluster operation" in
+# `postgres.md` states. This file exists so an operator can rehearse the shape
+# and the cutover, not so it can be pointed at production.
 #
 # Prerequisites, in order, all documented in `postgres.md` and the runbooks
 # beside it. None of them are optional and none of them happen by themselves:

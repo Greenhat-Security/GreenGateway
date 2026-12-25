@@ -14,10 +14,10 @@ check and recover one ([Offline commands](#offline-commands)), and the
 conditional plan, apply, history and rollback service over it
 ([Plans and conditional apply](#plans-and-conditional-apply),
 `gateway_config::revisions`). The admin API [reads its state and
-history](configuration.md#configuration-state) and [plans, stages and rolls back
-revisions](configuration.md#configuration-changes), which the next start
+history](reference/configuration-api.md#configuration-state) and [plans, stages and rolls back
+revisions](reference/configuration-api.md#configuration-changes), which the next start
 activates unless a change of one document is asked to [take effect at
-once](configuration.md#configuration-activation), and [`ggctl plan`, `apply`, `rollback`](ggctl.md#plan-apply-and-rollback), [`status` and
+once](reference/configuration-api.md#configuration-activation), and [`ggctl plan`, `apply`, `rollback`](ggctl.md#plan-apply-and-rollback), [`status` and
 `history`](ggctl.md#status-and-history) use those routes. [`ggctl export`](ggctl.md#export)
 writes the desired revision as a bundle. Environment and bundle modes read no ledger.
 

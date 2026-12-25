@@ -16,7 +16,7 @@ a running gateway unless the stored suite passes against it
 ([below](#requiring-the-stored-suite-before-activation)). A policy a gateway
 *starts* with is not tested: neither a bundle's or a policy file's, nor a
 [configuration change recorded for the next
-start](configuration.md#configuration-activation).
+start](reference/configuration-api.md#configuration-activation).
 
 Every case is decided by the same compiled policy evaluator the gateway uses
 for live traffic (`gateway/src/policy_eval`): the runner builds the same typed
@@ -583,7 +583,7 @@ Diagnostic codes: `invalid_type`, `missing_field`, `unknown_field`,
 - `resource_snapshot` is the policy resource snapshot read just before the
   run, in the form `POST /v1{ADMIN_PREFIX}/policy/validate` reports it (see
   `resource_snapshot` in
-  [the configuration reference](configuration.md#policy_file)): its
+  [the policy admin API](reference/policy-api.md#checking-a-policy)): its
   `components`, `complete`, `unavailable` when a component could not be read,
   and `digest`.
 - `resource_freshness` is `{"status", "reasons"}`, the form suggestions use
@@ -731,5 +731,5 @@ refuses is shown with its `required_tests` status and counts, with a way to
 run the stored suite against the draft, pinned to the version that refused
 it. Storing needs `admin:policy:write` as well as the read permissions,
 because the Studio reads the suite first to name the version a save
-replaces. See **Policy Studio workbench** in
-[the configuration reference](configuration.md#policy_file).
+replaces. See the
+[Policy Studio workbench](reference/policy-studio.md#workbench).

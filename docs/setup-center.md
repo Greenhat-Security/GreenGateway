@@ -4,7 +4,7 @@ Status: alpha (issue #242; [ADR-0008](adr/0008-setup-cli-and-configuration-bundl
 
 The Setup Center is the admin UI page at `{ADMIN_PREFIX}/setup`. It says what is left to do before a gateway is ready for production and where its configuration comes from, and on a gateway in ledger mode it changes that configuration. It is part of a configured gateway: it needs a signed-in administrator and never creates the first one. To create a first configuration, use [`ggctl init`](ggctl.md#init) or [`ggctl init --web`](ggctl.md#init---web).
 
-What it shows and offers comes from the gateway ([setup status](configuration.md#setup-status)). An action appears only when this gateway's source mode allows it and your roles hold the permission it always needs.
+What it shows and offers comes from the gateway ([setup status](reference/configuration-api.md#setup-status)). An action appears only when this gateway's source mode allows it and your roles hold the permission it always needs.
 
 ## What you can do in each mode
 

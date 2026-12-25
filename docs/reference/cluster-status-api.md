@@ -1,0 +1,27 @@
+# Cluster status
+
+The admin routes that report a deployment's replicas and shared state.
+
+The cluster status API is gated on its own permission, `admin:cluster:read` (issue #241, PR 14). `GET /v1{ADMIN_PREFIX}/cluster` reports the deployment's state -- mode, readiness state and reason, schema compatibility, replica and version counts, this replica's security revisions and their lag, the reconciler's health, the discovery projector's checkpoint and lag, the maintenance singleton's job ledger, the audit queue, and the database pool -- and `GET /v1{ADMIN_PREFIX}/cluster/replicas` returns the membership roster, live members first. Both are read-only; there are no mutation routes on this surface. Both return `401 Unauthorized` with no authenticated principal, `404 Not Found` with `{"error":"cluster status API requires POLICY_FILE to be configured"}` when RBAC is not configured, and `403 Forbidden` when the principal does not hold `admin:cluster:read`.
+
+The permission is deliberately not `admin:status:read`: `/status` describes this process's configuration, while these two describe the deployment's topology -- how many replicas exist, which are live, what versions they run, and which holds the maintenance lease -- so the two are granted separately.
+
+`GET /v1{ADMIN_PREFIX}/cluster` returns one object. `mode` is `cluster` or `standalone`; `ready` is whether `/readyz` would answer `200` right now; `state` is `ready`, `degraded`, `draining`, or `not_ready`; and `reason` is `null` or one string from a fixed vocabulary.
+
+`not_ready` and `draining` carry `/readyz`'s own reason verbatim (`starting`, `draining`, `contract_fenced`, `config_fingerprint_mismatch`, `storage_unavailable`, `schema_incompatible`, `instance_lease_invalid`, `security_revision_not_compiled`, `required_upstream_unavailable`) because both surfaces run the same chain in the same order and so cannot disagree; `degraded` means the replica is serving and one of four further conditions holds, reported worst-first as `replicas_unavailable`, `security_revision_lagging`, `maintenance_job_failing`, or `member_error_reported`.
+
+The sections beneath are `schema` (`current_version`, `binary_min`, `binary_max`, `compatible`), `replicas` (`ready`, `total`), `binary_versions` (an array of `version`/`count` over live members), `local` (`instance_id`, `boot_id`, `boot_age_secs`, `hostname`, `instance_ready`, `draining`, `compiled_security_revision`, `observed_security_revision`, `revision_lag`), `reconcile` (`last_pass_age_secs`, `failures_total`), `projector` (`fence`, `checkpoint_position`, `stream_head`, `lag_events`, `leader_present`, `last_flush_age_secs`), `leader_tasks` (an array of `name`, `held_by_this_instance`, `fence`, `last_success_age_secs`, `last_failure_code`), `audit` (`queue_depth`, `queue_capacity`, `oldest_age_secs`, `dropped_total`), and `pools` (`database`, itself `size`, `available`, `waiting`, `timeouts_total`).
+
+What each reason means and what to do about it is in [the PostgreSQL deployment guide](../deployment/postgres.md#readiness-and-status).
+
+`GET /v1{ADMIN_PREFIX}/cluster/replicas` returns `{"replicas":[...]}`: one entry per `cluster_members` row, live members first and, within each group, in the order the store returned them. Each entry carries `instance_id`, `boot_id`, `binary_version`, `schema_version_min`, `schema_version_max`, `document_version_min`, `document_version_max`, `fingerprint`, `started_at`, `last_heartbeat_at`, `heartbeat_age_secs`, `ready_at`, `draining_at`, `compiled_security_revision`, `observed_security_revision`, `last_error_code`, `capabilities`, `unrecognized_capabilities`, and `live`. `capabilities` lists only the capability names this binary recognizes, in name order (migration 17, issue #426; empty for a row written by a gateway that predates it); any other name on the row is counted in `unrecognized_capabilities` and never echoed.
+
+Standalone mode serves both routes with the same shapes: `mode` is `standalone`, the roster is this process alone, and the sections that describe a cluster (`projector`, `leader_tasks`, `pools.database`, `schema.current_version`) are `null` rather than invented. In cluster mode a section whose read did not answer is `null` for the same reason, and the response's `reason` says so (`replicas_unavailable`). `null` therefore always means "not reported", never "zero" -- and `schema.compatible` is `true` when `current_version` is `null`, because a ledger this replica could not read is not evidence of disagreement.
+
+Neither route ever returns a DSN, a database host, user or name, an IP address, policy, tool or secret content, query text, or a raw error string. Instance and boot identifiers are UUIDs and are returned.
+
+Every other string field is checked against the shape its column is supposed to have -- a semantic version, 64 lowercase hex characters, a UTC timestamp, one of the repository classifier's error kinds, one of the singleton's job names -- and a value that does not match is replaced whole by `unknown` (or, for a timestamp, by `null`) rather than filtered, because filtering a `postgres://user:pass@10.0.0.5:5432/db` still leaves the address behind.
+
+Hostnames are the one opt-in exception, `local.hostname` under `CLUSTER_STATUS_EXPOSE_HOSTNAMES`, described with that setting below.
+
+Both routes, with their permission, statuses and every response field, are described in the alpha admin API document ([OpenAPI](../openapi/admin.v1alpha1.openapi.json)).

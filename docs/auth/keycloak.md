@@ -2,7 +2,9 @@
 
 This recipe configures GreenGateway to validate JWTs issued by a Keycloak realm using OIDC discovery.
 
-The examples below are parsed by the `auth_provider_doc_examples_parse_as_configured_providers` config test. They were not validated against a live or containerized Keycloak instance in this environment.
+The examples below are parsed by the `auth_provider_doc_examples_parse_as_configured_providers` config test. Realm roles, bearer tokens and **Log in with SSO** were also checked by hand against Keycloak 26.4 in December 2026.
+
+Keycloak does not put your audience in a token by default. On the client, add a mapper of the type **Audience** with the included custom audience set to the `audience` below, and turn on **Add to access token**.
 
 ## Issuer URL
 
