@@ -2,7 +2,10 @@
 
 A nightly job, a script or an agent can't sign in through a browser. Give it a **service token**: a secret that starts with `ggw_`, holds only the roles you choose and ends on a date you choose.
 
-You need an admin sign-in, and a gateway with [`SERVICE_TOKEN_SQLITE_PATH`](configuration.md#service_token_sqlite_path) set. The [quick start](../README.md#quick-start) has it, and so does every cluster.
+You need an admin sign-in, and a place for the gateway to keep tokens:
+
+- **One gateway:** set [`SERVICE_TOKEN_SQLITE_PATH`](configuration.md#service_token_sqlite_path). The [quick start](../README.md#quick-start) has it.
+- **A cluster:** nothing to set. Tokens are kept in PostgreSQL, and the gateway refuses to start with that setting.
 
 If your identity provider can already issue tokens to machines (client credentials, or your CI system's own OIDC tokens), you can use those instead. They need no stored secret. Add the provider to [`AUTH_PROVIDERS`](configuration.md#auth_providers).
 
