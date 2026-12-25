@@ -1,5 +1,7 @@
 # Deploying GreenGateway with PostgreSQL (cluster mode)
 
+Setting up a cluster for the first time? Start with [Run several replicas](cluster.md). This page is the full reference behind it.
+
 This guide covers cluster mode end to end: backend selection, the secret-file connection string, TLS, pool sizing, the database roles an operator provisions, the shared control planes, readiness and status, and the standalone-to-cluster import. **Cluster mode is a supported multi-replica configuration, within the boundary [Supported cluster operation](#supported-cluster-operation) draws** — that section states each guarantee against the release-gate suite that asserts it, and states the non-goals and known gaps just as explicitly. Read both halves of it before sizing an SLO against this deployment shape; GreenGateway as a whole remains alpha software, and this section changes what is proved about one deployment mode, not that.
 
 Read [the HA state model](../architecture/ha-state-model.md) and [ADR-0007](../adr/0007-shared-state-and-ha-modes.md) first: they define the single-primary trust boundary, the strict per-request revision discipline, and the failure matrix this deployment shape exists to serve. One cluster is one tenant and one trust domain (ADR-0002 still applies).

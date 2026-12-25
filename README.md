@@ -104,7 +104,7 @@ It is one Rust binary with the admin UI built in. By default, a request waits un
 | --- | --- | --- |
 | Docker, one host | A pilot, a team, an internal API | [Protect your API](docs/protect-an-api.md) |
 | Kubernetes | One replica in your cluster | [Example manifests](deploy/kubernetes/README.md) |
-| Several replicas with PostgreSQL 16 | High availability | [PostgreSQL guide](docs/deployment/postgres.md) |
+| Several replicas with PostgreSQL 16 | High availability | [Run several replicas](docs/deployment/cluster.md) |
 | Cloudflare Containers | A hosted evaluation. Its disk is temporary, so records do not survive a restart | [Cloudflare guide](docs/deployment/cloudflare.md) |
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Greenhat-Security/GreenGateway)
