@@ -10,11 +10,13 @@
 // stay inside the budgets below.
 //
 // Before and after, with no gateway running, it offers the same rate to a
-// server that only commits a small SQLite transaction and answers, times the
-// disk on SQLite checkpoints as large and as frequent as the gateway's, and
-// then keeps every core busy to see how much of them it gets. A machine that
-// is slow at any of them cannot measure the gateway: the run is void, whatever
-// it found, and is repeated. A void run never passes.
+// server that only commits a small SQLite transaction and answers, and then
+// keeps every core busy to see how much of them it gets. A machine that is
+// slow at either cannot measure the gateway: the run is void, whatever it
+// found, and is repeated. A void run never passes.
+//
+// It also times the disk on SQLite checkpoints as large and as frequent as the
+// gateway's. That figure decides nothing; it is there to read beside a failure.
 //
 //   node scripts/policy-load-budget.mjs --gateway target/release/gateway --output report.json
 import { spawn } from 'node:child_process';
@@ -43,10 +45,6 @@ const QUIET_P99_MS = 25;
 // time that may go to anything else, another tenant of the host included.
 const MACHINE_P99_MS = 10;
 const MACHINE_LOST_CPU_PERCENT = 10;
-// The slowest acceptable checkpoint, p95. Requests wait for the checkpoint
-// their audit records meet, so a disk slower than the quiet limit alone takes
-// a gateway over it.
-const MACHINE_CHECKPOINT_P95_MS = QUIET_P99_MS;
 const MACHINE_SECONDS = 5;
 const MACHINE_CPU_SECONDS = 2;
 // What the gateway's audit store does at the offered rate: SQLite checkpoints
@@ -368,7 +366,8 @@ async function measureMachine() {
  * How long the disk takes over a checkpoint like the gateway's: it writes back
  * pages from all over the store and waits until they are on the disk. The
  * request check above makes only one or two in its whole run, too few for a
- * slow disk to show at its p99.
+ * slow disk to show at its p99. Reported, with no limit: GitHub's runners take
+ * 38 to 61 ms at p95 and have passed on other nights.
  */
 async function measureCheckpoints() {
   const file = path.join(root, `checkpoints-${randomUUID()}.sqlite`);
@@ -445,7 +444,6 @@ async function lostCpuPercent() {
 const machineIsSlow = (machine) =>
   machine.served !== machine.offered ||
   machine.p99Ms > MACHINE_P99_MS ||
-  machine.checkpoint.p95Ms > MACHINE_CHECKPOINT_P95_MS ||
   machine.lostCpuPercent > MACHINE_LOST_CPU_PERCENT;
 
 /** Keeps every slot the gateway has for replays and analyses occupied. */
@@ -645,8 +643,14 @@ async function run() {
   }
   if (result.inconclusive) {
     result.problems = [
-      `inconclusive: with no gateway running, this machine was too slow in each of ${ATTEMPTS} attempts: over ${MACHINE_P99_MS} ms (p99) for a request that only commits a small transaction, over ${MACHINE_CHECKPOINT_P95_MS} ms (p95) for a checkpoint, or over ${MACHINE_LOST_CPU_PERCENT}% of its cores' time lost; nothing was learned about the gateway, so run it again on another machine`,
+      `inconclusive: with no gateway running, this machine was too slow in each of ${ATTEMPTS} attempts: over ${MACHINE_P99_MS} ms (p99) for a request that only commits a small transaction, or over ${MACHINE_LOST_CPU_PERCENT}% of its cores' time lost; nothing was learned about the gateway, so run it again on another machine`,
       ...(result.problems ?? []),
+    ];
+  }
+  if (!result.inconclusive && result.problems.length > 0) {
+    const { before, after } = result.machine;
+    result.notes = [
+      `with no gateway running, a checkpoint like the gateway's took this disk up to ${Math.max(before.checkpoint.maxMs, after.checkpoint.maxMs).toFixed(0)} ms; to tell a stalled disk from a slower gateway, run the last build that passed and this one in turns on one idle machine`,
     ];
   }
   return {
@@ -654,7 +658,7 @@ async function run() {
     rate,
     seconds,
     cores: availableParallelism(),
-    budget: { ...BUDGET, quietP99Ms: QUIET_P99_MS, machineP99Ms: MACHINE_P99_MS, machineCheckpointP95Ms: MACHINE_CHECKPOINT_P95_MS, machineLostCpuPercent: MACHINE_LOST_CPU_PERCENT },
+    budget: { ...BUDGET, quietP99Ms: QUIET_P99_MS, machineP99Ms: MACHINE_P99_MS, machineLostCpuPercent: MACHINE_LOST_CPU_PERCENT },
     ...result,
     voided,
   };
