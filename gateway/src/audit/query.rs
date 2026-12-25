@@ -42,6 +42,9 @@ pub struct AuditQueryFilters {
     pub reason: Option<String>,
     /// Exact match against the request ID every event of one request shares.
     pub request_id: Option<String>,
+    /// Exact match against the `client_request_id` a request record keeps:
+    /// the `X-Request-Id` the caller sent, which the gateway never adopts.
+    pub client_request_id: Option<String>,
     pub actor: Option<String>,
     pub actor_issuer: Option<String>,
     pub actor_auth_mode: Option<String>,
@@ -1228,6 +1231,12 @@ fn build_query(filters: &AuditQueryFilters) -> (String, Vec<SqlValue>) {
         clauses.push("request_id = ?");
         params.push(SqlValue::Text(request_id.clone()));
     }
+    if let Some(client_request_id) = &filters.client_request_id {
+        clauses.push(
+            "(json_type(payload_json, '$.client_request_id') = 'text' AND json_extract(payload_json, '$.client_request_id') = ?)",
+        );
+        params.push(SqlValue::Text(client_request_id.clone()));
+    }
     if let Some(actor) = &filters.actor {
         clauses.push("actor_user_id = ?");
         params.push(SqlValue::Text(actor.clone()));
@@ -1924,6 +1933,7 @@ mod tests {
                 matched_rule_id: None,
                 reason: None,
                 request_id: None,
+                client_request_id: None,
                 limit: 10,
                 before_id: None,
             })
@@ -1994,6 +2004,7 @@ mod tests {
                 matched_rule_id: None,
                 reason: None,
                 request_id: None,
+                client_request_id: None,
                 limit: 10,
                 before_id: None,
             })
@@ -2562,6 +2573,7 @@ mod tests {
                 matched_rule_id: None,
                 reason: None,
                 request_id: None,
+                client_request_id: None,
                 limit: 100,
                 before_id: None,
             },
@@ -2583,6 +2595,7 @@ mod tests {
                 matched_rule_id: None,
                 reason: None,
                 request_id: None,
+                client_request_id: None,
                 limit: 100,
                 before_id: None,
             },
@@ -2604,6 +2617,7 @@ mod tests {
                 matched_rule_id: None,
                 reason: None,
                 request_id: None,
+                client_request_id: None,
                 limit: 100,
                 before_id: None,
             },
@@ -2625,6 +2639,7 @@ mod tests {
                 matched_rule_id: None,
                 reason: None,
                 request_id: None,
+                client_request_id: None,
                 limit: 100,
                 before_id: Some(500_000),
             },

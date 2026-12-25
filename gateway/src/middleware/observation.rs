@@ -370,6 +370,10 @@ pub async fn observation_middleware(
     let path = req.uri().path().to_owned();
     let request_host = request_host_without_port(req.uri(), req.headers());
     let request_id = request_id(req.headers(), req.extensions());
+    let client_request_id = req
+        .extensions()
+        .get::<crate::client_ip::ClientRequestId>()
+        .map(|id| id.0.clone());
     let source_ip = canonical_client_ip(req.headers(), req.extensions(), &state.client_ip_policy);
     let query = req.uri().query().map(str::to_owned);
     let conformance_check = state
@@ -465,6 +469,7 @@ pub async fn observation_middleware(
             path: &path,
             status,
             rate_limited,
+            client_request_id: client_request_id.as_deref(),
             latency_ms,
             auth_outcome,
             policy_decision,
@@ -491,6 +496,8 @@ struct ObservationPayloadInput<'a> {
     status: u16,
     /// The gateway's own rate limiter refused the request.
     rate_limited: bool,
+    /// The `X-Request-Id` the caller sent, when it sent a usable one.
+    client_request_id: Option<&'a str>,
     latency_ms: u64,
     auth_outcome: Option<&'a AuthOutcome>,
     policy_decision: Option<&'a PolicyDecision>,
@@ -546,6 +553,10 @@ fn observation_payload(input: ObservationPayloadInput<'_>) -> Value {
         if let Some(path_prefix) = route.route_path_prefix.as_deref() {
             payload.insert("upstream_route_path_prefix".to_owned(), json!(path_prefix));
         }
+    }
+
+    if let Some(client_request_id) = input.client_request_id {
+        payload.insert("client_request_id".to_owned(), json!(client_request_id));
     }
 
     if input.rate_limited {
@@ -1884,6 +1895,7 @@ mod tests {
             path: "/orders",
             status: 429,
             rate_limited,
+            client_request_id: Some("caller-chosen"),
             latency_ms: 0,
             auth_outcome: None,
             policy_decision: None,
@@ -1897,6 +1909,7 @@ mod tests {
         };
         let limited = observation_payload(input(true));
         assert_eq!(limited["rate_limited"], json!(true));
+        assert_eq!(limited["client_request_id"], json!("caller-chosen"));
         assert_eq!(limited["policy_reason"], json!("rate_limited"));
         // A 429 an upstream answered is not the limiter's.
         let upstream = observation_payload(input(false));

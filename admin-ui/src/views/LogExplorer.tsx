@@ -277,6 +277,18 @@ export function LogExplorer() {
                 onChange={(event) => updateFilter('requestId', event.target.value)}
               />
             </label>
+            <label>
+              Caller&rsquo;s request ID
+              <input
+                type="text"
+                value={filters.clientRequestId}
+                placeholder="X-Request-Id the caller sent"
+                autoComplete="off"
+                spellCheck={false}
+                title="The gateway gives every request its own ID. It keeps the X-Request-Id a caller sent on the request's record, and a caller can send any value."
+                onChange={(event) => updateFilter('clientRequestId', event.target.value)}
+              />
+            </label>
           </div>
           <div className="form-actions">
             <button
@@ -444,6 +456,7 @@ const FILTER_PARAMS: ReadonlyArray<[keyof AuditFilters, string]> = [
   ['path', 'path'],
   ['status', 'status'],
   ['requestId', 'request_id'],
+  ['clientRequestId', 'client_request_id'],
   ['method', 'method'],
   ['reason', 'reason'],
 ];

@@ -1319,7 +1319,7 @@ async fn mcp_tools_call_emits_http_observation_event() {
     assert_eventually(Duration::from_secs(1), || {
         capture.events().iter().any(|event| {
             event.event_type == "http.request_observed"
-                && event.request_id == "mcp-observed-request"
+                && event.payload["client_request_id"] == json!("mcp-observed-request")
                 && event.payload["path"] == json!(MCP_ROUTE)
                 && event.payload["method"] == json!("POST")
                 && event.payload["status"] == json!(200)
@@ -1396,16 +1396,16 @@ async fn mcp_real_client_connects_lists_calls_and_records_observability() {
         |events| {
             let has_start = events.iter().any(|event| {
                 event.event_type == audit::event::TOOL_INVOKE_START
-                    && event.request_id == request_id
+                    && belongs_to_request(events, event, request_id)
                     && event.payload["tool_name"] == json!("echo")
             });
             let has_success = events.iter().any(|event| {
                 event.event_type == audit::event::TOOL_INVOKE_SUCCESS
-                    && event.request_id == request_id
+                    && belongs_to_request(events, event, request_id)
                     && event.payload["tool_name"] == json!("echo")
             });
             let has_tool_observation = events.iter().any(|event| {
-                is_mcp_tool_observation(event, request_id)
+                is_mcp_tool_observation(events, event, request_id)
                     && event.payload["path"] == json!("/mcp/tools/echo")
                     && event.payload["status"] == json!(200)
             });
@@ -1672,11 +1672,11 @@ async fn task_style_mcp_tool_call_is_rejected_by_gateway_and_records_inventory()
         |events| {
             let failure_seen = events.iter().any(|event| {
                 event.event_type == audit::event::TOOL_INVOKE_FAILURE
-                    && event.request_id == request_id
+                    && belongs_to_request(events, event, request_id)
                     && event.payload["tool_name"] == json!("echo")
             });
             let observation_seen = events.iter().any(|event| {
-                is_mcp_tool_observation(event, request_id)
+                is_mcp_tool_observation(events, event, request_id)
                     && event.payload["tool_name"] == json!("echo")
                     && event.payload["status"] == json!(400)
                     && event.payload["reason"] == json!("task_unsupported")
@@ -1731,7 +1731,7 @@ async fn task_style_unknown_mcp_tool_call_uses_unknown_tool_inventory_path() {
 
     wait_for_delivered_audit_events(&harness.capture, "the unknown-tool observation", |events| {
         events.iter().any(|event| {
-            is_mcp_tool_observation(event, request_id)
+            is_mcp_tool_observation(events, event, request_id)
                 && event.payload["tool_name"] == json!("missing_tool")
                 && event.payload["status"] == json!(404)
                 && event.payload["reason"] == json!("unknown_tool")
@@ -1975,7 +1975,11 @@ async fn mcp_upstream_tool_call_rejects_request_larger_than_egress_limit_before_
     assert_eventually(Duration::from_secs(1), || {
         capture.events().iter().any(|event| {
             event.event_type == audit::event::TOOL_UPSTREAM_REQUEST
-                && event.request_id == "mcp-upstream-call-request-too-large"
+                && belongs_to_request(
+                    &capture.events(),
+                    event,
+                    "mcp-upstream-call-request-too-large",
+                )
                 && event.payload["tool_name"] == json!("alpha:remote_echo")
                 && event.payload["method"] == json!("MCP")
                 && event.payload["outcome"] == json!("failure")
@@ -2206,7 +2210,7 @@ async fn mcp_upstream_tool_call_emits_mcp_upstream_audit_event() {
     assert_eventually(Duration::from_secs(1), || {
         capture.events().iter().any(|event| {
             event.event_type == audit::event::TOOL_UPSTREAM_REQUEST
-                && event.request_id == "mcp-upstream-audit"
+                && belongs_to_request(&capture.events(), event, "mcp-upstream-audit")
                 && event.payload["tool_name"] == json!("alpha:remote_echo")
                 && event.payload["method"] == json!("MCP")
                 && event.payload["upstream_type"] == json!("mcp")
@@ -3225,9 +3229,13 @@ fn mcp_content_text(body: &Value) -> &str {
 
 /// The per-tool observation an MCP `tools/call` emits (method `MCP`), as
 /// opposed to the HTTP observation of the `POST /mcp` that carried it.
-fn is_mcp_tool_observation(event: &audit::AuditEvent, request_id: &str) -> bool {
+fn is_mcp_tool_observation(
+    events: &[audit::AuditEvent],
+    event: &audit::AuditEvent,
+    request_id: &str,
+) -> bool {
     event.event_type == "http.request_observed"
-        && event.request_id == request_id
+        && belongs_to_request(events, event, request_id)
         && event.payload["method"] == json!("MCP")
 }
 
@@ -3245,7 +3253,7 @@ async fn wait_for_mcp_tool_inventory_row(
         request_ids.iter().all(|request_id| {
             events
                 .iter()
-                .any(|event| is_mcp_tool_observation(event, request_id))
+                .any(|event| is_mcp_tool_observation(events, event, request_id))
         })
     })
     .await;

@@ -2866,6 +2866,18 @@ fn mcp_request_to(
         .expect("MCP request should build")
 }
 
+/// Whether `event` belongs to the request a test sent with `sent` as its
+/// `X-Request-Id`. The gateway never adopts a caller's ID: it generates its
+/// own and keeps the caller's on the request record as `client_request_id`,
+/// so a request's other events are found through that record.
+fn belongs_to_request(events: &[audit::AuditEvent], event: &audit::AuditEvent, sent: &str) -> bool {
+    events.iter().any(|record| {
+        record.event_type == "http.request_observed"
+            && record.payload["client_request_id"] == json!(sent)
+            && record.request_id == event.request_id
+    })
+}
+
 /// How long the audit writer may take to hand an event to every sink of a
 /// test harness's fan-out. It hands each event to the stdout sink before the
 /// discovery aggregator, so a stalled stdout holds the aggregator up with it:

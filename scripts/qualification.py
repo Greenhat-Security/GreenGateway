@@ -1099,7 +1099,10 @@ class Samples:
 
 
 class TrafficProbe(threading.Thread):
-    """One audited request per interval, each carrying an `x-request-id` marker."""
+    """One audited request per interval, each carrying an `x-request-id` marker.
+
+    The gateway records it on the request record as `client_request_id`.
+    """
 
     def __init__(self, *, url, token, method, success, interval, timeout, run_id, origin, opener, stop):
         super().__init__(daemon=True)
@@ -1413,12 +1416,15 @@ def fault_facts(traffic, cluster, fault_t, result, started, replicas, accepted, 
 def audit_marker_sql(run_id):
     if not RUN_ID.fullmatch(run_id):
         raise InputError("refusing to build a query from an invalid run ID")
-    return (f"-- GreenGateway qualification markers of run {run_id}; prints request IDs only.\n"
+    # The gateway generates each request's own ID and keeps the probe's
+    # `x-request-id` on the request record as `client_request_id`.
+    return (f"-- GreenGateway qualification markers of run {run_id}; prints the probes' request IDs only.\n"
             "-- Run with a read-only or the migration role against the database to examine,\n"
             "-- after the audit queue has drained, e.g. `psql -At -f audit-markers.sql > recorded.txt`.\n"
-            "SELECT request_id FROM greengateway.audit_events\n"
-            f"WHERE request_id LIKE '{run_id}-%'\n"
-            "ORDER BY request_id;\n")
+            "SELECT DISTINCT payload_json->>'client_request_id' AS marker FROM greengateway.audit_events\n"
+            "WHERE event_type = 'http.request_observed'\n"
+            f"  AND payload_json->>'client_request_id' LIKE '{run_id}-%'\n"
+            "ORDER BY marker;\n")
 
 
 # ---------------------------------------------------------------------------

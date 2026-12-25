@@ -1740,7 +1740,6 @@ async fn shadow_would_deny_events_are_queryable_and_streamable() {
     let (audit_log, audit_event_sender) = audit_log_with_sqlite_and_broadcast(&db.path);
     let router =
         app(config, recorder.handle(), audit_log, audit_event_sender).expect("app should build");
-    let request_id = "request-shadow-would-deny";
     let stream_response = router
         .clone()
         .oneshot(audit_stream_request(
@@ -1758,13 +1757,20 @@ async fn shadow_would_deny_events_are_queryable_and_streamable() {
         .oneshot(
             Request::builder()
                 .uri("/__test/principal")
-                .header(REQUEST_ID_HEADER, request_id)
+                .header(REQUEST_ID_HEADER, "request-shadow-would-deny")
                 .body(Body::empty())
                 .expect("request should build"),
         )
         .await
         .expect("shadow request should complete");
     assert_eq!(shadow_response.status(), StatusCode::NO_CONTENT);
+    // The gateway's own ID for the request, which its answer names.
+    let request_id = shadow_response.headers()[REQUEST_ID_HEADER]
+        .to_str()
+        .expect("request id should be text")
+        .to_owned();
+    let request_id = request_id.as_str();
+    assert_ne!(request_id, "request-shadow-would-deny");
 
     let stream_body = read_sse_until(stream_response.into_body(), |body| {
         body.contains(r#""event_type":"authz.would_deny""#)
@@ -3392,7 +3398,7 @@ paths:
     wait_for_delivered_audit_events(&capture, "the request observation", |events| {
         events.iter().any(|event| {
             event.event_type == "http.request_observed"
-                && event.request_id == "request-spec-conformance-missing"
+                && event.payload["client_request_id"] == json!("request-spec-conformance-missing")
         })
     })
     .await;

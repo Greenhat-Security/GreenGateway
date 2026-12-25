@@ -27,6 +27,16 @@ describe('buildAuditQueryParams', () => {
     expect(Number.isNaN(Date.parse(to ?? ''))).toBe(false);
   });
 
+  it('sends the request ID and the caller-sent request ID as separate filters', () => {
+    const params = buildAuditQueryParams({
+      ...emptyAuditFilters(),
+      requestId: ' 0b7c ',
+      clientRequestId: ' run-7 ',
+    });
+    expect(params.get('request_id')).toBe('0b7c');
+    expect(params.get('client_request_id')).toBe('run-7');
+  });
+
   it('threads a keyset pagination cursor as before_id', () => {
     const params = buildAuditQueryParams(emptyAuditFilters(), 42);
 

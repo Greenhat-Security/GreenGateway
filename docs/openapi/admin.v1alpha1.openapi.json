@@ -1804,7 +1804,16 @@
           {
             "name": "request_id",
             "in": "query",
-            "description": "Only events recorded for exactly this request ID, the value of the response's X-Request-Id header. Every event of one request shares it. 1 to 128 characters, each a letter, a digit or one of -_.:/+=, with + written as %2B.",
+            "description": "Only events recorded for exactly this request ID, the value of the response's X-Request-Id header, which the gateway generates for every request. Every event of one request shares it. 1 to 128 characters, each a letter, a digit or one of -_.:/+=, with + written as %2B.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:/+=-]{1,128}$"
+            }
+          },
+          {
+            "name": "client_request_id",
+            "in": "query",
+            "description": "Only request records (http.request_observed) whose caller sent exactly this X-Request-Id. The gateway never uses a caller's value as the request ID: it keeps it on the record as client_request_id, and a caller may send any value, so two requests can share one. Same characters as request_id.",
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9_.:/+=-]{1,128}$"

@@ -715,10 +715,15 @@ fn events_for_request(
     capture: &audit::sink::tests::CaptureSink,
     request_id: &str,
 ) -> Vec<audit::AuditEvent> {
-    capture
-        .events()
-        .into_iter()
-        .filter(|event| event.request_id == request_id)
+    // `request_id` is the gateway's own ID, or the X-Request-Id the test
+    // sent, which the request record keeps as `client_request_id`.
+    let events = capture.events();
+    events
+        .iter()
+        .filter(|event| {
+            event.request_id == request_id || belongs_to_request(&events, event, request_id)
+        })
+        .cloned()
         .collect()
 }
 
@@ -812,11 +817,19 @@ async fn e2e_07_overlay_crm_workflow() {
     .await;
     assert_eq!(failure_status, StatusCode::OK);
     assert_eq!(failure["error"]["code"], json!(-32603));
+    // The failure names the gateway's own ID for the request, which is what
+    // its audit events carry; the caller's X-Request-Id is never adopted.
+    let failure_request_id = failure["error"]["data"]["request_id"]
+        .as_str()
+        .expect("the failure names its request")
+        .to_owned();
+    uuid::Uuid::parse_str(&failure_request_id).expect("the gateway generates the request ID");
+    let failure_request_id = failure_request_id.as_str();
     assert_eq!(
         failure["error"]["data"],
         json!({
             "tool_name": COMPOSITE_TOOL,
-            "request_id": FAILURE_REQUEST_ID,
+            "request_id": failure_request_id,
             "reason": "composite_failed",
             "failed_step": "attach",
             "failed_iteration": 2,
@@ -835,7 +848,7 @@ async fn e2e_07_overlay_crm_workflow() {
     );
 
     assert_eventually(Duration::from_secs(2), || {
-        let events = events_for_request(&harness.capture, FAILURE_REQUEST_ID);
+        let events = events_for_request(&harness.capture, failure_request_id);
         // Composite completion is emitted before the outer invocation's
         // terminal event. Wait for the entire evidence set before taking
         // the snapshot used by the exact-count and payload assertions below.
@@ -854,7 +867,7 @@ async fn e2e_07_overlay_crm_workflow() {
                 == *expected
         })
     });
-    let failure_events = events_for_request(&harness.capture, FAILURE_REQUEST_ID);
+    let failure_events = events_for_request(&harness.capture, failure_request_id);
     assert_eq!(
         failure_events
             .iter()

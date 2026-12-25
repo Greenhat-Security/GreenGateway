@@ -980,12 +980,20 @@ async fn tool_playground_queued_execution_rechecks_live_execute_permission() {
     });
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
-            if capture.events().iter().any(|event| {
-                event.request_id == SECOND_REQUEST_ID
-                    && event.event_type == "authz.allowed"
-                    && event.payload["matched_rule_id"] == json!("allow-admin-playground-echo")
-                    && event.payload["invocation_source"] == json!("admin_playground")
-            }) {
+            // The gateway generates each request's ID, and the queued request
+            // has no request record yet to find it by, so the second request
+            // is the second such decision.
+            if capture
+                .events()
+                .iter()
+                .filter(|event| {
+                    event.event_type == "authz.allowed"
+                        && event.payload["matched_rule_id"] == json!("allow-admin-playground-echo")
+                        && event.payload["invocation_source"] == json!("admin_playground")
+                })
+                .count()
+                >= 2
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1062,8 +1070,7 @@ async fn tool_playground_queued_execution_rechecks_live_execute_permission() {
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             if capture.events().iter().any(|event| {
-                event.request_id == SECOND_REQUEST_ID
-                    && event.event_type == audit::event::TOOL_INVOKE_REJECTED
+                event.event_type == audit::event::TOOL_INVOKE_REJECTED
                     && event.payload["reason"] == json!("precondition_failed")
                     && event.payload["invocation_source"] == json!("admin_playground")
             }) {
@@ -1074,11 +1081,21 @@ async fn tool_playground_queued_execution_rechecks_live_execute_permission() {
     })
     .await
     .expect("queued permission revocation should emit a safe rejection audit");
-    let second_events = capture
-        .events()
+    let events = capture.events();
+    let second_request = events
+        .iter()
+        .find(|event| {
+            event.event_type == audit::event::TOOL_INVOKE_REJECTED
+                && event.payload["reason"] == json!("precondition_failed")
+        })
+        .expect("the rejection was awaited above")
+        .request_id
+        .clone();
+    let second_events = events
         .into_iter()
-        .filter(|event| event.request_id == SECOND_REQUEST_ID)
+        .filter(|event| event.request_id == second_request)
         .collect::<Vec<_>>();
+    assert!(!second_events.is_empty());
     assert!(second_events.iter().all(|event| {
         event.event_type != audit::event::TOOL_UPSTREAM_REQUEST
             && event.event_type != audit::event::CONNECTION_SECRET_RESOLUTION_FAILED

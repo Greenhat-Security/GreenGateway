@@ -35,6 +35,8 @@ export type AuditFilters = {
   path: string;
   status: string;
   requestId: string;
+  /** The X-Request-Id a caller sent, which the gateway keeps beside its own. */
+  clientRequestId: string;
   /** An HTTP method, sent in upper case. */
   method: string;
   /** A reason code such as missing_permission. */
@@ -50,6 +52,7 @@ export function emptyAuditFilters(): AuditFilters {
     path: '',
     status: '',
     requestId: '',
+    clientRequestId: '',
     method: '',
     reason: '',
   };
@@ -68,6 +71,7 @@ export function buildAuditQueryParams(
   appendTrimmed(params, 'path', filters.path);
   appendTrimmed(params, 'status', filters.status);
   appendTrimmed(params, 'request_id', filters.requestId);
+  appendTrimmed(params, 'client_request_id', filters.clientRequestId);
   appendTrimmed(params, 'method', filters.method.toUpperCase());
   appendTrimmed(params, 'reason', filters.reason);
 
