@@ -919,7 +919,7 @@ async fn check_rate_limit(
             path,
             "rate limit exceeded"
         );
-        return too_many_requests();
+        return too_many_requests(limiter.rps);
     }
     match shared {
         SharedGate::None => {}
@@ -964,7 +964,7 @@ async fn check_rate_limit(
                         path,
                         "shared rate limit exceeded"
                     );
-                    return too_many_requests();
+                    return too_many_requests(limit.requests_per_second);
                 }
                 Err(error) => {
                     // Fail closed: an authority that cannot be consulted is
@@ -1046,14 +1046,29 @@ impl Lane {
     }
 }
 
-fn too_many_requests() -> Response {
-    (
+/// The whole seconds until a lane that refills `requests_per_second` has
+/// its next token: at least one, and capped at an hour.
+fn retry_after_seconds(requests_per_second: f64) -> u64 {
+    if requests_per_second.is_finite() && requests_per_second > 0.0 {
+        (1.0 / requests_per_second).ceil().clamp(1.0, 3600.0) as u64
+    } else {
+        3600
+    }
+}
+
+fn too_many_requests(requests_per_second: f64) -> Response {
+    let mut response = (
         StatusCode::TOO_MANY_REQUESTS,
         Json(TooManyRequestsBody {
             error: "too many requests",
         }),
     )
-        .into_response()
+        .into_response();
+    response.headers_mut().insert(
+        axum::http::header::RETRY_AFTER,
+        axum::http::HeaderValue::from(retry_after_seconds(requests_per_second)),
+    );
+    response
 }
 
 #[cfg(test)]
@@ -1670,6 +1685,12 @@ mod tests {
             .expect("request should complete");
 
         assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(response
+            .headers()
+            .contains_key(axum::http::header::RETRY_AFTER));
+        assert_eq!(retry_after_seconds(50.0), 1);
+        assert_eq!(retry_after_seconds(0.2), 5);
+        assert_eq!(retry_after_seconds(0.0), 3600);
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .expect("body should read");

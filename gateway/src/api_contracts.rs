@@ -147,10 +147,16 @@ pub(super) struct AuditQueryParams {
     pub(super) reason: Option<String>,
     pub(super) request_id: Option<String>,
     pub(super) actor: Option<String>,
+    pub(super) method: Option<String>,
     pub(super) path: Option<String>,
     pub(super) status: Option<String>,
     pub(super) limit: Option<String>,
     pub(super) before_id: Option<String>,
+    /// Every parameter the route does not read. A filter that is silently
+    /// ignored returns unfiltered events that look like an answer, so the
+    /// route refuses the query instead.
+    #[serde(flatten)]
+    pub(super) unknown: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -1868,6 +1874,16 @@ pub(super) enum DurableStreamStartError {
 
 impl AuditQueryParams {
     pub(super) fn into_filters(self) -> Result<audit::query::AuditQueryFilters, &'static str> {
+        if !self.unknown.is_empty() {
+            return Err("unknown parameter");
+        }
+        if self.method.as_deref().is_some_and(|method| {
+            method.is_empty()
+                || method.len() > 16
+                || !method.bytes().all(|byte| byte.is_ascii_uppercase())
+        }) {
+            return Err("method");
+        }
         let from = validate_rfc3339("from", self.from)?;
         let to = validate_rfc3339("to", self.to)?;
         let status = parse_optional_i64("status", self.status)?;
@@ -1899,7 +1915,7 @@ impl AuditQueryParams {
             actor: self.actor,
             actor_issuer: None,
             actor_auth_mode: None,
-            method: None,
+            method: self.method,
             path: self.path,
             status,
             matched_rule_id: None,

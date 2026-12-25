@@ -1,4 +1,7 @@
-import { FormEvent, Fragment, useEffect, useState } from 'react';
+import { FormEvent, Fragment, useEffect, useMemo, useState } from 'react';
+import { RefusalSummary } from './RefusalSummary';
+import { PrincipalLabel } from './PrincipalLabel';
+import { hasServiceToken, principalFilterFor, NO_TOKEN_NAMES, TokenNamesSource, type TokenNames } from '../lib/tokenNames';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { AdminApiError } from '../lib/api';
@@ -9,7 +12,12 @@ import {
   fetchAuditEvents,
 } from '../lib/audit';
 import { LogExport } from './LogExport';
-import { COMMON_AUDIT_EVENT_TYPES, summarizeAuditEvent } from '../lib/auditSummary';
+import {
+  AUDIT_REASON_CODES,
+  COMMON_AUDIT_EVENT_TYPES,
+  auditReasonText,
+  summarizeAuditEvent,
+} from '../lib/auditSummary';
 import { FilterBar } from './FilterBar';
 import { Icon } from '../navigation';
 import { EventTime } from './EventTime';
@@ -36,6 +44,10 @@ export function LogExplorer() {
   const [filters, setFilters] = useState<AuditFilters>(linked);
   const [appliedFilters, setAppliedFilters] = useState<AuditFilters>(filters);
   const [events, setEvents] = useState<AuditEvent[]>([]);
+  // Names are asked for once a service token shows up, or someone types a caller.
+  const [tokenNames, setTokenNames] = useState<TokenNames>(NO_TOKEN_NAMES);
+  const wantsTokenNames =
+    filters.actor.trim() !== '' || hasServiceToken(events.map((event) => event.actor?.user_id));
   const [nextCursor, setNextCursor] = useState<number | null>(null);
   const [expandedEventIds, setExpandedEventIds] = useState<Set<string>>(
     () => new Set(),
@@ -48,6 +60,12 @@ export function LogExplorer() {
   const unfiltered = Object.values(appliedFilters).every((value) => value.trim() === '');
   const quiet = unfiltered ? withoutRoutineGatewayEvents(events) : events;
   const visible = showGateway ? events : quiet;
+  // One request writes several events (sign-in, decision, the request itself).
+  const [byRequest, setByRequest] = useState(false);
+  const rows = useMemo(
+    () => (byRequest ? groupByRequest(visible) : visible.map((event) => ({ event, others: [] }))),
+    [byRequest, visible],
+  );
 
   useEffect(() => {
     if (linkedKey === JSON.stringify(appliedFilters)) return;
@@ -100,8 +118,11 @@ export function LogExplorer() {
 
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setAppliedFilters({ ...filters });
-    setSearchParams(paramsFromFilters(filters), { replace: true });
+    // A token's name is what people remember; the log stores its ID.
+    const applied = { ...filters, actor: principalFilterFor(filters.actor, tokenNames) };
+    setFilters(applied);
+    setAppliedFilters(applied);
+    setSearchParams(paramsFromFilters(applied), { replace: true });
   }
 
   function clearFilters() {
@@ -144,6 +165,7 @@ export function LogExplorer() {
 
   return (
     <main className="logs-page">
+      {wantsTokenNames ? <TokenNamesSource onNames={setTokenNames} /> : null}
       <section className="panel logs-panel" aria-labelledby="logs-heading">
         <div className="section-heading logs-heading">
           <div>
@@ -194,7 +216,7 @@ export function LogExplorer() {
               <input
                 type="text"
                 value={filters.actor}
-                placeholder="user id"
+                placeholder="user id or token name"
                 onChange={(event) => updateFilter('actor', event.target.value)}
               />
             </label>
@@ -218,6 +240,32 @@ export function LogExplorer() {
                 onChange={(event) => updateFilter('status', event.target.value)}
               />
             </label>
+            <label>
+              Method
+              <select value={filters.method} onChange={(event) => updateFilter('method', event.target.value)}>
+                <option value="">Any</option>
+                {['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((method) => (
+                  <option key={method} value={method}>{method}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Reason
+              <input
+                type="text"
+                list="audit-reasons"
+                value={filters.reason}
+                placeholder="Choose or type, such as missing_permission"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => updateFilter('reason', event.target.value)}
+              />
+            </label>
+            <datalist id="audit-reasons">
+              {AUDIT_REASON_CODES.map((reason) => (
+                <option key={reason} value={reason}>{auditReasonText(reason)}</option>
+              ))}
+            </datalist>
             <label>
               Request ID
               <input
@@ -271,6 +319,15 @@ export function LogExplorer() {
 
         {events.length > 0 ? (
           <>
+            <RefusalSummary events={visible} />
+            <label className="gateway-traffic-toggle">
+              <input
+                type="checkbox"
+                checked={byRequest}
+                onChange={(event) => setByRequest(event.target.checked)}
+              />
+              <span>One row per request (show the deciding event, fold the rest)</span>
+            </label>
             <div className="table-scroll">
               <table className="logs-table stack-table">
                 <thead>
@@ -287,7 +344,7 @@ export function LogExplorer() {
                   </tr>
                 </thead>
                 <tbody>
-                  {visible.map((event, index) => {
+                  {rows.map(({ event, others }, index) => {
                     const isExpanded = expandedEventIds.has(event.event_id);
                     return (
                       <Fragment key={event.event_id}>
@@ -308,8 +365,18 @@ export function LogExplorer() {
                           <td data-label="Time (UTC)">
                           <EventTime value={event.timestamp} precise />
                         </td>
-                          <td data-label="Event type">{event.event_type}</td>
-                          <td data-label="Principal">{event.actor?.user_id ?? '-'}</td>
+                          <td data-label="Event type">
+                            {event.event_type}
+                            {others.length > 0 ? (
+                              <small className="principal-kind">
+                                {' '}
+                                +{others.length} more of this request
+                              </small>
+                            ) : null}
+                          </td>
+                          <td data-label="Principal">
+                          <PrincipalLabel principal={event.actor?.user_id} names={tokenNames} />
+                        </td>
                           <td data-label="Path">{displayPayloadField(event, 'path')}</td>
                           <td data-label="Status">{displayPayloadField(event, 'status')}</td>
                           <td data-label="Request ID">
@@ -326,6 +393,15 @@ export function LogExplorer() {
                           <tr className="event-json-row">
                             <td colSpan={7}>
                               <EventSummary event={event} />
+                              {others.map((other) => (
+                                <EventSummary key={other.event_id} event={other} />
+                              ))}
+                              {others.length > 0 ? (
+                                <p className="rule-hint">
+                                  The record below is the deciding event. Select the request ID
+                                  to see all {others.length + 1} records of this request.
+                                </p>
+                              ) : null}
                               <pre data-testid={`event-json-${event.event_id}`}>
                                 {JSON.stringify(event, null, 2)}
                               </pre>
@@ -368,6 +444,8 @@ const FILTER_PARAMS: ReadonlyArray<[keyof AuditFilters, string]> = [
   ['path', 'path'],
   ['status', 'status'],
   ['requestId', 'request_id'],
+  ['method', 'method'],
+  ['reason', 'reason'],
 ];
 
 function filtersFromParams(params: URLSearchParams): AuditFilters {
@@ -493,4 +571,26 @@ function displayPayloadField(event: AuditEvent, field: string): string {
   }
 
   return '-';
+}
+
+// Which event of a request says the most about its outcome.
+const DECISIVE = ['authz.denied', 'auth.failure', 'tool.invoke_rejected', 'authz.allowed', 'http.request_observed'];
+
+function decisiveness(event: AuditEvent): number {
+  const rank = DECISIVE.indexOf(event.event_type);
+  return rank === -1 ? DECISIVE.length : rank;
+}
+
+/** Folds the events of one request into a row led by its deciding event, order kept. */
+export function groupByRequest(events: readonly AuditEvent[]): Array<{ event: AuditEvent; others: AuditEvent[] }> {
+  const groups = new Map<string, AuditEvent[]>();
+  for (const event of events) {
+    // An event without a request ID stands alone.
+    const key = event.request_id ? `r:${event.request_id}` : `e:${event.event_id}`;
+    groups.set(key, [...(groups.get(key) ?? []), event]);
+  }
+  return [...groups.values()].map((group) => {
+    const lead = group.reduce((best, event) => (decisiveness(event) < decisiveness(best) ? event : best));
+    return { event: lead, others: group.filter((event) => event !== lead) };
+  });
 }

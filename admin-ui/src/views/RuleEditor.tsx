@@ -139,6 +139,8 @@ export function RuleEditor() {
   const [endpointTemplates, setEndpointTemplates] = useState<string[]>([]);
   const [loadState, setLoadState] = useState<LoadState>({ kind: 'loading' });
   const [saveState, setSaveState] = useState<SaveState>({ kind: 'idle' });
+  // Saving goes live at once, so the first press of Save asks and the second publishes.
+  const [confirming, setConfirming] = useState(false);
   const [previewState, setPreviewState] = useState<PreviewState>({
     kind: 'idle',
     message: 'Enter a path pattern to preview matched traffic.',
@@ -498,6 +500,12 @@ export function RuleEditor() {
       return;
     }
 
+    if (!confirming) {
+      setConfirming(true);
+      return;
+    }
+    setConfirming(false);
+
     savingRef.current = true;
     setSaveState({ kind: 'saving' });
     const rule = ruleFromForm(form);
@@ -580,7 +588,15 @@ export function RuleEditor() {
 
         {canRenderForm ? (
           <div className="rule-editor-layout">
-            <form onChange={markChanged} className="rule-form" onSubmit={saveRule} noValidate>
+            <form
+              onChange={() => {
+                markChanged();
+                setConfirming(false);
+              }}
+              className="rule-form"
+              onSubmit={saveRule}
+              noValidate
+            >
               <section
                 className="rule-form-section"
                 aria-labelledby="rule-match-heading"
@@ -839,11 +855,36 @@ export function RuleEditor() {
                 </div>
               ) : null}
 
+              {confirming ? (
+                <div className="alert warning rule-confirm" role="alertdialog" aria-labelledby="rule-confirm-heading">
+                  <h3 id="rule-confirm-heading">
+                    {isEditing ? 'Publish this change?' : 'Publish this rule?'}
+                  </h3>
+                  <p>{plainEnglishRuleSummary(candidateRule)}</p>
+                  <p>
+                    It takes effect on the next request. If this gateway requires a second
+                    approver, it is sent for approval instead. You can undo it from History.
+                  </p>
+                  <div className="form-actions">
+                    <button type="submit" className="primary-button">
+                      Confirm and publish
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => setConfirming(false)}
+                    >
+                      Keep editing
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
               <div className="form-actions">
                 <button
                   type="submit"
                   className="primary-button"
-                  disabled={saveState.kind === 'saving' || !canWrite}
+                  disabled={saveState.kind === 'saving' || !canWrite || confirming}
                 >
                   {saveState.kind === 'saving' ? 'Saving rule' : 'Save rule'}
                 </button>
@@ -1045,7 +1086,7 @@ function PreviewResult({
         </div>
         <div className="rule-preview-meta">
           <span className="badge neutral">0 scanned</span>
-          <span className="badge neutral">{response.sample_strategy}</span>
+          <span className="badge neutral">{sampleStrategyLabel(response.sample_strategy)}</span>
         </div>
       </div>
     );
@@ -1098,7 +1139,7 @@ function PreviewResult({
             {formatCount(unevaluated)} not evaluated
           </span>
         ) : null}
-        <span className="badge neutral">{response.sample_strategy}</span>
+        <span className="badge neutral">{sampleStrategyLabel(response.sample_strategy)}</span>
       </div>
       {response.samples.length === 0 ? (
         <div className="empty-state">No matched request samples returned.</div>
@@ -1880,4 +1921,9 @@ function unevaluatedReasonsLabel(
   return entries
     .map(([reason, count]) => `${formatCount(count)} ${labels[reason] ?? reason}`)
     .join(', ');
+}
+
+/** The preview's sampling rule in words; an unknown one as the API names it. */
+function sampleStrategyLabel(strategy: string): string {
+  return strategy === 'newest_matches' ? 'Newest matching requests first' : strategy.replaceAll('_', ' ');
 }

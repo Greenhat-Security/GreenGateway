@@ -49,7 +49,7 @@ describe('TrafficInventory', () => {
     expect(screen.getByText('20.0%')).toBeTruthy();
     expect(screen.getByText('3')).toBeTruthy();
     expect(screen.getByText('NEW')).toBeTruthy();
-    expect(screen.getByText('UNCOVERED')).toBeTruthy();
+    expect(screen.getByText('NO DIRECT RULE')).toBeTruthy();
     expect(screen.getByText('2 open signals')).toBeTruthy();
     expect(screen.getByTitle('2026-07-04T10:00:00Z')).toBeTruthy();
     expect(
@@ -555,7 +555,7 @@ describe('TrafficInventory', () => {
       target: { value: 'call_count' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'New only' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Uncovered only' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No direct rule only' }));
     fireEvent.click(screen.getByRole('button', { name: 'Reviewed' }));
     fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
 

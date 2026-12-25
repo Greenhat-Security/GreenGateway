@@ -97,21 +97,63 @@ describe('LogExplorer', () => {
     expect(query(3).get('request_id')).toBe('gw/2+');
   });
 
-  it('opens a shared search from the address, and keeps an applied one there', async () => {
+  it('sums up the refusals on the page and folds a request into one row on request', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(200, {
+      events: [
+        auditEvent({ event_id: 'e1', request_id: 'req-9', event_type: 'http.request_observed', payload: { path: '/admin', status: 403, method: 'GET' } }),
+        auditEvent({ event_id: 'e2', request_id: 'req-9', event_type: 'authz.denied', payload: { path: '/admin', reason: 'missing_permission', method: 'GET' } }),
+        auditEvent({ event_id: 'e3', request_id: 'req-9', event_type: 'auth.success', payload: { path: '/admin' } }),
+      ],
+      next_cursor: null,
+    })));
+
+    renderLogExplorer();
+
+    expect(await screen.findByText('1 refusal in the 3 events loaded')).toBeTruthy();
+    expect(screen.getByText(/Refused by policy: no role of the caller holds the permission/)).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: /^Expand event/ })).toHaveLength(3);
+
+    fireEvent.click(screen.getByLabelText(/One row per request/));
+    expect(screen.getAllByRole('button', { name: /^Expand event/ })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Expand event e2' })).toBeTruthy();
+    expect(screen.getByText('+2 more of this request')).toBeTruthy();
+  });
+
+  it('sends the method and reason filters', async () => {
     const fetchMock = vi.fn().mockImplementation(() =>
       Promise.resolve(jsonResponse(200, { events: [], next_cursor: null })));
     vi.stubGlobal('fetch', fetchMock);
-    const query = (call: number) => new URL(String(fetchMock.mock.calls[call][0]), 'http://localhost').searchParams;
+
+    renderLogExplorer();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'POST' } });
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'missing_permission' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const sent = new URL(String(fetchMock.mock.calls[1][0]), 'http://localhost').searchParams;
+    expect(sent.get('method')).toBe('POST');
+    expect(sent.get('reason')).toBe('missing_permission');
+  });
+
+  it('opens a shared search from the address, and keeps an applied one there', async () => {
+    // Typing a caller also asks who may read token names; only the log queries count here.
+    const fetchMock = vi.fn().mockImplementation((url: unknown) =>
+      Promise.resolve(String(url).includes('/audit')
+        ? jsonResponse(200, { events: [], next_cursor: null })
+        : jsonResponse(403, { error: 'forbidden' })));
+    const auditCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('/audit'));
+    vi.stubGlobal('fetch', fetchMock);
+    const query = (call: number) => new URL(String(auditCalls()[call][0]), 'http://localhost').searchParams;
 
     renderLogExplorer('/logs?event_type=authz.denied&path=%2Forders%2F*');
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(auditCalls()).toHaveLength(1));
     expect(query(0).get('event_type')).toBe('authz.denied');
     expect(query(0).get('path')).toBe('/orders/*');
     expect((screen.getByLabelText('Path') as HTMLInputElement).value).toBe('/orders/*');
 
     fireEvent.change(screen.getByLabelText('Principal'), { target: { value: 'alice' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(auditCalls()).toHaveLength(2));
     expect(query(1).get('actor')).toBe('alice');
     const address = new URLSearchParams(screen.getByTestId('address').textContent ?? '');
     expect(address.get('actor')).toBe('alice');
@@ -120,11 +162,11 @@ describe('LogExplorer', () => {
     // A time goes into the address as an absolute instant, and comes back as local time.
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-12-25T09:00' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(auditCalls()).toHaveLength(3));
     const shared = new URLSearchParams(screen.getByTestId('address').textContent ?? '');
     expect(shared.get('from')).toBe(new Date('2026-12-25T09:00').toISOString());
     expect((screen.getByLabelText('From') as HTMLInputElement).value).toBe('2026-12-25T09:00');
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(auditCalls()).toHaveLength(3);
   });
 
   it('exports every matching event, not only the loaded page', async () => {

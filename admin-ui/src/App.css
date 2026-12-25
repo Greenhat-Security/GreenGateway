@@ -2283,7 +2283,7 @@ input[type="file"]::file-selector-button {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--space-2, 8px);
+  gap: 8px;
 }
 
 .policy-history-changes .policy-comparison {
@@ -2293,7 +2293,7 @@ input[type="file"]::file-selector-button {
 .policy-history-start {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2, 8px);
+  gap: 8px;
   padding-top: var(--space-3, 12px);
   border-top: 1px solid var(--border, currentColor);
 }
@@ -4000,4 +4000,43 @@ input[type="file"]::file-selector-button {
   font-weight: 600;
   line-height: 1.5;
   white-space: normal;
+}
+
+.principal-kind {
+  color: var(--gh-sys-fg-muted);
+  font-size: 0.8em;
+  white-space: nowrap;
+}
+
+.rule-confirm h3 {
+  margin: 0 0 8px;
+}
+
+.refusal-summary {
+  margin-bottom: 16px;
+}
+
+.refusal-summary h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.refusal-summary ul {
+  margin: 0 0 8px;
+  padding-left: 1.2em;
+}
+
+.refusal-summary-detail {
+  color: var(--gh-sys-fg-muted);
+}
+
+.access-role {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--gh-sys-border, rgba(0, 0, 0, 0.12));
+}
+
+.access-role h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
 }

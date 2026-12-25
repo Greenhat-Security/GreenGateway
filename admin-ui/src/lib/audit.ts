@@ -35,6 +35,10 @@ export type AuditFilters = {
   path: string;
   status: string;
   requestId: string;
+  /** An HTTP method, sent in upper case. */
+  method: string;
+  /** A reason code such as missing_permission. */
+  reason: string;
 };
 
 export function emptyAuditFilters(): AuditFilters {
@@ -46,6 +50,8 @@ export function emptyAuditFilters(): AuditFilters {
     path: '',
     status: '',
     requestId: '',
+    method: '',
+    reason: '',
   };
 }
 
@@ -62,6 +68,8 @@ export function buildAuditQueryParams(
   appendTrimmed(params, 'path', filters.path);
   appendTrimmed(params, 'status', filters.status);
   appendTrimmed(params, 'request_id', filters.requestId);
+  appendTrimmed(params, 'method', filters.method.toUpperCase());
+  appendTrimmed(params, 'reason', filters.reason);
 
   if (beforeId !== undefined && beforeId !== null) {
     params.set('before_id', String(beforeId));

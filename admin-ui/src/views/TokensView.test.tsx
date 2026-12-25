@@ -124,7 +124,7 @@ describe('TokensView', () => {
         value: 'admin:tokens:read, admin:tokens:write audit:read',
       },
     });
-    fireEvent.change(screen.getByLabelText('Expires at'), {
+    fireEvent.change(screen.getByLabelText('Expires at (optional)'), {
       target: { value: '2026-12-31' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Create token' }));

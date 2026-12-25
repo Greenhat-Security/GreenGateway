@@ -192,11 +192,14 @@ fn audit_query_parameter_names() -> BTreeSet<String> {
         reason,
         request_id,
         actor,
+        method,
         path,
         status,
         limit,
         before_id,
+        unknown,
     } = serde_json::from_value(json!({})).expect("every audit query parameter is optional");
+    assert!(unknown.is_empty());
     [
         ("from", from),
         ("to", to),
@@ -204,6 +207,7 @@ fn audit_query_parameter_names() -> BTreeSet<String> {
         ("reason", reason),
         ("request_id", request_id),
         ("actor", actor),
+        ("method", method),
         ("path", path),
         ("status", status),
         ("limit", limit),
@@ -696,6 +700,8 @@ async fn the_admin_openapi_audit_operations_match_the_router() {
         (format!("limit={}", u128::from(u64::MAX) + 1), "limit"),
         ("before_id=-1".to_owned(), "before_id"),
         ("reason=Bad".to_owned(), "reason"),
+        ("method=get".to_owned(), "method"),
+        ("source_ip=10.0.0.1".to_owned(), "unknown parameter"),
         ("reason=".to_owned(), "reason"),
         (format!("reason={too_long_reason}"), "reason"),
     ] {

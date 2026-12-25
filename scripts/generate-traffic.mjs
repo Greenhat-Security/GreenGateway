@@ -147,9 +147,13 @@ function mintToken(privateKeyPem, { role, expired, runId }) {
 }
 
 /** The token `scripts/dev-token.mjs` prints, as a developer would get it. */
-async function printedToken() {
+async function printedToken(baseUrl) {
   const script = fileURLToPath(new URL("./dev-token.mjs", import.meta.url));
-  const { stdout } = await promisify(execFile)(process.execPath, [script]);
+  // The MCP endpoint accepts only a token made out to its public address,
+  // which the development stack sets with the name localhost.
+  const publicUrl = new URL(baseUrl);
+  if (publicUrl.hostname === "127.0.0.1") publicUrl.hostname = "localhost";
+  const { stdout } = await promisify(execFile)(process.execPath, [script, "--url", publicUrl.origin]);
   return stdout.trim();
 }
 
@@ -504,7 +508,7 @@ async function generateTrafficRound({
   record(proxyResult);
 
   console.log("Printed development token");
-  const printed = bearer(await printedToken());
+  const printed = bearer(await printedToken(baseUrl));
   for (const adminPath of ["/v1/admin/principals", "/v1/admin/tokens"]) {
     await sendRequest({
       baseUrl,
