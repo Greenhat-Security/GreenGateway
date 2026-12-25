@@ -7122,9 +7122,9 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::routing::add_admin_api_routes#1",
-      "sha256": "68bba25b9e7821c59fe09ab725b14ce31df4f019567edb4a06f143638b8d545b",
+      "sha256": "93aa9677684e48676f3150dcc3c9a2165c8e25a512316f28a89c9529a6f2bba8",
       "owner": "GreenGateway maintainers",
-      "purpose": "Registers authenticated approval, keyed preparation and token revocation routes alongside the owner-scoped policy replay registry."
+      "purpose": "Registers authenticated approval, keyed preparation and token revocation routes alongside the owner-scoped policy replay registry, and the read-only audit integrity check (ADR-0011)."
     },
     {
       "file": "gateway/src/routing.rs",
@@ -8111,20 +8111,10 @@
       "reasons": [
         "unexpanded-macro"
       ],
-      "scope": "gateway::audit::sqlite_sink::impl  SqliteSink::new_with_intervals#1",
-      "sha256": "843878f8ffb8d07891209f4e4c07855e8402e59b382d12042c698694ba5bc6e2",
-      "owner": "GreenGateway maintainers",
-      "purpose": "Reviewed standalone reliability changes: process-local readiness state, fixed-label metrics and exact audit loss accounting. No new outbound transport authority; SQLite probes use configured local paths and observation filtering preserves security findings."
-    },
-    {
-      "file": "gateway/src/audit/sqlite_sink.rs",
-      "reasons": [
-        "unexpanded-macro"
-      ],
       "scope": "gateway::audit::sqlite_sink::impl  SqliteSinkShared::flush_buffer#1",
-      "sha256": "b44b2f91e8b70d379d700caf964ec7282b8ebc11a7098317bfe08705585e14b2",
+      "sha256": "a6cc589739d6a9f8bb132b0662173069758e90c590509026d0f1bbd8b1137783",
       "owner": "GreenGateway maintainers",
-      "purpose": "Reviewed standalone reliability changes: process-local readiness state, fixed-label metrics and exact audit loss accounting. No new outbound transport authority; SQLite probes use configured local paths and observation filtering preserves security findings."
+      "purpose": "Reviewed standalone reliability changes: process-local readiness state, fixed-label metrics and exact audit loss accounting. No new outbound transport authority; SQLite probes use configured local paths and observation filtering preserves security findings. Also writes and prunes the tamper-evident chain rows (ADR-0011) in the same local SQLite transaction."
     },
     {
       "file": "gateway/src/audit/sqlite_sink.rs",
@@ -8142,9 +8132,9 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::audit::sqlite_sink::impl  SqliteSinkShared::prune_old_events#1",
-      "sha256": "d3339c64c10b410ea6d95187594f40a2feb3cd266f22ca632e657a56f97e2246",
+      "sha256": "a608d99eb5682840052f41b2e990e2ab8c76aea9e9cc35b5997a791f27948212",
       "owner": "GreenGateway maintainers",
-      "purpose": "Audit/storage operations and instrumentation with existing shared backend authority."
+      "purpose": "Audit/storage operations and instrumentation with existing shared backend authority. Also writes and prunes the tamper-evident chain rows (ADR-0011) in the same local SQLite transaction."
     },
     {
       "file": "gateway/src/audit/sqlite_sink.rs",
@@ -17780,6 +17770,36 @@
       "sha256": "b9618bf4127da4a3c48146f04769b3bf1026ac7481910dafc4f502dbfdacaf3b",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
+    },
+    {
+      "file": "gateway/src/admin_observability.rs",
+      "reasons": [
+        "unexpanded-macro"
+      ],
+      "scope": "gateway::admin_observability::audit_integrity_endpoint#1",
+      "sha256": "eafdc41fce0fc112cf14f330822f708c6ad1a893cacf7dcd87076d87115fbbfb",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Checks the standalone audit log against its tamper-evident chain (ADR-0011) through a read-only SQLite connection to the configured local audit file; opens no network connection."
+    },
+    {
+      "file": "gateway/src/audit/chain.rs",
+      "reasons": [
+        "capability-import-or-glob"
+      ],
+      "scope": "gateway::audit::chain::impl  ChainKey::read#1",
+      "sha256": "c36bb5e5a45d857e2db35e68448a6c67786521a1d9384a1107b3793ff83aff40",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Reads the audit chain key from the configured local file after checking it is a regular, owner-only file of bounded size (ADR-0011); opens no network connection and runs no program."
+    },
+    {
+      "file": "gateway/src/audit/sqlite_sink.rs",
+      "reasons": [
+        "unexpanded-macro"
+      ],
+      "scope": "gateway::audit::sqlite_sink::impl  SqliteSink::build#1",
+      "sha256": "f94ee33e234d447aad0000ce4ed5bb0ede0a0792873a48ea0522ae2de1dc5219",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Builds the standalone SQLite audit sink, with or without the tamper-evident chain (ADR-0011), on the configured local path; no outbound transport authority."
     }
   ]
 }

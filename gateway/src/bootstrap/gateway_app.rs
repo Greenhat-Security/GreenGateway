@@ -1459,6 +1459,10 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
     };
     let audit_admin_state = AuditAdminState {
         query_store: audit_event_store,
+        chain: audit::sink::configured_chain_key(&config)?.and_then(|key| {
+            let sqlite_path = config.audit_sqlite_path.as_deref()?.trim().into();
+            Some(AuditChainCheck { key, sqlite_path })
+        }),
         event_sender: audit_event_sender,
         rbac_state: rbac_state.clone(),
         stream_limits: AuditStreamLimits::SERVED,

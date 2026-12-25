@@ -826,6 +826,12 @@ static AUDIT_LOG_FILE: Field = setting(
     RiskCode::AuditDurabilityReduced,
     Rule::AbsenceIsLooser,
 );
+static AUDIT_CHAIN_KEY_FILE: Field = setting(
+    "AUDIT_CHAIN_KEY_FILE",
+    Section::Audit,
+    RiskCode::AuditDurabilityReduced,
+    Rule::AbsenceIsLooser,
+);
 static AUDIT_SQLITE_PATH: Field = setting(
     "AUDIT_SQLITE_PATH",
     Section::Audit,
@@ -1108,6 +1114,7 @@ pub static SETTINGS: &[&Field] = &[
     &GATEWAY_PUBLIC_URL,
     &AUDIT_LOG_FILE,
     &AUDIT_SQLITE_PATH,
+    &AUDIT_CHAIN_KEY_FILE,
     &AUDIT_SUCCESSFUL_PROBES_METRICS_ONLY,
     &AUDIT_SQLITE_RETENTION_DAYS,
     &SHUTDOWN_DRAIN_DELAY_MS,
@@ -2012,6 +2019,7 @@ fn compare_storage(c: &mut Comparison, base: &StoragePlan, candidate: &StoragePl
         audit_log_file,
         audit_sqlite_path,
         audit_sqlite_retention_days,
+        audit_chain_key_file,
         audit_successful_probes_metrics_only,
         discovery_sqlite_path,
         discovery_endpoint_limit,
@@ -2044,6 +2052,11 @@ fn compare_storage(c: &mut Comparison, base: &StoragePlan, candidate: &StoragePl
         &AUDIT_LOG_FILE,
         audit_log_file.as_ref(),
         candidate.audit_log_file.as_ref(),
+    );
+    c.value(
+        &AUDIT_CHAIN_KEY_FILE,
+        audit_chain_key_file.as_ref(),
+        candidate.audit_chain_key_file.as_ref(),
     );
     c.value(
         &AUDIT_SQLITE_PATH,

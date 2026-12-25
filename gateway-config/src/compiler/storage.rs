@@ -50,15 +50,15 @@ use super::{
     validate_deployment_id, validate_maximum_u64, validate_minimum_u64,
     validate_positive_bounded_u64, validate_positive_timeout_ms, validate_positive_u64,
     validate_positive_usize, DatabaseSettings, DatabaseTlsMode, StateBackend, ADMIN_LOGIN_KEYRING,
-    ADMIN_LOGIN_PROVIDER, ADMIN_SESSION_MODE, AUDIT_LOG_FILE, AUDIT_POSTGRES_RETENTION_DAYS,
-    AUDIT_SQLITE_PATH, AUDIT_SQLITE_RETENTION_DAYS, AUDIT_SUCCESSFUL_PROBES_METRICS_ONLY,
-    CLUSTER_HEARTBEAT_MS, CLUSTER_MAINTENANCE_INTERVAL_MS, CLUSTER_MAINTENANCE_LEASE_TTL_MS,
-    CLUSTER_MEMBER_STALE_MS, CLUSTER_STATUS_EXPOSE_HOSTNAMES, CONNECTIONS_SQLITE_PATH,
-    CONNECTION_LOCAL_SECRET_KEYRING, DATABASE_ACQUIRE_TIMEOUT_MS, DATABASE_AUTO_MIGRATE,
-    DATABASE_CONNECT_TIMEOUT_MS, DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS, DATABASE_LOCK_TIMEOUT_MS,
-    DATABASE_MIGRATION_STATEMENT_TIMEOUT_MS, DATABASE_OUTAGE_WAIT_MS, DATABASE_POOL_MAX,
-    DATABASE_STARTUP_RETRY_LIMIT, DATABASE_STATEMENT_TIMEOUT_MS, DATABASE_TLS_CA_FILE,
-    DATABASE_TLS_MODE, DATABASE_URL_FILE, DEFAULT_CLUSTER_HEARTBEAT_MS,
+    ADMIN_LOGIN_PROVIDER, ADMIN_SESSION_MODE, AUDIT_CHAIN_KEY_FILE, AUDIT_LOG_FILE,
+    AUDIT_POSTGRES_RETENTION_DAYS, AUDIT_SQLITE_PATH, AUDIT_SQLITE_RETENTION_DAYS,
+    AUDIT_SUCCESSFUL_PROBES_METRICS_ONLY, CLUSTER_HEARTBEAT_MS, CLUSTER_MAINTENANCE_INTERVAL_MS,
+    CLUSTER_MAINTENANCE_LEASE_TTL_MS, CLUSTER_MEMBER_STALE_MS, CLUSTER_STATUS_EXPOSE_HOSTNAMES,
+    CONNECTIONS_SQLITE_PATH, CONNECTION_LOCAL_SECRET_KEYRING, DATABASE_ACQUIRE_TIMEOUT_MS,
+    DATABASE_AUTO_MIGRATE, DATABASE_CONNECT_TIMEOUT_MS, DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS,
+    DATABASE_LOCK_TIMEOUT_MS, DATABASE_MIGRATION_STATEMENT_TIMEOUT_MS, DATABASE_OUTAGE_WAIT_MS,
+    DATABASE_POOL_MAX, DATABASE_STARTUP_RETRY_LIMIT, DATABASE_STATEMENT_TIMEOUT_MS,
+    DATABASE_TLS_CA_FILE, DATABASE_TLS_MODE, DATABASE_URL_FILE, DEFAULT_CLUSTER_HEARTBEAT_MS,
     DEFAULT_CLUSTER_MAINTENANCE_INTERVAL_MS, DEFAULT_CLUSTER_MAINTENANCE_LEASE_TTL_MS,
     DEFAULT_CLUSTER_MEMBER_STALE_MS, DEFAULT_DATABASE_ACQUIRE_TIMEOUT_MS,
     DEFAULT_DATABASE_CONNECT_TIMEOUT_MS, DEFAULT_DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS,
@@ -90,6 +90,7 @@ pub(super) struct AuditStoreInputs {
     sqlite_path: RawInput,
     successful_probes_metrics_only: RawInput,
     sqlite_retention_days: RawInput,
+    chain_key_file: RawInput,
 }
 
 impl AuditStoreInputs {
@@ -106,6 +107,7 @@ impl AuditStoreInputs {
                 AUDIT_SQLITE_RETENTION_DAYS,
                 get_var(AUDIT_SQLITE_RETENTION_DAYS),
             ),
+            chain_key_file: RawInput::new(AUDIT_CHAIN_KEY_FILE, get_var(AUDIT_CHAIN_KEY_FILE)),
         }
     }
 }
@@ -116,6 +118,7 @@ pub(super) struct AuditStores {
     audit_sqlite_path: Option<String>,
     audit_successful_probes_metrics_only: bool,
     audit_sqlite_retention_days: Option<u32>,
+    audit_chain_key_file: Option<String>,
     provenance: Vec<Provenance>,
 }
 
@@ -146,8 +149,16 @@ pub(super) fn compile_audit_stores(inputs: AuditStoreInputs) -> Checked<AuditSto
         );
         normalize_audit_retention_days(AUDIT_SQLITE_RETENTION_DAYS, "SQLite", days, problems)
     });
+    let audit_chain_key_file = findings.input(AUDIT_CHAIN_KEY_FILE, |problems| {
+        parse_optional_string(
+            AUDIT_CHAIN_KEY_FILE,
+            inputs.chain_key_file.value(),
+            problems,
+        )
+    });
     Checked::new(
         AuditStores {
+            audit_chain_key_file,
             audit_log_file,
             audit_sqlite_path,
             audit_successful_probes_metrics_only,
@@ -157,6 +168,7 @@ pub(super) fn compile_audit_stores(inputs: AuditStoreInputs) -> Checked<AuditSto
                 inputs.sqlite_path.provenance(),
                 inputs.successful_probes_metrics_only.provenance(),
                 inputs.sqlite_retention_days.provenance(),
+                inputs.chain_key_file.provenance(),
             ],
         },
         findings,
@@ -943,6 +955,8 @@ pub struct StoragePlan {
     pub audit_log_file: Option<String>,
     pub audit_sqlite_path: Option<String>,
     pub audit_sqlite_retention_days: Option<u32>,
+    /// The key file of the tamper-evident audit chain (`AUDIT_CHAIN_KEY_FILE`).
+    pub audit_chain_key_file: Option<String>,
     pub audit_successful_probes_metrics_only: bool,
     pub discovery_sqlite_path: Option<String>,
     pub discovery_endpoint_limit: usize,
@@ -1025,6 +1039,7 @@ pub(super) fn compile(
                 (POLICY_FILE, documents.policy_file.is_some()),
                 (TOOLS_FILE, documents.tools_file.is_some()),
                 (AUDIT_SQLITE_PATH, audit.audit_sqlite_path.is_some()),
+                (AUDIT_CHAIN_KEY_FILE, audit.audit_chain_key_file.is_some()),
                 (
                     DISCOVERY_SQLITE_PATH,
                     discovery.discovery_sqlite_path.is_some(),
@@ -1287,6 +1302,7 @@ pub(super) fn compile(
             audit_log_file: audit.audit_log_file,
             audit_sqlite_path: audit.audit_sqlite_path,
             audit_sqlite_retention_days: audit.audit_sqlite_retention_days,
+            audit_chain_key_file: audit.audit_chain_key_file,
             audit_successful_probes_metrics_only: audit.audit_successful_probes_metrics_only,
             discovery_sqlite_path: discovery.discovery_sqlite_path,
             discovery_endpoint_limit: discovery.discovery_endpoint_limit,

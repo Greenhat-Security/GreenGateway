@@ -26,6 +26,7 @@ pub(super) const ADMIN_UI_INDEX: &str = "index.html";
 pub(super) const ADMIN_UI_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 pub(super) const DEFAULT_ADMIN_API_PREFIX: &str = "/v1/admin";
 pub(super) const AUDIT_ADMIN_ROUTE: &str = "/v1/admin/audit";
+pub(super) const AUDIT_INTEGRITY_ADMIN_ROUTE: &str = "/v1/admin/audit/integrity";
 pub(super) const AUDIT_EVENTS_STREAM_ROUTE: &str = "/v1/admin/events/stream";
 pub(super) const ADMIN_AUTH_LOGIN_ROUTE: &str = "/v1/admin/auth/login";
 pub(super) const ADMIN_AUTH_CALLBACK_ROUTE: &str = "/v1/admin/auth/callback";
@@ -392,6 +393,7 @@ pub(super) struct AdminRoutes {
     pub(super) ui_asset_route: String,
     pub(super) api_prefix: String,
     pub(super) audit_route: String,
+    pub(super) audit_integrity_route: String,
     pub(super) events_stream_route: String,
     pub(super) auth_login_route: String,
     pub(super) auth_callback_route: String,
@@ -539,6 +541,7 @@ impl AdminRoutes {
             ui_slash_route: format!("{admin_prefix}/"),
             ui_asset_route: format!("{admin_prefix}/{{*path}}"),
             audit_route: format!("{api_prefix}/audit"),
+            audit_integrity_route: format!("{api_prefix}/audit/integrity"),
             events_stream_route: format!("{api_prefix}/events/stream"),
             auth_login_route: format!("{api_prefix}/auth/login"),
             auth_callback_route: format!("{api_prefix}/auth/callback"),
@@ -663,6 +666,9 @@ impl AdminRoutes {
 #[derive(Clone)]
 pub(super) struct AuditAdminState {
     pub(super) query_store: Option<Arc<dyn storage::AuditEventStore>>,
+    /// The tamper-evident chain of the SQLite audit store, when
+    /// `AUDIT_CHAIN_KEY_FILE` is set: what the integrity check reads.
+    pub(super) chain: Option<AuditChainCheck>,
     pub(super) event_sender: audit::AuditEventSender,
     pub(super) rbac_state: Option<middleware::rbac::RbacState>,
     /// How often an open event stream re-checks its caller, and how long it
@@ -1063,6 +1069,13 @@ pub(super) struct SuggestionsAdminState {
 #[derive(Default)]
 pub(super) struct SuggestionLifecycle {
     pub(super) committed_acceptances: HashSet<(String, String)>,
+}
+
+/// The key and the store the audit integrity check walks.
+#[derive(Clone)]
+pub(super) struct AuditChainCheck {
+    pub(super) key: Arc<audit::chain::ChainKey>,
+    pub(super) sqlite_path: std::path::PathBuf,
 }
 
 #[derive(Clone)]

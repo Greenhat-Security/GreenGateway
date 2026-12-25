@@ -113,6 +113,59 @@ pub(super) async fn audit_query_endpoint(
     }
 }
 
+/// Walks the tamper-evident chain of the SQLite audit store and says whether
+/// it holds. `{"enabled": false}` when `AUDIT_CHAIN_KEY_FILE` is not set.
+pub(super) async fn audit_integrity_endpoint(
+    State(state): State<AuditAdminState>,
+    principal: Option<Extension<auth::Principal>>,
+) -> Response {
+    record_request(AUDIT_INTEGRITY_ADMIN_ROUTE);
+
+    let Some(Extension(principal)) = principal else {
+        return unauthorized();
+    };
+    if let Err(error) = authorized_audit_state(&state, &principal, ADMIN_AUDIT_READ_PERMISSION) {
+        return audit_admin_authz_error_response(error);
+    }
+    let Some(chain) = state.chain.clone() else {
+        return (StatusCode::OK, Json(json!({ "enabled": false }))).into_response();
+    };
+
+    let checked = tokio::task::spawn_blocking(move || {
+        let connection = rusqlite::Connection::open_with_flags(
+            &chain.sqlite_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        audit::chain::verify(&connection, &chain.key)
+    })
+    .await;
+    match checked {
+        Ok(Ok(report)) => {
+            if !report.verified {
+                tracing::error!(
+                    failure = ?report.first_failure,
+                    "the audit chain does not verify"
+                );
+            }
+            ::metrics::gauge!(crate::metrics::AUDIT_CHAIN_VERIFIED).set(if report.verified {
+                1.0
+            } else {
+                0.0
+            });
+            (StatusCode::OK, Json(report)).into_response()
+        }
+        Ok(Err(error)) => {
+            tracing::error!(error = %error, "failed to read the audit chain");
+            internal_server_error("audit integrity check failed")
+        }
+        Err(error) => {
+            tracing::error!(error = %error, "the audit integrity check did not finish");
+            internal_server_error("audit integrity check failed")
+        }
+    }
+}
+
 pub(super) async fn signals_list_endpoint(
     State(state): State<SignalsAdminState>,
     principal: Option<Extension<auth::Principal>>,

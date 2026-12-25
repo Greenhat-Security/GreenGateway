@@ -34,6 +34,9 @@ pub const CONFIG_DIAGNOSTICS_TOTAL: &str = "greengateway_config_diagnostics_tota
 /// Last SQLite audit flush succeeded. A later success recovers this gauge;
 /// dropped-event counters retain the history of loss.
 pub const AUDIT_SQLITE_HEALTHY: &str = "greengateway_audit_sqlite_healthy";
+/// The last audit integrity check found the chain whole (1) or broken (0).
+/// Absent until a check has run.
+pub const AUDIT_CHAIN_VERIFIED: &str = "greengateway_audit_chain_verified";
 pub const SUCCESSFUL_OPERATIONAL_OBSERVATIONS_SUPPRESSED_TOTAL: &str =
     "greengateway_successful_operational_observations_suppressed_total";
 pub const INBOUND_TLS_HANDSHAKES_TOTAL: &str = "inbound_tls_handshakes_total";

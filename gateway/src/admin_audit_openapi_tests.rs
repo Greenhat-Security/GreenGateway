@@ -25,6 +25,11 @@ use std::collections::BTreeSet;
 /// match. `AuditStreamClosed` has no numeric property.
 pub(super) const AUDIT_FAMILY_SCHEMAS: [&str; 1] = ["AuditStreamClosed"];
 
+/// The schemas of `GET /audit/integrity`. Their numbers are counts and
+/// sequence numbers: `u64` in the handler, `integer` with `minimum: 0` here,
+/// which `the_audit_integrity_check_matches_its_schema` holds.
+pub(super) const AUDIT_INTEGRITY_SCHEMAS: [&str; 2] = ["AuditIntegrity", "AuditIntegrityFailure"];
+
 /// The two paths this family documents, spelled with `ADMIN_PREFIX=/admin`.
 const AUDIT_FAMILY_PATHS: [&str; 2] = [AUDIT_ADMIN_ROUTE, AUDIT_EVENTS_STREAM_ROUTE];
 
@@ -383,6 +388,111 @@ async fn audit_query_body(router: &Router, query: &str, expected: StatusCode) ->
     .await;
     assert_eq!(response.status(), expected, "GET {uri}");
     json_body(response).await
+}
+
+async fn audit_integrity(router: &Router, role: &str) -> (StatusCode, Value) {
+    let response = send_cluster_request(
+        router,
+        Method::GET,
+        AUDIT_INTEGRITY_ADMIN_ROUTE,
+        Some(test_principal(&[role])),
+    )
+    .await;
+    let status = response.status();
+    (status, json_body(response).await)
+}
+
+/// The integrity check answers what its schema says: off without a key, the
+/// whole chain with one, the first failure once a stored event is edited,
+/// and nothing without `admin:audit:read`.
+#[tokio::test]
+async fn the_audit_integrity_check_matches_its_schema() {
+    use crate::audit::AuditSink as _;
+
+    let document = admin_openapi_document();
+    let validator = admin_openapi_validator(&document, "AuditIntegrity");
+    for schema_name in AUDIT_INTEGRITY_SCHEMAS {
+        let schema = &document["components"]["schemas"][schema_name];
+        for (field, property) in schema["properties"].as_object().into_iter().flatten() {
+            if schema_types(property).contains(&"integer") {
+                assert_eq!(property["minimum"], json!(0), "{schema_name}.{field}");
+            }
+        }
+    }
+
+    let db = audit_openapi_store("audit-integrity");
+    let policy = audit_openapi_policy();
+    let plain = audit_openapi_config(config::DEFAULT_ADMIN_PREFIX, Some(&db.path), Some(&policy));
+    let (router, log) = audit_openapi_app(plain.clone());
+    let (status, body) = audit_integrity(&router, "audit-reader").await;
+    assert_eq!(
+        (status, &body),
+        (StatusCode::OK, &json!({ "enabled": false }))
+    );
+    assert_valid(&validator, &body, "a gateway without a chain");
+    // One app at a time holds the store's replay journal lock.
+    drop(router);
+    drop(log);
+
+    let key_file = db.path.with_extension("chain-key");
+    std::fs::write(&key_file, [7_u8; 32]).expect("the key file is written");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600))
+            .expect("the key file is made private");
+    }
+    let mut chained = plain;
+    chained.audit_chain_key_file = Some(key_file.to_string_lossy().into_owned());
+    let key = audit::sink::configured_chain_key(&chained)
+        .expect("the key file is read")
+        .expect("the key is configured");
+    let sink = audit::sqlite_sink::SqliteSink::new_chained(
+        audit::sqlite_sink::SqliteSinkConfig {
+            path: db.path.clone(),
+            retention_days: None,
+        },
+        key,
+    )
+    .expect("the chained sink opens");
+    for index in 0..3 {
+        sink.emit(&audit::AuditEvent::new(
+            "audit.openapi",
+            format!("request-{index}"),
+            "203.0.113.10",
+            None,
+            json!({ "path": "/openapi", "status": 200 }),
+        ));
+    }
+    sink.flush().expect("the events are stored");
+
+    let (router, _log) = audit_openapi_app(chained);
+    let (status, body) = audit_integrity(&router, "audit-reader").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_valid(&validator, &body, "a chain that holds");
+    assert_eq!(body["verified"], json!(true), "{body}");
+    assert_eq!(body["events_checked"], json!(3));
+    assert_eq!(body["head"]["sequence"], json!(3));
+    assert!(body.get("first_failure").is_none());
+
+    let (status, _) = audit_integrity(&router, "status-reader").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let connection = rusqlite::Connection::open(&db.path).expect("the store opens");
+    connection
+        .execute(
+            "UPDATE audit_events SET payload_json = '{}' WHERE request_id = 'request-1'",
+            [],
+        )
+        .expect("the event is edited");
+    drop(connection);
+    let (status, body) = audit_integrity(&router, "audit-reader").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_valid(&validator, &body, "a chain that does not hold");
+    assert_eq!(body["verified"], json!(false));
+    assert_eq!(body["first_failure"]["kind"], json!("event_altered"));
+    assert_eq!(body["first_failure"]["sequence"], json!(2));
+    let _ = std::fs::remove_file(key_file);
 }
 
 /// The document's paths are spelled with `ADMIN_PREFIX=/admin`. Under
@@ -981,6 +1091,7 @@ async fn the_admin_openapi_audit_schemas_accept_every_body_the_routes_send() {
         .route(AUDIT_EVENTS_STREAM_ROUTE, get(audit_events_stream_endpoint))
         .with_state(AuditAdminState {
             query_store: None,
+            chain: None,
             event_sender: event_sender.clone(),
             rbac_state: Some(rbac_state),
             stream_limits: AuditStreamLimits {

@@ -10,6 +10,7 @@ use std::{
 
 use crate::{
     audit::{
+        chain::ChainKey,
         sqlite_sink::{SqliteSink, SqliteSinkConfig},
         AuditEvent, AuditEventSender, DurableAck, AUDIT_EVENTS_DROPPED_TOTAL,
     },
@@ -482,6 +483,7 @@ fn build_sink_members(
     audit_log_file: Option<&str>,
     audit_sqlite_path: Option<&str>,
     audit_sqlite_retention_days: Option<u32>,
+    audit_chain_key: Option<Arc<ChainKey>>,
     discovery: DiscoverySinkOptions<'_>,
     signal_event_sender: Option<AuditEventSender>,
     signal_detector_config: SignalDetectorConfig,
@@ -500,10 +502,20 @@ fn build_sink_members(
         .map(str::trim)
         .filter(|path| !path.is_empty())
     {
-        sinks.push(Arc::new(SqliteSink::new(SqliteSinkConfig {
+        let config = SqliteSinkConfig {
             path: PathBuf::from(path),
             retention_days: audit_sqlite_retention_days,
-        })?) as Arc<dyn AuditSink>);
+        };
+        let sink = match audit_chain_key {
+            Some(key) => SqliteSink::new_chained(config, key)?,
+            None => SqliteSink::new(config)?,
+        };
+        sinks.push(Arc::new(sink) as Arc<dyn AuditSink>);
+    } else if audit_chain_key.is_some() {
+        return Err(
+            "AUDIT_CHAIN_KEY_FILE is set but AUDIT_SQLITE_PATH is not: the chain is kept in the SQLite audit store"
+                .into(),
+        );
     } else if audit_sqlite_retention_days.is_some() {
         tracing::warn!(
             "AUDIT_SQLITE_RETENTION_DAYS is set but AUDIT_SQLITE_PATH is unset; SQLite retention is disabled"
@@ -600,6 +612,26 @@ fn check_audit_durability(config: &Config, sink: &CompositeSink) -> Result<(), B
     }
 }
 
+/// The key of the tamper-evident audit chain, read from
+/// `AUDIT_CHAIN_KEY_FILE`. `None` when the setting is unset. Cluster mode
+/// refuses the setting: its audit store is PostgreSQL, which is not chained.
+pub(crate) fn configured_chain_key(
+    config: &Config,
+) -> Result<Option<Arc<ChainKey>>, Box<dyn Error>> {
+    let Some(path) = config
+        .audit_chain_key_file
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    else {
+        return Ok(None);
+    };
+    if config.state_backend == StateBackend::Postgres {
+        return Err("AUDIT_CHAIN_KEY_FILE is for a single gateway: cluster mode does not chain its audit store".into());
+    }
+    Ok(Some(Arc::new(ChainKey::read(std::path::Path::new(path))?)))
+}
+
 /// Every sink a configuration gets, flat and in fan-out order: stdout, the
 /// optional file, the standalone SQLite sinks, cluster mode's durable sink,
 /// and the broadcast. Flat so the parity tests can read the members by
@@ -629,6 +661,7 @@ fn configured_sink_members(
         } else {
             config.audit_sqlite_retention_days
         },
+        configured_chain_key(config)?,
         DiscoverySinkOptions {
             sqlite_path: if cluster_mode {
                 None
@@ -1215,6 +1248,7 @@ pub mod tests {
             None,
             None,
             None,
+            None,
             DiscoverySinkOptions {
                 sqlite_path: None,
                 endpoint_limit: crate::config::DEFAULT_DISCOVERY_ENDPOINT_LIMIT,
@@ -1227,6 +1261,7 @@ pub mod tests {
         assert_eq!(without_path.len(), 1);
 
         let blank_path = build_sink_members(
+            None,
             None,
             None,
             None,
@@ -1246,6 +1281,7 @@ pub mod tests {
             uuid::Uuid::new_v4()
         ));
         let with_path = build_sink_members(
+            None,
             None,
             None,
             None,

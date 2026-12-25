@@ -13,6 +13,7 @@ use std::{
 
 use crate::config::{AuditDurability, Config};
 
+pub(crate) mod chain;
 pub mod durable;
 pub mod event;
 /// The cluster-mode audit of record (issue #11, PR 3), on the same

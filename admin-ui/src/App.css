@@ -3946,6 +3946,14 @@ input[type="file"]::file-selector-button {
   font-size: var(--gh-type-body-sm);
 }
 
+.log-integrity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gh-ref-space-3);
+  font-size: var(--gh-type-body-sm);
+}
+
 .log-export label {
   display: flex;
   flex-direction: row;

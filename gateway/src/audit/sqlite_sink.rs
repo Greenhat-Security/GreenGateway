@@ -16,7 +16,10 @@ use serde_json::Value;
 use time::{format_description::well_known::Rfc3339, Duration as TimeDuration, OffsetDateTime};
 
 use crate::{
-    audit::{AuditEvent, AuditSink, DurableAck, AUDIT_SQLITE_FLUSH_ERRORS_TOTAL},
+    audit::{
+        chain::{self, ChainHead, ChainKey, ChainedColumns},
+        AuditEvent, AuditSink, DurableAck, AUDIT_SQLITE_FLUSH_ERRORS_TOTAL,
+    },
     metrics::LOCK_POISON_RECOVERIES_TOTAL,
 };
 
@@ -169,10 +172,33 @@ impl SqliteSink {
         Self::new_with_intervals(config, SQLITE_FLUSH_INTERVAL, SQLITE_PRUNE_INTERVAL)
     }
 
+    /// A sink that also chains every event it stores under `key`
+    /// (`AUDIT_CHAIN_KEY_FILE`; see [`chain`]).
+    pub(crate) fn new_chained(
+        config: SqliteSinkConfig,
+        key: Arc<ChainKey>,
+    ) -> Result<Self, SqliteSinkError> {
+        Self::build(
+            config,
+            SQLITE_FLUSH_INTERVAL,
+            SQLITE_PRUNE_INTERVAL,
+            Some(key),
+        )
+    }
+
     fn new_with_intervals(
         config: SqliteSinkConfig,
         flush_interval: StdDuration,
         prune_interval: StdDuration,
+    ) -> Result<Self, SqliteSinkError> {
+        Self::build(config, flush_interval, prune_interval, None)
+    }
+
+    fn build(
+        config: SqliteSinkConfig,
+        flush_interval: StdDuration,
+        prune_interval: StdDuration,
+        chain_key: Option<Arc<ChainKey>>,
     ) -> Result<Self, SqliteSinkError> {
         let connection =
             Connection::open(&config.path).map_err(|source| SqliteSinkError::Open {
@@ -184,10 +210,26 @@ impl SqliteSink {
             source,
         })?;
 
+        let chain = chain_key
+            .map(|key| {
+                chain::create_tables(&connection)?;
+                let head = chain::load_head(&connection, &key)?;
+                Ok(SinkChain {
+                    key,
+                    head: Mutex::new(head),
+                })
+            })
+            .transpose()
+            .map_err(|source| SqliteSinkError::Setup {
+                path: config.path.clone(),
+                source,
+            })?;
+
         ::metrics::gauge!(crate::metrics::AUDIT_SQLITE_HEALTHY).set(1.0);
         let shared = Arc::new(SqliteSinkShared {
             path: config.path,
             retention_days: config.retention_days,
+            chain,
             connection: Mutex::new(connection),
             buffer: Mutex::new(PendingEvents {
                 events: Vec::with_capacity(SQLITE_BATCH_SIZE),
@@ -320,9 +362,18 @@ struct PendingEvents {
     acks: Vec<DurableAck>,
 }
 
+/// The chain's key and the link the next stored event follows. `head` is
+/// only taken while the connection lock is held, and moves only when the
+/// transaction that wrote its rows has committed.
+struct SinkChain {
+    key: Arc<ChainKey>,
+    head: Mutex<ChainHead>,
+}
+
 struct SqliteSinkShared {
     path: PathBuf,
     retention_days: Option<u32>,
+    chain: Option<SinkChain>,
     connection: Mutex<Connection>,
     buffer: Mutex<PendingEvents>,
     flush_failure: Mutex<Option<String>>,
@@ -380,7 +431,16 @@ impl SqliteSinkShared {
         #[cfg(test)]
         self.run_mid_flush_hook();
 
-        let result = write_rows(&mut connection, &events);
+        let result = match &self.chain {
+            Some(chain) => {
+                let mut head = chain
+                    .head
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                write_rows(&mut connection, &events, Some((&chain.key, &mut head)))
+            }
+            None => write_rows(&mut connection, &events, None),
+        };
         drop(connection);
 
         // Reported only once the transaction has resolved: a waiter told
@@ -443,8 +503,11 @@ impl SqliteSinkShared {
 
         let cutoff_epoch_us = retention_cutoff_epoch_us(retention_days);
         let result = {
-            let connection = self.connection_guard();
-            prune_retained_events(&connection, cutoff_epoch_us)
+            let mut connection = self.connection_guard();
+            match &self.chain {
+                Some(chain) => chain::prune(&mut connection, &chain.key, cutoff_epoch_us),
+                None => prune_retained_events(&connection, cutoff_epoch_us),
+            }
         };
 
         if let Err(err) = result {
@@ -725,6 +788,22 @@ impl AuditRow {
     }
 }
 
+impl AuditRow {
+    fn chained(&self) -> ChainedColumns<'_> {
+        ChainedColumns {
+            event_id: &self.event_id,
+            event_type: &self.event_type,
+            timestamp: &self.timestamp,
+            schema_version: &self.schema_version,
+            request_id: &self.request_id,
+            source_ip: &self.source_ip,
+            user_agent: self.user_agent.as_deref(),
+            actor_json: self.actor_json.as_deref(),
+            payload_json: &self.payload_json,
+        }
+    }
+}
+
 /// Store `events` in one transaction, through the insert path the sink uses:
 /// the repository contract adapter's entry.
 pub(crate) fn write_events(
@@ -735,21 +814,28 @@ pub(crate) fn write_events(
         .iter()
         .map(AuditRow::new)
         .collect::<Result<Vec<_>, _>>()?;
-    write_rows(connection, &rows)
+    write_rows(connection, &rows, None)
 }
 
-fn write_rows(connection: &mut Connection, rows: &[AuditRow]) -> Result<(), SqliteFlushError> {
+fn write_rows(
+    connection: &mut Connection,
+    rows: &[AuditRow],
+    chain: Option<(&ChainKey, &mut ChainHead)>,
+) -> Result<(), SqliteFlushError> {
     // `event_id` is the idempotency key: an ambiguous retry may replay a
     // batch, and the ON CONFLICT clause keeps storage exactly-once. This is
     // the single insert path for audit events, shared by the flusher thread
     // and the repository contract adapter.
     let transaction = connection.transaction()?;
+    // The chain moves with the transaction: the caller's head changes only
+    // once these rows are committed.
+    let mut next_head = chain.as_ref().map(|(_, head)| **head);
 
     {
         let mut statement = transaction.prepare_cached(INSERT_EVENT_SQL)?;
 
         for row in rows {
-            statement.execute(params![
+            let stored = statement.execute(params![
                 row.event_id,
                 row.event_type,
                 row.timestamp,
@@ -766,10 +852,23 @@ fn write_rows(connection: &mut Connection, rows: &[AuditRow]) -> Result<(), Sqli
                 row.payload_matched_rule_id,
                 row.payload_json,
             ])?;
+            // A replayed event is already stored, and already chained.
+            if let (Some((key, _)), Some(head), 1) = (chain.as_ref(), next_head.as_mut(), stored) {
+                chain::append(
+                    &transaction,
+                    key,
+                    head,
+                    &row.event_id,
+                    &row.chained().digest(),
+                )?;
+            }
         }
     }
 
     transaction.commit()?;
+    if let (Some((_, head)), Some(next_head)) = (chain, next_head) {
+        *head = next_head;
+    }
     Ok(())
 }
 
@@ -1470,6 +1569,190 @@ mod tests {
             started.elapsed() < StdDuration::from_secs(10),
             "batched insert sanity check took {:?}",
             started.elapsed()
+        );
+    }
+
+    fn chained_sink(path: &Path, retention_days: Option<u32>, key: &[u8]) -> SqliteSink {
+        SqliteSink::new_chained(
+            SqliteSinkConfig {
+                path: path.to_owned(),
+                retention_days,
+            },
+            Arc::new(ChainKey::for_test(key)),
+        )
+        .expect("chained SQLite sink should build")
+    }
+
+    const CHAIN_KEY: &[u8] = b"0123456789abcdef0123456789abcdef";
+
+    fn store_chained(db: &TempDb, count: usize) {
+        let sink = chained_sink(&db.path, None, CHAIN_KEY);
+        for index in 0..count {
+            sink.emit(&test_event(
+                "audit.chained",
+                json!({ "path": format!("/chained/{index}"), "status": 200 }),
+            ));
+        }
+        sink.flush_for_test();
+    }
+
+    fn check_chain(db: &TempDb, key: &[u8]) -> chain::IntegrityReport {
+        let connection = Connection::open(&db.path).expect("test database should open");
+        chain::verify(&connection, &ChainKey::for_test(key)).expect("the chain is readable")
+    }
+
+    fn tamper(db: &TempDb, sql: &str) {
+        let connection = Connection::open(&db.path).expect("test database should open");
+        assert!(
+            connection.execute(sql, []).expect("tampering runs") > 0,
+            "{sql}"
+        );
+    }
+
+    #[test]
+    fn a_chained_store_verifies_and_goes_on_after_a_restart() {
+        let db = TempDb::new("chain-verifies");
+        store_chained(&db, 5);
+        let first = check_chain(&db, CHAIN_KEY);
+        assert!(first.verified, "{first:?}");
+        assert_eq!((first.events_checked, first.head.sequence), (5, 5));
+        assert_eq!(first.events_before_chain, 0);
+
+        // A second run chains on from the stored head.
+        store_chained(&db, 3);
+        let second = check_chain(&db, CHAIN_KEY);
+        assert!(second.verified, "{second:?}");
+        assert_eq!((second.events_checked, second.head.sequence), (8, 8));
+        assert_ne!(second.head.mac, first.head.mac);
+
+        // Nobody without the key gets it to verify.
+        let other = check_chain(&db, b"another key of thirty-two bytes!");
+        assert!(!other.verified);
+        assert_eq!(
+            other.first_failure.expect("a failure").kind,
+            chain::FailureKind::LinkBroken
+        );
+    }
+
+    #[test]
+    fn an_edited_removed_inserted_or_unchained_event_is_found() {
+        use chain::FailureKind::*;
+        for (sql, kind, sequence) in [
+            (
+                "UPDATE audit_events SET payload_json = '{\"status\":403}' WHERE id = 3",
+                EventAltered,
+                Some(3),
+            ),
+            (
+                "UPDATE audit_events SET source_ip = '198.51.100.1' WHERE id = 2",
+                EventAltered,
+                Some(2),
+            ),
+            ("DELETE FROM audit_events WHERE id = 4", EventMissing, Some(4)),
+            // The row after the removed one is the first that does not follow.
+            ("DELETE FROM audit_chain WHERE seq = 2", SequenceGap, Some(3)),
+            (
+                "UPDATE audit_chain SET mac = (SELECT mac FROM audit_chain WHERE seq = 1) WHERE seq = 5",
+                LinkBroken,
+                Some(5),
+            ),
+            (
+                "INSERT INTO audit_events (event_id, event_type, timestamp, schema_version, \
+                 request_id, source_ip, payload_json) VALUES ('forged', 'authz.allowed', \
+                 '2026-01-01T00:00:00Z', '0.2.0', 'r', '203.0.113.1', '{}')",
+                EventOutsideChain,
+                None,
+            ),
+        ] {
+            let db = TempDb::new("chain-tamper");
+            store_chained(&db, 5);
+            tamper(&db, sql);
+            let report = check_chain(&db, CHAIN_KEY);
+            assert!(!report.verified, "{sql}");
+            let failure = report.first_failure.expect("a failure");
+            assert_eq!((failure.kind, failure.sequence), (kind, sequence), "{sql}");
+        }
+
+        // Cutting the newest events off under a running gateway leaves a gap,
+        // because it chains from the head it holds.
+        let db = TempDb::new("chain-truncated");
+        let sink = chained_sink(&db.path, None, CHAIN_KEY);
+        for _ in 0..4 {
+            sink.emit(&test_event("audit.chained", json!({ "status": 200 })));
+        }
+        sink.flush_for_test();
+        tamper(&db, "DELETE FROM audit_chain WHERE seq > 2");
+        tamper(&db, "DELETE FROM audit_events WHERE id > 2");
+        sink.emit(&test_event("audit.chained", json!({ "status": 200 })));
+        sink.flush_for_test();
+        let failure = check_chain(&db, CHAIN_KEY)
+            .first_failure
+            .expect("a failure");
+        assert_eq!(
+            (failure.kind, failure.sequence),
+            (chain::FailureKind::SequenceGap, Some(5))
+        );
+    }
+
+    #[test]
+    fn events_stored_before_the_chain_are_counted_and_not_a_failure() {
+        let db = TempDb::new("chain-after-plain");
+        {
+            let sink = sqlite_sink(&db.path, None);
+            sink.emit(&test_event("audit.plain", json!({ "status": 200 })));
+            sink.flush_for_test();
+        }
+        store_chained(&db, 2);
+        let report = check_chain(&db, CHAIN_KEY);
+        assert!(report.verified, "{report:?}");
+        assert_eq!((report.events_before_chain, report.events_checked), (1, 2));
+    }
+
+    #[test]
+    fn retention_removes_a_prefix_of_the_chain_and_what_is_left_verifies() {
+        let db = TempDb::new("chain-retention");
+        let sink = chained_sink(&db.path, Some(30), CHAIN_KEY);
+        for _ in 0..6 {
+            sink.emit(&test_event("audit.chained", json!({ "status": 200 })));
+        }
+        sink.flush_for_test();
+        // The first four are older than the window; the fifth is not, and the
+        // sixth is old but stored after it, so it waits.
+        tamper(
+            &db,
+            "UPDATE audit_events SET timestamp_epoch_us = 1 WHERE id IN (1, 2, 3, 4, 6)",
+        );
+        sink.prune_for_test();
+
+        let connection = Connection::open(&db.path).expect("test database should open");
+        let left: i64 = connection
+            .query_row("SELECT COUNT(*) FROM audit_events", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(left, 2);
+        drop(connection);
+        // timestamp_epoch_us is not chained: it is derived from the timestamp.
+        let report = check_chain(&db, CHAIN_KEY);
+        assert!(report.verified, "{report:?}");
+        assert_eq!(
+            (
+                report.pruned_through,
+                report.events_checked,
+                report.head.sequence
+            ),
+            (4, 2, 6)
+        );
+
+        // The chain goes on, and a forged anchor is found.
+        sink.emit(&test_event("audit.chained", json!({ "status": 200 })));
+        sink.flush_for_test();
+        assert!(check_chain(&db, CHAIN_KEY).verified);
+        tamper(&db, "UPDATE audit_chain_anchor SET seq = 3");
+        assert_eq!(
+            check_chain(&db, CHAIN_KEY)
+                .first_failure
+                .expect("a failure")
+                .kind,
+            chain::FailureKind::AnchorInvalid
         );
     }
 
