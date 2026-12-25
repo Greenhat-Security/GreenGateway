@@ -366,8 +366,8 @@ async function measureMachine() {
  * How long the disk takes over a checkpoint like the gateway's: it writes back
  * pages from all over the store and waits until they are on the disk. The
  * request check above makes only one or two in its whole run, too few for a
- * slow disk to show at its p99. Reported, with no limit: GitHub's runners take
- * 38 to 61 ms at p95 and have passed on other nights.
+ * slow disk to show at its p99. Reported, with no limit: the disks of
+ * GitHub's runners vary too much for one.
  */
 async function measureCheckpoints() {
   const file = path.join(root, `checkpoints-${randomUUID()}.sqlite`);

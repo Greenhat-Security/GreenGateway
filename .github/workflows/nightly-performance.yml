@@ -283,7 +283,11 @@ jobs:
 
       - name: Measure the policy load budget
         # The script fails when the load did not reach the gateway's bounds,
-        # so an idle run cannot pass.
+        # so an idle run cannot pass. The gateway's files go in memory: the
+        # runners' disks stall for up to 270 ms, and one commit passed and
+        # failed on them within the hour.
+        env:
+          TMPDIR: /dev/shm
         run: node scripts/policy-load-budget.mjs --gateway target/release/gateway --output "${RUNNER_TEMP}/policy-load.json"
 
       - name: Publish the policy load report

@@ -64,17 +64,19 @@ The quiet runs have a limit of their own, 25 ms at p99. When they exceed it on
 a machine that passed both checks, the run fails with exit code `1`: something
 slowed the gateway without any load.
 
-The script also times sixty SQLite checkpoints of 1,000 pages, about as many a
-second as the gateway's audit store makes, and reports them as `checkpoint`.
-They have no limit and decide nothing: GitHub's runners took 38 to 61 ms at p95
-in one run, and other nightly runs there have passed. A failed run repeats the slowest in
-`notes`.
+The nightly job keeps the gateway's files in memory (`TMPDIR=/dev/shm`). The
+disks of GitHub's runners vary too much to measure on: on 25 December 2026 one
+commit passed and failed within the hour, and a checkpoint took up to 274 ms with
+no gateway running. The budgets are for what the load costs in processor time
+and in waiting for locks, which a memory-backed store still shows. **It does not
+show a change that waits for the disk more often.** To look for one, run the
+script on a real disk, with the last build that passed and the new one in turns,
+several times each, on one idle machine.
 
-A disk that stalls once while the gateway runs fails the check, and nothing
-measured before or after shows it. One 380 ms wait for the disk holds up about 70
-requests, enough to move the p99 of a 20 second phase. To tell that from a slower
-gateway, run the last build that passed and the new one in turns, several times
-each, on one idle machine.
+For such a run the script also times sixty SQLite checkpoints of 1,000 pages,
+about as many a second as the gateway's audit store makes, and reports them as
+`checkpoint`. They have no limit and decide nothing. A failed run repeats the
+slowest in `notes`.
 
 The report holds every figure above, under `machine` and `voided`.
 
