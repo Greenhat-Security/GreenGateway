@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 
 import { AuditEvent } from '../lib/audit';
 import { LogExplorer } from './LogExplorer';
@@ -97,6 +97,27 @@ describe('LogExplorer', () => {
     expect(query(3).get('request_id')).toBe('gw/2+');
   });
 
+  it('opens a shared search from the address, and keeps an applied one there', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, { events: [], next_cursor: null })));
+    vi.stubGlobal('fetch', fetchMock);
+    const query = (call: number) => new URL(String(fetchMock.mock.calls[call][0]), 'http://localhost').searchParams;
+
+    renderLogExplorer('/logs?event_type=authz.denied&path=%2Forders%2F*');
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(query(0).get('event_type')).toBe('authz.denied');
+    expect(query(0).get('path')).toBe('/orders/*');
+    expect((screen.getByLabelText('Path') as HTMLInputElement).value).toBe('/orders/*');
+
+    fireEvent.change(screen.getByLabelText('Principal'), { target: { value: 'alice' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(query(1).get('actor')).toBe('alice');
+    const address = new URLSearchParams(screen.getByTestId('address').textContent ?? '');
+    expect(address.get('actor')).toBe('alice');
+    expect(address.get('event_type')).toBe('authz.denied');
+  });
+
   it('exports every matching event, not only the loaded page', async () => {
     const createObjectURL = vi.fn((_blob: Blob) => 'blob:logs');
     vi.stubGlobal('URL', class extends URL {
@@ -182,10 +203,15 @@ describe('LogExplorer', () => {
   });
 });
 
+function Address() {
+  return <span data-testid="address" hidden>{useLocation().search}</span>;
+}
+
 function renderLogExplorer(entry = '/logs') {
   render(
     <MemoryRouter initialEntries={[entry]}>
       <LogExplorer />
+      <Address />
     </MemoryRouter>,
   );
 }

@@ -16,6 +16,7 @@ import {
   countBySeverity,
   diagnosticsWithin,
   grantedPermissions,
+  knownPermissions,
   isJsonObject,
   isPolicyV1,
   memberShapeIsEditable,
@@ -194,7 +195,12 @@ export function RolesSection({
     return <ShapeNotice member="roles" />;
   }
   const roles = objectMember(document, 'roles');
-  const names = Object.keys(roles);
+  // The gateway keeps roles unordered, so the order it answers in can change
+  // between visits. Cards in name order stay where a reader left them.
+  const names = Object.keys(roles).sort((left, right) => left.localeCompare(right));
+  const readPermissions = knownPermissions(document).filter(
+    (permission) => permission.endsWith(':read') || permission === 'admin:audit:stream',
+  );
 
   function updateRoles(next: JsonObject) {
     onChange(withMember(document, 'roles', next));
@@ -271,12 +277,38 @@ export function RolesSection({
               values={stringList(entry.permissions)}
               placeholder="admin:policy:read"
               emptyText="No permissions"
-              suggestions={grantedPermissions(document)}
+              suggestions={knownPermissions(document)}
               disabled={disabled}
               diagnostics={diagnostics}
               register={register}
               onChange={(values) => updateRole(name, { ...entry, permissions: values })}
             />
+            {readPermissions.length > 0 ? (
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  aria-label={`Add every read-only permission to ${label}`}
+                  title="Adds each permission that only reads: the role can then open every admin page and change nothing."
+                  disabled={
+                    disabled ||
+                    readPermissions.every((permission) =>
+                      stringList(entry.permissions).includes(permission),
+                    )
+                  }
+                  onClick={() =>
+                    updateRole(name, {
+                      ...entry,
+                      permissions: [
+                        ...new Set([...stringList(entry.permissions), ...readPermissions]),
+                      ],
+                    })
+                  }
+                >
+                  Add every read-only permission
+                </button>
+              </div>
+            ) : null}
             <TokenListField
               label="Issuers"
               pointer={pointerTo('roles', name, 'issuers')}

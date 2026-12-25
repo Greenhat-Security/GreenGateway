@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 
 import { AdminApiError } from '../lib/api';
 import { fetchGatewayStatus } from '../lib/status';
-import type { GatewayStatus, RateLimitStatus } from '../lib/status';
+import type { GatewayStatus, RateLimitStatus, UpstreamPoolStatus } from '../lib/status';
 
 type StatusLoadError = {
   kind: 'unauthorized' | 'forbidden' | 'network' | 'generic';
@@ -89,6 +89,10 @@ function StatusSummary({ status }: { status: GatewayStatus }) {
       </div>
 
       <div className="status-card-grid">
+        {(status.upstream?.pools ?? []).map((pool) => (
+          <UpstreamPool key={pool.pool_id} pool={pool} />
+        ))}
+
         <StatusSection title="Access control">
           <StatusItem
             label="Authentication"
@@ -173,6 +177,46 @@ function StatusSummary({ status }: { status: GatewayStatus }) {
       </div>
     </div>
   );
+}
+
+/** One upstream pool: how many of its endpoints take traffic, and each one. */
+function UpstreamPool({ pool }: { pool: UpstreamPoolStatus }) {
+  const down = pool.total_endpoints - pool.eligible_endpoints;
+  return (
+    <StatusSection title={`Upstream pool ${pool.pool_id}`}>
+      <StatusItem
+        label="Endpoints taking traffic"
+        value={`${pool.eligible_endpoints} of ${pool.total_endpoints}${
+          pool.total_endpoints > 0 && pool.eligible_endpoints === 0
+            ? ' (every request to this pool fails)'
+            : down > 0
+              ? ` (${down} down)`
+              : ''
+        }`}
+      />
+      <StatusItem
+        label="Counts toward readiness"
+        value={
+          pool.required_for_readiness
+            ? `Yes, needs ${pool.minimum_healthy} healthy; ${pool.ready ? 'met' : 'not met'}`
+            : 'No: the gateway reports ready whatever this pool does'
+        }
+      />
+      {pool.endpoints.map((endpoint) => (
+        <StatusItem
+          key={endpoint.endpoint_id}
+          label={endpoint.endpoint_id}
+          value={`${capitalize(endpoint.state)}${
+            endpoint.last_failure_category ? `, last failure: ${endpoint.last_failure_category}` : ''
+          }`}
+        />
+      ))}
+    </StatusSection>
+  );
+}
+
+function capitalize(value: string): string {
+  return value.length === 0 ? value : value[0].toUpperCase() + value.slice(1);
 }
 
 function StatCard({ label, value }: { label: string; value: string }) {

@@ -269,20 +269,28 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
     // (written transactionally inside every commit), so the PostgreSQL
     // store satisfies the same contract the SQLite history does.
     #[cfg(feature = "postgres")]
+    let sqlite_policy_history = match build_overrides.pg_policy.as_ref() {
+        Some(_) => None,
+        None => policy_history_sqlite_path(&config)
+            .map(rbac::PolicyHistoryStore::open)
+            .transpose()?,
+    };
+    #[cfg(not(feature = "postgres"))]
+    let sqlite_policy_history = policy_history_sqlite_path(&config)
+        .map(rbac::PolicyHistoryStore::open)
+        .transpose()?;
+    #[cfg(feature = "postgres")]
     let policy_history_store: Option<Arc<dyn storage::PolicyHistory>> =
         match build_overrides.pg_policy.as_ref() {
             Some(seed) => Some(seed.store.clone()),
-            None => policy_history_sqlite_path(&config)
-                .map(rbac::PolicyHistoryStore::open)
-                .transpose()?
+            None => sqlite_policy_history
+                .clone()
                 .map(|store| Arc::new(store) as Arc<dyn storage::PolicyHistory>),
         };
     #[cfg(not(feature = "postgres"))]
-    let policy_history_store: Option<Arc<dyn storage::PolicyHistory>> =
-        policy_history_sqlite_path(&config)
-            .map(rbac::PolicyHistoryStore::open)
-            .transpose()?
-            .map(|store| Arc::new(store) as Arc<dyn storage::PolicyHistory>);
+    let policy_history_store: Option<Arc<dyn storage::PolicyHistory>> = sqlite_policy_history
+        .clone()
+        .map(|store| Arc::new(store) as Arc<dyn storage::PolicyHistory>);
     // Replay reads the audit log but commits its bounded journal beside the
     // other policy resources, independently of audit sink buffering.
     let ledger = config
@@ -425,6 +433,12 @@ pub(crate) fn gateway_app_with_process_started_at_and_overrides(
     let loaded_policy = rbac::Policy::from_config(&config)?;
     if let Some(policy) = loaded_policy.as_ref() {
         middleware::rbac::validate_policy_proxy_dispatch_config(policy, &config)?;
+    }
+    // A new history keeps the policy the gateway started with, so the first
+    // change has something to be compared with and restored to.
+    if let (Some(history), Some(policy)) = (sqlite_policy_history.as_ref(), loaded_policy.as_ref())
+    {
+        history.record_baseline_if_empty(policy)?;
     }
     let tool_runtime_config = match loaded_policy.as_ref() {
         Some(policy) => {

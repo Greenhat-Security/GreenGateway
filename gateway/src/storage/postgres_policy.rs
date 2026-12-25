@@ -664,6 +664,8 @@ fn policy_history_page(
     Ok(PolicyHistoryPage {
         versions,
         next_cursor,
+        // Cluster mode records its first document as a version already.
+        baseline: None,
     })
 }
 

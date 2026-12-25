@@ -54,6 +54,43 @@ describe('StatusPage', () => {
 
     expect(await screen.findByText(text)).toBeTruthy();
   });
+
+  it('shows each upstream pool and how many of its endpoints take traffic', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(
+          200,
+          gatewayStatus({
+            upstream: {
+              ready: true,
+              pools: [
+                {
+                  pool_id: 'orders',
+                  required_for_readiness: false,
+                  minimum_healthy: 0,
+                  eligible_endpoints: 1,
+                  total_endpoints: 2,
+                  ready: true,
+                  endpoints: [
+                    { endpoint_id: 'orders-a', state: 'healthy', last_checked: null, last_failure_category: null },
+                    { endpoint_id: 'orders-b', state: 'unhealthy', last_checked: null, last_failure_category: 'connect' },
+                  ],
+                },
+              ],
+            },
+          }),
+        ),
+      ),
+    );
+
+    renderStatusPage();
+
+    expect(await screen.findByText('Upstream pool orders')).toBeTruthy();
+    expect(screen.getByText('1 of 2 (1 down)')).toBeTruthy();
+    expect(screen.getByText('Unhealthy, last failure: connect')).toBeTruthy();
+    expect(screen.getByText('No: the gateway reports ready whatever this pool does')).toBeTruthy();
+  });
 });
 
 function renderStatusPage() {

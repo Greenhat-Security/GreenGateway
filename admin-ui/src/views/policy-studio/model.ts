@@ -426,6 +426,27 @@ export function grantedPermissions(document: JsonObject): string[] {
   return [...permissions].sort((left, right) => left.localeCompare(right));
 }
 
+// Checked by a handler instead of a route, so no route of a policy names it.
+const HANDLER_PERMISSIONS = ['admin:policy:approve'];
+
+/**
+ * Every permission a role of this policy could usefully hold: those its
+ * routes require, those its roles already grant, and those the gateway
+ * checks outside the routes.
+ */
+export function knownPermissions(document: JsonObject): string[] {
+  const permissions = new Set<string>([...grantedPermissions(document), ...HANDLER_PERMISSIONS]);
+  const routes = document.routes;
+  if (Array.isArray(routes)) {
+    for (const route of routes) {
+      if (isJsonObject(route) && typeof route.permission === 'string' && route.permission !== '') {
+        permissions.add(route.permission);
+      }
+    }
+  }
+  return [...permissions].sort((left, right) => left.localeCompare(right));
+}
+
 export function roleNames(document: JsonObject): string[] {
   return Object.keys(objectMember(document, 'roles')).sort((left, right) =>
     left.localeCompare(right),

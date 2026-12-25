@@ -25,6 +25,12 @@ CREATE TABLE IF NOT EXISTS policy_versions (
 
 CREATE INDEX IF NOT EXISTS idx_policy_versions_desc
 ON policy_versions(version DESC);
+
+CREATE TABLE IF NOT EXISTS policy_baseline (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    created_at TEXT NOT NULL,
+    policy_json TEXT NOT NULL
+);
 "#;
 
 #[derive(Clone)]
@@ -48,6 +54,20 @@ pub struct PolicyVersion {
 pub struct PolicyHistoryPage {
     pub versions: Vec<PolicyVersion>,
     pub next_cursor: Option<String>,
+    /// The policy the history started from, on the page that ends the
+    /// history, where the store kept one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<PolicyBaseline>,
+}
+
+/// The policy a gateway started with, kept when its history was new: what
+/// the first recorded version is compared with. Nobody made it, so it has no
+/// actor, and it is not a version.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PolicyBaseline {
+    pub created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy: Option<Policy>,
 }
 
 #[derive(Clone)]
@@ -145,6 +165,75 @@ impl PolicyHistoryStore {
         })
     }
 
+    /// Keep `policy` as the policy a new history started from.
+    ///
+    /// Returns whether it was kept. It is kept once, and only while the
+    /// history holds no version: after that nothing says what the policy was
+    /// before the first recorded change.
+    pub fn record_baseline_if_empty(&self, policy: &Policy) -> Result<bool, PolicyHistoryError> {
+        let created_at = utc_timestamp_rfc3339()?;
+        let policy_json =
+            serde_json::to_string(policy).map_err(|source| PolicyHistoryError::Json {
+                context: "policy snapshot",
+                source,
+            })?;
+        let inserted = self
+            .connection_guard()
+            .execute(
+                r#"
+                INSERT INTO policy_baseline (id, created_at, policy_json)
+                SELECT 1, ?1, ?2
+                WHERE NOT EXISTS (SELECT 1 FROM policy_versions)
+                  AND NOT EXISTS (SELECT 1 FROM policy_baseline)
+                "#,
+                params![created_at.as_str(), policy_json.as_str()],
+            )
+            .map_err(|source| PolicyHistoryError::Sqlite {
+                path: self.path.clone(),
+                source,
+            })?;
+        Ok(inserted == 1)
+    }
+
+    /// The policy this history started from, where it was kept.
+    pub fn baseline(
+        &self,
+        include_policy: bool,
+    ) -> Result<Option<PolicyBaseline>, PolicyHistoryError> {
+        let row: Option<(String, String)> = self
+            .connection_guard()
+            .query_row(
+                "SELECT created_at, policy_json FROM policy_baseline WHERE id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|source| PolicyHistoryError::Sqlite {
+                path: self.path.clone(),
+                source,
+            })?;
+        let Some((created_at, policy_json)) = row else {
+            return Ok(None);
+        };
+        let policy = if include_policy {
+            let value = serde_json::from_str::<Value>(&policy_json).map_err(|source| {
+                PolicyHistoryError::Json {
+                    context: "baseline snapshot",
+                    source,
+                }
+            })?;
+            Some(Policy::validate_json_value(value).map_err(|source| {
+                PolicyHistoryError::Policy {
+                    context: "baseline snapshot",
+                    source,
+                }
+            })?)
+        } else {
+            None
+        };
+        Ok(Some(PolicyBaseline { created_at, policy }))
+    }
+
     pub fn list_versions(
         &self,
         filters: &PolicyHistoryListFilters,
@@ -173,28 +262,33 @@ impl PolicyHistoryStore {
         sql.push_str(" ORDER BY version DESC LIMIT ?");
         params.push(SqlValue::Integer(query_limit(filters.limit)));
 
-        let connection = self.connection_guard();
-        let mut statement =
-            connection
-                .prepare(&sql)
+        // The connection lock is not reentrant, and reading the baseline
+        // below takes it again: hold it for this query only.
+        let rows = {
+            let connection = self.connection_guard();
+            let mut statement =
+                connection
+                    .prepare(&sql)
+                    .map_err(|source| PolicyHistoryError::Sqlite {
+                        path: self.path.clone(),
+                        source,
+                    })?;
+            let rows = statement
+                .query_map(
+                    rusqlite::params_from_iter(params.iter()),
+                    RawPolicyVersion::from_row,
+                )
+                .map_err(|source| PolicyHistoryError::Sqlite {
+                    path: self.path.clone(),
+                    source,
+                })?
+                .collect::<Result<Vec<_>, _>>()
                 .map_err(|source| PolicyHistoryError::Sqlite {
                     path: self.path.clone(),
                     source,
                 })?;
-        let rows = statement
-            .query_map(
-                rusqlite::params_from_iter(params.iter()),
-                RawPolicyVersion::from_row,
-            )
-            .map_err(|source| PolicyHistoryError::Sqlite {
-                path: self.path.clone(),
-                source,
-            })?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| PolicyHistoryError::Sqlite {
-                path: self.path.clone(),
-                source,
-            })?;
+            rows
+        };
 
         let mut rows = rows;
         let has_more = rows.len() > filters.limit;
@@ -212,9 +306,15 @@ impl PolicyHistoryStore {
             .map(|row| row.into_version(filters.include_policy))
             .collect::<Result<Vec<_>, _>>()?;
 
+        let baseline = match next_cursor {
+            Some(_) => None,
+            None => self.baseline(filters.include_policy)?,
+        };
+
         Ok(PolicyHistoryPage {
             versions,
             next_cursor,
+            baseline,
         })
     }
 
@@ -385,3 +485,7 @@ fn utc_timestamp_rfc3339() -> Result<String, PolicyHistoryError> {
         .format(&Rfc3339)
         .map_err(PolicyHistoryError::Time)
 }
+
+#[cfg(test)]
+#[path = "policy_history_tests.rs"]
+mod tests;

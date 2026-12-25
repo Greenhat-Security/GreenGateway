@@ -111,6 +111,7 @@ type SaveState =
   | { kind: 'idle' }
   | { kind: 'saving' }
   | { kind: 'saved'; message: string }
+  | { kind: 'held' }
   | { kind: 'error'; title: string; message: string; tone: 'warning' | 'error' };
 
 type PreviewState =
@@ -823,6 +824,13 @@ export function RuleEditor() {
                   message={saveState.message}
                   tone={saveState.tone}
                 />
+              ) : null}
+
+              {saveState.kind === 'held' ? (
+                <div className="alert info" role="status">
+                  Not live yet: this rule was sent for approval, and a second person has to approve
+                  it before it takes effect. <Link to="/policy/approvals">Open approvals</Link>
+                </div>
               ) : null}
 
               {saveState.kind === 'saved' ? (
@@ -1743,8 +1751,20 @@ function toPreviewError(error: unknown): PreviewState {
   };
 }
 
+/** What the gateway said was wrong, in its own words where it gave any. */
+function refusalReason(error: AdminApiError): string {
+  if (error.validationErrors.length > 0) return error.validationErrors.join(' ');
+  if (error.problems.length > 0) {
+    return error.problems.map((problem) => `${problem.field}: ${problem.code}`).join('; ');
+  }
+  return error.message;
+}
+
 function toSaveError(error: unknown): SaveState {
   if (error instanceof AdminApiError) {
+    // The gateway took the change and holds it for a second person: nothing
+    // failed, and the notice at the top of the page links to the request.
+    if (error.details.policy_approval) return { kind: 'held' };
     if (error.status === 412) {
       return {
         kind: 'error',
@@ -1780,8 +1800,8 @@ function toSaveError(error: unknown): SaveState {
     }
     return {
       kind: 'error',
-      title: error.status === 400 ? 'Rule validation failed' : 'Rule save failed',
-      message: error.message,
+      title: error.status === 400 ? 'The gateway refused this rule' : 'Rule save failed',
+      message: refusalReason(error),
       tone: error.status === 400 ? 'warning' : 'error',
     };
   }

@@ -1778,7 +1778,7 @@
           {
             "name": "path",
             "in": "query",
-            "description": "Only events whose payload's path is exactly this.",
+            "description": "Only events whose payload's path is exactly this. A value ending in `*` matches every path that starts with what precedes it, such as `/orders/*`.",
             "schema": {
               "type": "string"
             }
@@ -16670,6 +16670,26 @@
               "null"
             ],
             "description": "Send it as `cursor` for the next page; null on the last page."
+          },
+          "baseline": {
+            "$ref": "#/components/schemas/PolicyBaseline"
+          }
+        }
+      },
+      "PolicyBaseline": {
+        "type": "object",
+        "description": "The policy the gateway started with, kept when its history was new, on the page that ends the history. It is not a version: nobody made it, and version 1 is compared with it. Absent in cluster mode and where the history predates it. `policy` is omitted unless `include_policy=true`.",
+        "additionalProperties": false,
+        "required": [
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "An RFC 3339 timestamp: when it was kept."
+          },
+          "policy": {
+            "$ref": "#/components/schemas/PolicyDocument"
           }
         }
       },

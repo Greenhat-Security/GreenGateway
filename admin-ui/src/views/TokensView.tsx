@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { AdminApiError, CallerOperationIntent } from '../lib/api';
 import { hasAdminPermission, useAdminCapabilities } from '../lib/adminCapabilities';
 import { AdminCapabilitiesNotice } from '../lib/AdminCapabilitiesNotice';
+import { fetchPolicy } from '../lib/policy';
 import {
   type CreatedToken,
   type TokenRecord,
@@ -27,6 +28,8 @@ type TokensViewError = {
 const TOKEN_PAGE_LIMIT = 50;
 const TOKEN_NAME_MAX_LENGTH = 100;
 const TOKEN_WRITE_PERMISSION = 'admin:tokens:write';
+
+const MCP_SCOPE = 'mcp:tools';
 
 export function TokensView() {
   const [tokens, setTokens] = useState<TokenRecord[]>([]);
@@ -98,6 +101,32 @@ export function TokensView() {
     () => normalizeScopes(scopeDraft),
     [scopeDraft],
   );
+  // Role names of the live policy, for the hint; empty when it cannot be read.
+  const [policyRoles, setPolicyRoles] = useState<string[]>([]);
+  // Asked for only by someone who may read the policy: token administration
+  // must never depend on, or probe, a permission of another area.
+  const canReadPolicy = hasAdminPermission(capabilities, 'admin:policy:read');
+  useEffect(() => {
+    if (!canReadPolicy) {
+      setPolicyRoles([]);
+      return;
+    }
+    let isCurrent = true;
+    fetchPolicy()
+      .then(({ policy }) => {
+        if (isCurrent) setPolicyRoles(Object.keys(policy.roles ?? {}).sort());
+      })
+      .catch(() => {
+        // The form works without the hint, and this page needs no policy permission.
+      });
+    return () => {
+      isCurrent = false;
+    };
+  }, [canReadPolicy]);
+  const unknownScopes =
+    policyRoles.length === 0
+      ? []
+      : normalizedScopes.filter((scope) => scope !== MCP_SCOPE && !policyRoles.includes(scope));
   const resultCount = useMemo(
     () => `${tokens.length} ${tokens.length === 1 ? 'token' : 'tokens'}`,
     [tokens.length],
@@ -314,7 +343,9 @@ export function TokensView() {
                 id="token-scopes"
                 type="text"
                 value={scopeDraft}
-                placeholder="admin:tokens:read admin:tokens:write"
+                placeholder="Policy roles, such as auditor mcp:tools"
+                aria-describedby="token-scopes-hint"
+                spellCheck={false}
                 onChange={(event) => setScopeDraft(event.target.value)}
               />
             </label>
@@ -328,6 +359,18 @@ export function TokensView() {
               />
             </label>
           </div>
+          <p className="rule-hint" id="token-scopes-hint">
+            A scope is the name of a role in the policy: the token can do what those roles allow,
+            and nothing else. Separate several with spaces. Add <code>mcp:tools</code> for a
+            token that calls tools on the MCP endpoint.
+            {policyRoles.length > 0 ? ` Roles in the live policy: ${policyRoles.join(', ')}.` : ''}
+          </p>
+          {unknownScopes.length > 0 ? (
+            <p className="rule-hint" role="status">
+              The live policy has no role named {unknownScopes.join(', ')}. A token gets no
+              permission from a scope that is not a role.
+            </p>
+          ) : null}
           <div className="form-actions">
             <button
               type="submit"
