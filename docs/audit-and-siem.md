@@ -96,7 +96,7 @@ These are the events most teams use. [What each event contains](reference/audit-
 | `http.request_observed` | A request ends. Has the status, latency, decision and upstream |
 | `auth.success`, `auth.failure` | A credential is accepted or refused. `reason` says why |
 | `authz.allowed`, `authz.denied` | The policy decides |
-| `authz.would_deny` | Shadow mode or a shadow rule lets a request through that it would have refused |
+| `authz.would_deny` | Shadow mode or a shadow rule matched a request it would have refused. The request goes through, unless another part of the policy refuses it, and then `authz.denied` follows |
 | `tool.invoke_start`, `tool.invoke_success`, `tool.invoke_failure` | An MCP tool runs |
 | `tool.invoke_rejected` | A tool call is refused |
 | `policy.changed` | A new policy is live. Names who changed it |

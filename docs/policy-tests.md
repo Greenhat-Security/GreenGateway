@@ -220,7 +220,7 @@ For `http`, `tool` and `tool_http` cases:
 | Member | Meaning |
 | --- | --- |
 | `logical` | Required: `allow` or `deny`. A shadow rule's would-deny is `deny`. |
-| `effect` | Optional: `allow`, `block` or `observe` (denied in logic, forwarded because of shadow enforcement). |
+| `effect` | Optional: `allow`, `block` or `observe` (denied in logic, forwarded because of shadow enforcement). After 2.0.0-rc.3 a shadow rule gives `observe` only where the rest of the policy forwards the request; otherwise the case gets the refusal. |
 | `reason` | Optional stable reason code. HTTP: `matched_rule`, `missing_permission`, `missing_principal`, `default_allow`, `default_deny`, `host_policy_required`. Tool lane: `unknown_tool`, `disabled`, `role_not_allowed`, `matched_rule`, `allowed`, `not_in_policy`, `policy_disabled`, `principal_not_eligible`, `policy_denied`, `eligible`, `no_http_rule`. |
 | `matched` | Optional: `"none"`, `{"rule": "<rule id>"}` (a direct rule's `id`, or its position for a rule without one, as the other policy APIs name it), or, for `http` only, `{"route": <position>}`. |
 
@@ -500,9 +500,9 @@ Diagnostic codes: `invalid_type`, `missing_field`, `unknown_field`,
   "suite": { "schema_version": "policy-tests.v1", "digest": "sha256:..." },
   "policy": { "source": "active", "etag": "\"sha256:...\"" },
   "evaluator": {
-    "http_semantics_version": "gg-http-alias-v1",
+    "http_semantics_version": "gg-http-alias-v2",
     "http_context_version": 3,
-    "tool_semantics_version": "gg-tool-policy-v2",
+    "tool_semantics_version": "gg-tool-policy-v3",
     "tool_context_version": 1,
     "egress_semantics_version": "gg-static-egress-v1",
     "egress_context_version": 1

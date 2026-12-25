@@ -184,7 +184,11 @@ Direct firewall `deny` rules still apply, but direct `allow` and `shadow` rules 
 
 ## Direct rules
 
-Direct firewall rules in `rules` are also evaluated in document order with first-match-wins semantics. For a host-qualified proxy fallback, the binding guard prevents direct `allow` and `shadow` rules from authorizing the upstream, preserves the first matching shadow's audit signal, and applies the first matching `deny`; authorization must still come from a host-bound route rule. Each rule may set `enabled` to `true` or `false`; omitted `enabled` values default to `true` so existing policy files remain active without edits.
+Direct firewall rules in `rules` are also evaluated in document order with first-match-wins semantics. For a host-qualified proxy fallback, the binding guard prevents direct `allow` and `shadow` rules from authorizing the upstream, preserves the first matching shadow's audit signal, and applies the first matching `deny`; authorization must still come from a host-bound route rule.
+
+A `shadow` rule observes and never opens access (after 2.0.0-rc.3). When it is the first rule to match, the gateway also asks what the policy answers without its shadow rules. If that forwards the request, the request goes through and `authz.would_deny` names the shadow rule. If it refuses, the request gets `403`, and the log holds both the shadow rule's `authz.would_deny` and an `authz.denied` with the real reason. A `tool_name` rule works the same way: a deny below a shadow rule still refuses the call and hides the tool. Before, a shadow rule forwarded whatever it matched first.
+
+Each rule may set `enabled` to `true` or `false`; omitted `enabled` values default to `true` so existing policy files remain active without edits.
 
 A rule with `enabled:false` is skipped entirely during live request evaluation, as if it were not present in the rulebase, so the request falls through to the next rule and then to the policy default action if no enabled rule matches.
 
@@ -202,7 +206,7 @@ When the upstream behind a route treats paths case-insensitively, a `deny` rule 
 
 A tool observation `MCP /mcp/tools/<name>` in the audit log and in Traffic is a label for a tool call, not a request: no HTTP path rule sees a tool call, so a rule that should block a tool is a `tool_name` rule.
 
-HTTP direct rules also evaluate each local or OpenAPI-generated tool's fully rendered upstream method and path after argument validation and immediately before egress. A matching `deny` blocks the upstream request, `shadow` emits `authz.would_deny` and continues, and `allow` continues only after the tool's own `enabled`, `allowed_roles`, and exact `tool_name` rule checks have succeeded. Audit events include the tool name, rendered method and path, and matched rule id. Remote MCP proxy tools do not render a local HTTP operation, so HTTP path rules do not apply to them; use `tool_name` rules and `tools.<name>` policy for those tools.
+HTTP direct rules also evaluate each local or OpenAPI-generated tool's fully rendered upstream method and path after argument validation and immediately before egress. A matching `deny` blocks the upstream request, `shadow` emits `authz.would_deny` and continues unless a later rule denies the request, and `allow` continues only after the tool's own `enabled`, `allowed_roles`, and exact `tool_name` rule checks have succeeded. Audit events include the tool name, rendered method and path, and matched rule id. Remote MCP proxy tools do not render a local HTTP operation, so HTTP path rules do not apply to them; use `tool_name` rules and `tools.<name>` policy for those tools.
 
 Before that rule is evaluated, rendering holds the request to the bounds tool policy evaluates. A method longer than 64 bytes, or a rendered path that is longer than 8 KiB, relative, contains an empty segment (`//`, including one an empty-string path argument produces) or a dot segment, or carries a malformed percent escape, fails the call as a tool configuration error and nothing is sent.
 

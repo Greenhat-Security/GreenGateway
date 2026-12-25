@@ -83,12 +83,12 @@ identity as not evaluated. Allow/Observe is no promise that a request forwards.
 
 `CompiledPolicy::evaluate_tool` accepts `ToolEvaluationContext` version 1,
 independent of HTTP context version 3. Its domain is `tool_policy_v1` and its
-semantics version is `gg-tool-policy-v2`. Each result names exactly one operation:
+semantics version is `gg-tool-policy-v3`. Each result names exactly one operation:
 
 | Operation | Policy decision | Shadow rule |
 | --- | --- | --- |
-| `Invocation` | Entry exists, enabled, caller identity matches, then first matching tool rule | Logical Deny / Observe; invocation may continue |
-| `Visibility` | Same admission conditions, returned as policy visibility only | Eligible; no observation |
+| `Invocation` | Entry exists, enabled, caller identity matches, then first matching tool rule | Logical Deny / Observe; invocation may continue, unless the first later rule that is not a shadow denies it |
+| `Visibility` | Same admission conditions, returned as policy visibility only | Eligible unless a later deny matches; no observation |
 | `PolicyEligibility` | Authenticated inventory preview with existing inventory reason codes | Eligible; no observation |
 | `CompositeLeaf` | Entry exists and is enabled; caller must already have a composite grant | Tool rules and identity constraints do not participate |
 | `RenderedHttp` | First direct HTTP rule against the rendered method/path with **unknown dispatch** | Logical Deny / Observe; HTTP operation may continue |
@@ -114,6 +114,8 @@ cookie, service token and client certificate. Releases up to 2.0.0-rc.1 left
 the client certificate out, so a caller using one was anonymous to tool rules.
 That change is what `gg-tool-policy-v2` marks: a replay reports a different
 outcome for a `gg-tool-policy-v1` record as `evaluator_changed`.
+`gg-http-alias-v2` and `gg-tool-policy-v3` mark a later change: a shadow rule
+only observes, and never opens what the rest of the policy refuses.
 Inventory uses its full authenticated principal. Tests pin that both see the
 same certificate caller.
 

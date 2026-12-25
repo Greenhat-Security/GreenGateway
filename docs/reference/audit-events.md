@@ -23,7 +23,7 @@ The fields inside `payload`, for the events most teams parse. The fields around 
 | --- | --- |
 | `authz.allowed` | `method`, `path`, `path_prefix`: the route that matched. `permission`: the one it needed |
 | `authz.denied` | `method`, `path`, `reason`. A route adds `path_prefix` and `permission`. A rule adds `matched_rule_id` |
-| `authz.would_deny` | The same as `authz.denied`. The request was let through |
+| `authz.would_deny` | The same as `authz.denied`. The request was let through, unless an `authz.denied` with the same `request_id` follows |
 
 When the request comes from a tool, a denial also has `tool_name` and `invocation_source`, which is `mcp` for an agent.
 
@@ -92,7 +92,7 @@ After 2.0.0-rc.3, `policy.changed` and `policy.file_reloaded` also hold `changes
 | `role_added`, `role_gained_permissions`, `role_open_to_more_callers` | A role is new, has more permissions, or accepts more issuers or sign-in methods |
 | `deny_rule_no_longer_denies` | A deny rule was removed, switched off or turned into another action |
 | `deny_rule_matches_differently`, `allow_or_shadow_rule_added_or_widened`, `rules_reordered` | A rule changed in a way that may let other requests through |
-| `route_added`, `route_permission_changed`, `routes_reordered` | A route is new, asks for another permission, or is read in another order |
+| `route_added`, `route_permission_changed`, `route_matches_differently`, `routes_reordered` | A route is new, asks for another permission, matches other requests, or is read in another order |
 | `tool_open_to_any_role` | Any role may call a tool |
 | `tool_made_callable`, `tool_callable_by_more_roles` | A tool is new or switched on, or more roles may call it |
 | `identity_mappings_changed`, `egress_changed` | The rules that give people roles, or the hosts the gateway may call, changed in any way |
