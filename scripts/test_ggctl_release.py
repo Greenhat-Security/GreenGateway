@@ -301,6 +301,7 @@ class Workspace(unittest.TestCase):
         (self.root / "ggctl").mkdir(parents=True)
         shutil.copyfile(ROOT / "ggctl/Cargo.toml", self.root / "ggctl/Cargo.toml")
         (self.root / "LICENSE").write_bytes((ROOT / "LICENSE").read_bytes())
+        (self.root / "THIRD_PARTY_NOTICES.txt").write_bytes(b"Package\r\nLicense\r\n")
         (self.root / "Cargo.lock").write_text(LOCK_TOML, encoding="utf-8")
         self.binary = Path(temporary.name) / "ggctl"
         self.binary.write_bytes(b"\x7fELF fixture executable")
@@ -311,7 +312,8 @@ class Workspace(unittest.TestCase):
 
     def package(self, target, output=None, run=None):
         return release.package(self.binary, target, output or self.dist, REPO, SHA, root=self.root,
-                               run=run or fake_ggctl(), metadata=metadata())
+                               run=run or fake_ggctl(), metadata=metadata(),
+                               rust_library=b"<html>Rust</html>")
 
     def assemble(self, ref="refs/pull/7/merge"):
         for target in release.TARGETS:
@@ -433,6 +435,20 @@ class ArchiveTests(Workspace):
         self.assertEqual(dict((path, data) for path, data, _ in files)["LICENSE"], b"Apache\nLicense\n")
         windows = release.members(self.binary, "x86_64-pc-windows-msvc", VERSION, "x", fake_ggctl())
         self.assertIn("ggctl.exe", [path for path, _, _ in windows])
+
+    def test_the_archive_carries_the_third_party_license_texts(self):
+        self.package("x86_64-unknown-linux-gnu")
+        top = f"ggctl-{VERSION}-x86_64-unknown-linux-gnu"
+        with tarfile.open(self.dist / f"{top}.tar.gz") as opened:
+            self.assertEqual(opened.extractfile(f"{top}/THIRD_PARTY_NOTICES.txt").read(), b"Package\nLicense\n")
+            self.assertEqual(opened.extractfile(f"{top}/RUST_STANDARD_LIBRARY.html").read(), b"<html>Rust</html>")
+
+    def test_missing_or_empty_license_texts_are_refused(self):
+        with self.assertRaises(ValueError):
+            release.notice_files(self.root, b"")
+        (self.root / "THIRD_PARTY_NOTICES.txt").write_bytes(b"\n")
+        with self.assertRaises(ValueError):
+            self.package("x86_64-unknown-linux-gnu")
 
     def test_a_wrong_version_a_drifted_page_or_a_failing_command_is_refused(self):
         for changes in [{("--version",): "ggctl 9.9.9\n"},

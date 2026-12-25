@@ -1,7 +1,11 @@
 """Tests for the third-party license list on inert metadata fixtures. The
 committed list is compared with the live lock files only by
 `third_party_licenses.py check`."""
+import base64
+import hashlib
+import io
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
 
@@ -102,6 +106,90 @@ class DocumentTests(unittest.TestCase):
             self.assertIn("-| [builder](https://crates.io/crates/builder) | MIT |", licenses.check(expected, path))
             path.write_text(expected, encoding="utf-8")
             self.assertEqual(licenses.check(expected, path), "")
+
+
+def npm_archive(**files):
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w:gz") as archive:
+        for name, text in files.items():
+            info = tarfile.TarInfo(f"package/{name}")
+            info.size = len(text.encode())
+            archive.addfile(info, io.BytesIO(text.encode()))
+    return raw.getvalue()
+
+
+def locked(archive):
+    digest = base64.b64encode(hashlib.sha512(archive).digest()).decode()
+    return lock(**{"node_modules/react": {
+        "license": "MIT", "resolved": "https://registry.npmjs.org/react.tgz", "integrity": f"sha512-{digest}"}})
+
+
+class NoticeTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.data = metadata()
+        for entry in self.data["packages"]:
+            directory = self.root / entry["name"]
+            directory.mkdir()
+            entry["manifest_path"] = str(directory / "Cargo.toml")
+
+    def write(self, path, text):
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / path).write_text(text, encoding="utf-8")
+
+    def test_finds_every_text_and_nothing_else(self):
+        for path, expected in {"LICENSE": True, "LICENSE-MIT": True, "COPYING.txt": True, "UNLICENSE": True,
+                               "third_party/fiat/LICENSE": True, "LICENSES/MIT.txt": True, "NOTICE": True,
+                               "src/license.rs": False, ".github/workflows/copyrights.yml": False,
+                               ".github/LICENSE": False, "README.md": False}.items():
+            with self.subTest(path=path):
+                self.assertEqual(licenses.is_notice(path), expected)
+
+    def test_collects_nested_texts_and_leaves_out_development_packages(self):
+        self.write("shared/LICENSE", "shared text\n")
+        self.write("shared/vendor/LICENSE", "vendored text")
+        self.write("builder/LICENSE", "builder text")
+        self.write("tester/LICENSE", "tester text")
+        self.assertEqual(licenses.rust_texts(self.data), [
+            ("builder", ["builder text"]), ("shared", ["shared text", "vendored text"])])
+
+    def test_a_package_without_a_text_borrows_its_repositorys_or_states_mit(self):
+        self.write("builder/LICENSE", "builder text")
+        shared, builder = self.data["packages"][2:4]
+        shared["repository"] = builder["repository"] = "https://example.com/one"
+        self.assertEqual(dict(licenses.rust_texts(self.data))["shared"], ["builder text"])
+        shared["repository"], shared["authors"] = None, ["Ada"]
+        text = dict(licenses.rust_texts(self.data))["shared"][0]
+        self.assertIn("Copyright (c) Ada", text)
+        self.assertIn(licenses.MIT, text)
+
+    def test_refuses_a_package_without_a_text_that_does_not_offer_mit(self):
+        for value in ("ISC", "MIT-0"):
+            with self.subTest(value=value):
+                self.data["packages"][3]["license"] = value
+                with self.assertRaisesRegex(ValueError, "builder ships no license text"):
+                    licenses.rust_texts(self.data)
+
+    def test_reads_npm_texts_only_from_the_pinned_archive(self):
+        archive = npm_archive(LICENSE="react text", **{"index.js": "code"})
+        self.assertEqual(licenses.npm_texts(locked(archive), lambda url: archive), [("react", ["react text"])])
+        with self.assertRaisesRegex(ValueError, "differs from its digest"):
+            licenses.npm_texts(locked(archive), lambda url: npm_archive(LICENSE="other"))
+        bare = npm_archive(**{"index.js": "code"})
+        with self.assertRaisesRegex(ValueError, "ships no license text"):
+            licenses.npm_texts(locked(bare), lambda url: bare)
+
+    def test_refuses_another_npm_registry(self):
+        with self.assertRaisesRegex(ValueError, "unreviewed registry"):
+            licenses.fetch("https://example.com/react.tgz")
+
+    def test_a_text_appears_once_under_every_package_it_covers(self):
+        document = licenses.notices([("b", ["same  text"]), ("a", ["same\ntext", "own text"])])
+        self.assertEqual(document.count("same"), 1)
+        self.assertIn("\na\nb\n---", document)
+        self.assertIn("own text", document)
 
 
 if __name__ == "__main__":

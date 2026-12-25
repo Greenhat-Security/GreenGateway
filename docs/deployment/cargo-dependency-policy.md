@@ -41,8 +41,9 @@ Four requirements are permitted only at their reviewed versions:
 
 Keep third-party license texts, attribution, copyright notices and any applicable
 NOTICE content in distributions as required by each selected license. A green
-license-expression check does not itself assemble notices or certify legal
-compliance. The image SBOM supplies package identities, not a replacement for
+license-expression check does not certify legal compliance. The container image
+and the `ggctl` archives carry the texts in `THIRD_PARTY_NOTICES.txt`, and the
+Rust standard library's own in `RUST_STANDARD_LIBRARY.html`. The image SBOM supplies package identities, not a replacement for
 the underlying license texts.
 
 Maintainers own changes to this acceptance policy. New copyleft, proprietary,
@@ -125,8 +126,9 @@ metadata is included in every passing report.
 1. Update the lockfile with the pinned compiler, keeping the full workspace and
    shipped features represented. Do not edit lock checksums manually.
 2. Run `python scripts/third_party_licenses.py write` and commit any change to
-   [`THIRD_PARTY_LICENSES.md`](../../THIRD_PARTY_LICENSES.md). CI refuses a list
-   that is out of date.
+   [`THIRD_PARTY_LICENSES.md`](../../THIRD_PARTY_LICENSES.md) and
+   [`THIRD_PARTY_NOTICES.txt`](../../THIRD_PARTY_NOTICES.txt). CI refuses files
+   that are out of date.
    Run the policy checker. Review new sources, license expressions and duplicate
    groups. A newly banned TLS stack requires an architecture decision, not a
    routine exception. Registry/Git origins remain closed by default.
