@@ -1135,7 +1135,7 @@
         ]
       },
       {
-        "package": "gateway@2.0.0-rc.2|workspace",
+        "package": "gateway@2.0.0-rc.3|workspace",
         "checksum": null,
         "features": [
           "default",
@@ -14867,8 +14867,8 @@
       "reasons": [
         "capability-import-or-glob"
       ],
-      "scope": "gateway::storage::postgres_answered::use deadpool_postgres :: { ClientWrapper , StatementCache }#1",
-      "sha256": "b19e17c00b1e40cab9067554f5e31af4c96449b21825bf72a7b5ef654a9f9470",
+      "scope": "gateway::storage::postgres_answered::use deadpool_postgres :: { ClientWrapper , Pool , StatementCache }#1",
+      "sha256": "87157c744b177a6c401c585dab38ad0b8238a427e8f36f5c46c5ceabe7578d3a",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
     },
@@ -14909,6 +14909,16 @@
       ],
       "scope": "gateway::storage::postgres_answered::take_answer#1",
       "sha256": "70874bfa1c1d75406052ba90ce802e7689c24d9c47d1d9e931826c9549a1f72d",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Notes which connections of the owned PostgreSQL pool answered their last call; opens no connection of its own."
+    },
+    {
+      "file": "gateway/src/storage/postgres_answered.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::storage::postgres_answered::forget_answers#1",
+      "sha256": "b8439858b8c6b14fbdf63c1ee1f98b7cccbd11f7c8af489afa2e28a0207db903",
       "owner": "GreenGateway maintainers",
       "purpose": "Notes which connections of the owned PostgreSQL pool answered their last call; opens no connection of its own."
     },
