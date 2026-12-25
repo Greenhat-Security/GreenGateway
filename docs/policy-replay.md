@@ -6,7 +6,7 @@ replay can run, each retained record has to be turned into the facts the
 policy evaluator reads, with every fact the record does not carry stated as
 missing rather than guessed. A **replay context** is that record, and this
 page describes its format, `replay-context.v2`, and how the gateway reads one
-out of the audit events it writes (issue #243, slice 12), the
+out of the audit events it writes, the
 [decision facts](#decision-facts) the request path records beside each
 verdict so a replay can tell what decided it, the bounded
 [replay jobs](#replay-jobs) that decide a window of them again under
@@ -918,7 +918,7 @@ then sends the same request live to show each of those checks can fail.
 ## Impact comparison
 
 A replay job decides every replayable record three ways, and the result's
-`impact` member compares them (issue #243, slice 14):
+`impact` member compares them:
 
 - **Recorded**: what the gateway's policy stage recorded when the request was
   served, under the evaluator and resources it ran then.

@@ -1,6 +1,6 @@
 # Watching configuration changes
 
-Status: alpha (issue #242). What a gateway records and reports about its own configuration: audit events, status and metrics, what to alert on, and what none of them ever holds.
+Status: alpha. What a gateway records and reports about its own configuration: audit events, status and metrics, what to alert on, and what none of them ever holds.
 
 ## Audit events
 

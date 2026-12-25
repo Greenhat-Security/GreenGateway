@@ -60,6 +60,71 @@ Run it with `TOKEN=$TOKEN node agent.mjs`.
 
 > **Watch out for `-32001`.** The TypeScript SDK uses this same number for its own request timeout. If `error.data.reason` is set, the gateway refused the call. Don't retry it.
 
+## With the Python SDK
+
+```sh
+pip install "mcp<2"
+```
+
+```python
+# agent.py
+import asyncio, os
+
+import httpx
+from mcp import ClientSession, McpError
+from mcp.client.streamable_http import streamable_http_client
+
+
+async def main():
+    headers = {"Authorization": f"Bearer {os.environ['TOKEN']}"}
+    async with (
+        httpx.AsyncClient(headers=headers) as http,
+        streamable_http_client("http://localhost:8080/mcp", http_client=http) as (read, write, _),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+
+        tools = await session.list_tools()
+        print([tool.name for tool in tools.tools])  # ['lookup_order']
+
+        order = await session.call_tool("lookup_order", {"order_id": "1042"})
+        print(order.structuredContent["status"])  # 200
+
+        try:
+            await session.call_tool("refund_order", {"order_id": "1042", "amount_cents": 4200})
+        except McpError as refusal:
+            print(refusal.error.code, refusal.error.data["reason"])  # -32001 role_denied
+
+
+asyncio.run(main())
+```
+
+Run it with `TOKEN=$TOKEN python agent.py`. It uses version 1 of the SDK.
+
+## With an agent framework
+
+Two different things can go wrong with a call, and frameworks treat them differently:
+
+- **The API answered with an error.** The result has `isError` set, and the agent sees it as the tool's answer.
+- **The gateway refused the call.** This is a JSON-RPC error, so the SDK raises an exception and there is no tool result.
+
+Turn a refusal into words the model can act on. Otherwise it may stop, or try the same call again:
+
+```python
+from mcp import McpError
+
+def explain(error: McpError) -> str:
+    reason = (error.error.data or {}).get("reason", error.error.code)
+    return f"The gateway refused this call ({reason})."
+```
+
+| Framework | What a refusal does by default | What to add |
+| --- | --- | --- |
+| LangChain (`langchain-mcp-adapters` 0.3) | Raises `McpError` out of the tool, which can end the run | A [tool interceptor](https://github.com/langchain-ai/langchain-mcp-adapters) that catches `McpError` and returns `CallToolResult(content=[TextContent(type="text", text=explain(error))], isError=True)` |
+| OpenAI Agents SDK (`openai-agents` 0.30) | Tells the model only "An error occurred while running the tool." | `failure_error_function=lambda context, error: explain(error) if isinstance(error, McpError) else str(error)` on `MCPServerStreamableHttp` |
+
+The [table below](#when-a-call-is-refused) says which refusals are worth a retry.
+
 ## On the wire
 
 List the tools:

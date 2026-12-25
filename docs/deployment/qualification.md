@@ -465,7 +465,7 @@ passed, with their measured times, is what belongs in a release record or issue.
 
 REFERENCE ONLY - NOT HA, NOT FOR PRODUCTION. The project runs part of this kit
 itself, on a throwaway one-node kind cluster on a GitHub-hosted runner, so that
-the kit is known to work end to end (#389). The manual workflow
+the kit is known to work end to end. The manual workflow
 `.github/workflows/qualification-reference.yml` creates the cluster and runs
 `scripts/qualification_reference.py`, which deploys a promoted release in
 cluster mode from `deploy/qualification-reference/` with credentials generated

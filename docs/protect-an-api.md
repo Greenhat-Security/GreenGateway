@@ -170,4 +170,4 @@ Everything the gateway keeps is in `state`, and the settings are in `gateway.env
 
 ## Before you rely on it
 
-Work through the [security guide's checklist](security-guide.md#before-you-rely-on-it), set up [log shipping](audit-and-siem.md), and read [what to do when locked out](deployment/recovery-and-lockout.md).
+First [run it in staging](staging.md) for a while: it names the alerts to set and what to try. Then work through the [security guide's checklist](security-guide.md#before-you-rely-on-it), set up [log shipping](audit-and-siem.md), and read [what to do when locked out](deployment/recovery-and-lockout.md).

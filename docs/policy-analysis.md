@@ -12,7 +12,7 @@ policy again.
 `POST /v1{ADMIN_PREFIX}/policy/analyses` analyzes the active policy or a
 candidate -- position-aware edits over it, a complete document you send, one of
 your server-side drafts, or a version of the policy history -- and answers
-stable findings, each with an optional advisory patch (issue #243, slice 15).
+stable findings, each with an optional advisory patch.
 
 An analysis is structural. It reads the policy, the active policy it would
 replace, the gateway's configured MCP alias paths, the configured limits of the
