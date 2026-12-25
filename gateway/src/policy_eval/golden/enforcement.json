@@ -113,7 +113,7 @@
     }
   },
   {
-    "name": "a shadow rule still ends the search",
+    "name": "a deny below a shadow rule decides and the shadow is reported beside it",
     "policy": {
       "schema_version": "0.1.0",
       "roles": {
@@ -132,6 +132,88 @@
         {
           "path": "/orders/**",
           "action": "deny"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "reader"
+      ]
+    },
+    "as_authored": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "matched_rule",
+      "matched": "rule 1",
+      "observation": "rule 0"
+    },
+    "enforced": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "matched_rule",
+      "matched": "rule 0"
+    }
+  },
+  {
+    "name": "a shadow rule does not open a path the default denies",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "deny",
+      "rules": [
+        {
+          "path": "/orders/**",
+          "action": "shadow"
+        }
+      ]
+    },
+    "request": {
+      "path": "/orders/1",
+      "roles": [
+        "reader"
+      ]
+    },
+    "as_authored": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "default_deny",
+      "matched": null,
+      "observation": "rule 0"
+    },
+    "enforced": {
+      "logical": "deny",
+      "effect": "block",
+      "reason": "matched_rule",
+      "matched": "rule 0"
+    }
+  },
+  {
+    "name": "a shadow rule above an allow stands and the request is forwarded",
+    "policy": {
+      "schema_version": "0.1.0",
+      "roles": {
+        "reader": {
+          "permissions": [
+            "orders:read"
+          ]
+        }
+      },
+      "default_action": "deny",
+      "rules": [
+        {
+          "path": "/orders/**",
+          "action": "shadow"
+        },
+        {
+          "path": "/orders/**",
+          "action": "allow"
         }
       ]
     },

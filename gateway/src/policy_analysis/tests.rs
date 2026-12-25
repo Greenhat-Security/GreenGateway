@@ -323,15 +323,20 @@ fn an_allow_for_every_caller_on_every_path_is_reported_with_a_delete_patch() {
     );
 }
 
+/// A shadow rule records and never opens access, so the broadest one grants
+/// nothing and is not a finding.
 #[test]
-fn a_shadow_for_every_caller_on_every_path_is_reported() {
+fn a_shadow_for_every_caller_on_every_path_is_not_a_broad_grant() {
     let outcome = run(&policy(base(
         json!([{ "methods": ["GET"], "path": "/**", "action": "shadow" }]),
         json!([]),
     )));
-    let finding = only(&outcome, FindingCode::BroadUnconstrainedShadow);
-    assert_eq!(finding.severity, Severity::High);
-    assert_eq!(finding.details["all_methods"], json!(false));
+    assert!(outcome.findings.iter().all(|finding| !matches!(
+        finding.code,
+        FindingCode::BroadUnconstrainedShadow
+            | FindingCode::BroadUnconstrainedAllow
+            | FindingCode::BroadPathGrant
+    )));
 }
 
 #[test]
@@ -2251,7 +2256,7 @@ fn the_published_schema_agrees_with_the_parser_and_admits_every_patch() {
     let validator = jsonschema::validator_for(&schema).expect("the schema compiles");
     let mut document = base(
         json!([
-            { "path": "/**", "action": "shadow" },
+            { "path": "/**", "action": "allow" },
             { "path": "/api/admin", "action": "deny" }
         ]),
         json!([

@@ -176,6 +176,51 @@ impl RuleMatcher {
         }))
     }
 
+    /// The first rule in source order that enforces something and matches:
+    /// [`Self::scan_with_dispatch`] over the rulebase without its shadow
+    /// rules. A shadow rule records what it would refuse and decides nothing,
+    /// so this is the rule that decides a request whose first match was one.
+    pub(crate) fn scan_enforced_with_dispatch(
+        &self,
+        method: &str,
+        path: &str,
+        principal: Option<&Principal>,
+        dispatch_context: RuleDispatchContext<'_>,
+        facts: &PolicyFacts,
+    ) -> RuleScan {
+        first_match(
+            self.rules
+                .iter()
+                .filter(|rule| rule.action != RuleAction::Shadow)
+                .map(|rule| {
+                    (
+                        rule,
+                        rule.http_truth(method, path, principal, dispatch_context, facts),
+                    )
+                }),
+        )
+    }
+
+    /// [`Self::scan_equivalent_paths_with_dispatch`] over the rulebase
+    /// without its shadow rules: a deny on either identity, else an allow.
+    pub(crate) fn scan_enforced_equivalent_paths_with_dispatch(
+        &self,
+        method: &str,
+        paths: &[&str],
+        principal: Option<&Principal>,
+        dispatch_context: RuleDispatchContext<'_>,
+        facts: &PolicyFacts,
+    ) -> RuleScan {
+        self.scan_matching_paths_by_action(
+            method,
+            paths,
+            principal,
+            dispatch_context,
+            &[RuleAction::Deny, RuleAction::Allow],
+            facts,
+        )
+    }
+
     /// Returns the first matching deny while ignoring allow and shadow rules,
     /// contextless.
     #[cfg(test)]
@@ -345,6 +390,21 @@ impl RuleMatcher {
         first_match(
             self.rules
                 .iter()
+                .map(|rule| (rule, rule.tool_truth(tool_name, principal, facts))),
+        )
+    }
+
+    /// [`Self::scan_tool`] over the rulebase without its shadow rules.
+    pub(crate) fn scan_enforced_tool(
+        &self,
+        tool_name: &str,
+        principal: Option<&Principal>,
+        facts: &PolicyFacts,
+    ) -> RuleScan {
+        first_match(
+            self.rules
+                .iter()
+                .filter(|rule| rule.action != RuleAction::Shadow)
                 .map(|rule| (rule, rule.tool_truth(tool_name, principal, facts))),
         )
     }

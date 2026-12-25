@@ -32,7 +32,7 @@ use super::{tools::ToolLimitation, Limitation};
 
 /// Most stages one evaluation records: each stage below is recorded at most
 /// once, so a collecting sink never needs more room than this.
-pub(crate) const MAX_HTTP_STAGES: usize = 7;
+pub(crate) const MAX_HTTP_STAGES: usize = 8;
 /// Most stages one tool-lane evaluation records: each [`ToolStage`] at most
 /// once.
 pub(crate) const MAX_TOOL_STAGES: usize = 4;
@@ -52,11 +52,17 @@ pub(crate) enum HttpStage {
     /// The host routes were matched against.
     RequestHost(HostUse),
     /// The first enabled direct rule that matched, under the single-identity
-    /// or alias precedence order the target calls for.
+    /// or alias precedence order the target calls for. A shadow here decides
+    /// only where the stages after it let the request through.
     DirectRules(Option<DirectMatch>),
     /// The deny-only narrowing of direct rules for a selected virtual
     /// upstream, and the deny that decided under it.
     UpstreamBinding(UpstreamBinding),
+    /// Recorded only when the first match was a shadow and no virtual
+    /// upstream was selected: the first rule that is not a shadow, or none.
+    /// It and the stages after it say what the policy answers without its
+    /// shadow rules, which is the answer whenever that answer refuses.
+    EnforcedRules(Option<DirectMatch>),
     /// The first route the method, path and host admitted, or none.
     Routes(Option<RouteMatch>),
     /// A selected virtual upstream that no host-bound route authorized was
@@ -200,6 +206,13 @@ pub(crate) enum ToolRules {
     NoMatch,
     /// The first rule that matched, under the lane's own precedence.
     Matched(DirectMatch),
+    /// The first rule that matched was a shadow: its position, and the first
+    /// rule that is not a shadow, or none. A deny there decides in the
+    /// shadow's place; otherwise the shadow stands.
+    Observed {
+        shadow: usize,
+        decided: Option<DirectMatch>,
+    },
     /// A rule's conditions read a fact that was not captured, before any
     /// rule certainly matched. The evaluation ends as indeterminate.
     Undetermined,
@@ -367,9 +380,16 @@ mod tests {
                 vec![facts, absent, direct(0, DirectAction::Allow), not_selected],
             ),
             (
-                "direct shadow decides as an observed deny",
+                "direct shadow stands because the route below it grants",
                 context(&compiled, "/orders/watched"),
-                vec![facts, absent, direct(1, DirectAction::Shadow), not_selected],
+                vec![
+                    facts,
+                    absent,
+                    direct(1, DirectAction::Shadow),
+                    not_selected,
+                    HttpStage::EnforcedRules(None),
+                    route(1, PermissionCheck::Granted, EnforcementMode::Shadow, false),
+                ],
             ),
             (
                 "the unbound route grants under its own shadow override",

@@ -420,13 +420,14 @@ impl Run<'_> {
         }
     }
 
-    /// Allows and shadows broader than any one grant should be: every path
-    /// for every caller, every path for the callers a rule names, and every
-    /// method for every caller.
+    /// Allows broader than any one grant should be: every path for every
+    /// caller, every path for the callers a rule names, and every method for
+    /// every caller. A shadow rule grants nothing, however broad: it records,
+    /// and what the rest of the policy refuses stays refused.
     fn broad_rules(&mut self) -> Result<(), AnalysisError> {
         let policy = self.policy;
         for (index, rule) in policy.rules.iter().enumerate() {
-            if rule.action == RuleAction::Deny
+            if rule.action != RuleAction::Allow
                 || !is_http_rule(rule)
                 || !unconditional(rule)
                 || rule.dispatch.is_some()
@@ -490,12 +491,18 @@ impl Run<'_> {
                 )) {
                     return Ok(());
                 }
-                if !http_rule_covers(
-                    earlier,
-                    &patterns[earlier_position],
-                    rule,
-                    &patterns[position],
-                ) {
+                // A shadow rule decides nothing for the rules below it: a
+                // deny there still denies, and an allow there is what lets
+                // the shadow stand. It only keeps a later shadow from ever
+                // matching first.
+                if shadow_leaves_deciding(earlier, rule)
+                    || !http_rule_covers(
+                        earlier,
+                        &patterns[earlier_position],
+                        rule,
+                        &patterns[position],
+                    )
+                {
                     continue;
                 }
                 if restrictiveness(&earlier.action) >= restrictiveness(&rule.action) {
@@ -572,7 +579,10 @@ impl Run<'_> {
             }
             let mut covering = None;
             for (earlier_position, earlier) in rules[..position].iter().enumerate() {
-                if !earlier.enabled || earlier.tool_name.as_deref() != Some(tool_name) {
+                if !earlier.enabled
+                    || earlier.tool_name.as_deref() != Some(tool_name)
+                    || shadow_leaves_deciding(earlier, rule)
+                {
                     continue;
                 }
                 if !self.spend_for(principal_pairs(&earlier.principal, &rule.principal)) {
@@ -628,7 +638,10 @@ impl Run<'_> {
             let mut deciding_rule = None;
             if route_segments.is_some() {
                 for (rule_position, rule) in rules.iter().enumerate() {
+                    // A shadow rule leaves the route deciding whatever the
+                    // route refuses.
                     if !is_http_rule(rule)
+                        || rule.action == RuleAction::Shadow
                         || !unconditional(rule)
                         || !rule.principal.is_unconstrained()
                         || rule.dispatch.is_some()
@@ -2774,6 +2787,13 @@ fn is_http_rule(rule: &Rule) -> bool {
 /// covered side it needs no such care: its conditions only narrow it.
 fn unconditional(rule: &Rule) -> bool {
     rule.conditions.is_none()
+}
+
+/// Whether `earlier`, a shadow rule, leaves `later` deciding. A shadow rule
+/// observes and never opens access, so the first rule below it that is not a
+/// shadow still says what happens to a request both match.
+fn shadow_leaves_deciding(earlier: &Rule, later: &Rule) -> bool {
+    earlier.action == RuleAction::Shadow && later.action != RuleAction::Shadow
 }
 
 fn restrictiveness(action: &RuleAction) -> u8 {

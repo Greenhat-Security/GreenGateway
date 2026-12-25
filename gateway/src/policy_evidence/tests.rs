@@ -955,14 +955,14 @@ const PINNED_GATEWAY_VERSION: &str = "0.0.0-evidence-pin";
 /// What `crate::storage::policy_evidence_runs::package_digest` records for
 /// `pinned(complete_inputs())`.
 const PINNED_PACKAGE_DIGEST: &str =
-    "sha256:782d9a28ca373a31f2f7ee480997ee197e93cbd49007be572a449310e5b192c8";
+    "sha256:1731067cf45674c9bfb8fc367c2d787440fb001b1d8a390f370dfc56865c4ac7";
 /// The report digest of `pinned(complete_inputs())`.
 const PINNED_REPORT_DIGEST: &str =
-    "sha256:60473f76f0da9230a737ec69bb65c5acde35a0839450654959fa709d6b2a7186";
+    "sha256:a26c648fabbdffa875403b933c919e0c0082e71311d3ef253a8f9ed85f8ddef4";
 /// What `crate::storage::policy_evidence_runs::package_digest` records for
 /// `pinned(draft_inputs())`.
 const PINNED_DRAFT_PACKAGE_DIGEST: &str =
-    "sha256:583e04d88ead26e6f83fc0b4ac881c047ad9c81928184886628907458a364355";
+    "sha256:997ea4e2a92a658d27d295a95415e53284d1fc11b5b79a83094fe627790863ce";
 
 /// The package of `inputs` with every gateway version stamp fixed: the
 /// tests report's, the analyzer's and the resource snapshot's in the inputs,

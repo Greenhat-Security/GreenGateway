@@ -56,6 +56,8 @@ export type SimulationStage = Readonly<{
   element: SimulationElement | null;
   action: string | null;
   deny_only: boolean;
+  /** A shadow rule matched first: it records, and the later stages say what happens without it. */
+  observes_only: boolean;
   permission: string | null;
   enforcement_mode: string | null;
   mode_inherited: boolean | null;
@@ -532,6 +534,7 @@ function projectStage(value: unknown): SimulationStage | null {
     element,
     action: isCode(value.action) ? value.action : null,
     deny_only: value.deny_only === true,
+    observes_only: value.observes_only === true,
     permission: isCode(value.permission) ? value.permission : null,
     enforcement_mode: isCode(value.enforcement_mode) ? value.enforcement_mode : null,
     mode_inherited: typeof value.mode_inherited === 'boolean' ? value.mode_inherited : null,

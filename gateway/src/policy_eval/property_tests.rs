@@ -92,19 +92,42 @@ proptest! {
         prop_assert!(result.is_complete());
         prop_assert!(result.reusable_for(&input));
         prop_assert_eq!(result.limitation(), None);
-        let expected = entries.iter().enumerate().find(|(_, (_, enabled, matches))| *enabled && *matches);
-        if let Some((index, (code, _, _))) = expected {
-            let (_, logical, effect) = action(*code);
-            prop_assert_eq!(result.logical(), logical);
-            prop_assert_eq!(result.effect(), effect);
-            prop_assert_eq!(result.matched(), Some(RuleReference::Direct(index)));
-            prop_assert_eq!(result.reason(), Reason::MatchedRule);
-        } else {
-            prop_assert_eq!(result.logical(), if default_allow { LogicalDecision::Allow } else { LogicalDecision::Deny });
-            let effect = if default_allow { PolicyEffect::Allow } else if shadow { PolicyEffect::Observe } else { PolicyEffect::Block };
-            prop_assert_eq!(result.effect(), effect);
-            prop_assert_eq!(result.matched(), None);
-            prop_assert_eq!(result.reason(), if default_allow { Reason::DefaultAllow } else { Reason::DefaultDeny });
+        let matching: Vec<(usize, u8)> = entries.iter().enumerate()
+            .filter(|(_, (_, enabled, matches))| *enabled && *matches)
+            .map(|(index, (code, _, _))| (index, *code)).collect();
+        let default_effect = if default_allow { PolicyEffect::Allow } else if shadow { PolicyEffect::Observe } else { PolicyEffect::Block };
+        // A shadow rule never opens access: the first rule that is not a
+        // shadow, and then the default, say what happens without it.
+        let enforced = matching.iter().find(|(_, code)| *code != 1);
+        match (matching.first(), enforced) {
+            (Some((index, 1)), Some((deny, 0))) => {
+                prop_assert_eq!(result.logical(), LogicalDecision::Deny);
+                prop_assert_eq!(result.effect(), PolicyEffect::Block);
+                prop_assert_eq!(result.matched(), Some(RuleReference::Direct(*deny)));
+                prop_assert_eq!(result.observation(), Some(RuleReference::Direct(*index)));
+                prop_assert_eq!(result.reason(), Reason::MatchedRule);
+            }
+            (Some((index, 1)), None) if default_effect == PolicyEffect::Block => {
+                prop_assert_eq!(result.logical(), LogicalDecision::Deny);
+                prop_assert_eq!(result.effect(), PolicyEffect::Block);
+                prop_assert_eq!(result.matched(), None);
+                prop_assert_eq!(result.observation(), Some(RuleReference::Direct(*index)));
+                prop_assert_eq!(result.reason(), Reason::DefaultDeny);
+            }
+            (Some((index, code)), _) => {
+                let (_, logical, effect) = action(*code);
+                prop_assert_eq!(result.logical(), logical);
+                prop_assert_eq!(result.effect(), effect);
+                prop_assert_eq!(result.matched(), Some(RuleReference::Direct(*index)));
+                prop_assert_eq!(result.observation(), None);
+                prop_assert_eq!(result.reason(), Reason::MatchedRule);
+            }
+            (None, _) => {
+                prop_assert_eq!(result.logical(), if default_allow { LogicalDecision::Allow } else { LogicalDecision::Deny });
+                prop_assert_eq!(result.effect(), default_effect);
+                prop_assert_eq!(result.matched(), None);
+                prop_assert_eq!(result.reason(), if default_allow { Reason::DefaultAllow } else { Reason::DefaultDeny });
+            }
         }
     }
 
@@ -124,9 +147,19 @@ proptest! {
         let result = compiled.evaluate(&input).unwrap();
         let (expected_index, (code, _)) = entries.iter().enumerate().min_by_key(|(_, (code, _))| *code).unwrap();
         let (_, logical, effect) = action(*code);
-        prop_assert_eq!(result.logical(), logical);
-        prop_assert_eq!(result.effect(), effect);
-        prop_assert_eq!(result.matched(), Some(RuleReference::Direct(expected_index)));
+        if *code == 1 && entries.iter().all(|(code, _)| *code == 1) {
+            // Nothing but shadow rules: the default's refusal stands, and
+            // the shadow is reported beside it.
+            prop_assert_eq!(result.logical(), LogicalDecision::Deny);
+            prop_assert_eq!(result.effect(), PolicyEffect::Block);
+            prop_assert_eq!(result.matched(), None);
+            prop_assert_eq!(result.observation(), Some(RuleReference::Direct(expected_index)));
+            prop_assert_eq!(result.reason(), Reason::DefaultDeny);
+        } else {
+            prop_assert_eq!(result.logical(), logical);
+            prop_assert_eq!(result.effect(), effect);
+            prop_assert_eq!(result.matched(), Some(RuleReference::Direct(expected_index)));
+        }
         prop_assert!(result.is_complete());
         prop_assert!(result.reusable_for(&input));
     }

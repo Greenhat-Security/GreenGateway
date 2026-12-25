@@ -748,7 +748,10 @@ async fn a_simulation_explains_both_projections_and_audits_digests_and_counts_on
             "stage": "direct_rules",
             "status": "matched",
             "element": { "kind": "rule", "position": 1, "id": "orders-watch", "action": "shadow" },
-            "action": "shadow"
+            "action": "shadow",
+            // The shadow stands only because what follows it lets the
+            // request through.
+            "observes_only": true
         })
     );
     let rate = &cases["limited-rate-3"]["results"][0]["candidate"];

@@ -171,7 +171,11 @@ pub(crate) const MAX_FACT_VALUE_BYTES: usize = 8192;
 /// Each lane that adds a required fact bumps this, so a context built for an
 /// earlier shape is refused rather than silently reinterpreted under a later one.
 pub(crate) const CONTEXT_VERSION: u16 = 3;
-pub(crate) const HTTP_SEMANTICS_VERSION: &str = "gg-http-alias-v1";
+/// v2: a shadow rule never lets through a request the rest of the policy
+/// refuses. Under v1 a first-matching shadow decided the request and let it
+/// through, so an outcome may differ from a v1 record's without a policy
+/// change.
+pub(crate) const HTTP_SEMANTICS_VERSION: &str = "gg-http-alias-v2";
 pub(crate) const HTTP_DOMAIN: &str = "http_alias_v1";
 #[cfg_attr(
     not(test),
@@ -591,6 +595,35 @@ impl CompiledPolicy {
         }
     }
 
+    /// [`Self::match_direct`] over the rulebase without its shadow rules: the
+    /// rule that decides a request whose first match was a shadow.
+    fn match_enforced(
+        &self,
+        method: &str,
+        path: &str,
+        canonical_path: Option<&str>,
+        principal: Option<&Principal>,
+        dispatch_context: RuleDispatchContext<'_>,
+        facts: &PolicyFacts,
+    ) -> RuleScan {
+        match canonical_path {
+            Some(canonical) => self.matcher.scan_enforced_equivalent_paths_with_dispatch(
+                method,
+                &[canonical, path],
+                principal,
+                dispatch_context,
+                facts,
+            ),
+            None => self.matcher.scan_enforced_with_dispatch(
+                method,
+                path,
+                principal,
+                dispatch_context,
+                facts,
+            ),
+        }
+    }
+
     /// Which configured rate-limit override governs a request.
     ///
     /// First match in source order over method, path pattern and principal --
@@ -896,10 +929,14 @@ impl CompiledPolicy {
             _ => None,
         };
 
-        // Direct rules first, except that a selected upstream narrows them to
-        // denies: an allow or shadow must not authorize a virtual host. The
-        // first match is still computed, because a shadow among the rules an
-        // upstream-bound request skips is still recorded as a would-deny.
+        // Direct rules first. A shadow rule observes and never opens access:
+        // when the first match is one, the rest of the policy is asked what
+        // it would answer without the shadow rules. Where that answer lets
+        // the request through, the shadow stands as the decision, a logical
+        // deny that is only observed. Where it refuses, the refusal stands
+        // and the shadow is reported beside it as an observation. A selected
+        // upstream narrows the deciding rules further, to denies: an allow
+        // must not authorize a virtual host.
         let first_direct = match self.match_direct(
             method.as_str(),
             path,
@@ -926,10 +963,28 @@ impl CompiledPolicy {
                 action: DirectAction::from(&decision.action),
             },
         )));
+        let shadow_first = first_direct
+            .as_ref()
+            .is_some_and(|decision| decision.action == RuleAction::Shadow);
         let observation = first_direct.as_ref().and_then(|decision| {
-            (host_binding_required && decision.action == RuleAction::Shadow)
-                .then_some(RuleReference::Direct(decision.rule_index))
+            shadow_first.then_some(RuleReference::Direct(decision.rule_index))
         });
+        // The answer a first-matching shadow gives in place of one that lets
+        // the request through. A bound request keeps the answer of the rule
+        // or route that decided, with the observation beside it, as before.
+        let finish = |logical, effect, reason, matched| match observation {
+            Some(shadow) if !host_binding_required && effect != PolicyEffect::Block => {
+                Evaluation::complete(
+                    binding,
+                    LogicalDecision::Deny,
+                    PolicyEffect::Observe,
+                    Reason::MatchedRule,
+                    Some(shadow),
+                    None,
+                )
+            }
+            _ => Evaluation::complete(binding, logical, effect, reason, matched, observation),
+        };
         let deciding_direct = if host_binding_required {
             let deny = match self.match_direct(
                 method.as_str(),
@@ -955,21 +1010,47 @@ impl CompiledPolicy {
             deny
         } else {
             stages.record(HttpStage::UpstreamBinding(UpstreamBinding::NotSelected));
-            first_direct
+            if shadow_first {
+                let enforced = match self.match_enforced(
+                    method.as_str(),
+                    path,
+                    canonical_path,
+                    principal,
+                    dispatch_context,
+                    facts,
+                ) {
+                    RuleScan::Matched(decision) => Some(decision),
+                    RuleScan::NoMatch => None,
+                    RuleScan::Undetermined { .. } => {
+                        return Ok(Evaluation::indeterminate(
+                            binding,
+                            Limitation::MissingMatcherFact,
+                        ))
+                    }
+                };
+                stages.record(HttpStage::EnforcedRules(enforced.as_ref().map(
+                    |decision| DirectMatch {
+                        rule: decision.rule_index,
+                        action: DirectAction::from(&decision.action),
+                    },
+                )));
+                enforced
+            } else {
+                first_direct
+            }
         };
         if let Some(decision) = deciding_direct {
             let (logical, effect) = match decision.action {
                 RuleAction::Allow => (LogicalDecision::Allow, PolicyEffect::Allow),
                 RuleAction::Deny => (LogicalDecision::Deny, PolicyEffect::Block),
-                RuleAction::Shadow => (LogicalDecision::Deny, PolicyEffect::Observe),
+                // Neither scan that decides returns a shadow.
+                RuleAction::Shadow => return Err(EvaluationError::InternalInvariant),
             };
-            return Ok(Evaluation::complete(
-                binding,
+            return Ok(finish(
                 logical,
                 effect,
                 Reason::MatchedRule,
                 Some(RuleReference::Direct(decision.rule_index)),
-                observation,
             ));
         }
         let policy = self.engine.policy();
@@ -1004,8 +1085,7 @@ impl CompiledPolicy {
                 mode,
                 mode_inherited: route.enforcement_mode.is_none(),
             })));
-            return Ok(Evaluation::complete(
-                binding,
+            return Ok(finish(
                 if allowed {
                     LogicalDecision::Allow
                 } else {
@@ -1014,7 +1094,6 @@ impl CompiledPolicy {
                 effect(allowed, mode),
                 reason,
                 Some(RuleReference::Route(index)),
-                observation,
             ));
         }
         stages.record(HttpStage::Routes(None));
@@ -1039,8 +1118,7 @@ impl CompiledPolicy {
             allow: allowed,
             mode: policy.enforcement_mode,
         }));
-        Ok(Evaluation::complete(
-            binding,
+        Ok(finish(
             if allowed {
                 LogicalDecision::Allow
             } else {
@@ -1053,7 +1131,6 @@ impl CompiledPolicy {
                 Reason::DefaultDeny
             },
             None,
-            observation,
         ))
     }
 }
@@ -1622,9 +1699,9 @@ pub(crate) struct Evaluation {
     effect: PolicyEffect,
     reason: Reason,
     matched: Option<RuleReference>,
-    /// A rule that recorded a would-deny observation without deciding: a
-    /// first-matching shadow on a request bound to a virtual upstream. Separate
-    /// from `matched`, which is the rule that actually decided.
+    /// A shadow rule that matched first and did not decide, because the rest
+    /// of the policy refused the request or a selected upstream narrowed the
+    /// rules to denies. Separate from `matched`, which is what decided.
     observation: Option<RuleReference>,
     /// Complete only for the named HTTP routing policy domain.
     complete: bool,

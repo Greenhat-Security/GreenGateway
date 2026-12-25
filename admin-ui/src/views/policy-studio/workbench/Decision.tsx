@@ -84,6 +84,9 @@ function stageText(stage: SimulationStage): string {
   }
   if (stage.host !== null) details.push(`host: ${codeLabel(stage.host)}`);
   if (stage.deny_only) details.push('only a deny can apply');
+  if (stage.observes_only) {
+    details.push('records only: the stages below say what happens without it');
+  }
   if (stage.permission !== null) details.push(`permission ${codeLabel(stage.permission)}`);
   if (stage.enforcement_mode !== null) {
     details.push(

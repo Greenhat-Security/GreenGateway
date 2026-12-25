@@ -47,7 +47,10 @@ fn policy() -> Policy {
                 "principal": { "roles": ["auditor"] },
                 "action": "deny"
             },
-            { "methods": ["POST"], "path": "/render/blocked", "action": "deny" }
+            { "methods": ["POST"], "path": "/render/blocked", "action": "deny" },
+            // What lets a report through: the shadow rule above it observes
+            // and would not open the path on its own.
+            { "id": "reports-open", "methods": ["GET"], "path": "/reports/**", "action": "allow" }
         ],
         "routes": [
             { "methods": ["GET"], "path_prefix": "/orders", "permission": "orders:read" },

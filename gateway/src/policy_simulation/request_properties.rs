@@ -205,8 +205,8 @@ proptest! {
     }
 
     /// One request, decided before and after an insert, replace, move or
-    /// delete: the answer is always the first matching rule of the list the
-    /// edit describes, so the same rule elsewhere can decide differently.
+    /// delete: the answer is always what [`expected`] reads from the list
+    /// the edit describes, so the same rule elsewhere can decide differently.
     #[test]
     fn an_edit_changes_the_decision_exactly_as_its_position_says(
         rules in prop::collection::vec((any::<bool>(), 0_u8..3), 1..=6),
@@ -261,11 +261,26 @@ fn document(rules: &[(bool, u8)]) -> Value {
     json!({ "schema_version": "0.1.0", "default_action": "deny", "rules": rules })
 }
 
+/// The first rule that covers the request decides, except that a shadow rule
+/// never opens access: the first covering rule that is not a shadow says what
+/// happens without it. A deny there decides in the shadow's place; an allow
+/// lets the shadow stand; and with neither, the default's denial stands and
+/// no rule decided.
 fn expected(rules: &[(bool, u8)]) -> Option<(usize, String)> {
-    rules
+    const SHADOW: u8 = 2;
+    let named = |index: usize| (index, ACTIONS[usize::from(rules[index].1)].to_owned());
+    let first = rules.iter().position(|(covers, _)| *covers)?;
+    if rules[first].1 != SHADOW {
+        return Some(named(first));
+    }
+    let enforced = rules
         .iter()
-        .position(|(covers, _)| *covers)
-        .map(|index| (index, ACTIONS[usize::from(rules[index].1)].to_owned()))
+        .position(|(covers, action)| *covers && *action != SHADOW)?;
+    Some(if ACTIONS[usize::from(rules[enforced].1)] == "deny" {
+        named(enforced)
+    } else {
+        named(first)
+    })
 }
 
 fn applied(document: &Value, edit: &Value) -> Value {
