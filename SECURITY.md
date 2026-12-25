@@ -21,10 +21,11 @@ database copies in the report.
 
 ## Supported Versions
 
-GreenGateway is alpha software and has no supported release line yet. Security
-fixes target the current `main` branch. Older commits, forks, and deployment
-images are not maintained automatically; operators must track and evaluate
-upstream changes.
+GreenGateway 2.0 is a release candidate, and there is no supported release line
+until 2.0.0 is final. Security fixes go to `main` and reach you in the next
+release candidate. Version 1.0.1 and older commits, forks and images get no
+fixes, so run the newest release candidate and follow the
+[changelog](CHANGELOG.md).
 
 ## Scope and Security Boundaries
 
@@ -54,7 +55,7 @@ The implemented security order is documented in
   metadata rather than secret values, provider locators, raw transport errors,
   DNS answers, or upstream credential challenges.
 
-These controls do not make an alpha deployment production-ready. The operator
+These controls do not by themselves make a deployment production-ready. The operator
 still controls trusted configuration, the host and process boundary, egress
 allowlists, key files, database and key backups, identity-provider policy,
 certificate trust, and audit access. A privileged host/process compromise can

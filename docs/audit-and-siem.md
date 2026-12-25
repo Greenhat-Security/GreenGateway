@@ -51,7 +51,7 @@ The envelope has a [JSON schema](schemas/audit_event.v0.schema.json).
 | **Live stream** | Dashboards | `GET /v1/admin/events/stream`, as server-sent events |
 | **Admin UI** | People | **Logs**, then **Export** as JSON Lines or CSV, up to 20,000 events at a time |
 
-There is no built-in syslog, webhook or OpenTelemetry output for audit events. Use the file or standard output with your collector.
+Tool arguments are not recorded, with [one exception](mcp-for-agents.md#what-agents-can-and-cannot-see). There is no built-in syslog, webhook or OpenTelemetry output for audit events. Use the file or standard output with your collector.
 
 After 2.0.0-rc.3, **Logs** explains each event in a sentence above its JSON, and keeps the applied filters in the page address, so you can share a search as a link.
 

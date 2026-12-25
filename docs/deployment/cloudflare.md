@@ -197,7 +197,7 @@ To proxy gRPC through GreenGateway, run it somewhere the container is reached ov
 - The one-click wrapper does not expose the inbound TLS settings; TLS is terminated by Cloudflare and the container is reached over HTTP/1.1.
 - **gRPC cannot work on this deployment at all.** The container is reached over HTTP/1.1, so no HTTP/2 connection preface ever arrives. `GRPC_LISTEN_ADDR` is not forwarded and setting it has no effect.
 - Per-IP limits are inert until proxy-header trust is configured. See [Client IP attribution](#client-ip-attribution); without it a single caller can rate-limit the whole deployment.
-- This project is still alpha software. Treat the one-click deploy path as a fast evaluation path, not a production hardening guide.
+- GreenGateway 2.0 is a release candidate. Treat the one-click deploy path as a fast evaluation path, not a production hardening guide.
 - The first container deploy may return Worker errors for several minutes while Cloudflare finishes provisioning container capacity.
 
 ## Manual Deploy

@@ -1,6 +1,6 @@
 # GreenGateway Architecture
 
-GreenGateway is alpha software. This document describes the security and
+GreenGateway 2.0 is a release candidate. This document describes the security and
 request-flow boundaries implemented on the current `main` branch. The ordering
 below is a compatibility contract: a new route, provider, discovery adapter, or
 availability feature must not create an outbound path around authentication,

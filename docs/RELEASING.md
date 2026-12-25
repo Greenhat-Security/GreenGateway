@@ -1,6 +1,6 @@
 # Releasing GreenGateway
 
-GreenGateway publishes tagged releases but remains alpha software. This
+GreenGateway publishes tagged releases. Version 2.0 is a release candidate. This
 checklist keeps release tags, container images, changelog entries, and release
 notes aligned.
 

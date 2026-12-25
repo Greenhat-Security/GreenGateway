@@ -14,7 +14,7 @@ duplicate it — it holds only what AGENTS.md does not cover.
 ## What this is
 
 GreenGateway is an open-source (**Apache-2.0**), self-hosted security gateway for APIs, MCP
-servers, and AI-agent traffic, written in Rust (axum). It is **pre-GA alpha** — the README's
+servers, and AI-agent traffic, written in Rust (axum). It is a **2.0 release candidate**, not yet generally available — the README's
 status badge is the honest label. Much of the roadmap has landed: `gateway/src/middleware/`
 already ships `auth.rs`, `bearer.rs`, `rbac.rs`, `decision.rs`, `observation.rs`, `csrf.rs`,
 `headers.rs`, `rate_limit.rs` and `validate.rs`, and `gateway/src/` carries the full `admin_*`
