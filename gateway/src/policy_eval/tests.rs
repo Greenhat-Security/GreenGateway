@@ -351,7 +351,12 @@ fn malformed_and_oversized_contexts_reject_before_missing_fact_results() {
         "/data?query",
         "/data#fragment",
         "/data\n",
-        "/data%20item",
+        // Any escape but the canonical spelling of ADR-0012.
+        "/data%2Fitem",
+        "/data%2e%2e/item",
+        "/data%c3%a9",
+        "/data%40item",
+        "/data%",
         "/data//item",
         "/data/../item",
     ] {
@@ -362,6 +367,13 @@ fn malformed_and_oversized_contexts_reject_before_missing_fact_results() {
             compiled.evaluate(&input),
             Err(EvaluationError::MalformedPath)
         );
+    }
+    // The canonical spelling an opted-in route produces is a path like any
+    // other: it is evaluated, not refused as malformed.
+    for path in ["/data%20item", "/data/caf%C3%A9"] {
+        let mut input = context(&compiled);
+        input.path = Some(path.to_owned());
+        assert!(compiled.evaluate(&input).is_ok(), "{path}");
     }
     let mut input = context(&compiled);
     input.path = Some(format!("/{}", "a".repeat(8192)));

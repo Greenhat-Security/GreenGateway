@@ -814,6 +814,7 @@ One upstream route, an UPSTREAM_ROUTES entry.
 | --- | --- |
 | `id` | string |
 | `forward_cookie_session` | `true` or `false` |
+| `allow_encoded_path` | `true` or `false` |
 | `body_limit_profile` | `greenpm_research_v1` |
 | `upstream_csrf_cookie_name` | string |
 | `connection_id` | string |

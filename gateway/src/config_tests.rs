@@ -3858,6 +3858,7 @@ fn upstream_routes_parse_json_array_and_normalize_matchers() {
         config.upstream_routes,
         vec![
             UpstreamRouteConfig {
+                allow_encoded_path: false,
                 id: None,
                 forward_cookie_session: false,
                 body_limit_profile: None,
@@ -3888,6 +3889,7 @@ fn upstream_routes_parse_json_array_and_normalize_matchers() {
                 openapi_spec_path: Some(PathBuf::from("specs/api.yaml")),
             },
             UpstreamRouteConfig {
+                allow_encoded_path: false,
                 id: None,
                 forward_cookie_session: false,
                 body_limit_profile: None,

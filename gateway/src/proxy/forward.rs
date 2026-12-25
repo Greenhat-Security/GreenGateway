@@ -7057,6 +7057,7 @@ mod tests {
             ProxyState {
                 routes: ProxyRoutes::RoutingTable {
                     routes: vec![ProxyRoute {
+                        allow_encoded_path: false,
                         research_transport: None,
                         route_id: "payments".to_owned(),
                         path_prefix: Some("/".to_owned()),

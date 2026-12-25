@@ -515,7 +515,7 @@ fn a_representative_request_the_evaluator_refuses_has_unknown_coverage() {
         "rules": [{"path": "/files/**", "action": "deny"}]
     }));
     let contextless = routing_context(None, None, None);
-    for (method, template) in [("GET", "/files/a%20b"), ("BAD METHOD", "/files/{id}")] {
+    for (method, template) in [("GET", "/files/a%2Fb"), ("BAD METHOD", "/files/{id}")] {
         assert_eq!(
             legacy_endpoint_coverage_scope(&policy, method, template, Some(&contextless)),
             discovery::query::EndpointCoverageScope::Endpoint,

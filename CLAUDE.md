@@ -32,13 +32,13 @@ configuration contracts the two share. Alongside them, `admin-ui/` is a Node fro
 npm versions pinned in `build-tools.json`. A Node even a patch version off fails the build
 before any Rust compiles. Do not invent crate or module names ahead of their issues.
 
-Design decisions live in `docs/adr/` — eleven ADRs, not two. `0001` (HTTP upstreams only) and
+Design decisions live in `docs/adr/` — twelve ADRs, not two. `0001` (HTTP upstreams only) and
 `0002` (single-tenant per deployment) still bound the scope; `0003`–`0007` cover the admin-UI
 stack, Policy Studio authority and evidence, the production proxy data plane, first-class
 connections and credentials, and shared state / HA modes with the PostgreSQL trust boundary.
 `0008` covers setup, `ggctl` and configuration bundles (issue #242); the guides, not the ADR,
 say what has shipped. `0009` covers shared admin sessions in cluster mode, `0010` secret files
-from the environment, and `0011` the optional tamper-evident audit log of a single gateway. Read them before proposing a design; new scope of that shape needs a new ADR.
+from the environment, `0011` the optional tamper-evident audit log of a single gateway, and `0012` percent-encoded request paths as an option per route. Read them before proposing a design; new scope of that shape needs a new ADR.
 
 `docs/architecture.md` is the authoritative request-lifecycle design, and
 `docs/architecture/application-modules.md` maps the gateway's application modules and where

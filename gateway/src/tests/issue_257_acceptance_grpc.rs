@@ -204,6 +204,7 @@ fn default_grpc_settings() -> config::UpstreamGrpcConfig {
 
 fn grpc_config(upstream: SocketAddr, grpc_listener: bool) -> config::Config {
     let route = config::UpstreamRouteConfig {
+        allow_encoded_path: false,
         id: Some("grpc-route".to_owned()),
         forward_cookie_session: false,
         body_limit_profile: None,

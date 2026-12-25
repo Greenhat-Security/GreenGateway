@@ -7,7 +7,8 @@
 //! exercise the shared functions through this re-export.
 
 pub(crate) use gateway_config::path_match::{
-    exempt_path_matches, is_unsafe_request_path, path_prefix_matches, GATEWAY_EXACT_ROUTE_PATHS,
+    canonical_encoded_path, exempt_path_matches, is_canonical_encoded_path, is_unsafe_request_path,
+    path_prefix_matches, GATEWAY_EXACT_ROUTE_PATHS,
 };
 
 #[cfg(test)]
