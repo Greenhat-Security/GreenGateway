@@ -6,6 +6,9 @@ import { emptyAuditFilters, fetchAuditEvents } from './audit';
 export type LastSeenRoles = { roles: string[] | null; at: string | null };
 
 const CONCURRENCY = 3;
+// Two issuers can share a subject, so one page may hold only the other's
+// events; look this many pages back before saying nothing was recorded.
+const MAX_PAGES = 3;
 
 function keyOf(subject: string, issuer: string): string {
   return `${issuer}\u0000${subject}`;
@@ -28,7 +31,9 @@ export function useLastSeenRoles(
     if (!enabled) return;
     const controller = new AbortController();
     const waiting = callers.filter((caller) => !asked.current.has(keyOf(caller.subject, caller.issuer)));
-    for (const caller of waiting) asked.current.add(keyOf(caller.subject, caller.issuer));
+    // Every caller this run took on and has not yet answered for.
+    const unfinished = new Set(waiting.map((caller) => keyOf(caller.subject, caller.issuer)));
+    for (const key of unfinished) asked.current.add(key);
 
     async function worker() {
       for (;;) {
@@ -37,31 +42,41 @@ export function useLastSeenRoles(
         const key = keyOf(caller.subject, caller.issuer);
         let result: LastSeenRoles = { roles: null, at: null };
         try {
-          const page = await fetchAuditEvents(
-            { ...emptyAuditFilters(), actor: caller.subject },
-            undefined,
-            { limit: 10, signal: controller.signal },
-          );
-          const event = page.events.find(
-            (candidate) =>
-              Array.isArray(candidate.actor?.roles) &&
-              (!candidate.actor?.issuer || candidate.actor.issuer === caller.issuer),
-          );
-          if (event?.actor?.roles) result = { roles: [...event.actor.roles].sort(), at: event.timestamp };
-        } catch {
-          if (controller.signal.aborted) {
-            asked.current.delete(key);
-            return;
+          let cursor: number | undefined;
+          for (let pageIndex = 0; pageIndex < MAX_PAGES; pageIndex += 1) {
+            const page = await fetchAuditEvents(
+              { ...emptyAuditFilters(), actor: caller.subject },
+              cursor,
+              { limit: 10, signal: controller.signal },
+            );
+            // The newest request of this identity is what was last seen. The
+            // gateway omits the roles of a caller that carried none.
+            const event = page.events.find(
+              (candidate) =>
+                candidate.actor?.user_id === caller.subject &&
+                (!candidate.actor.issuer || candidate.actor.issuer === caller.issuer),
+            );
+            if (event) {
+              result = { roles: [...(event.actor?.roles ?? [])].sort(), at: event.timestamp };
+              break;
+            }
+            if (!page.next_cursor) break;
+            cursor = page.next_cursor;
           }
+        } catch {
+          if (controller.signal.aborted) return;
         }
+        if (controller.signal.aborted) return;
+        unfinished.delete(key);
         setFound((current) => new Map(current).set(key, result));
       }
     }
     for (let index = 0; index < CONCURRENCY; index += 1) void worker();
     return () => {
       controller.abort();
-      // Callers still queued were never asked about; let the next run ask.
-      for (const caller of waiting) asked.current.delete(keyOf(caller.subject, caller.issuer));
+      // Queued or in flight, none of these was answered: forget them now,
+      // before the next run decides whom to ask.
+      for (const key of unfinished) asked.current.delete(key);
     };
   }, [callers, enabled]);
 
