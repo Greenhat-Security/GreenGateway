@@ -24,6 +24,13 @@ Where the deployment's configuration owns the policy, as with a
 offers no draft or publication; validation, simulation, tests, replay and
 analysis still work.
 
+After 2.0.0-rc.3 the Studio opens in a simple view: **Edit** and
+**Simulate**, with the overview, roles, routes, rules and tools. **Show all
+tools** adds suggestions, tests, impact, optimize, evidence, identity
+mappings, rate limits, egress, the JSON source and the revision
+fingerprints, which the rest of this guide uses. The browser remembers the
+choice. It never stores the draft.
+
 Needs: [the Studio reference](reference/policy-studio.md#editing) and the
 [policy administration permissions](reference/policy-api.md#reading-and-permissions).
 

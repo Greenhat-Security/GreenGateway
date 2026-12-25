@@ -86,6 +86,6 @@ In a rule's path, `*` stands for one segment, `**` for any number of segments, a
 3. **Enforce.** Promote it to **Deny**.
 4. **Roll back** from **History** if you need to.
 
-For larger changes, [Policy Studio](policy-studio-guide.md) keeps a draft, simulates it and lists what will change before you publish. To make a second person approve every change, set [`POLICY_APPROVAL_REQUIRED=true`](configuration.md#policy_approval_required).
+For larger changes, [Policy Studio](policy-studio-guide.md) keeps a draft, simulates it and lists what will change before you publish. After 2.0.0-rc.3 it opens with only these tools, and **Show all tools** adds the rest. To make a second person approve every change, set [`POLICY_APPROVAL_REQUIRED=true`](configuration.md#policy_approval_required).
 
 You can also edit the file. The gateway picks up the change and records `policy.file_reloaded`. A file it cannot accept leaves the old policy in place and records `policy.file_reload_failed`.

@@ -48,7 +48,7 @@ Saving, editing or deleting a draft does not make the UI re-read admin permissio
 
 ## Workbench
 
-**Policy Studio workbench.** Beside **Edit** and **Suggestions** (see [Suggestions](#suggestions)), the Studio has four views that change no live policy: **Simulate**, **Test**, **Impact** and **Optimize**. Test can store the suite beside the policy and Optimize can start a draft, each only after a confirmation. Each judges one candidate, chosen above the view: the open draft's text as it is on screen, unsaved edits included, or the live policy.
+**Policy Studio workbench.** After 2.0.0-rc.3 the Studio opens with only **Edit** and **Simulate**; **Show all tools** adds the rest. Beside **Edit** and **Suggestions** (see [Suggestions](#suggestions)), the Studio has four views that change no live policy: **Simulate**, **Test**, **Impact** and **Optimize**. Test can store the suite beside the policy and Optimize can start a draft, each only after a confirmation. Each judges one candidate, chosen above the view: the open draft's text as it is on screen, unsaved edits included, or the live policy.
 
 A draft candidate is sent as written, as an inline candidate, and never stored; every run is pinned to the live policy ETag the Studio read, so a live policy that changed since is `412` and nothing runs, and the view offers reading it again. A result is marked stale once the candidate text, its cases or the live revision it ran on change.
 

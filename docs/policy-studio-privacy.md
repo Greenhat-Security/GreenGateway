@@ -379,7 +379,9 @@ The admin UI's Policy Studio pages.
 **Retained**
 - Page memory only, for cases, results, replay jobs and unsaved draft text;
   leaving the Studio with cases asks first.
-- Browser storage holds one admin UI key, the theme (`admin-ui/src/App.tsx`).
+- Browser storage holds two admin UI keys: the theme (`admin-ui/src/App.tsx`)
+  and, after 2.0.0-rc.3, whether the Studio shows all tools
+  (`admin-ui/src/views/PolicyStudioView.tsx`).
   `admin-ui/src/lib/auth.ts` only removes a legacy token key.
 - A downloaded evidence package is a file wherever the browser saves it,
   outside the gateway's control. It is the only download the admin UI offers
