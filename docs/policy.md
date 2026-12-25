@@ -58,6 +58,8 @@ Say what a rule is for and who owns it. This needs `"schema_version": "1.0.0"`, 
 }
 ```
 
+After 2.0.0-rc.3 you can fill these in under **About this rule** in the rule editor, and **Rules** lists the rule by its name. If the editor offers a conversion instead, your policy still has the older format: [convert it in Policy Studio](policy-migration.md#converting).
+
 Allow a tool to two roles:
 
 ```json
@@ -78,7 +80,7 @@ In a rule's path, `*` stands for one segment, `**` for any number of segments, a
 
 ## Changing a policy safely
 
-1. **Preview.** The rule editor shows which past requests a rule matches.
+1. **Preview.** The rule editor shows which past requests a rule matches. Give the rule a name and a reason, so that the next person knows why it is there.
 2. **Shadow.** Save the rule with the action **Shadow**, confirm it, and read **Shadow review** after a few days.
 3. **Enforce.** Promote it to **Deny**.
 4. **Roll back** from **History** if you need to.

@@ -258,7 +258,7 @@ In policy v1, every `rules`, `routes`, `rate_limits` and `identity_mappings` ele
 }
 ```
 
-Metadata is part of the policy document: it is returned to everyone who can read the policy and kept in its history, so put no secrets or personal data in it. Policy Studio edits it under each element's **Name, owner and tags**. A value outside its limits is refused as `element_metadata_invalid`, and a 0.x document that sets `metadata` as `member_requires_v1`. [`ggctl diff`](../semantic-diff.md) reports a change to it as `policy.element_metadata`, which is neutral. In cluster mode a document that carries it is committed only while every live replica advertises `policy_element_metadata`, as for role descriptions above.
+Metadata is part of the policy document: it is returned to everyone who can read the policy and kept in its history, so put no secrets or personal data in it. Policy Studio edits it under each element's **Name, owner and tags**. After 2.0.0-rc.3 the rule editor edits a rule's name, reason and owner under **About this rule**, and **Rules** shows them. A value outside its limits is refused as `element_metadata_invalid`, and a 0.x document that sets `metadata` as `member_requires_v1`. [`ggctl diff`](../semantic-diff.md) reports a change to it as `policy.element_metadata`, which is neutral. In cluster mode a document that carries it is committed only while every live replica advertises `policy_element_metadata`, as for role descriptions above.
 
 ## Rate limits
 
