@@ -50,6 +50,7 @@ The gateway keeps the whole path, so `/orders/42` reaches `https://orders.intern
 | `timeout_ms`, `connect_timeout_ms`, `response_idle_timeout_ms` | [Time limits](#other-route-fields) | |
 | `add_request_headers`, `strip_request_headers` | [Headers](#headers-and-credentials) to add or remove | |
 | `tls_ca_bundle_path` | Trust a [private certificate authority](#tls-to-the-upstream) | |
+| `allow_encoded_path` | [Accept paths with spaces, accents and escaped `@`](#paths-with-encoded-characters). After 2.0.0-rc.3 | |
 | `openapi_spec_path` | [Compare traffic](#openapi-documents) with your API's OpenAPI document | |
 | `request_body` | [Stream uploads](#request-bodies) instead of holding them in memory | |
 | `sse` | [Long event streams](#server-sent-events) | |
@@ -235,6 +236,46 @@ Route entries may also set these optional per-upstream fields:
 - `tls_ca_bundle_path`: filesystem path to a PEM CA bundle whose certificates are added to this route's TLS trust store.
 - `client_identity_pem_path`: pooled-endpoint-only filesystem path to a mounted PEM file containing the client certificate chain and exactly one matching private key.
 - `openapi_spec_path`: filesystem path to a local OpenAPI 3.x JSON or YAML document for this upstream route's schema coverage.
+
+## Paths with encoded characters
+
+The gateway refuses a path with a `%` in it, because a gateway and an API that decode it differently would disagree about what was asked for. That also refuses `/files/annual%20report.pdf`. After 2.0.0-rc.3, `"allow_encoded_path": true` on a route accepts the harmless cases:
+
+```json
+{ "id": "files", "path_prefix": "/files", "upstream_url": "https://files.internal.example", "allow_encoded_path": true }
+```
+
+| In the path | With `allow_encoded_path` |
+| --- | --- |
+| A space inside a name, `%20` | Accepted |
+| Letters outside ASCII, such as `%C3%A9` for `é` | Accepted, if it is valid UTF-8 |
+| `@` `:` `+` `,` `=`, escaped or not | Accepted |
+| Any other escape: `%2F`, `%2E`, `%5C`, `%3B`, `%25`, `%26`, `%28`, or a letter or digit | Refused, `403` with `unsafe_path` |
+| A name that starts or ends with a space, such as `/private%20/` | Refused, because some servers drop that space |
+| `//`, `..`, `;` or a backslash | Refused, as on every route |
+
+Characters such as `'`, `(`, `)` and `&` work when the client sends them as they are.
+
+**Your API gets the path exactly as the client sent it.** Rules and rate limits see one spelling of it, so that a caller can't get around a rule by writing the path another way:
+
+| The client sends | Rules see |
+| --- | --- |
+| `/files/caf%c3%a9` or `/files/caf%C3%A9` | `/files/caf%C3%A9` |
+| `/files/ada%40example.com` or `/files/ada@example.com` | `/files/ada@example.com` |
+| `/files/My%20Report` | `/files/My%20Report` |
+
+**Write a rule's `path` in the spelling on the right.** A deny rule for `/files/ada%40example.com`, `/files/caf%c3%a9` or `/files/café` never matches, and so protects nothing. The rule editor warns you and offers the right spelling. Nothing warns you about a rule in a policy file you edit yourself, or about the path of a rate limit, so try those with a request.
+
+Before you turn it on:
+
+- It works only for routes in `UPSTREAM_ROUTES`. With `UPSTREAM_URL`, move your API to a route first.
+- It can't be combined with `forward_cookie_session`, `body_limit_profile`, `grpc` or `websocket`.
+- If unescaping `@` or another of the five characters makes a longer `path_prefix` match, the request is refused.
+- An API that ignores letter case still needs [`case_insensitive`](policy-file.md#direct-rules) on its deny rules.
+- An API that decodes a path twice is safe, because `%25` stays refused.
+- In a cluster, every gateway must have the same setting.
+
+The reasons are in [ADR-0012](../adr/0012-encoded-request-paths.md).
 
 ## Headers and credentials
 
