@@ -79,6 +79,8 @@ request after the release, and merge it with a merge commit.
    `gateway@<version>` records in `cargo-policy-exceptions.json` and
    `transport-ownership.json`, to the release's version. Commit it with the
    changelog update and land it on `main`.
+   Set the image version in `docker-compose.quickstart.yml` too. The README's
+   quick start cannot pull it until the release's image is published.
 4. Create and push the release tag from the release commit:
 
    ```sh

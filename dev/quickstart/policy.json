@@ -1,0 +1,50 @@
+{
+  "schema_version": "0.1.0",
+  "id": "quickstart",
+  "default_action": "deny",
+  "roles": {
+    "admin": {
+      "permissions": ["*"]
+    },
+    "auditor": {
+      "permissions": [
+        "admin:console",
+        "admin:audit:read",
+        "admin:audit:stream",
+        "admin:cluster:read",
+        "admin:config:read",
+        "admin:connections:read",
+        "admin:mcp:clients:read",
+        "admin:policy:analyze",
+        "admin:policy:evidence:read",
+        "admin:policy:read",
+        "admin:policy:simulate",
+        "admin:principals:read",
+        "admin:schema:read",
+        "admin:signals:read",
+        "admin:status:read",
+        "admin:suggestions:read",
+        "admin:tokens:read",
+        "admin:tools:read",
+        "admin:traffic:read"
+      ]
+    },
+    "agent": {
+      "permissions": ["orders:read", "mcp:use"]
+    }
+  },
+  "routes": [
+    { "methods": ["GET", "POST", "PUT", "PATCH", "DELETE"], "path_prefix": "/v1/admin", "permission": "admin:console" },
+    { "methods": ["GET"], "path_prefix": "/orders", "permission": "orders:read" },
+    { "methods": ["POST", "PUT", "PATCH", "DELETE"], "path_prefix": "/orders", "permission": "orders:write" },
+    { "methods": ["POST"], "path_prefix": "/mcp", "permission": "mcp:use" }
+  ],
+  "tools": {
+    "lookup_order": {
+      "allowed_roles": ["admin", "agent"]
+    },
+    "refund_order": {
+      "allowed_roles": ["admin"]
+    }
+  }
+}

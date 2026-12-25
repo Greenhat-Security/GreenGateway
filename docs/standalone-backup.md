@@ -6,8 +6,9 @@ backup restore` (issue #242,
 restore the stores beneath a standalone [state directory](configuration-bundles.md#the-state-directory).
 A gateway [started from a configuration bundle](configuration-bundles.md#starting-from-a-bundle)
 keeps its stores there, and records the `config.restore_detected` event on its
-first start from a restored directory. Ledger mode, which will use the same
-directory, is a later #242 slice. The
+first start from a restored directory. A gateway in
+[ledger mode](configuration-ledger.md#starting-from-the-ledger) uses the same
+directory. The
 [standalone disaster-recovery runbook](deployment/standalone-disaster-recovery.md)
 puts the commands in order. PostgreSQL and cluster state is never backed up
 or restored this way: that is #241's

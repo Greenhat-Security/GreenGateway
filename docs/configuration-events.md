@@ -25,7 +25,7 @@ In ledger mode the ledger is itself the record of every change: who, when, what 
 
 ## Status
 
-`GET /v1{ADMIN_PREFIX}/config`, [`ggctl status`](ggctl.md#status-and-history) and the [Setup Center](setup-center.md) show the source mode, the digests of what is served, the newest and active revisions, whether a restart is pending, whether the mounted bundle has changed, and what supplied each setting ([details](configuration.md#configuration-state)). They need `admin:config:read`.
+`GET /v1{ADMIN_PREFIX}/config`, [`ggctl status`](ggctl.md#status-and-history) and the [Setup Center](setup-center.md) show the source mode, the digests of what is served, the newest and active revisions, whether a restart is pending, whether the mounted bundle has changed, and what supplied each setting ([details](reference/configuration-api.md#configuration-state)). They need `admin:config:read`.
 
 The public probes (`/livez`, `/startupz`, `/readyz`) say nothing about configuration. A changed bundle or a pending restart does not make a gateway unready.
 

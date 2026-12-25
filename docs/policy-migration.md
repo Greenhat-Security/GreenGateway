@@ -6,7 +6,7 @@ today and cites the code, documents and tests each statement rests on. The
 decisions of record are in
 [ADR-0004](adr/0004-policy-studio-authority-and-evidence.md#rollout-and-migration),
 and the full rules are under
-[`POLICY_FILE`](configuration.md#policy_file) in the configuration reference.
+[Policy file](reference/policy-file.md) and [Policy admin API](reference/policy-api.md).
 A step this guide describes but no test exercises is marked **documented, not
 tested**; the same list closes the guide and the
 [verification ledger](testing/issue-243-verification.md) carries it too.
@@ -32,7 +32,7 @@ tested**; the same list closes the guide and the
   document under the schema it names. Verified by
   `gateway/src/rbac/policy_document_tests.rs#every_repository_v0_document_still_reads_unchanged`.
 - A release that predates v1 refuses a v1 document outright
-  ([configuration reference](configuration.md#policy_file)). Such a release
+  ([Policy file](reference/policy-file.md#policy-v1)). Such a release
   is not in this repository, so no test here shows it.
 
 ## Converting
@@ -55,7 +55,7 @@ tested**; the same list closes the guide and the
    own; any other rule, and every route and rate override, gets `rule-N`,
    `route-N` or `rate-limit-N`. A `rule_id_replaced` entry means that rule's
    audit attribution changes to the new id. The rules and codes are listed
-   under [`POLICY_FILE`](configuration.md#policy_file). Verified by
+   under [Converting a 0.x policy](reference/policy-api.md#converting-a-0x-policy). Verified by
    `gateway/src/rbac/policy_conversion_tests.rs#golden_fixtures_convert_to_the_pinned_documents_ids_and_digests`.
 3. Rely on parity, within its stated reach. A conversion is refused unless
    its v1 document, read back by the v1 reader, is the policy the 0.x reader
@@ -131,7 +131,7 @@ cannot read format 1; see [Rolling back](#rolling-back).
 ## Moving to mapped roles
 
 Mapped-role mode is a v1 feature: an `identity_mappings` member, present even
-when empty, selects it ([`POLICY_FILE`](configuration.md#policy_file);
+when empty, selects it ([Policy file](reference/policy-file.md#identity-mappings-and-conditions);
 [evaluation parity](architecture/policy-evaluation-parity.md)). In it:
 
 - A principal holds exactly the internal roles the mappings that apply to it
@@ -147,8 +147,8 @@ when empty, selects it ([`POLICY_FILE`](configuration.md#policy_file);
   `gateway/src/middleware/rbac_identity_mapping_tests.rs#an_organization_like_header_changes_no_role`.
 
 Two cross-resource checks refuse a publication that would lock
-administrators out (see "Cross-resource validation" under
-[`POLICY_FILE`](configuration.md#policy_file)):
+administrators out (see
+[Checking a policy](reference/policy-api.md#checking-a-policy)):
 
 - `policy_write_unreachable`: the live policy lets some principal hold
   `admin:policy:write` and the candidate lets none, for example a move to

@@ -1318,6 +1318,21 @@ jobs:
 
           exit "$smoke_status"
 
+      # The README's quick start, on this run's image instead of the published
+      # one. The demo fails if the sample policy decides a call the other way.
+      - name: Run the README quick start
+        shell: bash
+        env:
+          GREENGATEWAY_IMAGE: greengateway-dev-gateway
+        run: |
+          set -eu
+          quickstart=(docker compose -f docker-compose.quickstart.yml)
+          trap '"${quickstart[@]}" down --volumes || true' EXIT
+          "${quickstart[@]}" run --rm demo > /dev/null || {
+            "${quickstart[@]}" logs setup gateway
+            exit 1
+          }
+
       - name: Validate stream evidence
         if: ${{ always() && steps.dev-smoke.outcome == 'success' }}
         run: python scripts/check-test-evidence.py stream artifacts/proxy-load/ci-stream.json artifacts/proxy-load/ci-stream-summary.json

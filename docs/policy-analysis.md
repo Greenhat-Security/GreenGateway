@@ -17,7 +17,7 @@ stable findings, each with an optional advisory patch (issue #243, slice 15).
 An analysis is structural. It reads the policy, the active policy it would
 replace, the gateway's configured MCP alias paths, the configured limits of the
 global rate lanes, and the resources a publication's
-[cross-resource checks](configuration.md#policy_file) read -- the tool
+[cross-resource checks](reference/policy-api.md#checking-a-policy) read -- the tool
 registry, the Connections, the static egress lane and the configuration
 identity -- read once for the analysis. An optional finished replay supplies a
 separate section of observations. Structural checks never label an element
@@ -206,7 +206,7 @@ not refused.
 | --- | --- |
 | `base`, `analyzed` | The pinned active policy, and the document analyzed: the base itself, or the candidate, with its own ETag and, for policy v1, its `semantic_digest`. A `draft` adds the `draft_id` and `draft_revision` it was read at, and a `revision` the `version`. Every position, pointer and patch names the analyzed document. SARIF carries the same identity in its run properties, as `analyzed_draft_id` and `analyzed_draft_revision`, or `analyzed_version`, beside `analyzed_semantic_digest` and `resource_snapshot_digest`. The analysis a [policy evidence package](policy-evidence.md#the-analysis) carries has no `base`: no active policy was pinned, and the package names what its candidate replaces. |
 | `resources.mcp_alias_paths` | How many MCP alias paths the analysis read from this gateway's static configuration (their values are not repeated). |
-| `resource_snapshot` | The [resource snapshot](configuration.md#policy_file) the analysis was judged against, as `POST .../policy/validate` reports one: its `digest`, whether it is `complete`, and the versions and digests of the resources it read. A suppression binds its `digest`. |
+| `resource_snapshot` | The [resource snapshot](reference/policy-api.md#checking-a-policy) the analysis was judged against, as `POST .../policy/validate` reports one: its `digest`, whether it is `complete`, and the versions and digests of the resources it read. A suppression binds its `digest`. |
 | `suppressions` | Whether the deployment's [suppression](#suppressions) records were read (`available`) and how many (`records`, ended and unmatched ones included). |
 | `complete` | Every check ran over every element. `false` means the analysis stopped at a bound, or could not read a resource a check needs, as `limitations` names, and says nothing about the elements or checks it did not reach. |
 | `limitations` | `comparison_budget_exhausted`, `deadline_exceeded`, `findings_truncated`, or `resources_unavailable`: part of the cross-resource view could not be read, or the global rate lanes could not for a policy with rate overrides, so the checks that need them did not run. |
@@ -435,7 +435,7 @@ returned. To adopt one:
    to that document.
 2. Run the [policy tests](policy-tests.md) that guard the change, and analyze
    the result again.
-3. Save the edited document as a [draft](configuration.md#policy_file) and publish it
+3. Save the edited document as a [draft](reference/policy-drafts-api.md) and publish it
    through the ordinary conditional publication, with `admin:policy:write`
    and every precondition and cross-resource check a publication runs.
 
@@ -453,7 +453,7 @@ edit of that draft; for an analysis of the active policy, the live revision
 (`admin:policy:write`, and only when the Studio could create a draft at all).
 An `expanding` or `unknown` access effect is named on the action. Nothing is
 saved, published or suppressed by it. See **Policy Studio workbench** in
-[the configuration reference](configuration.md#policy_file).
+[the policy admin API](reference/policy-api.md).
 
 ## Bounds and completeness
 

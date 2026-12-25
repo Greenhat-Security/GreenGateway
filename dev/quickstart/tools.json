@@ -1,0 +1,48 @@
+{
+  "schema_version": "0.1.0",
+  "tools": [
+    {
+      "name": "lookup_order",
+      "description": "Look up one order by its number.",
+      "input_json_schema": {
+        "type": "object",
+        "required": ["order_id"],
+        "properties": {
+          "order_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "upstream": {
+        "method": "GET",
+        "path_template": "/orders/{order_id}"
+      }
+    },
+    {
+      "name": "refund_order",
+      "description": "Refund one order.",
+      "input_json_schema": {
+        "type": "object",
+        "required": ["order_id", "amount_cents"],
+        "properties": {
+          "order_id": {
+            "type": "string"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "upstream": {
+        "method": "POST",
+        "path_template": "/orders/{order_id}/refunds",
+        "body": {
+          "mode": "body_args_json"
+        }
+      }
+    }
+  ]
+}

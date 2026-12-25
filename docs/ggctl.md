@@ -283,7 +283,7 @@ With `--state-dir DIR` instead, the doctor checks a standalone [state directory]
 
 Given a `BUNDLE` beside `--state-dir`, as `ledger seed BUNDLE --state-dir DIR` takes one, the doctor reads the bundle first, before it takes the lock, and runs both sets of checks in one report: the [bundle's](#doctor-checks), then the [state directory's](#state-directory-doctor-checks). `state_dir.ledger_drift` then compares the bundle's source digest with the one the ledger's desired revision recorded, which `store.config_ledger` already read, and warns when they differ: the gateway activates the desired revision when it next starts, so the bundle is not what it will run. Drift is advice and never fails the doctor; the active revision is not compared. `result` holds `bundle` (as for `validate`) and `checks`, and the exit code is the worst of the two sets: `1` also when the bundle could not be read. `--env` beside `--state-dir` is refused with `usage.conflicting_options`. After the state-directory checks and before it releases the lock, the doctor compiles a bundle whose deployment declares standalone stores against the directory, binding those stores to it, and reports the result as `offlineCompiler` in `result.bundle` (see [`validate`](#validate)); no check or exit code depends on it.
 
-<a id="doctor-network"></a>With `--server URL --network` instead, a running gateway checks that it can reach what it is configured with, through its [diagnostics route](configuration.md#diagnostics). The gateway makes every request itself, to its own configured targets, under its own egress policy; `ggctl` can name no target. Both options are required, so a network check is never made by accident. It cannot be combined with an offline check.
+<a id="doctor-network"></a>With `--server URL --network` instead, a running gateway checks that it can reach what it is configured with, through its [diagnostics route](reference/configuration-api.md#diagnostics). The gateway makes every request itself, to its own configured targets, under its own egress policy; `ggctl` can name no target. Both options are required, so a network check is never made by accident. It cannot be combined with an offline check.
 
 ```sh
 ggctl doctor --server https://gateway.example.test/v1/admin --network --token-file admin.token
@@ -422,7 +422,7 @@ When editing a referenced document, run `ggctl pin` on the candidate during auth
 
 ### `plan`, `apply` and `rollback`
 
-These change the configuration of a running gateway that [serves from its ledger](configuration-ledger.md#starting-from-the-ledger), through its [admin API](configuration.md#configuration-changes). With any other gateway they exit `3` (`remote.operation_unavailable`).
+These change the configuration of a running gateway that [serves from its ledger](configuration-ledger.md#starting-from-the-ledger), through its [admin API](reference/configuration-api.md#configuration-changes). With any other gateway they exit `3` (`remote.operation_unavailable`).
 
 ```sh
 S="--server https://gateway.example.test/v1/admin --token-file admin.token"
@@ -446,11 +446,11 @@ Exit codes: `0` planned or recorded, `2` for a malformed plan ID, ETag or revisi
 
 ### `status` and `history`
 
-`status` reports the gateway's source mode, the digests of the bundle it serves, what supplied each setting that does not have its default, in bundle mode whether the mounted bundle [has changed since](configuration.md#configuration-drift), and, in ledger mode, the desired and active revisions and whether a restart is pending. `history` lists the ledger's revisions, newest first: 20, or `--limit N` up to 1000. It lists nothing outside ledger mode. Both only read, need `admin:config:read`, and exit `0` when they could.
+`status` reports the gateway's source mode, the digests of the bundle it serves, what supplied each setting that does not have its default, in bundle mode whether the mounted bundle [has changed since](reference/configuration-api.md#configuration-drift), and, in ledger mode, the desired and active revisions and whether a restart is pending. `history` lists the ledger's revisions, newest first: 20, or `--limit N` up to 1000. It lists nothing outside ledger mode. Both only read, need `admin:config:read`, and exit `0` when they could.
 
 ### `export`
 
-Writes a running gateway's configuration as a new bundle in the directory `--output` (required), through its [export route](configuration.md#configuration-exports). It works in every source mode: a gateway serving from its ledger exports its desired revision, one started from a mounted bundle exports that bundle, and one configured by its environment exports the documents that environment amounts to, with the policy and tools it serves.
+Writes a running gateway's configuration as a new bundle in the directory `--output` (required), through its [export route](reference/configuration-api.md#configuration-exports). It works in every source mode: a gateway serving from its ledger exports its desired revision, one started from a mounted bundle exports that bundle, and one configured by its environment exports the documents that environment amounts to, with the policy and tools it serves.
 
 ```sh
 ggctl export --server https://gateway.example.test/v1/admin --token-file admin.token --output ./exported
@@ -763,7 +763,7 @@ printf '%s' "$ADMIN_TOKEN" | ggctl version --server https://gateway.example.test
 
 ## Version handshake
 
-A gateway serves its configuration capability document at `GET /v1{ADMIN_PREFIX}/config/capabilities` ([schema](schemas/gateway-capabilities.v1alpha1.schema.json)). The route requires an authenticated principal holding `admin:config:read` and a configured `POLICY_FILE`, like the other admin read routes; see [configuration](configuration.md#configuration-capabilities). Give the operator's role the permission and route it in the policy:
+A gateway serves its configuration capability document at `GET /v1{ADMIN_PREFIX}/config/capabilities` ([schema](schemas/gateway-capabilities.v1alpha1.schema.json)). The route requires an authenticated principal holding `admin:config:read` and a configured `POLICY_FILE`, like the other admin read routes; see [configuration](reference/configuration-api.md#configuration-capabilities). Give the operator's role the permission and route it in the policy:
 
 ```json
 {"methods": ["GET"], "path_prefix": "/v1/admin/config", "permission": "admin:config:read"}
