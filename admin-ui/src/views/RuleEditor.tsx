@@ -1754,7 +1754,9 @@ function metadataFromForm(form: RuleFormState): Record<string, unknown> | undefi
       ? { ...(form.metadata as Record<string, unknown>) }
       : {};
   for (const member of ['name', 'description', 'owner'] as const) {
-    const value = form[member].trim();
+    // The policy refuses control characters, so a line break typed into the
+    // reason becomes a space instead of a save that can never succeed.
+    const value = form[member].replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/ {2,}/g, ' ').trim();
     if (value.length > 0) kept[member] = value;
     else delete kept[member];
   }

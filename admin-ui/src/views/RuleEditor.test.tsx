@@ -90,7 +90,7 @@ describe('RuleEditor', () => {
     renderRuleEditor();
     fireEvent.change(await screen.findByLabelText('Path pattern'), { target: { value: '/internal/reports' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Block internal reports' } });
-    fireEvent.change(screen.getByLabelText('Why it exists'), { target: { value: 'March access review' } });
+    fireEvent.change(screen.getByLabelText('Why it exists'), { target: { value: 'March access\n  review\t' } });
     fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'platform' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm and publish' }));
