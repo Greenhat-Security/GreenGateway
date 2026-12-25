@@ -82,7 +82,7 @@ After 2.0.0-rc.3, `policy.changed` and `policy.file_reloaded` also hold `changes
 }
 ```
 
-**Alert on `access_changes`.** It lists each way the change can let more through, and is empty when the change only tightens:
+**Alert on `access_changes`.** It lists each way the change can let more through, and is empty when the gateway can tell that the change only tightens:
 
 | Code | What happened |
 | --- | --- |
@@ -95,8 +95,9 @@ After 2.0.0-rc.3, `policy.changed` and `policy.file_reloaded` also hold `changes
 | `route_added`, `route_permission_changed`, `routes_reordered` | A route is new, asks for another permission, or is read in another order |
 | `tool_open_to_any_role` | Any role may call a tool |
 | `tool_made_callable`, `tool_callable_by_more_roles` | A tool is new or switched on, or more roles may call it |
+| `identity_mappings_changed`, `egress_changed` | The rules that give people roles, or the hosts the gateway may call, changed in any way |
 
-`sections_without_detail` names other sections that changed: `identity_mappings`, `egress` and `rate_limits`. They have no code, although a change to one can also widen access. A list stops at 50 entries, and then `truncated` is `true`.
+`sections_without_detail` names other sections that changed: `identity_mappings`, `egress` and `rate_limits`. Compare those in **History**. A list stops at 50 entries, and then `truncated` is `true`.
 
 The person who did it is the event's `actor`. The two reload events have none, because the change was made on the host.
 

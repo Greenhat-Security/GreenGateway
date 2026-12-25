@@ -118,7 +118,7 @@ These are the events most teams use. [What each event contains](reference/audit-
 | An agent out of bounds | Any `tool.invoke_rejected` for a production agent |
 | A caller over its limit | After 2.0.0-rc.3: many `http.request_observed` events with `policy_reason` `rate_limited` from one `source_ip` |
 | Probing | Many `authz.denied` events for one `actor` on different paths |
-| Access was widened | After 2.0.0-rc.3: `policy.changed` or `policy.file_reloaded` where `changes.access_changes` is not empty, or `changes.sections_without_detail` contains `identity_mappings` or `egress`. [What the codes mean](reference/audit-events.md#what-a-policy-change-did) |
+| Access was widened | After 2.0.0-rc.3: `policy.changed` or `policy.file_reloaded` where `changes.access_changes` is not empty. [What the codes mean](reference/audit-events.md#what-a-policy-change-did) |
 | Policy changed outside the admin UI | Any `policy.file_reloaded` |
 | Unexpected administration | `policy.changed`, `service_token.changed` or `connection.changed` outside your change window |
 | Lost events | The metric `audit_events_dropped_total` rises |
