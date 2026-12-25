@@ -150,6 +150,7 @@ impl RbacPolicyState {
             .map(|decision| MatchedRuleDecision {
                 action: decision.action,
                 matched_rule_id: self.rule_id(decision.rule_index),
+                observed_rule_id: None,
             })
     }
 
@@ -164,6 +165,7 @@ impl RbacPolicyState {
             .map(|decision| MatchedRuleDecision {
                 action: decision.action,
                 matched_rule_id: self.rule_id(decision.rule_index),
+                observed_rule_id: None,
             })
     }
 }

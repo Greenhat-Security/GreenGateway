@@ -56,6 +56,10 @@ export type SimulationStage = Readonly<{
   element: SimulationElement | null;
   action: string | null;
   deny_only: boolean;
+  /** A shadow rule matched first: it records, and the later stages say what happens without it. */
+  observes_only: boolean;
+  /** Beside `observes_only`: the first rule that is not a shadow, which decides. */
+  next_rule: Readonly<{ element: SimulationElement; action: string | null }> | null;
   permission: string | null;
   enforcement_mode: string | null;
   mode_inherited: boolean | null;
@@ -515,6 +519,13 @@ function projectElement(value: unknown): SimulationElement | null {
   };
 }
 
+function projectNextRule(value: unknown): SimulationStage['next_rule'] {
+  if (!isJsonObject(value)) return null;
+  const element = projectElement(value.element);
+  if (element === null) return null;
+  return { element, action: isCode(value.action) ? value.action : null };
+}
+
 function projectStage(value: unknown): SimulationStage | null {
   if (!isJsonObject(value) || !isCode(value.stage) || !isCode(value.status)) {
     return null;
@@ -532,6 +543,8 @@ function projectStage(value: unknown): SimulationStage | null {
     element,
     action: isCode(value.action) ? value.action : null,
     deny_only: value.deny_only === true,
+    observes_only: value.observes_only === true,
+    next_rule: projectNextRule(value.next_rule),
     permission: isCode(value.permission) ? value.permission : null,
     enforcement_mode: isCode(value.enforcement_mode) ? value.enforcement_mode : null,
     mode_inherited: typeof value.mode_inherited === 'boolean' ? value.mode_inherited : null,

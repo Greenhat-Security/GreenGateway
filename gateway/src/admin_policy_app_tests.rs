@@ -4368,8 +4368,10 @@ async fn bound_shadow_disable_applies_and_the_next_change_needs_a_fresh_review()
 /// promotion goes ahead.
 #[tokio::test]
 async fn a_bound_shadow_promotion_must_pass_the_required_policy_tests() {
-    // The suite holds the reports rule to observing, so promoting it fails;
-    // disabling the exports rule changes nothing the suite asserts.
+    // The suite holds a report to the default's denial with no rule deciding,
+    // which is what the shadow rule leaves standing. Promoting the rule makes
+    // it the reason, so that fails; disabling the exports rule changes
+    // nothing the suite asserts.
     let suite = json!({
         "schema_version": "policy-tests.v1",
         "cases": [
@@ -4382,7 +4384,7 @@ async fn a_bound_shadow_promotion_must_pass_the_required_policy_tests() {
                     "roles": ["analyst"],
                     "auth_method": "bearer_token"
                 },
-                "expect": { "logical": "deny", "effect": "observe", "matched": { "rule": "shadow-reports" } }
+                "expect": { "logical": "deny", "reason": "default_deny", "matched": "none" }
             },
             {
                 "id": "allow-is-public",

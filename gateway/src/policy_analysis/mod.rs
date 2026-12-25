@@ -236,7 +236,7 @@ impl FindingCode {
                 "an enabled allow rule matches every path for every caller, unauthenticated ones included, so no later rule, route or default decides an ordinary request it matches"
             }
             Self::BroadUnconstrainedShadow => {
-                "an enabled shadow rule matches every path for every caller, unauthenticated ones included; it forwards what it decides, so no later rule, route or default decides an ordinary request it matches"
+                "no longer reported: a shadow rule records and never opens access, so a broad one grants nothing. The code stays so that stored results and suppressions naming it still read"
             }
             Self::WildcardGrantWithoutIssuer => {
                 "a role grants every permission and names no issuer, so a credential from any issuer the gateway trusts that carries the role holds every permission"

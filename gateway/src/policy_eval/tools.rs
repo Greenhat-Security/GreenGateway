@@ -34,7 +34,10 @@ pub(crate) const TOOL_CONTEXT_VERSION: u16 = 1;
 /// v2: tool rules see a client-certificate caller's identity. Under v1 the
 /// runtime handed them an anonymous one, so an outcome may differ from a v1
 /// record's without a policy change.
-pub(crate) const TOOL_SEMANTICS_VERSION: &str = "gg-tool-policy-v2";
+///
+/// v3: a shadow rule never keeps a deny below it from deciding. Under v2 a
+/// first-matching shadow ended the rules, so that deny was never reached.
+pub(crate) const TOOL_SEMANTICS_VERSION: &str = "gg-tool-policy-v3";
 const TOOL_DOMAIN: &str = "tool_policy_v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -301,11 +304,19 @@ pub(crate) struct ToolEvaluation {
     effect: PolicyEffect,
     reason: ToolReason,
     matched: Option<RuleReference>,
+    /// A shadow rule that matched first and did not decide, because a deny
+    /// below it did. Separate from `matched`, that deny.
+    observation: Option<RuleReference>,
     complete: bool,
     limitation: Option<ToolLimitation>,
 }
 
 impl ToolEvaluation {
+    /// The would-deny observation this evaluation also produced, if any.
+    pub(crate) fn observation(&self) -> Option<RuleReference> {
+        self.observation
+    }
+
     pub(crate) fn logical(&self) -> LogicalDecision {
         self.logical
     }
@@ -387,6 +398,8 @@ impl ToolEvaluation {
         self.reason = ToolReason::Incomplete;
         self.complete = false;
         self.limitation = Some(limitation);
+        // An answer that decided nothing observed nothing.
+        self.observation = None;
         self
     }
 }
@@ -433,6 +446,7 @@ impl CompiledPolicy {
             effect: PolicyEffect::Allow,
             reason: ToolReason::Allowed,
             matched: None,
+            observation: None,
             complete: true,
             limitation: None,
         };
@@ -533,13 +547,65 @@ impl CompiledPolicy {
                 return Ok(result.incomplete(ToolLimitation::MatcherFact));
             }
         };
-        stages.record(ToolStage::Rules(match &decision {
-            Some(decision) => ToolRules::Matched(DirectMatch {
-                rule: decision.rule_index,
-                action: DirectAction::from(&decision.action),
-            }),
-            None => ToolRules::NoMatch,
-        }));
+        let mut observed = None;
+        // A shadow rule observes and never opens access: when the first
+        // match is one, the first rule that is not a shadow is asked. A deny
+        // there decides, with the shadow reported beside it; otherwise the
+        // call goes through either way, and the shadow stands as before.
+        let decision = match decision {
+            Some(shadow) if shadow.action == RuleAction::Shadow => {
+                let enforced = if context.operation == ToolOperation::RenderedHttp {
+                    let (Some(method), Some(path)) = (&context.method, &context.path) else {
+                        return Err(EvaluationError::InternalInvariant);
+                    };
+                    self.matcher.scan_enforced_with_dispatch(
+                        method.as_str(),
+                        path,
+                        principal,
+                        RuleDispatchContext::unknown(),
+                        facts,
+                    )
+                } else {
+                    self.matcher.scan_enforced_tool(name, principal, facts)
+                };
+                let enforced = match enforced {
+                    RuleScan::Matched(decision) => Some(decision),
+                    RuleScan::NoMatch => None,
+                    RuleScan::Undetermined { .. } => {
+                        stages.record(ToolStage::Rules(ToolRules::Undetermined));
+                        return Ok(result.incomplete(ToolLimitation::MatcherFact));
+                    }
+                };
+                stages.record(ToolStage::Rules(ToolRules::Observed {
+                    shadow: shadow.rule_index,
+                    decided: enforced.as_ref().map(|decision| DirectMatch {
+                        rule: decision.rule_index,
+                        action: DirectAction::from(&decision.action),
+                    }),
+                }));
+                match enforced {
+                    Some(deny) if deny.action == RuleAction::Deny => {
+                        // Neither preview consumer is asked to emit an
+                        // observation.
+                        if !preview {
+                            observed = Some(RuleReference::Direct(shadow.rule_index));
+                        }
+                        Some(deny)
+                    }
+                    _ => Some(shadow),
+                }
+            }
+            decision => {
+                stages.record(ToolStage::Rules(match &decision {
+                    Some(decision) => ToolRules::Matched(DirectMatch {
+                        rule: decision.rule_index,
+                        action: DirectAction::from(&decision.action),
+                    }),
+                    None => ToolRules::NoMatch,
+                }));
+                decision
+            }
+        };
         if let Some(decision) = decision {
             result.matched = Some(RuleReference::Direct(decision.rule_index));
             if preview {
@@ -560,6 +626,8 @@ impl CompiledPolicy {
                 }
             }
         }
+        // Set last: an answer that denies starts from no observation.
+        result.observation = observed;
         Ok(result)
     }
 }

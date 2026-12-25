@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c5fcd52ad1004e7f3e2f9229f5fbf9d2970658798c26fc0cdefdfa87a09e7473 # shrinks to suffix = "a", entries = [(1, false)]
+cc 755f3f7e7258b060c6f3b4fce0adceed4203dd6135f5f0fe1396aa32905b6b8c # shrinks to suffix = "a", entries = [(1, true, true)], default_allow = false, shadow = false
+cc 33aa47cd2f422a18fa8f582b19deb52a82c89dd048b62e1e7e1000cc610cf1a8 # shrinks to suffix = "a", code = 1, use_route = false, revision = 0

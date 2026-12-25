@@ -76,7 +76,8 @@ const ACTION_OPTIONS: Array<{
   {
     value: 'shadow',
     label: 'Shadow',
-    description: 'Let matching requests through and record that a deny rule would have refused them.',
+    description:
+      'Record that a deny rule would have refused matching requests. It changes no answer: what the policy refuses stays refused.',
   },
 ];
 
@@ -860,7 +861,7 @@ export function RuleEditor() {
 
               {caseGap ? <PathCaseWarning gap={caseGap} /> : null}
               {candidateRule.action === 'shadow' ? (
-                <ShadowWidensWarning refused={shadowRefused} />
+                <ShadowOnlyRecordsNote refused={shadowRefused} />
               ) : null}
               {unnamedTool ? (
                 <div className="alert warning" role="status">
@@ -907,7 +908,7 @@ export function RuleEditor() {
                   </h3>
                   <p>{plainEnglishRuleSummary(candidateRule)}</p>
                   {candidateRule.action === 'shadow' ? (
-                    <ShadowWidensWarning refused={shadowRefused} inline />
+                    <ShadowOnlyRecordsNote refused={shadowRefused} inline />
                   ) : null}
                   <p>
                     It takes effect on the next request. If this gateway requires a second
@@ -1490,8 +1491,8 @@ function generatedExpression(rule: PolicyRule): string {
 }
 
 /**
- * How many of the loaded past matches were refused. A shadow rule would have
- * let each of them through, so this is the access the rule opens.
+ * How many of the loaded past matches were refused. A shadow rule leaves each
+ * of them refused: it records and never opens access.
  */
 export function refusedSamples(samples: PolicyRulePreviewSample[]): number {
   return samples.filter(
@@ -1499,12 +1500,13 @@ export function refusedSamples(samples: PolicyRulePreviewSample[]): number {
   ).length;
 }
 
-function ShadowWidensWarning({ refused, inline = false }: { refused: number; inline?: boolean }) {
+function ShadowOnlyRecordsNote({ refused, inline = false }: { refused: number; inline?: boolean }) {
   const body = (
     <>
-      <strong>A shadow rule lets every request it matches through,</strong> including requests
-      the policy refuses today. Use it to rehearse a new block on traffic that is allowed now,
-      not on traffic that is already refused.
+      <strong>A shadow rule only records.</strong> A request it matches gets the answer it would
+      get without the rule: forwarded where the policy allows it, and marked as one a deny rule
+      would have refused. It never lets through a request the policy refuses, and a deny rule
+      below it still denies.
       {refused > 0 ? (
         <>
           {' '}
@@ -1513,7 +1515,7 @@ function ShadowWidensWarning({ refused, inline = false }: { refused: number; inl
               ? '1 past request shown under Historical matches was refused'
               : `${refused} past requests shown under Historical matches were refused`}
           </strong>{' '}
-          and would have been let through by this rule.
+          and would stay refused.
         </>
       ) : null}
     </>
@@ -1521,7 +1523,7 @@ function ShadowWidensWarning({ refused, inline = false }: { refused: number; inl
   return inline ? (
     <p>{body}</p>
   ) : (
-    <div className="alert warning" role="status">
+    <div className="alert info" role="status">
       {body}
     </div>
   );

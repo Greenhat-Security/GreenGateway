@@ -85,6 +85,16 @@ because the campaign builds and runs only the gateway's test binary
 ownership moves again, update the target, function hash and exact tests in the
 same reviewed change, remove the retired target, and remeasure.
 
+Shadow rules that only record (part of #44) changed `decide` and
+`evaluate_tool_with_facts`: a first-matching shadow rule no longer ends the
+rules, and the rest of the policy is asked what it answers without them. The
+two targets carry the new function hashes. `decide` no longer has an arm that
+turns a shadow rule into an effect, so the mutation that made that arm allow
+is replaced by `shadow-rule-opens-a-refused-request`, which lets a shadow rule
+stand over a refusal as it did before the change; the golden enforcement
+table (`enforced_and_shadowed_outcomes_match_the_golden_table`) is selected
+for it and kills it. The tool target keeps its three mutations and tests.
+
 Issue #420 (R5-13) closed the remaining gap in that coverage: the registry
 selected the tool, rate, host and egress predicates, but not the HTTP decision
 the RBAC middleware asks for every request it evaluates, and that policy tests,

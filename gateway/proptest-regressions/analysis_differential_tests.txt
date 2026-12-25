@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 13209d184b10a2a51b9e1ec56936c45ae1262cb6e9b15f027609221241dec235 # shrinks to rules = [Object {"action": String("shadow"), "dispatch": Object {"kind": String("route"), "route_id": String("other")}, "enabled": Bool(true), "methods": Array [], "path": String("/api/**"), "principal": Object {"auth_methods": Array [String("service_token")], "issuers": Array [], "principal_ids": Array [], "roles": Array []}}], routes = [], roles = {}, method = "GET", template = "/api/items/{id}", dispatch = (None, Some("/api"), Some("pool:other"))

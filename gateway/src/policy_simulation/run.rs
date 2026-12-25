@@ -492,7 +492,7 @@ fn evaluate_case(
                         &stages,
                         indeterminate,
                         stage_name,
-                        |stage| stage_view(policy, stage),
+                        |stage| http_stage_view(policy, stage, &stages),
                     )
                 });
             }
@@ -1027,9 +1027,39 @@ fn stage_name(stage: &HttpStage) -> &'static str {
         HttpStage::RequestHost(_) => "request_host",
         HttpStage::DirectRules(_) => "direct_rules",
         HttpStage::UpstreamBinding(_) => "upstream_host_binding",
+        // Not a step of its own: it is shown inside `direct_rules`.
+        HttpStage::EnforcedRules(_) => "enforced_rules",
         HttpStage::Routes(_) => "routes",
         HttpStage::HostPolicyRequired | HttpStage::Default(_) => "default",
     }
+}
+
+/// [`stage_view`], with what a first-matching shadow rule left to decide.
+///
+/// A shadow rule never opens access, so the policy is also asked what it
+/// answers without its shadow rules. The `direct_rules` step that names a
+/// shadow says so with `observes_only`, and names under `next_rule` the
+/// first rule that is not a shadow: absent when there is none and the routes
+/// and the default were asked, or when a selected upstream narrowed the
+/// rules to denies, which the next step shows.
+fn http_stage_view(policy: &SimulatedPolicy, stage: &HttpStage, stages: &[HttpStage]) -> Value {
+    let mut view = stage_view(policy, stage);
+    if let HttpStage::DirectRules(Some(direct)) = stage {
+        if direct.action == DirectAction::Shadow {
+            view["observes_only"] = json!(true);
+            let enforced = stages.iter().find_map(|stage| match stage {
+                HttpStage::EnforcedRules(enforced) => *enforced,
+                _ => None,
+            });
+            if let Some(enforced) = enforced {
+                view["next_rule"] = json!({
+                    "element": rule_view(policy, enforced.rule),
+                    "action": action_code(&enforced.action),
+                });
+            }
+        }
+    }
+    view
 }
 
 fn stage_view(policy: &SimulatedPolicy, stage: &HttpStage) -> Value {
@@ -1072,6 +1102,13 @@ fn stage_view(policy: &SimulatedPolicy, stage: &HttpStage) -> Value {
             "status": "matched",
             "deny_only": true,
             "element": rule_view(policy, *rule),
+        }),
+        HttpStage::EnforcedRules(None) => json!({ "stage": name, "status": "no_match" }),
+        HttpStage::EnforcedRules(Some(direct)) => json!({
+            "stage": name,
+            "status": "matched",
+            "element": rule_view(policy, direct.rule),
+            "action": action_code(&direct.action),
         }),
         HttpStage::Routes(None) => json!({ "stage": name, "status": "no_match" }),
         HttpStage::Routes(Some(route)) => json!({
@@ -1139,6 +1176,22 @@ fn tool_stage_view(policy: &SimulatedPolicy, stage: &ToolStage, rendered: bool) 
             "element": rule_view(policy, direct.rule),
             "action": action_code(&direct.action),
         }),
+        ToolStage::Rules(ToolRules::Observed { shadow, decided }) => {
+            let mut view = json!({
+                "stage": name,
+                "status": "matched",
+                "element": rule_view(policy, *shadow),
+                "action": "shadow",
+                "observes_only": true,
+            });
+            if let Some(decided) = decided {
+                view["next_rule"] = json!({
+                    "element": rule_view(policy, decided.rule),
+                    "action": action_code(&decided.action),
+                });
+            }
+            view
+        }
         ToolStage::Rules(ToolRules::Undetermined) => json!({
             "stage": name,
             "status": "unknown",

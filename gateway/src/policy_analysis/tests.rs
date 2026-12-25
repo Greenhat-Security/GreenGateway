@@ -323,15 +323,20 @@ fn an_allow_for_every_caller_on_every_path_is_reported_with_a_delete_patch() {
     );
 }
 
+/// A shadow rule records and never opens access, so the broadest one grants
+/// nothing and is not a finding.
 #[test]
-fn a_shadow_for_every_caller_on_every_path_is_reported() {
+fn a_shadow_for_every_caller_on_every_path_is_not_a_broad_grant() {
     let outcome = run(&policy(base(
         json!([{ "methods": ["GET"], "path": "/**", "action": "shadow" }]),
         json!([]),
     )));
-    let finding = only(&outcome, FindingCode::BroadUnconstrainedShadow);
-    assert_eq!(finding.severity, Severity::High);
-    assert_eq!(finding.details["all_methods"], json!(false));
+    assert!(outcome.findings.iter().all(|finding| !matches!(
+        finding.code,
+        FindingCode::BroadUnconstrainedShadow
+            | FindingCode::BroadUnconstrainedAllow
+            | FindingCode::BroadPathGrant
+    )));
 }
 
 #[test]
@@ -609,6 +614,42 @@ fn rules_an_earlier_rule_does_not_fully_cover_are_not_reported_as_covered() {
             "{earlier} / {later}: {codes:?}",
         );
     }
+}
+
+#[test]
+fn a_catch_all_shadow_rule_does_not_mask_the_default() {
+    let mut document = base(
+        json!([{ "id": "watch-all", "path": "/**", "action": "shadow" }]),
+        json!([]),
+    );
+    document["default_action"] = json!("deny");
+    document["enforcement_mode"] = json!("shadow");
+    let outcome = run(&policy(document));
+    let finding = only(&outcome, FindingCode::GlobalShadowEnforcement);
+    assert_eq!(finding.details["default_softened"], json!(true));
+    assert_eq!(
+        finding.patch.as_ref().map(|patch| patch.access_effect),
+        Some(AccessEffect::Narrowing),
+        "enforcing the policy blocks what the default denies below the shadow rule"
+    );
+}
+
+#[test]
+fn a_deny_below_a_broader_shadow_rule_still_decides_and_is_not_reported() {
+    let mut document = base(
+        json!([
+            { "id": "watch-api", "path": "/api/**", "action": "shadow" },
+            { "id": "private-deny", "path": "/api/private/**", "action": "deny" }
+        ]),
+        json!([]),
+    );
+    document["schema_version"] = json!("1.0.0");
+    let outcome = run(&policy(document));
+    assert!(
+        !codes(&outcome).contains(&"rule_partially_shadowed"),
+        "a shadow rule only records, so the deny below it decides: {:?}",
+        codes(&outcome)
+    );
 }
 
 #[test]
@@ -2251,7 +2292,7 @@ fn the_published_schema_agrees_with_the_parser_and_admits_every_patch() {
     let validator = jsonschema::validator_for(&schema).expect("the schema compiles");
     let mut document = base(
         json!([
-            { "path": "/**", "action": "shadow" },
+            { "path": "/**", "action": "allow" },
             { "path": "/api/admin", "action": "deny" }
         ]),
         json!([

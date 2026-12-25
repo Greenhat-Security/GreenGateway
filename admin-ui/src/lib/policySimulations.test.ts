@@ -151,6 +151,29 @@ describe('policy simulation client', () => {
     expect(projectSimulationResult(rate)).toBeNull();
   });
 
+  it('keeps the rule that decides below a shadow rule', () => {
+    const body = simulationResult();
+    (body.cases[0].results[0].candidate as Record<string, unknown>).stages = [
+      {
+        stage: 'direct_rules',
+        status: 'matched',
+        element: { kind: 'rule', position: 0, id: 'watch-orders', action: 'shadow' },
+        action: 'shadow',
+        observes_only: true,
+        next_rule: {
+          element: { kind: 'rule', position: 2, id: 'allow-orders', action: 'allow' },
+          action: 'allow',
+        },
+      },
+    ];
+    const stage = projectSimulationResult(body)!.cases[0].results[0].candidate.stages![0];
+    expect(stage.observes_only).toBe(true);
+    expect(stage.next_rule).toMatchObject({
+      element: { kind: 'rule', position: 2, id: 'allow-orders' },
+      action: 'allow',
+    });
+  });
+
   it('does not count a simulation as a live policy change', async () => {
     const events: AdminSessionEvent[] = [];
     const unsubscribe = subscribeAdminSession((event) => events.push(event));

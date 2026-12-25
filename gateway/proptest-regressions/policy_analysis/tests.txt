@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 78bc32c6f5a4da441121750eee1c9202ac1ef969d4affef17b7830408c64d458 # shrinks to document = Object {"default_action": String("allow"), "enforcement_mode": String("enforce"), "roles": Object {"r1": Object {"permissions": Array [String("p1")]}, "r2": Object {"issuers": Array [String("i1")], "permissions": Array [String("p2")]}}, "routes": Array [], "rules": Array [Object {"action": String("shadow"), "principal": Object {}, "tool_name": String("t2")}, Object {"action": String("allow"), "principal": Object {}, "tool_name": String("t2")}], "schema_version": String("0.1.0"), "tools": Object {"t1": Object {}, "t2": Object {"allowed_roles": Array [String("r1")]}}}
+cc 6f8b39ec66aed99314f11dc5bba6c639ffaad496152055fc0551f18b61756cb8 # shrinks to a shadow-mode policy whose only rule is a catch-all shadow rule

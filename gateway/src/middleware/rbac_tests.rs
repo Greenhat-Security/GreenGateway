@@ -1094,7 +1094,7 @@ async fn direct_deny_rule_takes_precedence_over_route_allow() {
 async fn direct_shadow_rule_emits_would_deny_and_forwards() {
     let (state, capture) = test_state(
         test_policy_with_rules(
-            DefaultAction::Deny,
+            DefaultAction::Allow,
             &[],
             &[],
             &[direct_rule(
@@ -1136,8 +1136,92 @@ async fn direct_shadow_rule_emits_would_deny_and_forwards() {
         .any(|event| event.event_type == AUTHZ_DENIED));
 }
 
+/// A shadow rule observes and never opens access: on a path the policy
+/// refuses without it, the refusal stands and the rule is recorded beside it.
 #[tokio::test]
-async fn first_matching_direct_rule_wins_and_records_only_first_id() {
+async fn a_shadow_rule_does_not_let_through_what_the_policy_denies_by_default() {
+    let (state, capture) = test_state(
+        test_policy_with_rules(
+            DefaultAction::Deny,
+            &[],
+            &[],
+            &[direct_rule(
+                Some("shadow-admin-direct"),
+                &["GET"],
+                "/admin/**",
+                RuleAction::Shadow,
+            )],
+        ),
+        &[],
+    );
+
+    let response = test_router(state, None)
+        .oneshot(request(Method::GET, "/admin/report"))
+        .await
+        .expect("request should complete");
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let decision = response
+        .extensions()
+        .get::<PolicyDecision>()
+        .expect("policy decision should be attached");
+    assert_eq!(decision.outcome, PolicyDecisionOutcome::Denied);
+    assert_eq!(decision.reason, "default_deny");
+    assert!(decision.matched_rule_id.is_none());
+
+    let observed = captured_event(&capture, AUTHZ_WOULD_DENY).await;
+    assert_eq!(
+        observed.payload["matched_rule_id"],
+        json!("shadow-admin-direct")
+    );
+    let denied = captured_event(&capture, AUTHZ_DENIED).await;
+    assert_eq!(denied.payload["reason"], json!("default_deny"));
+}
+
+/// A shadow rule above a deny does not keep the deny from deciding.
+#[tokio::test]
+async fn a_deny_below_a_shadow_rule_still_denies_and_both_are_recorded() {
+    let (state, capture) = test_state(
+        test_policy_with_rules(
+            DefaultAction::Allow,
+            &[],
+            &[],
+            &[
+                direct_rule(
+                    Some("first-shadow"),
+                    &["GET"],
+                    "/admin/**",
+                    RuleAction::Shadow,
+                ),
+                direct_rule(Some("second-deny"), &["GET"], "/admin/**", RuleAction::Deny),
+            ],
+        ),
+        &[],
+    );
+
+    let response = test_router(state, None)
+        .oneshot(request(Method::GET, "/admin/settings"))
+        .await
+        .expect("request should complete");
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let decision = response
+        .extensions()
+        .get::<PolicyDecision>()
+        .expect("policy decision should be attached");
+    assert_eq!(decision.outcome, PolicyDecisionOutcome::Denied);
+    assert_eq!(decision.matched_rule_id.as_deref(), Some("second-deny"));
+
+    let observed = captured_event(&capture, AUTHZ_WOULD_DENY).await;
+    assert_eq!(observed.payload["matched_rule_id"], json!("first-shadow"));
+    let denied = captured_event(&capture, AUTHZ_DENIED).await;
+    assert_eq!(denied.payload["matched_rule_id"], json!("second-deny"));
+}
+
+/// Source order still decides among the rules that enforce, and a shadow
+/// rule above an allow stands: the request is forwarded either way.
+#[tokio::test]
+async fn a_shadow_rule_above_an_allow_is_the_recorded_decision() {
     let (state, capture) = test_state(
         test_policy_with_rules(
             DefaultAction::Deny,
@@ -1150,7 +1234,12 @@ async fn first_matching_direct_rule_wins_and_records_only_first_id() {
                     "/admin/**",
                     RuleAction::Shadow,
                 ),
-                direct_rule(Some("second-deny"), &["GET"], "/admin/**", RuleAction::Deny),
+                direct_rule(
+                    Some("second-allow"),
+                    &["GET"],
+                    "/admin/**",
+                    RuleAction::Allow,
+                ),
             ],
         ),
         &[],
@@ -1174,7 +1263,7 @@ async fn first_matching_direct_rule_wins_and_records_only_first_id() {
     assert!(!capture
         .events()
         .iter()
-        .any(|event| event.payload["matched_rule_id"] == json!("second-deny")));
+        .any(|event| event.payload["matched_rule_id"] == json!("second-allow")));
     assert!(!capture
         .events()
         .iter()
@@ -3278,13 +3367,17 @@ async fn evaluating_a_policy_emits_no_audit_events() {
         &[("reader", &["data:read"])],
         &[route(&["GET"], "/data", "data:read")],
         // Scoped to its own prefix, so it observes without shadowing the route
-        // the allow case needs.
-        &[direct_rule(
-            Some("shadowed"),
-            &["GET"],
-            "/shadow/**",
-            RuleAction::Shadow,
-        )],
+        // the allow case needs. The allow below it is what lets the request
+        // through: a shadow rule alone leaves the default's refusal standing.
+        &[
+            direct_rule(Some("shadowed"), &["GET"], "/shadow/**", RuleAction::Shadow),
+            direct_rule(
+                Some("shadowed-allow"),
+                &["GET"],
+                "/shadow/**",
+                RuleAction::Allow,
+            ),
+        ],
     );
     policy.rate_limits = vec![crate::rbac::policy::RateLimitRule {
         id: None,
