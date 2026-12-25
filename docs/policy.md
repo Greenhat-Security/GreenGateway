@@ -18,7 +18,7 @@ Use **routes** for the normal case and **rules** for exceptions. A permission is
 
 The gateway goes from top to bottom and stops at the first match:
 
-1. **Rules**, in order. The first enabled rule that matches allows or denies the request. A `shadow` rule records what it would have denied and forwards the request.
+1. **Rules**, in order. The first enabled rule that matches allows or denies the request. A `shadow` rule decides nothing: it records what it would have denied, and the gateway reads on.
 2. **Routes**, in order. The first route that matches the path and method names the permission. A caller whose role has it is allowed. Anyone else is denied.
 3. **The default action.**
 
@@ -43,6 +43,21 @@ Block one path for one role, whatever its permissions are:
 }
 ```
 
+Say what a rule is for and who owns it. This needs `"schema_version": "1.0.0"`, and never changes what the rule does. The [quick start policy](../dev/quickstart/policy.json) has two such rules:
+
+```json
+{
+  "id": "deny-order-export",
+  "metadata": {
+    "name": "No bulk export of orders",
+    "description": "The full export holds customer data.",
+    "owner": "Security team"
+  },
+  "path": "/orders/export",
+  "action": "deny"
+}
+```
+
 Allow a tool to two roles:
 
 ```json
@@ -53,11 +68,11 @@ In a rule's path, `*` stands for one segment, `**` for any number of segments, a
 
 ## Things that surprise people
 
-- **Letter case matters.** A deny rule for `/admin` does not match `/Admin`. If your API ignores case, set the default to `deny` instead of relying on deny rules.
+- **Letter case matters.** A deny rule for `/admin` does not match `/Admin`. If your API ignores case, turn on **Ignore upper and lower case** in the rule editor, or add `"case_insensitive": true` to the rule (after 2.0.0-rc.3). Setting the default to `deny` is still the safer choice.
 - **A role name must match exactly.** `Admin` from your identity provider is not `admin` in the policy.
 - **MCP needs two grants.** The caller needs the permission of the `/mcp` route and must be allowed for the tool.
 - **A tool the policy does not name does not exist** for callers. Name every tool you publish under `tools`.
-- **A shadow rule lets the request through,** even one that a route would refuse. Use it to try a new block on traffic that is allowed today, not on traffic that is already blocked.
+- **A shadow rule only records** (after 2.0.0-rc.3). A request that the rest of the policy refuses is still refused. In 2.0.0-rc.3 and earlier, a shadow rule let such a request through, so check your shadow rules [before you upgrade](upgrade.md#shadow-rules-after-200-rc3).
 - **Shadow mode covers HTTP routes and rules only.** With `enforcement_mode` set to `shadow`, a tool call that `allowed_roles` refuses is still refused, and so is an admin action without its permission.
 - **HTTP rules see tool calls too.** When a tool calls an HTTP API, rules also check the method and path it calls. They don't for tools of another MCP server. Write a `tool_name` rule for those.
 

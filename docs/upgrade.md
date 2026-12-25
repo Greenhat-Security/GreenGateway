@@ -56,6 +56,12 @@ Restore the copy even if the old version seems to start without it. An older ver
 
 The audit events recorded after the upgrade are in the folder that ends in `-failed`. Keep that folder.
 
+## Shadow rules after 2.0.0-rc.3
+
+In 2.0.0-rc.3 and earlier, a shadow rule let through every request it matched first, even one that a route, a later deny rule or the default would refuse. The next release only records, so those requests are refused.
+
+Before you upgrade, look at each shadow rule on the **Rules** page. If callers depend on the traffic it matches, make sure a route or an `allow` rule lets them in. In a cluster, replicas on the old and the new version answer such a request differently until all of them are upgraded.
+
 ## A cluster
 
 What you can do depends on whether the release changes the database. The changelog says so.

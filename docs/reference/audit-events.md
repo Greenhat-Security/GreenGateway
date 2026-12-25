@@ -23,7 +23,7 @@ The fields inside `payload`, for the events most teams parse. The fields around 
 | --- | --- |
 | `authz.allowed` | `method`, `path`, `path_prefix`: the route that matched. `permission`: the one it needed |
 | `authz.denied` | `method`, `path`, `reason`. A route adds `path_prefix` and `permission`. A rule adds `matched_rule_id` |
-| `authz.would_deny` | The same as `authz.denied`. The request was let through |
+| `authz.would_deny` | The same as `authz.denied`. The request was let through, unless an `authz.denied` with the same `request_id` follows |
 
 When the request comes from a tool, a denial also has `tool_name` and `invocation_source`, which is `mcp` for an agent.
 
@@ -67,6 +67,37 @@ A tool call makes more than one of these events with the same `request_id`: one 
 | `policy.file_reloaded` | `policy_file`, `trigger`, `outcome`, `previous_etag`, `etag`, `policy_id`, `default_action`, and the number of `roles`, `routes` and `rules`. After 2.0.0-rc.3 also `previous_default_action`, `previous_roles`, `previous_routes` and `previous_rules` |
 | `policy.file_reload_failed` | `policy_file`, `trigger`, `outcome`, `reason` |
 | `policy.approval_requested`, `policy.approval_approved`, `policy.approval_rejected`, `policy.approval_withdrawn` | `approval_id`, `action`: such as `rule_deleted`. `requested_by`, `base_etag`, `candidate_etag` |
+
+### What a policy change did
+
+After 2.0.0-rc.3, `policy.changed` and `policy.file_reloaded` also hold `changes`. It says how much of each section changed, and names rules and routes by their `id`. It never holds a role, permission, path or host. To see those, open **History**.
+
+```json
+"changes": {
+  "rules": {
+    "added": 0, "removed": 0, "changed": 1, "added_ids": [], "removed_ids": [],
+    "changed_rules": [{ "id": "block-vault", "changed_fields": ["enabled"] }]
+  },
+  "access_changes": [{ "code": "deny_rule_no_longer_denies", "count": 1 }]
+}
+```
+
+**Alert on `access_changes`.** It lists each way the change can let more through, and is empty when the gateway can tell that the change only tightens:
+
+| Code | What happened |
+| --- | --- |
+| `default_action_allows` | Requests that nothing matches are now allowed |
+| `enforcement_only_reports`, `route_only_reports` | The policy, or a route, now records refusals and lets the requests through |
+| `role_granted_every_permission` | A role got `*` |
+| `role_added`, `role_gained_permissions`, `role_open_to_more_callers` | A role is new, has more permissions, or accepts more issuers or sign-in methods |
+| `deny_rule_no_longer_denies` | A deny rule was removed, switched off or turned into another action |
+| `deny_rule_matches_differently`, `allow_or_shadow_rule_added_or_widened`, `rules_reordered` | A rule changed in a way that may let other requests through |
+| `route_added`, `route_permission_changed`, `route_matches_differently`, `routes_reordered` | A route is new, asks for another permission, matches other requests, or is read in another order |
+| `tool_open_to_any_role` | Any role may call a tool |
+| `tool_made_callable`, `tool_callable_by_more_roles` | A tool is new or switched on, or more roles may call it |
+| `identity_mappings_changed`, `egress_changed` | The rules that give people roles, or the hosts the gateway may call, changed in any way |
+
+`sections_without_detail` names other sections that changed: `identity_mappings`, `egress` and `rate_limits`. Compare those in **History**. A list stops at 50 entries, and then `truncated` is `true`.
 
 The person who did it is the event's `actor`. The two reload events have none, because the change was made on the host.
 
