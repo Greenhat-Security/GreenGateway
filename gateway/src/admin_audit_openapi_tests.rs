@@ -469,12 +469,20 @@ async fn the_audit_integrity_check_matches_its_schema() {
     let (audit_log, sender) = test_audit_log_with_broadcast();
     let mut emitted = sender.subscribe();
     let recorder = PrometheusBuilder::new().build_recorder();
-    let router = app(chained, recorder.handle(), audit_log, sender).expect("app should build");
+    let router =
+        app(chained, recorder.handle(), audit_log, sender.clone()).expect("app should build");
     let integrity_failures = |emitted: &mut tokio::sync::broadcast::Receiver<audit::AuditEvent>| {
         let mut failures = Vec::new();
-        while let Ok(event) = emitted.try_recv() {
-            if event.event_type == audit::event::AUDIT_INTEGRITY_FAILED {
-                failures.push(event);
+        loop {
+            match emitted.try_recv() {
+                Ok(event) if event.event_type == audit::event::AUDIT_INTEGRITY_FAILED => {
+                    failures.push(event);
+                }
+                Ok(_) => {}
+                // A receiver that fell behind is told so once and then reads
+                // on from the oldest event the channel still holds.
+                Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(_) => break,
             }
         }
         failures
@@ -502,6 +510,9 @@ async fn the_audit_integrity_check_matches_its_schema() {
         )
         .expect("the event is edited");
     drop(connection);
+    // A receiver of its own, so that nothing emitted before this request can
+    // crowd the record out of the channel.
+    let mut emitted = sender.subscribe();
     let (status, body) = audit_integrity(&router, "audit-reader").await;
     assert_eq!(status, StatusCode::OK);
     assert_valid(&validator, &body, "a chain that does not hold");
