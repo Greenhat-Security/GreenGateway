@@ -5,12 +5,37 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { clearMemoryToken, setMemoryToken } from '../lib/auth';
 import type { PolicyDocument } from '../lib/policy';
-import { PolicyHistoryView } from './PolicyHistoryView';
+import { PolicyHistoryView, policyHistoryCsv } from './PolicyHistoryView';
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   clearMemoryToken();
+});
+
+describe('policyHistoryCsv', () => {
+  it('writes one row per version with who asked and who approved', () => {
+    const lines = policyHistoryCsv([
+      {
+        version: 3,
+        actor: 'bob',
+        created_at: '2026-12-01T10:00:00Z',
+        diff_summary: {
+          action: 'policy_approval_published',
+          requested_by: { issuer: 'https://id.example.test', subject: 'alice' },
+          approved_by: { issuer: 'https://id.example.test', subject: 'bob' },
+          approved_at: '2026-12-01T09:59:00Z',
+        },
+      },
+      { version: 2, actor: 'alice', created_at: '2026-11-30T10:00:00Z', diff_summary: { action: 'rules_reordered', new_order: [] } },
+    ])
+      .trimEnd()
+      .split('\r\n');
+    expect(lines[0]).toBe('version,published_at,published_by,change,requested_by,approved_by,approved_at');
+    expect(lines[1]).toContain('3,2026-12-01T10:00:00Z,bob,');
+    expect(lines[1]).toContain(',alice,bob,2026-12-01T09:59:00Z');
+    expect(lines[2]).toBe('2,2026-11-30T10:00:00Z,alice,Rules reordered,,,');
+  });
 });
 
 describe('PolicyHistoryView', () => {

@@ -155,6 +155,7 @@
         "operation": {
           "enum": [
             "imported_from_standalone",
+            "policy_approval_published",
             "policy_draft_published",
             "policy_replaced",
             "policy_rolled_back",
@@ -186,7 +187,29 @@
           }
         },
         "rollback_target_version": { "type": "integer", "minimum": 0 },
-        "rule_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+        "rule_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "second_approval": {
+          "description": "Present when one person asked for the change and another approved it (operation policy_approval_published). Names neither.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requested_operation": {
+              "enum": [
+                "imported_from_standalone",
+                "policy_approval_published",
+                "policy_draft_published",
+                "policy_replaced",
+                "policy_rolled_back",
+                "rule_created",
+                "rule_deleted",
+                "rule_updated",
+                "rules_reordered"
+              ]
+            },
+            "approved_at": { "type": "string" },
+            "approved_by_another_person": { "type": "boolean" }
+          }
+        }
       }
     },
     "draft": {

@@ -51,7 +51,7 @@ export function TokensView() {
   const canWriteTokens = !writeRejected && hasAdminPermission(capabilities, TOKEN_WRITE_PERMISSION);
   const [nameDraft, setNameDraft] = useState('');
   const [scopeDraft, setScopeDraft] = useState('');
-  const [expiresDate, setExpiresDate] = useState('');
+  const [expiresDate, setExpiresDate] = useState(defaultExpiryDate);
   const [isCreating, setIsCreating] = useState(false);
   const [mutatingTokenId, setMutatingTokenId] = useState<string | null>(null);
   const [confirmingRevokeId, setConfirmingRevokeId] = useState<string | null>(
@@ -204,7 +204,7 @@ export function TokensView() {
       setOneTimeToken(created);
       setNameDraft('');
       setScopeDraft('');
-      setExpiresDate('');
+      setExpiresDate(defaultExpiryDate());
     } catch (error) {
       handleMutationError(error);
     } finally {
@@ -363,7 +363,7 @@ export function TokensView() {
               />
             </label>
             <label htmlFor="token-expires-at">
-              Expires at (optional)
+              Expires on
               <input
                 id="token-expires-at"
                 type="date"
@@ -392,6 +392,11 @@ export function TokensView() {
             <p className="rule-hint" role="status">
               No expiry date is set, so this token works until someone revokes it. Set a date
               for anything that is not meant to be permanent.
+            </p>
+          ) : expiresDate === defaultExpiryDate() ? (
+            <p className="rule-hint">
+              The date starts at {DEFAULT_TOKEN_DAYS} days from today. Change it, or clear it for a
+              token that never expires.
             </p>
           ) : null}
           <div className="form-actions">
@@ -803,6 +808,13 @@ function normalizeScopes(value: string): string[] {
         .filter(Boolean),
     ),
   );
+}
+
+const DEFAULT_TOKEN_DAYS = 90;
+
+/** The date a new token expires on unless its maker says otherwise. */
+function defaultExpiryDate(): string {
+  return new Date(Date.now() + DEFAULT_TOKEN_DAYS * 86_400_000).toISOString().slice(0, 10);
 }
 
 function expiresDateToRfc3339(value: string): string | undefined | null {

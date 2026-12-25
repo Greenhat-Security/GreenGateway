@@ -2299,6 +2299,37 @@ async fn required_authority_evidence_refuses_a_policy_file_reload_and_keeps_the_
 /// `policy.changed` record, so the reload itself is audited: once per real
 /// change with both ETags, never for a reload that finds the file already
 /// live, and with a failure record when the file is refused.
+#[test]
+fn policy_file_reloads_are_counted_by_outcome() {
+    let recorder = crate::audit::sink::tests::CountingRecorder::default();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    ::metrics::with_local_recorder(&recorder, || {
+        runtime.block_on(async {
+            let file = TempPolicyFile::new(&default_policy_document("deny"));
+            let initial = Policy::from_file(file.path()).expect("initial policy parses");
+            let (state, _capture) = test_state(initial, &[]);
+            assert!(reload_policy_file_if_admitted(&state, file.path(), None, "signal").await);
+            file.write(&default_policy_document("allow"));
+            assert!(reload_policy_file_if_admitted(&state, file.path(), None, "signal").await);
+            file.write("{ not a policy");
+            assert!(!reload_policy_file_if_admitted(&state, file.path(), None, "signal").await);
+        });
+    });
+    let count = |outcome| {
+        recorder.count(
+            crate::metrics::POLICY_FILE_RELOADS_TOTAL,
+            &[("outcome", outcome)],
+        )
+    };
+    assert_eq!(
+        (count("unchanged"), count("applied"), count("failed")),
+        (1, 1, 1)
+    );
+}
+
 #[tokio::test]
 async fn a_policy_file_reload_that_changes_the_live_policy_is_audited() {
     let file = TempPolicyFile::new(&default_policy_document("deny"));

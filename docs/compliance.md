@@ -50,8 +50,9 @@ POLICY_APPROVAL_REQUIRED=true docker compose -f docker-compose.quickstart.yml ru
 | Who changed it and when | **Logs**, event type `policy.changed` |
 | Who asked for a change and who approved it | The `approval` part of the same event |
 | Refused requests in a period | **Logs**, event type `authz.denied`, then **Export** |
-| What each version changed, and who approved it | **History**, after 2.0.0-rc.3 |
-| What each role may do, for an access review | **Roles**, then **Download as CSV**, after 2.0.0-rc.3 |
+| What each version changed, and who approved it | **History**, after 2.0.0-rc.3. It downloads as CSV |
+| Whether a second approver is required, how long events are kept and whether the log is tamper-evident | **Status**, under **Change control and audit**, after 2.0.0-rc.3 |
+| What each role may do, for an access review | **Roles**, then **Download as CSV**, after 2.0.0-rc.3. It includes MCP tools, and roles that only a rule or a tool names |
 | Who has used the gateway, and with which roles | **Identities**. After 2.0.0-rc.3, it shows the roles each one had on its latest logged request, and downloads as CSV |
 | Service tokens and their scopes | **Tokens**. After 2.0.0-rc.3, it downloads as CSV |
 | Changes made directly to the policy file | **History**, after 2.0.0-rc.3 |

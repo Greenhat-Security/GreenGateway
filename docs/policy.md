@@ -74,6 +74,7 @@ In a rule's path, `*` stands for one segment, `**` for any number of segments, a
 - **A role name must match exactly.** `Admin` from your identity provider is not `admin` in the policy.
 - **MCP needs two grants.** The caller needs the permission of the `/mcp` route and must be allowed for the tool.
 - **A tool the policy does not name does not exist** for callers. Name every tool you publish under `tools`.
+- **A rule can't open a tool to a role the tool leaves out.** The tool's `allowed_roles` always applies. Add the role there. After 2.0.0-rc.3 the rule editor warns you.
 - **A shadow rule only records** (after 2.0.0-rc.3). A request that the rest of the policy refuses is still refused. In 2.0.0-rc.3 and earlier, a shadow rule let such a request through, so check your shadow rules [before you upgrade](upgrade.md#shadow-rules-after-200-rc3).
 - **Shadow mode covers HTTP routes and rules only.** With `enforcement_mode` set to `shadow`, a tool call that `allowed_roles` refuses is still refused, and so is an admin action without its permission.
 - **HTTP rules see tool calls too.** When a tool calls an HTTP API, rules also check the method and path it calls. They don't for tools of another MCP server. Write a `tool_name` rule for those.

@@ -161,7 +161,7 @@ A refused **connection** is a plain HTTP error. A refused **tool call** is HTTP 
 
 | You get | It means | What to do |
 | --- | --- | --- |
-| HTTP `401` | The token is missing, expired, or not made out to `/mcp` | Get a new token. The `WWW-Authenticate` header says where the gateway's OAuth metadata is |
+| HTTP `401` | The token is missing, expired, or not made out to `/mcp` | Get a new token. The `WWW-Authenticate` header says where the gateway's OAuth metadata is and, after 2.0.0-rc.3, which scope to ask for |
 | HTTP `403` | The role may not use `/mcp` at all. If only `GET` is refused, see [below](#what-works-and-what-does-not) | Ask the gateway's administrator |
 | HTTP `405` to a `GET` | Expected. The gateway doesn't stream, so there is nothing to listen to | Nothing. Clients carry on with `POST` |
 | HTTP `406` | The `Accept` header lacks one of the two types | Send both |

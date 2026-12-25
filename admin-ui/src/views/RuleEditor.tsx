@@ -292,6 +292,25 @@ export function RuleEditor() {
     return known ? null : tool;
   }, [candidateRule, policy]);
 
+  // A tool's own `allowed_roles` decide first: a rule cannot let in a role the tool leaves out.
+  const toolRoles = useMemo(() => {
+    const tool = candidateRule.tool_name?.trim();
+    const named = policy?.tools;
+    if (!tool || typeof named !== 'object' || named === null || Array.isArray(named)) return null;
+    const entry = (named as Record<string, unknown>)[tool];
+    if (typeof entry !== 'object' || entry === null) return null;
+    const allowed = (entry as { allowed_roles?: unknown }).allowed_roles;
+    const roles = Array.isArray(allowed)
+      ? allowed.filter((role): role is string => typeof role === 'string')
+      : [];
+    const asked = candidateRule.action === 'allow' ? (candidateRule.principal?.roles ?? []) : [];
+    return {
+      tool,
+      roles,
+      leftOut: roles.length === 0 ? [] : asked.filter((role) => !roles.includes(role)),
+    };
+  }, [candidateRule, policy]);
+
   const matcherError = validateMatcher(form);
   const matcherValue =
     form.matcherType === 'tool' ? form.toolName.trim() : form.path.trim();
@@ -945,6 +964,22 @@ export function RuleEditor() {
                   <Link to="/policy/studio">Policy Studio</Link> with the roles that may call it;
                   a rule can then narrow who gets through.
                 </div>
+              ) : null}
+              {toolRoles && toolRoles.leftOut.length > 0 ? (
+                <div className="alert warning" role="status">
+                  <strong>
+                    This rule will not let {toolRoles.leftOut.join(', ')} call {toolRoles.tool}.
+                  </strong>{' '}
+                  The tool itself lists who may call it ({toolRoles.roles.join(', ')}), and a rule
+                  cannot add to that list. Add the role to the tool under <strong>Tools</strong> in{' '}
+                  <Link to="/policy/studio">Policy Studio</Link>.
+                </div>
+              ) : toolRoles ? (
+                <p className="rule-hint">
+                  {toolRoles.roles.length > 0
+                    ? `The tool ${toolRoles.tool} can be called by: ${toolRoles.roles.join(', ')}. A rule can narrow that, not widen it.`
+                    : `The tool ${toolRoles.tool} lists no roles of its own, so rules like this one and the policy’s default decide who may call it.`}
+                </p>
               ) : null}
 
               <RuleLogicSummary rule={candidateRule} />

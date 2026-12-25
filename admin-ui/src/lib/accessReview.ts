@@ -38,6 +38,10 @@ export type RoleAccess = {
   reach: RoleReach[];
   /** Allow rules are asked before routes, so they add to what routes open. */
   rules: RuleGrant[];
+  /** Enabled MCP tools whose own list of roles names this one. */
+  tools: string[];
+  /** Named by a rule or a tool only: the policy's `roles` does not define it. */
+  undeclared: boolean;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -68,8 +72,23 @@ export function roleAccess(policy: PolicyDocument): RoleAccess[] {
     };
     return [{ roles, grant }];
   });
-  return Object.entries(policy.roles ?? {})
-    .map(([role, value]) => {
+  const toolRoles = Object.entries(isRecord(policy.tools) ? policy.tools : {}).flatMap(
+    ([tool, value]) => {
+      if (!isRecord(value) || value.enabled === false || !Array.isArray(value.allowed_roles)) {
+        return [];
+      }
+      const roles = value.allowed_roles.filter((item): item is string => typeof item === 'string');
+      return [{ tool, roles }];
+    },
+  );
+  const declared: Record<string, unknown> = policy.roles ?? {};
+  // A role that only a rule or a tool names still decides who gets through.
+  const named = new Set<string>(Object.keys(declared));
+  for (const { roles } of allowRules) roles.forEach((role) => named.add(role));
+  for (const { roles } of toolRoles) roles.forEach((role) => named.add(role));
+  return [...named]
+    .map((role) => {
+      const value = declared[role];
       const permissions = isRecord(value) && Array.isArray(value.permissions)
         ? value.permissions.filter((item): item is string => typeof item === 'string')
         : [];
@@ -87,7 +106,11 @@ export function roleAccess(policy: PolicyDocument): RoleAccess[] {
       const rules = allowRules
         .filter(({ roles }) => roles.length === 0 || roles.includes(role))
         .map(({ grant }) => grant);
-      return { role, permissions, everything, reach, rules };
+      const tools = toolRoles
+        .filter(({ roles }) => roles.includes(role))
+        .map(({ tool }) => tool)
+        .sort();
+      return { role, permissions, everything, reach, rules, tools, undeclared: !(role in declared) };
     })
     .sort((a, b) => a.role.localeCompare(b.role));
 }
@@ -96,7 +119,10 @@ export function roleAccess(policy: PolicyDocument): RoleAccess[] {
 export function roleAccessCsv(access: RoleAccess[], exportedAt?: Date): string {
   const rows = [['role', 'granted_by', 'path_or_tool', 'methods', 'hosts', 'area', 'enforced']];
   for (const entry of access) {
-    if (entry.reach.length === 0 && entry.rules.length === 0) {
+    for (const tool of entry.tools) {
+      rows.push([entry.role, 'tool allowed_roles', `tool ${tool}`, 'ALL', 'ALL', 'MCP tool', 'yes']);
+    }
+    if (entry.reach.length === 0 && entry.rules.length === 0 && entry.tools.length === 0) {
       rows.push([entry.role, entry.permissions.join(' '), '', '', '', '', '']);
     }
     for (const grant of entry.rules) {

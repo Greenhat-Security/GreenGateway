@@ -1000,6 +1000,33 @@ describe('RuleEditor', () => {
     });
   });
 
+  it('warns when an allow rule names a role the tool itself leaves out', async () => {
+    const rule: PolicyRule = {
+      id: 'support-export',
+      methods: [],
+      tool_name: 'reports.export',
+      principal: { roles: ['support'], issuers: [], auth_methods: [], principal_ids: [] },
+      action: 'allow',
+    };
+    vi.stubGlobal(
+      'fetch',
+      policyBackedFetch(
+        policyFixture({
+          rules: [rule],
+          tools: { 'reports.export': { enabled: true, allowed_roles: ['admin'] } },
+        } as Partial<PolicyDocument>),
+        'W/"policy-1"',
+      ),
+    );
+
+    renderRuleEditor('/policy/rules/editor?rule_id=support-export');
+
+    expect(
+      await screen.findByText('This rule will not let support call reports.export.'),
+    ).toBeTruthy();
+    expect(screen.getByText(/lists who may call it \(admin\)/)).toBeTruthy();
+  });
+
   it('surfaces ETag conflicts as a policy refresh message', async () => {
     const fetchMock = policyBackedFetch(policyFixture(), 'W/"policy-1"', {
       createStatus: 412,

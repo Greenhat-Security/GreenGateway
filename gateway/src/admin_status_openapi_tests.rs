@@ -22,7 +22,7 @@ const STATUS_FAMILY_PATHS: [&str; 3] = [
 /// Every component schema this family adds. With `AdminError` and the
 /// `Cluster*` schemas they are all the document has, so no schema escapes
 /// a numeric table.
-const STATUS_FAMILY_SCHEMAS: [&str; 16] = [
+const STATUS_FAMILY_SCHEMAS: [&str; 17] = [
     "AdminStatus",
     "AdminStatusWithoutUpstream",
     "AdminStatusWithUpstream",
@@ -32,6 +32,7 @@ const STATUS_FAMILY_SCHEMAS: [&str; 16] = [
     "AdminStatusRateLimit",
     "AdminStatusEgress",
     "AdminStatusLifecycle",
+    "AdminStatusGovernance",
     "AdminStatusUpstream",
     "AdminStatusUpstreamPool",
     "AdminStatusUpstreamEndpoint",
@@ -503,6 +504,11 @@ fn status_numeric_fields() -> Vec<(&'static str, &'static str, NumericType)> {
             "nat64_prefixes_count",
             numeric(|egress: &EgressStatus| &egress.nat64_prefixes_count),
         ),
+        (
+            "AdminStatusGovernance",
+            "audit_retention_days",
+            numeric(|governance: &GovernanceStatus| &governance.audit_retention_days),
+        ),
     ];
     for field in ["minimum_healthy", "eligible_endpoints", "total_endpoints"] {
         fields.push((
@@ -929,4 +935,27 @@ async fn the_admin_openapi_capabilities_permissions_match_the_handler() {
     assert_eq!(nobody, json!({"permissions": []}));
 
     assert_eq!(listed, ADMIN_PERMISSIONS);
+}
+
+#[test]
+fn the_reported_audit_retention_is_that_of_the_store_in_use() {
+    let mut config = test_config(Vec::new());
+    config.audit_sqlite_retention_days = Some(30);
+    assert_eq!(
+        audit_retention_days_in_force(&config),
+        None,
+        "a single gateway with no audit store prunes nothing"
+    );
+
+    config.audit_sqlite_path = Some("/var/lib/greengateway/audit.sqlite".to_owned());
+    assert_eq!(audit_retention_days_in_force(&config), Some(30));
+    config.audit_sqlite_retention_days = Some(0);
+    assert_eq!(audit_retention_days_in_force(&config), None);
+
+    // Cluster mode keeps its audit in PostgreSQL and ignores the SQLite setting.
+    config.audit_sqlite_retention_days = Some(30);
+    config.state_backend = config::StateBackend::Postgres;
+    assert_eq!(audit_retention_days_in_force(&config), None);
+    config.audit_postgres_retention_days = Some(90);
+    assert_eq!(audit_retention_days_in_force(&config), Some(90));
 }

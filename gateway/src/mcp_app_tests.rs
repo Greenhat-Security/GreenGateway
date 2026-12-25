@@ -284,7 +284,7 @@ async fn mcp_cookieless_initialize_challenges_and_cookie_mutations_require_csrf(
                 || "Bearer".to_owned(),
                 |metadata| {
                     format!(
-                        "Bearer realm=\"mcp\", resource_metadata=\"{}\"",
+                        "Bearer realm=\"mcp\", scope=\"mcp:tools\", resource_metadata=\"{}\"",
                         metadata.metadata_url()
                     )
                 },
@@ -381,7 +381,7 @@ async fn mcp_unauthorized_challenge_includes_resource_metadata_for_prefixed_rout
     assert_eq!(
             response.headers().get(header::WWW_AUTHENTICATE),
             Some(&HeaderValue::from_static(
-                "Bearer realm=\"mcp\", resource_metadata=\"https://gateway.example.test/.well-known/oauth-protected-resource/base/mcp\""
+                "Bearer realm=\"mcp\", scope=\"mcp:tools\", resource_metadata=\"https://gateway.example.test/.well-known/oauth-protected-resource/base/mcp\""
             ))
         );
 }
@@ -414,7 +414,7 @@ async fn mcp_unauthorized_challenge_includes_resource_metadata_only_for_mcp() {
     assert_eq!(
             mcp_response.headers().get(header::WWW_AUTHENTICATE),
             Some(&HeaderValue::from_static(
-                "Bearer realm=\"mcp\", resource_metadata=\"https://gateway.example.test/.well-known/oauth-protected-resource/mcp\""
+                "Bearer realm=\"mcp\", scope=\"mcp:tools\", resource_metadata=\"https://gateway.example.test/.well-known/oauth-protected-resource/mcp\""
             ))
         );
 
@@ -464,7 +464,7 @@ async fn mcp_unauthorized_challenge_inserts_metadata_path_before_mcp_resource_pa
     assert_eq!(
             response.headers().get(header::WWW_AUTHENTICATE),
             Some(&HeaderValue::from_static(
-                "Bearer realm=\"mcp\", resource_metadata=\"https://gateway.example.test/.well-known/oauth-protected-resource/base/mcp\""
+                "Bearer realm=\"mcp\", scope=\"mcp:tools\", resource_metadata=\"https://gateway.example.test/.well-known/oauth-protected-resource/base/mcp\""
             ))
         );
 }

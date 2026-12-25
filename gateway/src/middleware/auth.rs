@@ -675,13 +675,16 @@ fn unauthorized_with_auth_outcome(
     response
 }
 
+/// The challenge names the scope the MCP resource asks for on every `401`,
+/// whatever was wrong with the credential, so it says nothing about the token.
 fn bearer_challenge(resource_metadata_url: Option<&str>) -> HeaderValue {
+    const MCP_SCOPE: &str = crate::auth::protected_resource::MCP_SCOPE;
     let Some(resource_metadata_url) = resource_metadata_url else {
         return HeaderValue::from_static("Bearer");
     };
 
     HeaderValue::from_str(&format!(
-        "Bearer realm=\"mcp\", resource_metadata=\"{resource_metadata_url}\""
+        "Bearer realm=\"mcp\", scope=\"{MCP_SCOPE}\", resource_metadata=\"{resource_metadata_url}\""
     ))
     .unwrap_or_else(|_| HeaderValue::from_static("Bearer"))
 }

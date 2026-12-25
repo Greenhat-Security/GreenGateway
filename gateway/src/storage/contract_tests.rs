@@ -178,6 +178,7 @@ async fn audit_event_store_contract(store: &dyn AuditEventStore) {
             reason: None,
             request_id: None,
             client_request_id: None,
+            source_ip: None,
             limit: 100,
             before_id: None,
         })
@@ -204,6 +205,7 @@ async fn audit_event_store_contract(store: &dyn AuditEventStore) {
             reason: None,
             request_id: None,
             client_request_id: None,
+            source_ip: None,
             limit: 100,
             before_id: None,
         })
@@ -353,6 +355,7 @@ async fn audit_request_id_filter_contract(store: &dyn AuditEventStore) {
     let mut filters = AuditQueryFilters {
         request_id: Some("gw/one+1=".to_owned()),
         client_request_id: None,
+        source_ip: None,
         ..query_filters(None, 10)
     };
     let page = store
@@ -400,6 +403,34 @@ async fn audit_request_id_filter_contract(store: &dyn AuditEventStore) {
         .await
         .expect("a caller's request ID should query");
     assert_eq!(event_ids(&page), ["request-id-sent"]);
+
+    // The client address is matched whole: no prefix of it finds the event.
+    let mut from_address = contract_event("request-from-address", "auth.failure", json!({}));
+    from_address.source_ip = "203.0.113.77".to_owned();
+    from_address.request_id = "gw/three".to_owned();
+    store
+        .insert_events(&[from_address])
+        .await
+        .expect("the address fixture should insert");
+    for (address, found) in [("203.0.113.77", true), ("203.0.113.7", false)] {
+        let filters = AuditQueryFilters {
+            source_ip: Some(address.to_owned()),
+            ..query_filters(None, 10)
+        };
+        let page = store
+            .query_events(&filters)
+            .await
+            .expect("a client address should query");
+        assert_eq!(
+            event_ids(&page),
+            if found {
+                vec!["request-from-address".to_owned()]
+            } else {
+                Vec::new()
+            },
+            "{address}"
+        );
+    }
 }
 
 async fn request_observation_contract(store: &dyn AuditEventStore) {
@@ -5825,6 +5856,7 @@ fn query_filters(before_id: Option<i64>, limit: usize) -> AuditQueryFilters {
         reason: None,
         request_id: None,
         client_request_id: None,
+        source_ip: None,
         limit,
         before_id,
     }
