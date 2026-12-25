@@ -80,6 +80,15 @@ async fn http_lane_matches_current_middleware_decisions_reasons_order_and_shadow
         for default in ["allow", "deny"] {
             for route_override in [None, Some("enforce"), Some("shadow")] {
                 for direct in [None, Some("allow"), Some("deny"), Some("shadow")] {
+                    // The frozen middleware keeps the semantics it was frozen
+                    // with, under which a first-matching shadow rule decided
+                    // the request and let it through. The kernel no longer
+                    // does (`HTTP_SEMANTICS_VERSION` v2), so the two are
+                    // compared wherever no shadow rule is involved, and the
+                    // live middleware is compared everywhere.
+                    if legacy && direct == Some("shadow") {
+                        continue;
+                    }
                     let mut first_route =
                         json!({"methods":[" get "],"path_prefix":"/data","permission":"read"});
                     if let Some(mode) = route_override {
@@ -215,6 +224,11 @@ async fn http_lane_matches_current_middleware_decisions_reasons_order_and_shadow
                                     }
                                 }
                                 assert!(result.complete);
+                                // A shadow rule that did not decide is
+                                // recorded before the verdict.
+                                if result.observation.is_some() {
+                                    expected_events.push("authz.would_deny");
+                                }
                                 expected_events.push(event);
                             }
                         }
@@ -609,6 +623,11 @@ async fn routing_lane_matches_current_middleware_for_host_bound_and_dispatch_sco
     const UPSTREAM: &str = "https://upstream.internal.test";
     for default in ["allow", "deny"] {
         for direct in [None, Some("allow"), Some("deny"), Some("shadow")] {
+            // The frozen middleware lets a first-matching shadow rule decide;
+            // the kernel no longer does. See the contextless matrix.
+            if legacy && direct == Some("shadow") {
+                continue;
+            }
             let mut value = json!({
                 "schema_version":"0.1.0","default_action":default,
                 "roles":{"reader":{"permissions":["read"]}},
@@ -1656,6 +1675,15 @@ async fn alias_lane_matches_current_middleware_including_its_two_precedence_orde
             // A deny on the canonical identity only.
             json!([{"id":"deny-canonical","path":"/mcp","action":"deny"}]),
         ] {
+            // The frozen middleware lets a first-matching shadow rule decide;
+            // the kernel no longer does. See the contextless matrix.
+            if legacy
+                && rules
+                    .as_array()
+                    .is_some_and(|rules| rules.iter().any(|rule| rule["action"] == "shadow"))
+            {
+                continue;
+            }
             let value = json!({
                 "schema_version":"0.1.0","default_action":default,
                 "roles":{
@@ -1785,6 +1813,9 @@ async fn alias_lane_matches_current_middleware_including_its_two_precedence_orde
                         }
                     }
                     assert!(result.complete, "{label}");
+                    if result.observation.is_some() {
+                        expected_events.push("authz.would_deny");
+                    }
                     expected_events.push(event);
                 }
             }

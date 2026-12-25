@@ -77,27 +77,33 @@ fn live(policy: &Policy) -> (RbacState, ToolRuntime, AuditLog, CaptureSink) {
     (state, runtime, audit, capture)
 }
 
+/// The audit events a rule decision makes: a shadow rule that matched before
+/// a deny that decided in its place is recorded first, then the verdict.
 fn expected_event(
     result: &ToolEvaluation,
     policy: &Policy,
     request_id: &str,
-) -> Option<(String, String, String)> {
+) -> Vec<(String, String, String)> {
+    let id = |index: usize| {
+        policy.rules[index]
+            .id
+            .clone()
+            .unwrap_or_else(|| index.to_string())
+    };
     let Some(RuleReference::Direct(index)) = result.matched() else {
-        return None;
+        return Vec::new();
     };
     let event = match result.effect() {
         PolicyEffect::Allow => "authz.allowed",
         PolicyEffect::Block => "authz.denied",
         PolicyEffect::Observe => "authz.would_deny",
     };
-    Some((
-        request_id.into(),
-        event.into(),
-        policy.rules[index]
-            .id
-            .clone()
-            .unwrap_or_else(|| index.to_string()),
-    ))
+    let mut events = Vec::new();
+    if let Some(RuleReference::Direct(shadow)) = result.observation() {
+        events.push((request_id.into(), "authz.would_deny".into(), id(shadow)));
+    }
+    events.push((request_id.into(), event.into(), id(index)));
+    events
 }
 
 async fn assert_audit(

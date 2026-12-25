@@ -142,7 +142,7 @@
       "function": "policy_eval::CompiledPolicy::evaluate_tool_with_facts",
       "start_marker": "    pub(crate) fn evaluate_tool_with_facts(",
       "end_marker": "\n    }\n",
-      "source_sha256": "79be339df340fd57a6a1e7be907f23a2a59bbfa7a205da42da5ef7fca0ac0194",
+      "source_sha256": "0f189dbd0370b47a7f2a3959d6cc064e8afd789678d47f25a1512b572fffff1b",
       "tests": [
         "policy_eval::tools::tests::a_disabled_entry_and_a_denying_tool_or_rendered_rule_each_block_on_their_own",
         "policy_eval::tools::tests::rendered_http_accepts_valid_segment_escapes_and_rejects_malformed_escapes"
@@ -275,12 +275,13 @@
       "function": "policy_eval::CompiledPolicy::decide",
       "start_marker": "    fn decide(",
       "end_marker": "\n    }\n",
-      "source_sha256": "8c83cac0bbd33c558038e8785c1486136f9f20e8856f11ee242dd43eafd95192",
+      "source_sha256": "8460a4cd77d99fbd221ea026478b50967456a97119b6614fa54b259103c4ebe7",
       "tests": [
         "policy_eval::tests::a_direct_allow_cannot_authorize_a_selected_upstream_but_a_deny_still_blocks",
         "policy_eval::tests::a_permissive_default_does_not_authorize_an_unrouted_virtual_upstream",
         "policy_eval::tests::an_alias_uses_the_most_restrictive_action_across_both_identities",
-        "policy_eval::tests::a_permission_route_never_grants_an_anonymous_caller"
+        "policy_eval::tests::a_permission_route_never_grants_an_anonymous_caller",
+        "policy_eval::decision_properties::enforced_and_shadowed_outcomes_match_the_golden_table"
       ],
       "mutations": [
         {
@@ -294,9 +295,9 @@
           "new": "if false {\n            stages.record(HttpStage::HostPolicyRequired);"
         },
         {
-          "id": "shadow-rule-allows",
-          "old": "RuleAction::Shadow => (LogicalDecision::Deny, PolicyEffect::Observe),",
-          "new": "RuleAction::Shadow => (LogicalDecision::Deny, PolicyEffect::Allow),"
+          "id": "shadow-rule-opens-a-refused-request",
+          "old": "Some(shadow) if !host_binding_required && effect != PolicyEffect::Block => {",
+          "new": "Some(shadow) if !host_binding_required => {"
         },
         {
           "id": "grant-route-without-principal",

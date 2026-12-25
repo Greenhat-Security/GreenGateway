@@ -556,10 +556,8 @@ describe('RuleEditor', () => {
     expect(typeof body.from).toBe('string');
     expect(typeof body.to).toBe('string');
     expect(await screen.findByText('2')).toBeTruthy();
-    // A shadow rule opens access, and the form says so before it is saved.
-    expect(
-      screen.getByText('A shadow rule lets every request it matches through,'),
-    ).toBeTruthy();
+    // A shadow rule changes no answer, and the form says so before it is saved.
+    expect(screen.getByText('A shadow rule only records.')).toBeTruthy();
     expect(screen.queryByText(/under Historical matches w(as|ere) refused/)).toBeNull();
     expect(
       screen.getByText((_, node) =>

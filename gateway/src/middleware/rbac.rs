@@ -454,6 +454,9 @@ pub(crate) struct RbacPolicyState {
 pub(crate) struct MatchedRuleDecision {
     pub action: RuleAction,
     pub matched_rule_id: String,
+    /// The shadow rule that matched before a deny that decided in its place,
+    /// if one did: recorded as a would-deny beside the denial.
+    pub observed_rule_id: Option<String>,
 }
 
 /// A tool invocation decided by the shared evaluator over one policy snapshot,
@@ -1481,8 +1484,22 @@ impl RbacPolicyState {
         &self,
         evaluation: &ToolEvaluation,
     ) -> Result<Option<MatchedRuleDecision>, ToolPolicyRefusal> {
+        let observed_rule_id = match evaluation.observation() {
+            Some(RuleReference::Direct(index)) => Some(
+                self.rule_ids
+                    .get(index)
+                    .cloned()
+                    .ok_or_else(internal_invariant)?,
+            ),
+            Some(RuleReference::Route(_)) => return Err(internal_invariant()),
+            None => None,
+        };
         if evaluation.reason() != ToolReason::MatchedRule {
-            return Ok(None);
+            // Only a rule that decided has a shadow beside it.
+            return match observed_rule_id {
+                Some(_) => Err(internal_invariant()),
+                None => Ok(None),
+            };
         }
         let matched_rule_id = match evaluation.matched() {
             Some(RuleReference::Direct(index)) => self.rule_ids.get(index).cloned(),
@@ -1495,9 +1512,14 @@ impl RbacPolicyState {
             (PolicyEffect::Observe, LogicalDecision::Deny) => RuleAction::Shadow,
             _ => return Err(internal_invariant()),
         };
+        // A shadow is reported beside a deny and nothing else.
+        if observed_rule_id.is_some() && action != RuleAction::Deny {
+            return Err(internal_invariant());
+        }
         Ok(Some(MatchedRuleDecision {
             action,
             matched_rule_id,
+            observed_rule_id,
         }))
     }
 

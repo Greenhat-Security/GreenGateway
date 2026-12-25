@@ -1128,6 +1128,18 @@ impl ToolRuntime {
 
         let principal = principal_from_tool_context(context);
         if let Some(rule_decision) = authorization.rule_decision {
+            // A shadow rule that matched before the rule that decided is
+            // recorded first, as on the HTTP lane.
+            if let Some(observed_rule_id) = &rule_decision.observed_rule_id {
+                self.emit_tool_rule_event(
+                    AUTHZ_WOULD_DENY,
+                    context,
+                    tool_name,
+                    principal.as_ref(),
+                    observed_rule_id,
+                    decision_facts,
+                );
+            }
             let matched_rule_id = rule_decision.matched_rule_id;
             match rule_decision.action {
                 RuleAction::Allow => {
@@ -1333,6 +1345,22 @@ impl ToolRuntime {
             return true;
         };
 
+        // A shadow rule that matched before the rule that decided is
+        // recorded first.
+        if let Some(observed_rule_id) = &decision.observed_rule_id {
+            self.emit_http_rule_event(
+                AUTHZ_WOULD_DENY,
+                context,
+                principal.as_ref(),
+                HttpRuleAudit {
+                    tool_name,
+                    method,
+                    path,
+                    reason: "matched_rule",
+                    matched_rule_id: Some(observed_rule_id),
+                },
+            );
+        }
         let event_type = match decision.action {
             RuleAction::Allow => AUTHZ_ALLOWED,
             RuleAction::Shadow => AUTHZ_WOULD_DENY,

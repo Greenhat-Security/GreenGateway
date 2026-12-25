@@ -3685,6 +3685,19 @@ impl<'a> CoverageQuestion<'a> {
             dispatch: self.dispatch.clone(),
         };
         match self.policy.evaluate(&context) {
+            // A shadow rule that matched covers the endpoint too, where the
+            // rest of the policy decided and it is reported as an observation.
+            // Not for a host-routed request, which only a direct deny covers.
+            Ok(evaluation)
+                if evaluation.is_complete()
+                    && !self.host_routed()
+                    && matches!(
+                        evaluation.observation(),
+                        Some(policy_eval::RuleReference::Direct(_))
+                    ) =>
+            {
+                CoverageAnswer::DirectRule
+            }
             Ok(evaluation) if evaluation.is_complete() => match evaluation.matched() {
                 Some(policy_eval::RuleReference::Direct(_)) => CoverageAnswer::DirectRule,
                 Some(policy_eval::RuleReference::Route(_))
