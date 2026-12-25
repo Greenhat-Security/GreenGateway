@@ -39,7 +39,9 @@ A request the policy refused, as `authz.denied`:
 | `actor` | Identify the caller. Use `issuer` and `user_id` together. It is `null` when nobody was authenticated |
 | `payload` | See what happened. Its fields depend on the event type |
 
-The envelope has a [JSON schema](schemas/audit_event.v0.schema.json).
+The envelope has a [JSON schema](schemas/audit_event.v0.schema.json). For the fields inside `payload`, see [what each event contains](reference/audit-events.md).
+
+> **A caller can choose the request ID.** In 2.0.0-rc.3, the gateway keeps an `X-Request-Id` that the caller sends, so two requests can share one. Don't use it as proof of anything. Use `event_id` to tell events apart, and `actor` and `source_ip` to tell callers apart. If a proxy of yours sits in front, have it replace the header.
 
 ## Get events out
 
@@ -85,7 +87,7 @@ The caller needs `admin:audit:read`, or `admin:audit:stream` for the stream. Giv
 
 ## Event catalog
 
-These are the events most teams use.
+These are the events most teams use. [What each event contains](reference/audit-events.md) lists their fields.
 
 | Event | Recorded when |
 | --- | --- |
@@ -102,7 +104,7 @@ These are the events most teams use.
 | `connection.changed`, `connection.secret_changed` | An upstream or its credential changes |
 | `tool_registry.changed` | The published tools change |
 | `admin_login.transaction`, `admin_session.ended` | Someone signs in to the admin UI, or their sessions are ended |
-| `signal.opened` | The gateway notices something unusual, such as a new endpoint or a jump in errors |
+| `signal.opened` | The gateway notices something unusual, such as a new endpoint or a jump in errors. On the live stream only |
 | `config.activated`, `config.rolled_back` | A new configuration takes effect |
 | `gateway.startup`, `gateway.shutdown_completed` | The gateway starts or stops |
 
