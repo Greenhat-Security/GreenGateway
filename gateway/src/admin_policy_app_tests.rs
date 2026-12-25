@@ -1696,6 +1696,96 @@ async fn policy_rule_patch_updates_one_field_preserves_others_and_emits_audit_ev
 }
 
 #[tokio::test]
+async fn policy_rule_patch_names_a_v1_rule_clears_the_name_and_refuses_it_on_0x() {
+    let mut v1 = v1_policy_document("named-policy", "test:old");
+    v1["rules"] = json!([{
+        "id": "managed-rule",
+        "methods": ["GET"],
+        "path": "/patch",
+        "principal": { "roles": ["admin"] },
+        "action": "deny"
+    }]);
+    let policy = TempPolicyFile::new(&v1.to_string());
+    let capture = audit::sink::tests::CaptureSink::new();
+    let audit_log = audit::AuditLog::new(Arc::new(capture.clone()) as Arc<dyn audit::AuditSink>);
+    let router = policy_admin_router(Some(&policy), audit_log);
+    let (etag, _) = current_policy(&router).await;
+
+    let response = router
+        .clone()
+        .oneshot(policy_admin_request(
+            Method::PATCH,
+            &format!("{POLICY_RULES_ADMIN_ROUTE}/managed-rule"),
+            Some(test_principal(&["admin"])),
+            Some(
+                json!({ "metadata": {
+                    "name": "Block patching",
+                    "description": "Asked for in the March review.",
+                    "owner": "platform"
+                }})
+                .to_string(),
+            ),
+            Some(&etag),
+        ))
+        .await
+        .expect("rule PATCH should complete");
+    assert_eq!(response.status(), StatusCode::OK);
+    let etag = policy_etag_header(&response);
+    let rule = json_body(response).await;
+    assert_eq!(rule["metadata"]["name"], json!("Block patching"));
+    assert_eq!(rule["metadata"]["owner"], json!("platform"));
+    assert_eq!(rule["action"], json!("deny"));
+    let event = captured_policy_change(&capture, "rule_updated");
+    assert_eq!(
+        event.payload["diff_summary"]["changed_fields"],
+        json!(["metadata"])
+    );
+    assert!(
+        !event.payload.to_string().contains("Block patching"),
+        "the audit event names the member, not what was written in it"
+    );
+
+    let cleared = router
+        .clone()
+        .oneshot(policy_admin_request(
+            Method::PATCH,
+            &format!("{POLICY_RULES_ADMIN_ROUTE}/managed-rule"),
+            Some(test_principal(&["admin"])),
+            Some(json!({ "metadata": {} }).to_string()),
+            Some(&etag),
+        ))
+        .await
+        .expect("rule PATCH should complete");
+    assert_eq!(cleared.status(), StatusCode::OK);
+    assert!(json_body(cleared).await.get("metadata").is_none());
+
+    let v0 = TempPolicyFile::new(&policy_document_with_rules_string(
+        "old-format",
+        json!([{
+            "id": "managed-rule",
+            "methods": ["GET"],
+            "path": "/patch",
+            "principal": { "roles": ["admin"] },
+            "action": "deny"
+        }]),
+    ));
+    let router = policy_admin_router(Some(&v0), test_audit_log());
+    let (etag, _) = current_policy(&router).await;
+    let refused = router
+        .clone()
+        .oneshot(policy_admin_request(
+            Method::PATCH,
+            &format!("{POLICY_RULES_ADMIN_ROUTE}/managed-rule"),
+            Some(test_principal(&["admin"])),
+            Some(json!({ "metadata": { "name": "Block patching" } }).to_string()),
+            Some(&etag),
+        ))
+        .await
+        .expect("rule PATCH should complete");
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn policy_rule_patch_can_replace_path_matcher_with_tool_name_matcher() {
     let initial_policy = policy_document_with_rules_string(
         "initial-policy",

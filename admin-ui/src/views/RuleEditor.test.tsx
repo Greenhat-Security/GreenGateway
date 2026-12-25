@@ -83,6 +83,34 @@ describe('RuleEditor', () => {
     });
   });
 
+  it('saves a name, a reason and an owner on a policy v1 rule', async () => {
+    const fetchMock = policyBackedFetch(
+      { ...policyFixture(), schema_version: '1.0.0', default_action: 'allow', rules: [] }, 'W/"policy-1"');
+    vi.stubGlobal('fetch', fetchMock);
+    renderRuleEditor();
+    fireEvent.change(await screen.findByLabelText('Path pattern'), { target: { value: '/internal/reports' } });
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Block internal reports' } });
+    fireEvent.change(screen.getByLabelText('Why it exists'), { target: { value: 'March access\n  review\t' } });
+    fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'platform' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm and publish' }));
+    expect(await screen.findByText('Rule saved.')).toBeTruthy();
+    const [, init] = fetchMock.mock.calls.find(
+      ([input, request]) => String(input).endsWith('/policy/rules') && request?.method === 'POST',
+    )!;
+    expect(JSON.parse(String(init?.body)).metadata).toEqual({
+      name: 'Block internal reports', description: 'March access review', owner: 'platform',
+    });
+  });
+
+  it('offers conversion in place of the name fields on a 0.x policy', async () => {
+    vi.stubGlobal('fetch', policyBackedFetch({ ...policyFixture(), rules: [] }, 'W/"policy-1"'));
+    renderRuleEditor();
+    await screen.findByLabelText('Path pattern');
+    expect(screen.queryByLabelText('Name')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Convert it in Policy Studio' })).toBeTruthy();
+  });
+
   it('starts from the unchanged blank form when no prefill params are present', async () => {
     vi.stubGlobal('fetch', policyBackedFetch(policyFixture(), 'W/"policy-1"'));
 

@@ -460,8 +460,21 @@ export function RuleTable() {
                         className="rule-name-link"
                         to={`/policy/rules/editor?rule_id=${encodeURIComponent(row.id)}`}
                       >
-                        {row.id}
+                        {ruleName(row.rule) ?? row.id}
                       </Link>
+                      {ruleName(row.rule) ? (
+                        <span className="rule-id-note">
+                          <code>{row.id}</code>
+                          {ruleMetadataText(row.rule, 'owner')
+                            ? `, owned by ${ruleMetadataText(row.rule, 'owner')}`
+                            : ''}
+                        </span>
+                      ) : null}
+                      {ruleMetadataText(row.rule, 'description') ? (
+                        <span className="rule-id-note">
+                          {ruleMetadataText(row.rule, 'description')}
+                        </span>
+                      ) : null}
                     </td>
                     <td data-label="Scope">
                       <span className="badge neutral">{ruleScope(row.rule)}</span>
@@ -1032,4 +1045,15 @@ function toPolicyLoadError(error: unknown): PolicyLoadError {
   }
 
   return { kind: 'network', message: 'Network request failed.' };
+}
+
+function ruleMetadataText(rule: PolicyRule, member: 'name' | 'description' | 'owner') {
+  const metadata = rule.metadata;
+  if (typeof metadata !== 'object' || metadata === null) return null;
+  const value = (metadata as Record<string, unknown>)[member];
+  return typeof value === 'string' && value.trim().length > 0 ? value : null;
+}
+
+function ruleName(rule: PolicyRule) {
+  return ruleMetadataText(rule, 'name');
 }

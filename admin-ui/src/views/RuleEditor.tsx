@@ -32,6 +32,7 @@ import {
 } from '../lib/traffic';
 import { useUnsavedChanges } from '../lib/unsavedChanges';
 import { pathCaseGap } from '../lib/pathCase';
+import { POLICY_V1_SCHEMA_VERSION } from './policy-studio/model';
 import { PathCaseWarning } from './PathCaseWarning';
 import { RuleWorkspaceNav } from './RuleWorkspaceNav';
 import { EventTime } from './EventTime';
@@ -88,6 +89,12 @@ type RuleFormState = {
   toolName: string;
   /** Kept while the action changes, sent only for a deny rule on a path. */
   caseInsensitive: boolean;
+  /** What people call the rule, why it exists and who answers for it. Policy v1 only. */
+  name: string;
+  description: string;
+  owner: string;
+  /** The rule's metadata as loaded, so a save keeps its status and tags. */
+  metadata?: unknown;
   roles: string[];
   roleDraft: string;
   issuers: string[];
@@ -243,6 +250,7 @@ export function RuleEditor() {
     };
   }, []);
 
+  const namesRules = policy?.schema_version === POLICY_V1_SCHEMA_VERSION;
   const candidateRule = useMemo(
     () => ruleFromForm(form),
     [
@@ -523,7 +531,7 @@ export function RuleEditor() {
 
     savingRef.current = true;
     setSaveState({ kind: 'saving' });
-    const rule = ruleFromForm(form);
+    const rule = { ...ruleFromForm(form), metadata: namesRules ? metadataFromForm(form) : undefined };
     const sentRevision = revision();
     const persistedRuleId = persistedRuleIdRef.current;
 
@@ -531,7 +539,11 @@ export function RuleEditor() {
       const response =
         persistedRuleId === null
           ? await createPolicyRule(rule, policyEtag)
-          : await patchPolicyRule(persistedRuleId, policyEtag, rulePatchFromRule(rule));
+          : await patchPolicyRule(persistedRuleId, policyEtag, {
+              ...rulePatchFromRule(rule),
+              // Stated on policy v1 only, where an empty value clears it.
+              ...(namesRules ? { metadata: rule.metadata ?? {} } : {}),
+            });
       setPolicyEtag(response.etag);
       if (persistedRuleId === null) {
         const createdId = response.value.id?.trim();
@@ -612,6 +624,68 @@ export function RuleEditor() {
               onSubmit={saveRule}
               noValidate
             >
+              <section className="rule-form-section" aria-labelledby="rule-about-heading">
+                <div className="section-heading">
+                  <h3 id="rule-about-heading">About this rule</h3>
+                </div>
+                {namesRules ? (
+                  <>
+                    <label className="rule-field" htmlFor="rule-name">
+                      <span className="field-label">Name</span>
+                      <input
+                        id="rule-name"
+                        className="rule-input"
+                        type="text"
+                        maxLength={128}
+                        value={form.name}
+                        placeholder="Block exports for contractors"
+                        onChange={(event) =>
+                          setForm((current) => ({ ...current, name: event.target.value }))
+                        }
+                      />
+                    </label>
+                    <label className="rule-field" htmlFor="rule-description">
+                      <span className="field-label">Why it exists</span>
+                      <textarea
+                        id="rule-description"
+                        className="rule-input"
+                        rows={2}
+                        maxLength={512}
+                        value={form.description}
+                        placeholder="The reason, a ticket or the review that asked for it"
+                        onChange={(event) =>
+                          setForm((current) => ({ ...current, description: event.target.value }))
+                        }
+                      />
+                    </label>
+                    <label className="rule-field" htmlFor="rule-owner">
+                      <span className="field-label">Owner</span>
+                      <input
+                        id="rule-owner"
+                        className="rule-input"
+                        type="text"
+                        maxLength={128}
+                        value={form.owner}
+                        placeholder="The team or person to ask about it"
+                        onChange={(event) =>
+                          setForm((current) => ({ ...current, owner: event.target.value }))
+                        }
+                      />
+                    </label>
+                    <p className="rule-hint">
+                      All three are optional and never change what the rule does. They show on
+                      Rules, in History and in the policy file.
+                    </p>
+                  </>
+                ) : (
+                  <p className="rule-hint">
+                    A rule can carry a name, a reason and an owner once the policy is in the
+                    newer format. <Link to="/policy/studio">Convert it in Policy Studio</Link>:
+                    the conversion changes no decision.
+                  </p>
+                )}
+              </section>
+
               <section
                 className="rule-form-section"
                 aria-labelledby="rule-match-heading"
@@ -1252,6 +1326,9 @@ function emptyRuleForm(): RuleFormState {
   return {
     matcherType: 'path',
     caseInsensitive: false,
+    name: '',
+    description: '',
+    owner: '',
     methods: [],
     path: '',
     toolName: '',
@@ -1623,6 +1700,10 @@ function formFromRule(rule: PolicyRule): RuleFormState {
     methods: normalizeMethods(rule.methods ?? []),
     path: rule.path ?? '',
     caseInsensitive: rule.case_insensitive === true,
+    name: metadataText(rule.metadata, 'name'),
+    description: metadataText(rule.metadata, 'description'),
+    owner: metadataText(rule.metadata, 'owner'),
+    metadata: rule.metadata,
     toolName,
     roles: normalizeStrings(rule.principal?.roles ?? []),
     roleDraft: '',
@@ -1658,6 +1739,28 @@ function ruleFromForm(form: RuleFormState): PolicyRule {
     dispatch: form.dispatch,
     conditions: form.conditions,
   };
+}
+
+function metadataText(metadata: unknown, member: 'name' | 'description' | 'owner'): string {
+  if (typeof metadata !== 'object' || metadata === null) return '';
+  const value = (metadata as Record<string, unknown>)[member];
+  return typeof value === 'string' ? value : '';
+}
+
+/** The rule's metadata with the form's three fields, or undefined when nothing is left. */
+function metadataFromForm(form: RuleFormState): Record<string, unknown> | undefined {
+  const kept =
+    typeof form.metadata === 'object' && form.metadata !== null && !Array.isArray(form.metadata)
+      ? { ...(form.metadata as Record<string, unknown>) }
+      : {};
+  for (const member of ['name', 'description', 'owner'] as const) {
+    // The policy refuses control characters, so a line break typed into the
+    // reason becomes a space instead of a save that can never succeed.
+    const value = form[member].replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/ {2,}/g, ' ').trim();
+    if (value.length > 0) kept[member] = value;
+    else delete kept[member];
+  }
+  return Object.keys(kept).length > 0 ? kept : undefined;
 }
 
 function rulePatchFromRule(rule: PolicyRule) {

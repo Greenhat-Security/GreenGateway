@@ -4091,3 +4091,11 @@ input[type="file"]::file-selector-button {
   margin: 4px 0 0;
   padding-left: 1.2em;
 }
+
+.rule-id-note {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted, inherit);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}

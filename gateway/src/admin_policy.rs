@@ -627,7 +627,7 @@ async fn policy_rule_patch(
     };
     if patch.is_empty() {
         return bad_request(
-            "rule patch must include at least one of enabled, methods, path, tool_name, case_insensitive, principal, action",
+            "rule patch must include at least one of enabled, methods, path, tool_name, case_insensitive, metadata, principal, action",
         );
     }
     let caller = match admit_keyed_policy_change(
@@ -1265,6 +1265,7 @@ impl ShadowReviewTransition {
             || patch.path.is_some()
             || patch.tool_name.is_some()
             || patch.case_insensitive.is_some()
+            || patch.metadata.is_some()
             || patch.principal.is_some()
         {
             return None;
@@ -2164,6 +2165,11 @@ pub(super) fn apply_rule_patch(rule: &mut rbac::Rule, patch: RulePatch) {
     if let Some(case_insensitive) = patch.case_insensitive {
         rule.case_insensitive = case_insensitive;
     }
+    if let Some(metadata) = patch.metadata {
+        rule.metadata = (metadata
+            != gateway_config::rbac::element_metadata::ElementMetadata::default())
+        .then_some(metadata);
+    }
     if let Some(principal) = patch.principal {
         rule.principal = principal;
     }
@@ -2189,6 +2195,9 @@ pub(super) fn changed_rule_fields(before: &rbac::Rule, after: &rbac::Rule) -> Ve
     }
     if before.case_insensitive != after.case_insensitive {
         fields.push("case_insensitive");
+    }
+    if before.metadata != after.metadata {
+        fields.push("metadata");
     }
     if before.principal != after.principal {
         fields.push("principal");
