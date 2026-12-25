@@ -77,7 +77,7 @@ curl -H "Authorization: Bearer $TOKEN" \
   'https://gateway.example.com/v1/admin/audit?event_type=authz.denied&from=2026-12-25T00:00:00Z&limit=500'
 ```
 
-Filters are `from`, `to`, `event_type`, `actor`, `path`, `status`, `reason` and `request_id`. All match exactly. Events come newest first. For the next page, send the `next_cursor` of the answer as `before_id`, with the same filters.
+Filters are `from`, `to`, `event_type`, `actor`, `path`, `status`, `reason` and `request_id`. All match exactly, except that after 2.0.0-rc.3 a `path` ending in `*` matches everything under it, such as `/orders/*`. Events come newest first. For the next page, send the `next_cursor` of the answer as `before_id`, with the same filters.
 
 The caller needs `admin:audit:read`, or `admin:audit:stream` for the stream. Give the collector a role of its own with nothing else.
 

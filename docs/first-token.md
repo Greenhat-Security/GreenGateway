@@ -4,10 +4,10 @@ The admin UI and the admin API accept a bearer token: a JWT that a provider you 
 
 ## In the quick start
 
-The [quick start](../README.md#quick-start) prints a token for you. Run its command again for a new one. For another role, `auditor` or `agent`:
+The [quick start](../README.md#quick-start) prints a token for you. Run its command again for a new one. For another role, `auditor`, `approver` or `agent`, name it. `--user` names a second person:
 
 ```sh
-docker compose -f docker-compose.quickstart.yml run --rm demo node scripts/dev-token.mjs --role auditor
+docker compose -f docker-compose.quickstart.yml run --rm demo node scripts/dev-token.mjs --role auditor --user dana
 ```
 
 Its stack uses the same port as the development stack below, so run one at a time.
