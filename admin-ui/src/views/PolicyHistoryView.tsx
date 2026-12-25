@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { AdminApiError } from '../lib/api';
+import { saveFile } from '../lib/auditExport';
+import { toCsv, withExportTime } from '../lib/csv';
 import { utcTime } from './EventTime';
 import { fetchPolicy, type PolicyDocument } from '../lib/policy';
 import { POLICY_APPROVAL_REQUIRED_REASON } from '../lib/policyApprovals';
@@ -283,6 +285,29 @@ export function PolicyHistoryView() {
             {baseline !== null
               ? 'Nobody has changed the policy through the gateway yet. The first change made here will appear as version 1.'
               : 'No policy versions have been recorded.'}
+          </div>
+        ) : null}
+
+        {versions.length > 0 ? (
+          <div className="form-actions">
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() =>
+                saveFile(
+                  `greengateway-policy-history-${new Date().toISOString().slice(0, 10)}.csv`,
+                  policyHistoryCsv(versions, new Date()),
+                  'text/csv;charset=utf-8',
+                )
+              }
+            >
+              Download as CSV
+            </button>
+            <span className="rule-hint">
+              {nextCursor !== null
+                ? 'The file holds the versions loaded on this page. Load more first for older ones.'
+                : 'The file holds every version.'}
+            </span>
           </div>
         ) : null}
 
@@ -616,6 +641,29 @@ function VersionChanges({ version }: { version: number }) {
       ) : null}
     </div>
   );
+}
+
+/** The change log as a spreadsheet: one row per version, newest first. */
+export function policyHistoryCsv(versions: PolicyVersion[], exportedAt?: Date): string {
+  const rows = [
+    ['version', 'published_at', 'published_by', 'change', 'requested_by', 'approved_by', 'approved_at'],
+  ];
+  for (const version of versions) {
+    const summary = version.diff_summary;
+    const approved = summary.action === 'policy_approval_published' ? summary : null;
+    const person = (who: { issuer: string; subject: string } | null | undefined) =>
+      who?.subject ?? '';
+    rows.push([
+      String(version.version),
+      version.created_at,
+      version.actor,
+      diffSummarySentence(summary),
+      person(approved?.requested_by),
+      person(approved?.approved_by),
+      approved?.approved_at ?? '',
+    ]);
+  }
+  return toCsv(exportedAt ? withExportTime(rows, exportedAt) : rows);
 }
 
 function diffSummarySentence(summary: PolicyDiffSummary): string {

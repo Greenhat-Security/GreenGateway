@@ -22,7 +22,7 @@ const STATUS_FAMILY_PATHS: [&str; 3] = [
 /// Every component schema this family adds. With `AdminError` and the
 /// `Cluster*` schemas they are all the document has, so no schema escapes
 /// a numeric table.
-const STATUS_FAMILY_SCHEMAS: [&str; 16] = [
+const STATUS_FAMILY_SCHEMAS: [&str; 17] = [
     "AdminStatus",
     "AdminStatusWithoutUpstream",
     "AdminStatusWithUpstream",
@@ -32,6 +32,7 @@ const STATUS_FAMILY_SCHEMAS: [&str; 16] = [
     "AdminStatusRateLimit",
     "AdminStatusEgress",
     "AdminStatusLifecycle",
+    "AdminStatusGovernance",
     "AdminStatusUpstream",
     "AdminStatusUpstreamPool",
     "AdminStatusUpstreamEndpoint",
@@ -502,6 +503,11 @@ fn status_numeric_fields() -> Vec<(&'static str, &'static str, NumericType)> {
             "AdminStatusEgress",
             "nat64_prefixes_count",
             numeric(|egress: &EgressStatus| &egress.nat64_prefixes_count),
+        ),
+        (
+            "AdminStatusGovernance",
+            "audit_retention_days",
+            numeric(|governance: &GovernanceStatus| &governance.audit_retention_days),
         ),
     ];
     for field in ["minimum_healthy", "eligible_endpoints", "total_endpoints"] {

@@ -55,6 +55,30 @@ describe('StatusPage', () => {
     expect(await screen.findByText(text)).toBeTruthy();
   });
 
+  it('shows who must approve a policy change and how long audit events are kept', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(
+          200,
+          gatewayStatus({
+            governance: {
+              policy_approval_required: true,
+              audit_retention_days: 90,
+              audit_tamper_evident: false,
+            },
+          }),
+        ),
+      ),
+    );
+
+    renderStatusPage();
+
+    expect(await screen.findByText('Need a second person’s approval')).toBeTruthy();
+    expect(screen.getByText('90 days')).toBeTruthy();
+    expect(screen.getByText('Tamper-evident audit log')).toBeTruthy();
+  });
+
   it('says a pool with no health check is not checked, without counts', async () => {
     vi.stubGlobal(
       'fetch',

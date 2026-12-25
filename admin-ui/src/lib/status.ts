@@ -30,6 +30,13 @@ export type GatewayStatus = {
   };
   /** Absent on gateways that predate it. */
   lifecycle?: { phase: string; accepting_work: boolean };
+  /** Change-control and audit settings in force; absent on gateways that predate it. */
+  governance?: {
+    policy_approval_required: boolean;
+    /** null when audit events are never deleted. */
+    audit_retention_days: number | null;
+    audit_tamper_evident: boolean;
+  };
   /** The proxy's upstream pools; absent when the gateway proxies nothing. */
   upstream?: { ready: boolean; pools: UpstreamPoolStatus[] };
 };

@@ -290,6 +290,18 @@ export function LogExplorer() {
                 onChange={(event) => updateFilter('clientRequestId', event.target.value)}
               />
             </label>
+            <label>
+              Client address
+              <input
+                type="text"
+                value={filters.sourceIp}
+                placeholder="203.0.113.7"
+                autoComplete="off"
+                spellCheck={false}
+                title="The whole IP address an event was recorded from. A part of an address or a range finds nothing."
+                onChange={(event) => updateFilter('sourceIp', event.target.value)}
+              />
+            </label>
           </div>
           <div className="form-actions">
             <button
@@ -459,6 +471,7 @@ const FILTER_PARAMS: ReadonlyArray<[keyof AuditFilters, string]> = [
   ['status', 'status'],
   ['requestId', 'request_id'],
   ['clientRequestId', 'client_request_id'],
+  ['sourceIp', 'source_ip'],
   ['method', 'method'],
   ['reason', 'reason'],
 ];

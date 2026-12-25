@@ -53,6 +53,45 @@ describe('TokensView', () => {
     expect(await screen.findByRole('button', { name: 'Create token' })).toBeTruthy();
   });
 
+  it('starts a new token with an expiry 90 days out, which can be cleared', async () => {
+    vi.stubGlobal(
+      'fetch',
+      tokensFetchMock({
+        page: tokenPage({
+          tokens: [
+            tokenRecord({
+              id: 'tok_active',
+              token_prefix: 'ggw_active',
+              scopes: ['admin:tokens:read'],
+              expires_at: '2999-07-05T00:00:00Z',
+            }),
+            tokenRecord({
+              id: 'tok_expired',
+              token_prefix: 'ggw_expired',
+              scopes: ['audit:read'],
+              expires_at: '2000-07-03T23:59:59Z',
+            }),
+            tokenRecord({
+              id: 'tok_revoked',
+              token_prefix: 'ggw_revoked',
+              scopes: ['admin:tokens:write'],
+              revoked_at: '2026-07-04T11:00:00Z',
+            }),
+          ],
+        }),
+      }).fetch,
+    );
+
+    renderTokensView();
+
+    const expires = (await screen.findByLabelText('Expires on')) as HTMLInputElement;
+    const days = (Date.parse(`${expires.value}T00:00:00Z`) - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(88);
+    expect(days).toBeLessThan(91);
+    fireEvent.change(expires, { target: { value: '' } });
+    expect(expires.value).toBe('');
+  });
+
   it('renders tokens with active, expired, and revoked status badges', async () => {
     vi.stubGlobal(
       'fetch',
@@ -146,7 +185,7 @@ describe('TokensView', () => {
         value: 'admin:tokens:read, admin:tokens:write audit:read',
       },
     });
-    fireEvent.change(screen.getByLabelText('Expires at (optional)'), {
+    fireEvent.change(screen.getByLabelText('Expires on'), {
       target: { value: '2026-12-31' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Create token' }));

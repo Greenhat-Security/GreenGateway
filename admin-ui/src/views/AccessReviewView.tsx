@@ -121,7 +121,20 @@ function RoleCard({ entry, showGateway }: { entry: RoleAccess; showGateway: bool
       <h3 id={headingId}>
         <code>{entry.role}</code>{' '}
         {entry.everything ? <span className="badge warning">EVERY PERMISSION</span> : null}
+        {entry.undeclared ? <span className="badge warning">NOT UNDER ROLES</span> : null}
       </h3>
+      {entry.undeclared ? (
+        <p className="rule-hint">
+          A rule or a tool names this role, but the policy’s roles do not define it. A caller whose
+          token carries it still gets what is listed here.
+        </p>
+      ) : null}
+      {entry.tools.length > 0 ? (
+        <p className="rule-hint">
+          May call {entry.tools.length === 1 ? 'the MCP tool' : 'the MCP tools'}:{' '}
+          {entry.tools.join(', ')}. A deny rule can still refuse a call.
+        </p>
+      ) : null}
       <p className="rule-hint">
         {entry.everything
           ? 'Holds *, so it passes every route, including ones added later.'

@@ -199,6 +199,12 @@ impl UpstreamHealthState {
                 HealthTransition::Unhealthy => UNHEALTHY,
             };
             self.eligibility.store(next, Ordering::Release);
+            ::metrics::gauge!(
+                crate::metrics::UPSTREAM_ENDPOINT_HEALTHY,
+                "pool" => self.identity.pool_id.to_string(),
+                "endpoint" => self.identity.endpoint_id.to_string(),
+            )
+            .set(if next == HEALTHY { 1.0 } else { 0.0 });
             drop(snapshot);
             self.emit_transition(transition, source, failure_category);
         }
@@ -912,6 +918,59 @@ mod tests {
                 .as_deref(),
             Some("upstream_status")
         );
+    }
+
+    #[test]
+    fn the_endpoint_gauge_follows_each_transition() {
+        let recorder = crate::audit::sink::tests::CountingRecorder::default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let labels = [("pool", "payments"), ("endpoint", "primary")];
+        ::metrics::with_local_recorder(&recorder, || {
+            runtime.block_on(async {
+                let health = UpstreamHealthState::new("payments", "primary", None);
+                let config = test_health_config();
+                assert_eq!(
+                    recorder.gauge_value(crate::metrics::UPSTREAM_ENDPOINT_HEALTHY, &labels),
+                    None,
+                    "nothing is claimed before the first transition"
+                );
+                for succeeded in [true, true] {
+                    health
+                        .update(
+                            succeeded,
+                            OffsetDateTime::UNIX_EPOCH,
+                            true,
+                            &config,
+                            "active",
+                            None,
+                        )
+                        .await;
+                }
+                assert_eq!(
+                    recorder.gauge_value(crate::metrics::UPSTREAM_ENDPOINT_HEALTHY, &labels),
+                    Some(1.0)
+                );
+                for _ in 0..2 {
+                    health
+                        .update(
+                            false,
+                            OffsetDateTime::UNIX_EPOCH,
+                            true,
+                            &config,
+                            "active",
+                            Some("http_connect"),
+                        )
+                        .await;
+                }
+                assert_eq!(
+                    recorder.gauge_value(crate::metrics::UPSTREAM_ENDPOINT_HEALTHY, &labels),
+                    Some(0.0)
+                );
+            });
+        });
     }
 
     #[tokio::test]

@@ -1783,7 +1783,13 @@ async fn reload_policy_file_and_audit(
         Ok(()) => {
             let before_etag = crate::admin_policy::policy_etag(&before).ok();
             let after_etag = crate::admin_policy::policy_etag(&after).ok();
-            if before_etag.is_none() || before_etag != after_etag {
+            let changed = before_etag.is_none() || before_etag != after_etag;
+            ::metrics::counter!(
+                crate::metrics::POLICY_FILE_RELOADS_TOTAL,
+                "outcome" => if changed { "applied" } else { "unchanged" },
+            )
+            .increment(1);
+            if changed {
                 state.audit.emit(AuditEvent::new(
                     crate::audit::event::POLICY_FILE_RELOADED,
                     "policy-file-reload",
@@ -1815,6 +1821,8 @@ async fn reload_policy_file_and_audit(
             true
         }
         Err(error) => {
+            ::metrics::counter!(crate::metrics::POLICY_FILE_RELOADS_TOTAL, "outcome" => "failed")
+                .increment(1);
             state.audit.emit(AuditEvent::new(
                 crate::audit::event::POLICY_FILE_RELOAD_FAILED,
                 "policy-file-reload",

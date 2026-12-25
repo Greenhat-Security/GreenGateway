@@ -37,6 +37,13 @@ pub const AUDIT_SQLITE_HEALTHY: &str = "greengateway_audit_sqlite_healthy";
 /// The last audit integrity check found the chain whole (1) or broken (0).
 /// Absent until a check has run.
 pub const AUDIT_CHAIN_VERIFIED: &str = "greengateway_audit_chain_verified";
+/// Whether a health-checked upstream endpoint is taking traffic (1) or has
+/// been taken out (0), by `pool` and `endpoint`. Absent until its first
+/// transition, and always absent for a pool without a `health_check`.
+pub const UPSTREAM_ENDPOINT_HEALTHY: &str = "greengateway_upstream_endpoint_healthy";
+/// Reloads of `POLICY_FILE` by `outcome`: `applied`, `unchanged` or `failed`.
+/// A failed reload keeps the previous policy serving.
+pub const POLICY_FILE_RELOADS_TOTAL: &str = "greengateway_policy_file_reloads_total";
 pub const SUCCESSFUL_OPERATIONAL_OBSERVATIONS_SUPPRESSED_TOTAL: &str =
     "greengateway_successful_operational_observations_suppressed_total";
 pub const INBOUND_TLS_HANDSHAKES_TOTAL: &str = "inbound_tls_handshakes_total";

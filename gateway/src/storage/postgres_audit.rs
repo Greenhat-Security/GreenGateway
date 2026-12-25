@@ -1002,6 +1002,10 @@ impl AuditEventStore for PostgresAuditEventStore {
                 params.len()
             ));
         }
+        if let Some(source_ip) = filters.source_ip.as_deref() {
+            params.push(Box::new(source_ip.to_owned()));
+            clauses.push(format!("source_ip = ${}", params.len()));
+        }
         if let Some(reason) = filters.reason.as_deref() {
             params.push(Box::new(reason.to_owned()));
             clauses.push(format!(

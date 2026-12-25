@@ -51,6 +51,32 @@ describe('roleAccess', () => {
   });
 });
 
+describe('roles the policy does not define', () => {
+  it('lists a role that only a rule or a tool names, with the tools each role may call', () => {
+    const access = roleAccess({
+      ...policy,
+      rules: [
+        ...(policy.rules ?? []),
+        { id: 'ops-deploy', action: 'allow', path: '/deploy', principal: { roles: ['ops'] } },
+      ],
+      tools: {
+        'reports.export': { enabled: true, allowed_roles: ['reader', 'auditor'] },
+        'reports.purge': { enabled: false, allowed_roles: ['reader'] },
+      },
+    } as PolicyDocument);
+    expect(access.map((entry) => entry.role)).toEqual(['admin', 'auditor', 'idle', 'ops', 'reader']);
+    const ops = access[3];
+    expect(ops.undeclared).toBe(true);
+    expect(ops.permissions).toEqual([]);
+    expect(ops.rules.map((grant) => grant.rule)).toContain('ops-deploy');
+    expect(access[1]).toMatchObject({ undeclared: true, tools: ['reports.export'] });
+    expect(access[4]).toMatchObject({ undeclared: false, tools: ['reports.export'] });
+    expect(roleAccessCsv(access)).toContain(
+      'auditor,tool allowed_roles,tool reports.export,ALL,ALL,MCP tool,yes',
+    );
+  });
+});
+
 describe('roleAccessCsv', () => {
   it('writes one row per role and route, and a row for a role that reaches nothing', () => {
     const lines = roleAccessCsv(roleAccess(policy)).trimEnd().split('\r\n');
@@ -63,7 +89,7 @@ describe('roleAccessCsv', () => {
   });
 
   it('keeps a spreadsheet from running a role name as a formula', () => {
-    const csv = roleAccessCsv([{ role: '=cmd()', permissions: [], everything: false, reach: [], rules: [] }]);
+    const csv = roleAccessCsv([{ role: '=cmd()', permissions: [], everything: false, reach: [], rules: [], tools: [], undeclared: false }]);
     expect(csv).toContain("'=cmd()");
   });
 });
