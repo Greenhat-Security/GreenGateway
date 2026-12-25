@@ -53,7 +53,15 @@ const CSV_COLUMNS: ReadonlyArray<[string, (event: AuditEvent) => unknown]> = [
   ['method', (event) => event.payload.method],
   ['path', (event) => event.payload.path],
   ['status', (event) => event.payload.status],
-  ['reason', (event) => event.payload.reason],
+  [
+    'reason',
+    // A request's own record names its reason under the stage that gave it.
+    (event) =>
+      event.payload.reason ??
+      event.payload.policy_reason ??
+      event.payload.failure_reason ??
+      event.payload.auth_reason,
+  ],
   ['user_agent', (event) => event.user_agent],
   ['event_id', (event) => event.event_id],
   ['payload', (event) => event.payload],

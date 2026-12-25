@@ -76,7 +76,7 @@ const ACTION_OPTIONS: Array<{
   {
     value: 'shadow',
     label: 'Shadow',
-    description: 'Forward and record a would-deny decision.',
+    description: 'Let matching requests through and record that a deny rule would have refused them.',
   },
 ];
 
@@ -270,6 +270,8 @@ export function RuleEditor() {
     [candidateRule],
   );
   // An allow rule cannot add a tool: only the policy's `tools` member makes one callable.
+  const shadowRefused =
+    previewState.kind === 'ready' ? refusedSamples(previewState.response.samples) : 0;
   const unnamedTool = useMemo(() => {
     const tool = candidateRule.tool_name?.trim();
     if (!policy || !tool || candidateRule.action !== 'allow') return null;
@@ -835,6 +837,9 @@ export function RuleEditor() {
               </section>
 
               {caseGap ? <PathCaseWarning gap={caseGap} /> : null}
+              {candidateRule.action === 'shadow' ? (
+                <ShadowWidensWarning refused={shadowRefused} />
+              ) : null}
               {unnamedTool ? (
                 <div className="alert warning" role="status">
                   <strong>This rule will not let anyone call {unnamedTool} yet.</strong> The
@@ -879,6 +884,9 @@ export function RuleEditor() {
                     {isEditing ? 'Publish this change?' : 'Publish this rule?'}
                   </h3>
                   <p>{plainEnglishRuleSummary(candidateRule)}</p>
+                  {candidateRule.action === 'shadow' ? (
+                    <ShadowWidensWarning refused={shadowRefused} inline />
+                  ) : null}
                   <p>
                     It takes effect on the next request. If this gateway requires a second
                     approver, it is sent for approval instead. You can undo it from History.
@@ -1456,6 +1464,44 @@ function generatedExpression(rule: PolicyRule): string {
   lines.push(`decision = ${JSON.stringify(rule.action)}`);
 
   return lines.join('\nAND ');
+}
+
+/**
+ * How many of the loaded past matches were refused. A shadow rule would have
+ * let each of them through, so this is the access the rule opens.
+ */
+export function refusedSamples(samples: PolicyRulePreviewSample[]): number {
+  return samples.filter(
+    (sample) => sample.status === 403 || sample.policy_decision === 'deny',
+  ).length;
+}
+
+function ShadowWidensWarning({ refused, inline = false }: { refused: number; inline?: boolean }) {
+  const body = (
+    <>
+      <strong>A shadow rule lets every request it matches through,</strong> including requests
+      the policy refuses today. Use it to rehearse a new block on traffic that is allowed now,
+      not on traffic that is already refused.
+      {refused > 0 ? (
+        <>
+          {' '}
+          <strong>
+            {refused === 1
+              ? '1 past request shown under Historical matches was refused'
+              : `${refused} past requests shown under Historical matches were refused`}
+          </strong>{' '}
+          and would have been let through by this rule.
+        </>
+      ) : null}
+    </>
+  );
+  return inline ? (
+    <p>{body}</p>
+  ) : (
+    <div className="alert warning" role="status">
+      {body}
+    </div>
+  );
 }
 
 function actionSummaryVerb(action: PolicyRuleAction): string {

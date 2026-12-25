@@ -401,7 +401,11 @@ export function TokensView() {
               title={canWriteTokens ? undefined : 'Requires admin:tokens:write'}
               disabled={!canSubmitCreate}
             >
-              {isCreating ? 'Creating' : 'Create token'}
+              {isCreating
+                ? 'Creating'
+                : unknownScopes.length > 0
+                  ? 'Create token anyway'
+                  : 'Create token'}
             </button>
           </div>
         </form>
@@ -455,7 +459,7 @@ export function TokensView() {
                         </div>
                       </td>
                       <td data-label="Scopes">
-                        <ScopeList token={token} />
+                        <ScopeList token={token} policyRoles={policyRoles} />
                       </td>
                       <td data-label="Created by">{token.created_by}</td>
                       <td data-label="Created">{formatUtcTimestamp(token.created_at)}</td>
@@ -576,18 +580,29 @@ function OneTimeTokenPanel({
   );
 }
 
-function ScopeList({ token }: { token: TokenRecord }) {
+function ScopeList({ token, policyRoles }: { token: TokenRecord; policyRoles: string[] }) {
   if (token.scopes.length === 0) {
     return <span className="badge neutral">No scopes</span>;
   }
 
   return (
     <div className="rule-method-list" role="group" aria-label={`Scopes for ${tokenLabel(token)}`}>
-      {token.scopes.map((scope) => (
-        <span className="badge neutral" key={scope}>
-          {scope}
-        </span>
-      ))}
+      {token.scopes.map((scope) =>
+        // Known only when the policy could be read; a scope that is no role grants nothing.
+        policyRoles.length > 0 && scope !== MCP_SCOPE && !policyRoles.includes(scope) ? (
+          <span
+            className="badge warning"
+            key={scope}
+            title="No role in the live policy has this name, so this scope grants nothing"
+          >
+            {scope} (not a role)
+          </span>
+        ) : (
+          <span className="badge neutral" key={scope}>
+            {scope}
+          </span>
+        ),
+      )}
     </div>
   );
 }

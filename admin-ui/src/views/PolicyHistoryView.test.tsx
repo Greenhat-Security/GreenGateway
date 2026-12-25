@@ -83,6 +83,7 @@ describe('PolicyHistoryView', () => {
                 action: 'policy_approval_published',
                 requested_by: { issuer: 'https://idp.example', subject: 'dana' },
                 approved_by: { issuer: 'https://idp.example', subject: 'lee' },
+                approved_at: '2026-01-02T03:04:05Z',
               }),
               historyVersion(1, { action: 'policy_replaced' }),
             ],
@@ -97,6 +98,8 @@ describe('PolicyHistoryView', () => {
     // An approved change names its approver for as long as the history lasts.
     expect(await screen.findByText('Approved by')).toBeTruthy();
     expect(screen.getByText('lee')).toBeTruthy();
+    // Approving and publishing are two steps at two times.
+    expect(screen.getByText(/^at 2026-01-02 03:04:05 UTC\. .* then published it at/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show what version 2 changed' }));
     expect(await screen.findByText(/Compared with the version before:/)).toBeTruthy();

@@ -16,6 +16,8 @@ export type PolicyDiffSummary =
       /** Absent on versions recorded before the gateway kept them. */
       requested_by?: PolicyHistoryPerson | null;
       approved_by?: PolicyHistoryPerson | null;
+      /** When the approver decided; the version's own time is the publication. */
+      approved_at?: string | null;
     }
 
   | {

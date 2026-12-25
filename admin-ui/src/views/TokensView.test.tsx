@@ -31,6 +31,28 @@ describe('TokensView', () => {
     expect(fetcher.fetch.mock.calls.some(([url]) => String(url).includes('/policy'))).toBe(false);
   });
 
+  it('marks a scope that is no role in the live policy, on the form and in the list', async () => {
+    vi.stubGlobal(
+      'fetch',
+      tokensFetchMock({
+        policy: policyDocument({
+          roles: {
+            'token-admin': { permissions: ['admin:tokens:read', 'admin:tokens:write', 'admin:policy:read'] },
+            billing: { permissions: ['admin:audit:read'] },
+          },
+        }),
+        page: tokenPage({ tokens: [tokenRecord({ id: 'tok_typo', scopes: ['billing-clinet', 'billing'] })] }),
+      }).fetch,
+    );
+    renderTokensView();
+
+    expect(await screen.findByText('billing-clinet (not a role)')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Scopes'), { target: { value: 'biling' } });
+    expect(await screen.findByRole('button', { name: 'Create token anyway' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Scopes'), { target: { value: 'billing' } });
+    expect(await screen.findByRole('button', { name: 'Create token' })).toBeTruthy();
+  });
+
   it('renders tokens with active, expired, and revoked status badges', async () => {
     vi.stubGlobal(
       'fetch',
@@ -498,6 +520,15 @@ function tokensFetchMock({
 
     if (url.pathname === '/v1/admin/capabilities' && !init?.method) {
       return Promise.resolve(jsonResponse(200, { permissions: Object.values((policy.roles ?? {}) as Record<string, { permissions: string[] }>).flatMap(role => role.permissions) }));
+    }
+
+    if (url.pathname === '/v1/admin/policy' && (init?.method ?? 'GET') === 'GET') {
+      return Promise.resolve(
+        new Response(JSON.stringify(policy), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: 'W/"policy-1"' },
+        }),
+      );
     }
 
     if (url.pathname === '/v1/admin/tokens' && !init?.method) {

@@ -164,6 +164,14 @@ export function PolicyApprovalsView() {
             </p>
           </div>
         ) : null}
+        {list && list.required ? (
+          <div className="alert success" role="status">
+            <strong>Approval is required on this gateway.</strong> Every policy change made
+            through the gateway waits for a second person before it can be published (
+            <code>POLICY_APPROVAL_REQUIRED=true</code>). A change made by editing files on the
+            host is outside this control.
+          </div>
+        ) : null}
         {listError ? (
           <div className="error-panel alert error" role="alert">
             <p>{listError}</p>

@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { PolicyDocument, PolicyRule } from '../lib/policy';
-import { RULE_PREVIEW_DEBOUNCE_MS, RuleEditor } from './RuleEditor';
+import { RULE_PREVIEW_DEBOUNCE_MS, RuleEditor, refusedSamples } from './RuleEditor';
 
 afterEach(() => {
   cleanup();
@@ -454,6 +454,17 @@ describe('RuleEditor', () => {
     ).toBeGreaterThan(0);
   });
 
+  it('counts the past matches a shadow rule would have let through', () => {
+    expect(
+      refusedSamples([
+        previewSample({ event_id: 'a', status: 403 }),
+        previewSample({ event_id: 'b', status: 200, policy_decision: 'deny' }),
+        previewSample({ event_id: 'c', status: 200, policy_decision: 'allow' }),
+        previewSample({ event_id: 'd', status: null }),
+      ]),
+    ).toBe(2);
+  });
+
   it('debounces preview requests and sends the candidate rule shape', async () => {
     const fetchMock = policyBackedFetch(policyFixture(), 'W/"policy-1"', {
       preview: {
@@ -513,6 +524,11 @@ describe('RuleEditor', () => {
     expect(typeof body.from).toBe('string');
     expect(typeof body.to).toBe('string');
     expect(await screen.findByText('2')).toBeTruthy();
+    // A shadow rule opens access, and the form says so before it is saved.
+    expect(
+      screen.getByText('A shadow rule lets every request it matches through,'),
+    ).toBeTruthy();
+    expect(screen.queryByText(/under Historical matches w(as|ere) refused/)).toBeNull();
     expect(
       screen.getByText((_, node) =>
         Boolean(

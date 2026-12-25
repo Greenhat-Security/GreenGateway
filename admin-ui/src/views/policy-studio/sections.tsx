@@ -547,7 +547,12 @@ export function RoutesSection({
               disabled={disabled}
               diagnostics={diagnostics}
               register={register}
-              onChange={(next) => update({ ...route, id: next })}
+              hint={
+                isPolicyV1(document)
+                  ? undefined
+                  : 'Only a policy v1 document gives routes an id. Leave this empty, or convert the document under Overview.'
+              }
+              onChange={(next) => update(withOptionalId(document, route, next))}
             />
             <TextField
               label="Path prefix"
@@ -651,7 +656,8 @@ export function RoutesSection({
           disabled={disabled}
           onClick={() =>
             list.append({
-              id: nextElementId(document, 'route'),
+              // A 0.x document refuses an id on a route.
+              ...(isPolicyV1(document) ? { id: nextElementId(document, 'route') } : {}),
               methods: [],
               path_prefix: '/',
               permission: '',
@@ -1258,7 +1264,7 @@ export function RateLimitsSection({
               disabled={disabled}
               diagnostics={diagnostics}
               register={register}
-              onChange={(next) => update({ ...override, id: next })}
+              onChange={(next) => update(withOptionalId(document, override, next))}
             />
             <TextField
               label="Path pattern"
@@ -1338,7 +1344,8 @@ export function RateLimitsSection({
           disabled={disabled}
           onClick={() =>
             list.append({
-              id: nextElementId(document, 'rate'),
+              // A 0.x document refuses an id on a rate-limit override.
+              ...(isPolicyV1(document) ? { id: nextElementId(document, 'rate') } : {}),
               methods: [],
               principal: {},
               requests_per_second: 10,
@@ -2394,6 +2401,17 @@ export function stableOrder(ref: { current: string[] | null }, current: string[]
  * that hold every permission (`*`) do, which is what a misspelt permission
  * looks like.
  */
+/**
+ * An element with its id set, or without the member when the field is
+ * emptied in a 0.x document, which refuses even an empty id there.
+ */
+export function withOptionalId(document: JsonObject, element: JsonObject, id: string): JsonObject {
+  if (id !== '' || isPolicyV1(document)) return { ...element, id };
+  const rest = { ...element };
+  delete rest.id;
+  return rest;
+}
+
 export function unheldPermission(
   document: JsonObject,
   permission: unknown,

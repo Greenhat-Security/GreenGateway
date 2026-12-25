@@ -429,15 +429,24 @@ async fn every_publication_path_waits_for_a_second_person() {
         assert_ne!(harness.etag().await, etag, "{path}");
         assert_eq!(harness.history_versions(), versions + 1, "{path}");
         let changed = harness.events(audit::event::POLICY_CHANGED, published + 1);
+        let mut evidence = changed.last().expect("a change")["approval"].clone();
+        let approved_at = evidence["approved_at"].take();
         assert_eq!(
-            changed.last().expect("a change")["approval"],
+            evidence,
             json!({
                 "approval_id": id,
                 "requested_by": { "issuer": ISSUER, "subject": "alice" },
-                "approved_by": { "issuer": ISSUER, "subject": "bob" }
+                "approved_by": { "issuer": ISSUER, "subject": "bob" },
+                "approved_at": null
             }),
             "{path}"
         );
+        // The approval has its own time, apart from the publication's.
+        assert_eq!(
+            approved_at, approved["decided_at"],
+            "{path}: the change names when it was approved"
+        );
+        assert!(approved_at.is_string(), "{path}");
         assert_eq!(
             harness.approval(bob(), &id).await.1["state"],
             "published",
