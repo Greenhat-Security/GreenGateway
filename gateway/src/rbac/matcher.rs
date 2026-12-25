@@ -460,6 +460,12 @@ enum RuleTarget {
     Http {
         methods: MethodMatcher,
         path: PathPattern,
+        /// The rule's `case_insensitive`: `path` was compiled from the
+        /// pattern in ASCII lower case, and a request path is folded the
+        /// same way before it is matched. Folding happens here rather than
+        /// in `PathPattern`, which the pure-path microbenchmark compiles
+        /// alone and pins.
+        fold_ascii_case: bool,
     },
     Tool {
         tool_name: String,
@@ -527,9 +533,15 @@ impl CompiledRule {
             Some(tool_name) => RuleTarget::Tool {
                 tool_name: tool_name.clone(),
             },
+            None if rule.case_insensitive => RuleTarget::Http {
+                methods: MethodMatcher::new(&rule.methods),
+                path: PathPattern::new(&rule.path.to_ascii_lowercase()),
+                fold_ascii_case: true,
+            },
             None => RuleTarget::Http {
                 methods: MethodMatcher::new(&rule.methods),
                 path: PathPattern::new(&rule.path),
+                fold_ascii_case: false,
             },
         };
 
@@ -558,14 +570,22 @@ impl CompiledRule {
         let RuleTarget::Http {
             methods,
             path: rule_path,
+            fold_ascii_case,
         } = &self.target
         else {
             return Truth::False;
         };
 
+        let path_matches = || {
+            if *fold_ascii_case {
+                rule_path.matches(&path.to_ascii_lowercase())
+            } else {
+                rule_path.matches(path)
+            }
+        };
         let predicates_hold = self.enabled
             && methods.matches(method)
-            && rule_path.matches(path)
+            && path_matches()
             && self
                 .dispatch
                 .as_ref()
@@ -775,6 +795,7 @@ mod tests {
     #[test]
     fn example_rule_matches_one_user_segment_for_role() {
         let matcher = RuleMatcher::new(&[Rule {
+            case_insensitive: false,
             id: None,
             metadata: None,
             enabled: true,
@@ -1045,6 +1066,45 @@ mod tests {
             matcher.evaluate("GET", "/admin/settings", None),
             Some(RuleDecision {
                 rule_index: 0,
+                action: RuleAction::Deny,
+            })
+        );
+    }
+
+    #[test]
+    fn a_case_insensitive_deny_rule_folds_ascii_letters_in_literal_segments_only() {
+        let mut folded = rule(&["GET"], "/Vault/{Key}/**", RuleAction::Deny);
+        folded.case_insensitive = true;
+        let matcher = RuleMatcher::new(&[folded, rule(&["GET"], "/files/*", RuleAction::Deny)]);
+        let denied = Some(RuleDecision {
+            rule_index: 0,
+            action: RuleAction::Deny,
+        });
+
+        for path in [
+            "/Vault/keys",
+            "/vault/keys",
+            "/VAULT/Keys/1",
+            "/vAuLt/k/a/b",
+        ] {
+            assert_eq!(matcher.evaluate("GET", path, None), denied, "{path}");
+        }
+        // The capture still needs one segment, and nothing but the 26 ASCII
+        // letters folds: no prefix, suffix or lookalike is drawn in.
+        for path in [
+            "/vault",
+            "/vaults/keys",
+            "/v\u{e4}ult/keys",
+            "/vault\u{212a}/keys",
+        ] {
+            assert_eq!(matcher.evaluate("GET", path, None), None, "{path}");
+        }
+        // A rule that did not ask for it keeps matching exactly.
+        assert_eq!(matcher.evaluate("GET", "/Files/1", None), None);
+        assert_eq!(
+            matcher.evaluate("GET", "/files/1", None),
+            Some(RuleDecision {
+                rule_index: 1,
                 action: RuleAction::Deny,
             })
         );
@@ -1421,6 +1481,7 @@ mod tests {
             action_strategy(),
         )
             .prop_map(|(enabled, methods, path, principal, action)| Rule {
+                case_insensitive: false,
                 id: None,
                 metadata: None,
                 enabled,
@@ -1542,6 +1603,7 @@ mod tests {
 
     fn rule(methods: &[&str], path: &str, action: RuleAction) -> Rule {
         Rule {
+            case_insensitive: false,
             id: None,
             metadata: None,
             enabled: true,
@@ -1557,6 +1619,7 @@ mod tests {
 
     fn tool_rule(id: Option<&str>, tool_name: &str, roles: &[&str], action: RuleAction) -> Rule {
         Rule {
+            case_insensitive: false,
             id: id.map(str::to_owned),
             metadata: None,
             enabled: true,

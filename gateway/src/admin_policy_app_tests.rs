@@ -4870,6 +4870,7 @@ async fn policy_rule_preview_moderate_scale_completes_under_two_seconds() {
     let store = storage::SqliteAuditEventStore::open(&db.path).expect("query store should open");
     let request = PolicyRulePreviewRequest {
         rule: rbac::Rule {
+            case_insensitive: false,
             id: None,
             metadata: None,
             enabled: true,

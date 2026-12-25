@@ -1384,6 +1384,7 @@ pub const RULE_MEMBERS: Members = Members {
         "enabled",
         "methods",
         "path",
+        "case_insensitive",
         "tool_name",
         "dispatch",
         "principal",

@@ -360,6 +360,11 @@
           "pattern": "^/",
           "description": "Absolute HTTP path pattern matched against the whole inbound request path and fully rendered local/OpenAPI tool HTTP operations before upstream egress. Exactly one of path or tool_name must be set. Syntax is segment-based and anchored, never substring-based. Literal segments match exactly and case-sensitively. * matches exactly one non-empty path segment. ** matches zero or more complete path segments. {name} matches exactly one non-empty segment and names the capture for future rule-preview/discovery UI; capture names use ASCII letters, digits, and _, and must start with a letter or _."
         },
+        "case_insensitive": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, the literal segments of path match without regard to ASCII letter case, so a deny rule on /vault/** also refuses /Vault/keys. Only a deny rule that sets path may set it to true: it can then only refuse more. Only the 26 ASCII letters fold; wildcards and captures are unaffected."
+        },
         "tool_name": {
           "type": "string",
           "minLength": 1,

@@ -17056,6 +17056,13 @@
               "null"
             ]
           },
+          "case_insensitive": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the path's literal segments ignore ASCII letter case. Only a deny rule on a path may have it true."
+          },
           "principal": {
             "description": "The `principal_matcher` definition of [policy.v1](../schemas/policy.v1.schema.json)."
           },

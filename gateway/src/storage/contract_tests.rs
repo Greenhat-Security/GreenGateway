@@ -19232,6 +19232,7 @@ pub(crate) mod postgres_audit_tests {
     async fn seed_open_suggestion(pool: &deadpool_postgres::Pool, id: &str, identity_bound: bool) {
         use crate::rbac::{PrincipalMatcher, Rule, RuleAction, RuleDispatchMatcher};
         let rule = Rule {
+            case_insensitive: false,
             id: None,
             metadata: None,
             enabled: true,

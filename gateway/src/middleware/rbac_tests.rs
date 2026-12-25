@@ -231,6 +231,7 @@ fn a_tool_eligibility_snapshot_taken_before_an_install_answers_every_tool_from_i
         );
     }
     before.rules.push(Rule {
+        case_insensitive: false,
         id: Some("deny-denied-before".to_owned()),
         metadata: None,
         enabled: true,
@@ -2914,6 +2915,7 @@ fn host_route(methods: &[&str], hosts: &[&str], path_prefix: &str, permission: &
 
 fn direct_rule(id: Option<&str>, methods: &[&str], path: &str, action: RuleAction) -> Rule {
     Rule {
+        case_insensitive: false,
         id: id.map(str::to_owned),
         metadata: None,
         enabled: true,
@@ -2966,6 +2968,7 @@ fn tool_eligibility_state(
     policy.tools.insert("reports.export".to_owned(), tool);
     if let Some(action) = rule_action {
         policy.rules.push(Rule {
+            case_insensitive: false,
             id: Some("reports-export-rule".to_owned()),
             metadata: None,
             enabled: true,
@@ -3851,6 +3854,7 @@ fn rule_action_for(effect: PolicyEffect, logical: LogicalDecision) -> Option<Rul
 
 fn tool_rule(id: &str, tool_name: Option<&str>, path: &str, action: RuleAction) -> Rule {
     Rule {
+        case_insensitive: false,
         id: Some(id.to_owned()),
         metadata: None,
         enabled: true,

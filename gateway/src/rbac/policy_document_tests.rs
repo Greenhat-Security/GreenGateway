@@ -1145,6 +1145,7 @@ fn the_member_vocabularies_match_the_parser() {
         tags: vec!["t".to_owned()],
     };
     let rule = Rule {
+        case_insensitive: true,
         id: Some("x".to_owned()),
         metadata: Some(metadata.clone()),
         enabled: false,
@@ -1983,6 +1984,32 @@ fn document_with_metadata() -> Value {
 }
 
 const METADATA_SECTIONS: [&str; 4] = ["identity_mappings", "routes", "rules", "rate_limits"];
+
+#[test]
+fn a_v1_deny_rule_may_be_case_insensitive_and_nothing_else_may() {
+    let with_rule = |rule: serde_json::Value| {
+        parse_v1(&json!({
+            "schema_version": "1.0.0",
+            "roles": { "r": {} },
+            "rules": [rule]
+        }))
+    };
+
+    let policy = with_rule(json!({
+        "id": "rule", "path": "/exports", "case_insensitive": true, "action": "deny"
+    }))
+    .expect("a case-insensitive deny rule is valid in policy v1");
+    assert!(policy.uses_case_insensitive_rules());
+    assert_eq!(
+        serde_json::to_value(&policy).expect("serialize")["rules"][0]["case_insensitive"],
+        true
+    );
+
+    assert!(with_rule(json!({
+        "id": "rule", "path": "/exports", "case_insensitive": true, "action": "allow"
+    }))
+    .is_err());
+}
 
 #[test]
 fn element_metadata_round_trips_on_every_identified_element() {

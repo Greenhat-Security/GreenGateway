@@ -627,7 +627,7 @@ async fn policy_rule_patch(
     };
     if patch.is_empty() {
         return bad_request(
-            "rule patch must include at least one of enabled, methods, path, tool_name, principal, action",
+            "rule patch must include at least one of enabled, methods, path, tool_name, case_insensitive, principal, action",
         );
     }
     let caller = match admit_keyed_policy_change(
@@ -1264,6 +1264,7 @@ impl ShadowReviewTransition {
         if patch.methods.is_some()
             || patch.path.is_some()
             || patch.tool_name.is_some()
+            || patch.case_insensitive.is_some()
             || patch.principal.is_some()
         {
             return None;
@@ -1888,12 +1889,23 @@ pub(super) async fn preview_rule_within(
         .sample_limit
         .unwrap_or(DEFAULT_RULE_PREVIEW_SAMPLE_LIMIT)
         .min(MAX_RULE_PREVIEW_SAMPLE_LIMIT);
+    // The stored-path filters compare bytes, so a rule that folds letter
+    // case reads every path of the window and leaves matching to the
+    // evaluator; narrowing here would hide the spellings it is meant to catch.
+    let (path_exact, path_prefix) = if request.rule.case_insensitive {
+        (None, None)
+    } else {
+        (
+            exact_preview_path_filter(&request.rule.path),
+            prefix_preview_path_filter(&request.rule.path),
+        )
+    };
     let mut filters = audit::query::RequestObservationFilters {
         from: request.from,
         to: request.to,
         methods: request.rule.methods.clone(),
-        path_exact: exact_preview_path_filter(&request.rule.path),
-        path_prefix: prefix_preview_path_filter(&request.rule.path),
+        path_exact,
+        path_prefix,
         before_id: None,
     };
     let mut scan = RulePreviewScan {
@@ -2149,6 +2161,9 @@ pub(super) fn apply_rule_patch(rule: &mut rbac::Rule, patch: RulePatch) {
             RuleToolNamePatch::Clear => None,
         };
     }
+    if let Some(case_insensitive) = patch.case_insensitive {
+        rule.case_insensitive = case_insensitive;
+    }
     if let Some(principal) = patch.principal {
         rule.principal = principal;
     }
@@ -2171,6 +2186,9 @@ pub(super) fn changed_rule_fields(before: &rbac::Rule, after: &rbac::Rule) -> Ve
     }
     if before.tool_name != after.tool_name {
         fields.push("tool_name");
+    }
+    if before.case_insensitive != after.case_insensitive {
+        fields.push("case_insensitive");
     }
     if before.principal != after.principal {
         fields.push("principal");
@@ -3497,6 +3515,9 @@ fn policy_document_operations(
     }
     if candidate.uses_role_descriptions() {
         operations.push(&storage::compatibility::POLICY_ROLE_DESCRIPTIONS);
+    }
+    if candidate.uses_case_insensitive_rules() {
+        operations.push(&storage::compatibility::POLICY_RULE_CASE_INSENSITIVE);
     }
     operations
 }

@@ -41,7 +41,7 @@ fn this_binary_advertises_a_bounded_canonical_set_it_recognizes() {
         rendered,
         "caller_operation_keys,delegated_token_purges,managed_http_mutation_v1,openapi_discovery_catalogs,openapi_repeated_query,openapi_swagger2_catalogs,\
          operation_requirements,policy_document_v1,policy_element_metadata,policy_role_descriptions,\
-         policy_rule_conditions,policy_tool_argument_conditions"
+         policy_rule_case_insensitive,policy_rule_conditions,policy_tool_argument_conditions"
     );
     let recognized = RecognizedCapabilities::parse(&rendered);
     assert_eq!(recognized.unrecognized(), 0);
@@ -61,6 +61,7 @@ fn this_binary_advertises_a_bounded_canonical_set_it_recognizes() {
             "policy_document_v1",
             "policy_element_metadata",
             "policy_role_descriptions",
+            "policy_rule_case_insensitive",
             "policy_rule_conditions",
             "policy_tool_argument_conditions"
         ]
@@ -326,7 +327,8 @@ mod gate_tests {
                 POLICY_TOOL_ARGUMENT_CONDITIONS,
                 POLICY_ELEMENT_METADATA,
                 MANAGED_HTTP_MUTATION_V1,
-                CALLER_OPERATION_KEYS
+                CALLER_OPERATION_KEYS,
+                POLICY_RULE_CASE_INSENSITIVE
             ],
             "registering an operation is a protocol change: review its requirement, its new \
              capability and the docs in ha-state-model.md section 7 before updating this test"
@@ -340,6 +342,17 @@ mod gate_tests {
                 capability: Capability::CallerOperationKeys,
                 backfill: Backfill::NotRequired,
                 activation: Activation::DurableFence,
+            }
+        );
+        assert_eq!(
+            POLICY_RULE_CASE_INSENSITIVE,
+            OperationRequirement {
+                operation: "policy.rule_case_insensitive",
+                minimum_schema: 17,
+                document_format: Some(0),
+                capability: Capability::PolicyRuleCaseInsensitive,
+                backfill: Backfill::NotRequired,
+                activation: Activation::LiveMembers,
             }
         );
         assert_eq!(

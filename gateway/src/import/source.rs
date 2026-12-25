@@ -247,6 +247,19 @@ impl StandaloneSource {
                 .any(conditioned)
     }
 
+    /// Whether the import writes a policy document in which a deny rule sets
+    /// `case_insensitive` to the cluster, active or in history: the gated
+    /// operation `policy.rule_case_insensitive`, which preflight asks the
+    /// target's live roster for as well.
+    pub(crate) fn writes_policy_case_insensitive_rules(&self) -> bool {
+        self.policy.uses_case_insensitive_rules()
+            || self
+                .history
+                .iter()
+                .filter_map(|version| version.policy.as_ref())
+                .any(Policy::uses_case_insensitive_rules)
+    }
+
     /// Whether the import writes a policy v1 document whose elements carry
     /// `metadata` to the cluster, active or in history: the gated operation
     /// `policy.element_metadata`, which preflight asks the target's live

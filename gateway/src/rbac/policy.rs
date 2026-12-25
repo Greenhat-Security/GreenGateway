@@ -1818,6 +1818,7 @@ mod tests {
         loop {
             policy.rules = (0..count)
                 .map(|index| Rule {
+                    case_insensitive: false,
                     id: Some(format!("rule-{index}")),
                     metadata: None,
                     enabled: true,
@@ -2315,6 +2316,55 @@ mod tests {
             !validator.is_valid(&policy),
             "published schema should reject unknown role entry fields"
         );
+    }
+
+    #[test]
+    fn case_insensitive_is_only_for_a_deny_rule_on_a_path() {
+        let with_rule = |rule: serde_json::Value| {
+            Policy::validate_json_value(json!({
+                "schema_version": "0.1.0",
+                "roles": { "reader": { "permissions": ["data:read"] } },
+                "rules": [rule]
+            }))
+        };
+
+        let folded = with_rule(json!({
+            "path": "/vault/**", "action": "deny", "case_insensitive": true
+        }))
+        .expect("a case-insensitive deny rule is valid");
+        assert!(folded.uses_case_insensitive_rules());
+        assert_eq!(
+            serde_json::to_value(&folded).expect("serialize")["rules"][0]["case_insensitive"],
+            true
+        );
+
+        // Without it the rule serializes exactly as an older gateway wrote
+        // it, so both builds compute the same ETag for the document.
+        let exact = with_rule(json!({ "path": "/vault/**", "action": "deny" }))
+            .expect("a plain deny rule is valid");
+        assert!(!exact.uses_case_insensitive_rules());
+        assert!(serde_json::to_value(&exact).expect("serialize")["rules"][0]
+            .get("case_insensitive")
+            .is_none());
+        let explicit_false = with_rule(json!({
+            "path": "/vault/**", "action": "allow", "case_insensitive": false
+        }))
+        .expect("false is the default and is accepted anywhere");
+        assert!(!explicit_false.uses_case_insensitive_rules());
+
+        // It can only make a rule match more, so nothing that lets a request
+        // through may set it, and a tool name is matched exactly.
+        for rule in [
+            json!({ "path": "/vault/**", "action": "allow", "case_insensitive": true }),
+            json!({ "path": "/vault/**", "action": "shadow", "case_insensitive": true }),
+            json!({ "tool_name": "get_widget", "action": "deny", "case_insensitive": true }),
+        ] {
+            let error = with_rule(rule.clone()).expect_err("refused").to_string();
+            assert!(
+                error.contains("case_insensitive may be true only on a deny rule"),
+                "{rule}: {error}"
+            );
+        }
     }
 
     #[test]

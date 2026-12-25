@@ -372,6 +372,7 @@ impl Fixture {
     async fn seed_open_suggestion(&self, id: &str) {
         use crate::rbac::{PrincipalMatcher, Rule, RuleAction, RuleDispatchMatcher};
         let rule = Rule {
+            case_insensitive: false,
             id: None,
             metadata: None,
             enabled: true,

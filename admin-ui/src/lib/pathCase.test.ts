@@ -84,7 +84,7 @@ describe('pathCaseGap', () => {
     for (const rule of [
       deny('/**'), deny('/1/{id}'), deny('/admin', { enabled: false }), deny('/admin', { action: 'allow' }),
       deny('/admin', { action: 'shadow' }), { id: 'tool', tool_name: 'Admin', action: 'deny' as const },
-      deny('/v1/admin/policy'), deny('/admin/{bad'),
+      deny('/v1/admin/policy'), deny('/admin/{bad'), deny('/admin', { case_insensitive: true }),
     ]) {
       expect(pathCaseGap(policy([rule], open), 0)).toBeNull();
     }

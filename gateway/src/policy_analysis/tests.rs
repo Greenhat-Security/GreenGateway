@@ -470,6 +470,25 @@ fn a_duplicate_rule_is_unreachable_in_every_lane_and_its_removal_equivalent() {
 }
 
 #[test]
+fn a_case_insensitive_deny_is_not_called_unreachable_by_a_rule_for_one_spelling() {
+    // `/Admin/x` gets past the first rule and is refused by the second, so
+    // deleting the second would open it.
+    let document = json!({
+        "schema_version": "1.0.0",
+        "default_action": "allow",
+        "rules": [
+            { "id": "block-admin", "path": "/admin/**", "action": "deny" },
+            { "id": "block-any-spelling", "path": "/admin/**", "case_insensitive": true, "action": "deny" }
+        ],
+    });
+    let outcome = run(&policy(document));
+    assert!(outcome
+        .findings
+        .iter()
+        .all(|finding| finding.code != FindingCode::RuleUnreachable));
+}
+
+#[test]
 fn an_exact_duplicate_says_so() {
     let rule = json!({ "methods": ["GET"], "path": "/a/*", "action": "allow", "principal": { "roles": ["reader"] } });
     let outcome = run(&policy(base(json!([rule.clone(), rule]), json!([]))));

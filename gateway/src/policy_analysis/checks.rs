@@ -2830,6 +2830,11 @@ fn rule_pairs(
 /// Whether `covering` matches every HTTP request `covered` matches: no
 /// conditions, then method, principal, dispatch binding and path, cheapest
 /// first.
+///
+/// The paths are compared as written. A `case_insensitive` rule matches
+/// every other spelling of its path as well, which no comparison here
+/// bounds, so nothing is said to cover one; as the covering side its written
+/// path understates what it matches, which keeps a claim true.
 fn http_rule_covers(
     covering: &Rule,
     covering_path: &Segments<'_>,
@@ -2837,6 +2842,7 @@ fn http_rule_covers(
     covered_path: &Segments<'_>,
 ) -> bool {
     unconditional(covering)
+        && !covered.case_insensitive
         && methods_cover(&covering.methods, &covered.methods)
         && principal_covers(&covering.principal, &covered.principal)
         && dispatch_covers(covering.dispatch.as_ref(), covered.dispatch.as_ref())

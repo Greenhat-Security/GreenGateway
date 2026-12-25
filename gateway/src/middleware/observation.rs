@@ -3465,6 +3465,7 @@ paths:
 
     fn direct_rule(id: Option<&str>, methods: &[&str], path: &str, action: RuleAction) -> Rule {
         Rule {
+            case_insensitive: false,
             id: id.map(str::to_owned),
             metadata: None,
             enabled: true,

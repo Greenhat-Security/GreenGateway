@@ -89,6 +89,7 @@ every live member, draining members included, advertises:
 | `policy.tool_argument_conditions` | `policy_tool_argument_conditions` | is v1 and a condition has a `tool_argument` leaf |
 | `policy.element_metadata` | `policy_element_metadata` | is v1 and a rule, route, rate override or identity mapping carries `metadata` |
 | `policy.role_descriptions` | `policy_role_descriptions` | gives a role a `description` (either format) |
+| `policy.rule_case_insensitive` | `policy_rule_case_insensitive` | has a deny rule that sets `case_insensitive` (either format) |
 
 The [gated operations table](deployment/postgres.md#gated-operations) is the
 operator reference. While a member lacks a capability:

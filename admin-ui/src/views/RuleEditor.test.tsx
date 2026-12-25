@@ -51,6 +51,38 @@ describe('RuleEditor', () => {
     expect(screen.queryByRole('note')).toBeNull();
   });
 
+  it('lets a deny rule ignore upper and lower case, and only a deny rule', async () => {
+    const fetchMock = policyBackedFetch(
+      { ...policyFixture(), default_action: 'allow', rules: [] }, 'W/"policy-1"');
+    vi.stubGlobal('fetch', fetchMock);
+    renderRuleEditor();
+    fireEvent.change(await screen.findByLabelText('Path pattern'), { target: { value: '/internal/reports' } });
+    expect(screen.getByRole('note').textContent).toContain('Ignore upper and lower case');
+
+    const ignoreCase = screen.getByRole('checkbox', { name: /Ignore upper and lower case/ }) as HTMLInputElement;
+    fireEvent.click(ignoreCase);
+    // The rule now denies every spelling, so there is no gap left to warn about.
+    expect(screen.queryByRole('note')).toBeNull();
+
+    // An allow rule cannot ignore case: the box is off and locked, and comes back with deny.
+    fireEvent.click(screen.getByRole('radio', { name: /Allow/ }));
+    expect(ignoreCase.disabled).toBe(true);
+    expect(ignoreCase.checked).toBe(false);
+    fireEvent.click(screen.getByRole('radio', { name: /Deny/ }));
+    expect(ignoreCase.checked).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    expect(screen.getByRole('alertdialog').textContent).toContain('in any upper or lower case');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm and publish' }));
+    expect(await screen.findByText('Rule saved.')).toBeTruthy();
+    const [, init] = fetchMock.mock.calls.find(
+      ([input, request]) => String(input).endsWith('/policy/rules') && request?.method === 'POST',
+    )!;
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      path: '/internal/reports', action: 'deny', case_insensitive: true,
+    });
+  });
+
   it('starts from the unchanged blank form when no prefill params are present', async () => {
     vi.stubGlobal('fetch', policyBackedFetch(policyFixture(), 'W/"policy-1"'));
 
@@ -871,6 +903,7 @@ describe('RuleEditor', () => {
       methods: ['GET'],
       path: '/api/users/{id}',
       tool_name: null,
+      case_insensitive: false,
       principal: {
         roles: ['support'],
         issuers: [],
@@ -929,6 +962,7 @@ describe('RuleEditor', () => {
     expect(JSON.parse(String(patchCall?.[1]?.body))).toEqual({
       methods: [],
       path: null,
+      case_insensitive: false,
       tool_name: 'reports.export',
       principal: {
         roles: ['support'],
