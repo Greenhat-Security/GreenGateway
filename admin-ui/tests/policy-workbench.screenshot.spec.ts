@@ -9,6 +9,11 @@ import {
   WORKBENCH_PRIVATE_REPLAY_VALUE as PRIVATE_REPLAY_VALUE,
 } from './fixtures/policy-studio-mocks';
 
+// These specs cover every view and section, which the simple view hides.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('greengateway_policy_studio_show_all', '1'));
+});
+
 const screenshotDir = path.join(process.cwd(), '.screenshots');
 
 async function openImpact(page: Page, fixture: ReplayFixture) {
@@ -81,7 +86,7 @@ test('captures the Policy Studio simulator, replay and findings views', async ({
       local: Object.keys(localStorage),
       session: Object.keys(sessionStorage),
     })),
-  ).toEqual({ local: [], session: [] });
+  ).toEqual({ local: ['greengateway_policy_studio_show_all'], session: [] });
 
   await page.screenshot({ path: path.join(screenshotDir, 'policy-workbench-simulate-light.png'), fullPage: true });
 

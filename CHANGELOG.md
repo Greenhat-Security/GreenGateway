@@ -7,6 +7,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+- Policy Studio opens in a simple view (part of #44). People new to it met three rows of tabs, draft ids, fingerprints and digests before changing anything. It now starts with two views (Edit and Simulate), five sections (Overview, Roles, Routes, HTTP and MCP rules, Tools) and one plain sentence about the draft in place of the revision table. **Show all tools** brings back Suggestions, Test, Impact, Optimize, Evidence, identity mappings, rate limits, egress, the JSON source and the fingerprints, and the choice is remembered in the browser as a single flag. Nothing is removed: a view or section that is open stays visible, and **Rebase onto live policy** with the full revision table appears on its own when the live policy has moved on. The Shadow action's description no longer says it forwards the request.
 - Fixes and additions from the sixth usability round (part of #44). No setting, database or policy format changes.
   - **Rule editor:** warns when an allow rule names a role that the tool's own `allowed_roles` leaves out, since a rule cannot add to that list, and says who may call the tool otherwise.
   - **Roles:** lists a role that only a rule or a tool names, marked as not defined under the policy's roles, and shows the MCP tools each role may call. The CSV carries both.

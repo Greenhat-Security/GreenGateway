@@ -2,6 +2,8 @@
   - region "Policy Studio":
     - heading "Policy Studio" [level=2]
     - text: Draft saved
+    - button "Simple view" [pressed]
+    - text: Every view, section and revision detail is shown.
     - navigation "Rules workspace":
       - link "Rulebase":
         - /url: /admin/rules

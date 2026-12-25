@@ -21,6 +21,11 @@ import {
 } from './fixtures/accessibility';
 import { routeStudio, routeWorkbench, STUDIO_DRAFT_ID, WORKBENCH_DRAFT_ID } from './fixtures/policy-studio-mocks';
 
+// These specs cover every view and section, which the simple view hides.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('greengateway_policy_studio_show_all', '1'));
+});
+
 // Accessibility gates for the Policy Studio (#243 item 22). Every scan runs
 // after explicit assertions on the state it names, including the enabled state
 // of the controls that state enables (axe skips disabled controls), never
