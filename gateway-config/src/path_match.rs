@@ -118,7 +118,8 @@ pub fn canonical_encoded_path(path: &str) -> Option<String> {
         if byte != b'%' {
             // A raw byte outside printable ASCII never reaches here through
             // hyper, and is refused rather than assumed.
-            if !(0x21..=0x7e).contains(&byte) {
+            let printable = (0x21..=0x7e).contains(&byte);
+            if !printable {
                 return None;
             }
             decoded.push(byte);
@@ -141,7 +142,7 @@ pub fn canonical_encoded_path(path: &str) -> Option<String> {
         index += 3;
     }
     // Overlong forms, surrogates and stray continuation bytes are not UTF-8.
-    std::str::from_utf8(&decoded).ok()?;
+    str::from_utf8(&decoded).ok()?;
     let mut canonical = String::with_capacity(bytes.len());
     for (byte, escaped) in decoded.iter().zip(&escaped) {
         if *escaped {
@@ -176,7 +177,7 @@ pub fn is_canonical_encoded_path(path: &str) -> bool {
     while index < bytes.len() {
         if bytes[index] != b'%' {
             if !run.is_empty() {
-                if std::str::from_utf8(&run).is_err() {
+                if str::from_utf8(&run).is_err() {
                     return false;
                 }
                 run.clear();
@@ -194,7 +195,7 @@ pub fn is_canonical_encoded_path(path: &str) -> bool {
         }
         let value = hex_value(*high).unwrap_or(0) << 4 | hex_value(*low).unwrap_or(0);
         if value == b' ' {
-            if !run.is_empty() && std::str::from_utf8(&run).is_err() {
+            if !run.is_empty() && str::from_utf8(&run).is_err() {
                 return false;
             }
             run.clear();
@@ -212,7 +213,7 @@ pub fn is_canonical_encoded_path(path: &str) -> bool {
         }
         index += 3;
     }
-    if !run.is_empty() && std::str::from_utf8(&run).is_err() {
+    if !run.is_empty() && str::from_utf8(&run).is_err() {
         return false;
     }
     path.is_ascii() && !is_unsafe_request_path(&literal)

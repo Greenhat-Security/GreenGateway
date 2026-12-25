@@ -30,7 +30,7 @@ The option cannot be combined with `forward_cookie_session`, `body_limit_profile
 
 ## Consequences
 
-- A rule pattern is written in the canonical spelling. `/users/ada@example.com/**` matches both spellings of the `@`. A pattern cannot itself contain an escape, so a path with a space or a non-ASCII character is matched by `*`, `**` or a named segment, not by its literal text.
+- A rule pattern is written in the canonical spelling. `/users/ada@example.com/**` matches both spellings of the `@`. A space or a non-ASCII character is written as its upper-case escape, as in `/files/My%20Report` or `/files/caf%C3%A9`. A pattern in any other spelling (`%c3%a9`, `%40`, a raw space or a raw `é`) is accepted and never matches, because nothing rewrites a pattern. The rule editor warns about such a pattern and offers the canonical spelling; a policy edited as a file gets no such warning, and validation does not refuse it, since that would stop a gateway whose existing policy holds such a rule from loading it.
 - The gateway still does not decode a path for the upstream, resolve dot segments or merge slashes. Those requests stay refused on every route.
 - An upstream that treats `%20` and a literal space, or two Unicode normal forms, as the same resource is consistent with the gateway: the gateway keeps both escaped and never sends a literal space. An upstream that folds letter case is addressed by `case_insensitive` on a deny rule, not by this option.
 - An upstream that decodes twice is not protected by this option. `%2520` is refused, since it carries an escaped percent sign.
