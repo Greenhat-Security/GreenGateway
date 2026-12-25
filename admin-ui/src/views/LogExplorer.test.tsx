@@ -116,6 +116,15 @@ describe('LogExplorer', () => {
     const address = new URLSearchParams(screen.getByTestId('address').textContent ?? '');
     expect(address.get('actor')).toBe('alice');
     expect(address.get('event_type')).toBe('authz.denied');
+
+    // A time goes into the address as an absolute instant, and comes back as local time.
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-12-25T09:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    const shared = new URLSearchParams(screen.getByTestId('address').textContent ?? '');
+    expect(shared.get('from')).toBe(new Date('2026-12-25T09:00').toISOString());
+    expect((screen.getByLabelText('From') as HTMLInputElement).value).toBe('2026-12-25T09:00');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('exports every matching event, not only the loaded page', async () => {

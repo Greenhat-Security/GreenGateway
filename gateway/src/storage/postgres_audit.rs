@@ -1030,9 +1030,11 @@ impl AuditEventStore for PostgresAuditEventStore {
             }
             Some(crate::audit::query::PathFilter::Prefix { from, below }) => {
                 params.push(Box::new(from.to_owned()));
-                clauses.push(format!("payload_path >= ${}", params.len()));
+                // The range is a bytewise one, so the database's own
+                // collation must not order it.
+                clauses.push(format!("payload_path COLLATE \"C\" >= ${}", params.len()));
                 params.push(Box::new(below));
-                clauses.push(format!("payload_path < ${}", params.len()));
+                clauses.push(format!("payload_path COLLATE \"C\" < ${}", params.len()));
             }
             None => {}
         }

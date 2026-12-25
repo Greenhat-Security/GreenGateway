@@ -373,7 +373,8 @@ const FILTER_PARAMS: ReadonlyArray<[keyof AuditFilters, string]> = [
 function filtersFromParams(params: URLSearchParams): AuditFilters {
   const filters = emptyAuditFilters();
   for (const [name, param] of FILTER_PARAMS) {
-    filters[name] = params.get(param)?.trim() ?? '';
+    const value = params.get(param)?.trim() ?? '';
+    filters[name] = name === 'from' || name === 'to' ? localInputFromInstant(value) : value;
   }
   return filters;
 }
@@ -382,9 +383,28 @@ function paramsFromFilters(filters: AuditFilters): Record<string, string> {
   const params: Record<string, string> = {};
   for (const [name, param] of FILTER_PARAMS) {
     const value = filters[name].trim();
-    if (value !== '') params[param] = value;
+    if (value === '') continue;
+    params[param] = name === 'from' || name === 'to' ? instantFromLocalInput(value) : value;
   }
   return params;
+}
+
+// The address carries an absolute time, so a shared search covers the same
+// events in every time zone; the form shows it in the reader's own.
+function instantFromLocalInput(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toISOString();
+}
+
+function localInputFromInstant(value: string): string {
+  if (value === '') return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const pad = (part: number) => String(part).padStart(2, '0');
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const seconds = date.getSeconds();
+  return `${day}T${time}${seconds === 0 ? '' : `:${pad(seconds)}`}`;
 }
 
 function EventSummary({ event }: { event: AuditEvent }) {
