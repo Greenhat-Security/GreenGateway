@@ -557,6 +557,7 @@ class ObserveTests(unittest.TestCase):
                 self.assertEqual(set(record["phases"]["recovered"]["traffic"]), {"200"})
                 sql = (Path(directory) / "audit-markers.sql").read_text(encoding="utf-8")
                 self.assertIn(f"LIKE '{record['run_id']}-%'", sql)
+                self.assertIn("payload_json->>'client_request_id'", sql)
                 probes = target.requests("/api/probe")
                 ids = [h["x-request-id"] for h in probes]
                 self.assertTrue(all(re.fullmatch(re.escape(record["run_id"]) + r"-\d{6}", i) for i in ids))

@@ -1115,7 +1115,7 @@ pub(super) fn apply_middleware(
         .layer(PropagateRequestIdLayer::new(request_id_header.clone()))
         .layer(TraceLayer::new_for_http())
         .layer(SetRequestIdLayer::new(request_id_header, MakeRequestUuid))
-        .layer(axum::middleware::from_fn(discard_unusable_request_id));
+        .layer(axum::middleware::from_fn(take_client_request_id));
 
     #[cfg(test)]
     let router = router.layer(axum::middleware::from_fn(audit_extension_probe_middleware));
@@ -1128,22 +1128,33 @@ pub(super) fn apply_middleware(
     ))
 }
 
-/// Drops a caller's `x-request-id` that the gateway will not record, so
-/// `SetRequestIdLayer` generates one instead. The value is copied into every
-/// audit record, log line and response of the request, so only one short
-/// identifier is taken ([`is_request_id`]).
-pub(super) async fn discard_unusable_request_id(
+/// Takes a caller's `x-request-id` off the request, so `SetRequestIdLayer`
+/// always generates the gateway's own. The request ID is what ties the
+/// records of one request together, so a caller must not be able to choose
+/// it: reusing another request's ID would mix the two in every lookup.
+///
+/// One short identifier ([`is_request_id`]) is kept beside it as
+/// [`crate::client_ip::ClientRequestId`], for the request record to carry as
+/// `client_request_id`, so a caller can still find their request by the ID
+/// they sent. Anything else is dropped.
+pub(super) async fn take_client_request_id(
     mut request: AxumRequest,
     next: axum::middleware::Next,
 ) -> Response {
-    let mut values = request.headers().get_all(REQUEST_ID_HEADER).iter();
-    let usable = match (values.next(), values.next()) {
-        (None, _) => true,
-        (Some(value), None) => is_request_id(value.as_bytes()),
-        (Some(_), Some(_)) => false,
+    let kept = {
+        let mut values = request.headers().get_all(REQUEST_ID_HEADER).iter();
+        match (values.next(), values.next()) {
+            (Some(value), None) if is_request_id(value.as_bytes()) => {
+                value.to_str().ok().map(str::to_owned)
+            }
+            _ => None,
+        }
     };
-    if !usable {
-        request.headers_mut().remove(REQUEST_ID_HEADER);
+    request.headers_mut().remove(REQUEST_ID_HEADER);
+    if let Some(value) = kept {
+        request
+            .extensions_mut()
+            .insert(crate::client_ip::ClientRequestId(value));
     }
     next.run(request).await
 }

@@ -283,6 +283,7 @@ mod tests {
                 event_type: Some(event_type.to_owned()),
                 reason: None,
                 request_id: None,
+                client_request_id: None,
                 actor: None,
                 actor_issuer: None,
                 actor_auth_mode: None,

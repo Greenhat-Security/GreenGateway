@@ -11669,7 +11669,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::middleware::observation::observation_middleware#1",
-      "sha256": "ea63681a24c294ddd14be59d1a1d668918829bf5605cb78e468abfbf6e5d2dab",
+      "sha256": "f8138f5a89c3539105f700c7220ec8299712dd381f5c1e76a05fb363f6dac6ba",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed standalone reliability changes: process-local readiness state, fixed-label metrics and exact audit loss accounting. No new outbound transport authority; SQLite probes use configured local paths and observation filtering preserves security findings."
     },
@@ -13487,7 +13487,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::storage::postgres_audit::impl AuditEventStore PostgresAuditEventStore::query_events#1",
-      "sha256": "f69e579f516019a24fbb2a3c8759d374f3fbe5edbdfa587db3f141de58fa0447",
+      "sha256": "1aa4c37fe9b9cd776ab8244aa77a3d8fad69ea2a7e26a0b3cc32673ea491d447",
       "owner": "GreenGateway maintainers",
       "purpose": "PostgreSQL repository operations through the shared infrastructure pool; no caller-selected HTTP authority."
     },

@@ -64,7 +64,10 @@ export function summarizeAuditEvent(event: AuditEvent): string | null {
               : status !== null
                 ? `was answered ${status}`
                 : 'was observed';
-      return `${target || 'A request'} from ${event.actor?.user_id ?? 'an unidentified caller'} ${outcome}.`;
+      const sent = text(p.client_request_id);
+      return `${target || 'A request'} from ${event.actor?.user_id ?? 'an unidentified caller'} ${outcome}.${
+        sent ? ` The caller sent the request ID ${sent}; the gateway used its own.` : ''
+      }`;
     }
     case 'policy.changed':
       return `${who(event)} changed the live policy${

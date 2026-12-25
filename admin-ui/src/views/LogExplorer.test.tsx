@@ -97,6 +97,19 @@ describe('LogExplorer', () => {
     expect(query(3).get('request_id')).toBe('gw/2+');
   });
 
+  it('finds a request by the ID its caller sent', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, { events: [], next_cursor: null })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderLogExplorer('/logs?client_request_id=run-7');
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const sent = new URL(String(fetchMock.mock.calls[0][0]), 'http://localhost').searchParams;
+    expect(sent.get('client_request_id')).toBe('run-7');
+    expect(sent.has('request_id')).toBe(false);
+    expect((screen.getByLabelText(/request ID$/, { selector: 'input[placeholder^="X-Request-Id"]' }) as HTMLInputElement).value).toBe('run-7');
+  });
+
   it('sums up the refusals on the page and folds a request into one row on request', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(200, {
       events: [
