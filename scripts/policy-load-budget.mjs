@@ -15,6 +15,9 @@
 // slow at either cannot measure the gateway: the run is void, whatever it
 // found, and is repeated. A void run never passes.
 //
+// It also times the disk on SQLite checkpoints as large and as frequent as the
+// gateway's. That figure decides nothing; it is there to read beside a failure.
+//
 //   node scripts/policy-load-budget.mjs --gateway target/release/gateway --output report.json
 import { spawn } from 'node:child_process';
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
@@ -44,6 +47,12 @@ const MACHINE_P99_MS = 10;
 const MACHINE_LOST_CPU_PERCENT = 10;
 const MACHINE_SECONDS = 5;
 const MACHINE_CPU_SECONDS = 2;
+// What the gateway's audit store does at the offered rate: SQLite checkpoints
+// every 1,000 pages, about seven times a second, into a store of this order.
+const CHECKPOINTS = 60;
+const CHECKPOINT_PAGES = 1_000;
+const CHECKPOINT_INTERVAL_MS = 150;
+const CHECKPOINT_STORE_PAGES = 20_000;
 const ATTEMPTS = 3;
 const ATTEMPT_PAUSE_MS = 60_000;
 // The exit code when no attempt found the machine fit to measure on.
@@ -345,11 +354,57 @@ async function measureMachine() {
   });
   try {
     const requests = await offer(await listen(server), MACHINE_SECONDS);
-    return { ...requests, lostCpuPercent: await lostCpuPercent() };
+    return { ...requests, checkpoint: await measureCheckpoints(), lostCpuPercent: await lostCpuPercent() };
   } finally {
     server.closeAllConnections();
     server.close();
     database.close();
+  }
+}
+
+/**
+ * How long the disk takes over a checkpoint like the gateway's: it writes back
+ * pages from all over the store and waits until they are on the disk. The
+ * request check above makes only one or two in its whole run, too few for a
+ * slow disk to show at its p99. Reported, with no limit: GitHub's runners take
+ * 38 to 61 ms at p95 and have passed on other nights.
+ */
+async function measureCheckpoints() {
+  const file = path.join(root, `checkpoints-${randomUUID()}.sqlite`);
+  const database = new DatabaseSync(file);
+  try {
+    database.exec(
+      'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE pages (id INTEGER PRIMARY KEY, body TEXT)',
+    );
+    // One row fills more than half a page, so each has a page of its own.
+    const insert = database.prepare('INSERT INTO pages (body) VALUES (?)');
+    database.exec('BEGIN');
+    for (let index = 0; index < CHECKPOINT_STORE_PAGES; index += 1) insert.run('x'.repeat(3_000));
+    database.exec('COMMIT; PRAGMA wal_checkpoint(TRUNCATE)');
+    const update = database.prepare('UPDATE pages SET body = ? WHERE id = ?');
+    const times = [];
+    let page = 0;
+    for (let round = 0; round < CHECKPOINTS; round += 1) {
+      const started = performance.now();
+      const body = String.fromCharCode(97 + (round % 26)).repeat(3_000);
+      database.exec('BEGIN');
+      for (let index = 0; index < CHECKPOINT_PAGES; index += 1) {
+        // A stride prime to the size visits every page once, never in order.
+        page = (page + 7_919) % CHECKPOINT_STORE_PAGES;
+        update.run(body, page + 1);
+      }
+      database.exec('COMMIT');
+      const written = performance.now();
+      database.exec('PRAGMA wal_checkpoint(PASSIVE)');
+      times.push(performance.now() - written);
+      await delay(Math.max(0, CHECKPOINT_INTERVAL_MS - (performance.now() - started)));
+    }
+    times.sort((left, right) => left - right);
+    const quantile = (q) => times[Math.max(0, Math.ceil(q * times.length) - 1)];
+    return { p50Ms: quantile(0.5), p95Ms: quantile(0.95), maxMs: times.at(-1) };
+  } finally {
+    database.close();
+    for (const suffix of ['', '-wal', '-shm']) rmSync(`${file}${suffix}`, { force: true });
   }
 }
 
@@ -590,6 +645,12 @@ async function run() {
     result.problems = [
       `inconclusive: with no gateway running, this machine was too slow in each of ${ATTEMPTS} attempts: over ${MACHINE_P99_MS} ms (p99) for a request that only commits a small transaction, or over ${MACHINE_LOST_CPU_PERCENT}% of its cores' time lost; nothing was learned about the gateway, so run it again on another machine`,
       ...(result.problems ?? []),
+    ];
+  }
+  if (!result.inconclusive && result.problems.length > 0) {
+    const { before, after } = result.machine;
+    result.notes = [
+      `with no gateway running, a checkpoint like the gateway's took this disk up to ${Math.max(before.checkpoint.maxMs, after.checkpoint.maxMs).toFixed(0)} ms; to tell a stalled disk from a slower gateway, run the last build that passed and this one in turns on one idle machine`,
     ];
   }
   return {

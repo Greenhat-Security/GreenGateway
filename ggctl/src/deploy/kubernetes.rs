@@ -470,7 +470,7 @@ fn readme(release: &Release<'_>) -> String {
         let job = migrate_name(release);
         let _ = write!(
             text,
-            "Create the Secret `{name}-migration` with the connection string of the role that owns the schema as `{DATABASE_URL}`. Only this Job mounts it. Run the Job before the first start and before each upgrade, then load the first policy as the cutover runbook (docs/deployment/cutover.md) describes. The gateway does not serve without one.\n\n```sh\nkubectl apply -f configmap.yaml -f migrate.yaml\nkubectl wait --for=condition=complete --timeout=600s job/{job}\n```\n\n"
+            "Create the Secret `{name}-migration` with the connection string of the role that owns the schema as `{DATABASE_URL}`. Only this Job mounts it. Run the Job before the first start, then load the first policy as the cutover runbook (docs/deployment/cutover.md) describes. The gateway does not serve without one. For an upgrade that changes the schema, stop the pods before you run it: see \"Change or roll back\" below.\n\n```sh\nkubectl apply -f configmap.yaml -f migrate.yaml\nkubectl wait --for=condition=complete --timeout=600s job/{job}\n```\n\n"
         );
     }
     text.push_str(&next("Apply"));
@@ -499,7 +499,7 @@ fn readme(release: &Release<'_>) -> String {
     if needs.cluster {
         let _ = write!(
             text,
-            "Pods that refuse the new bundle never become ready, and the old ones keep serving.\n\nReplicas serve only beside replicas with the same static settings. A new image without a schema change rolls on its own. **A change of the deployment document, or a new schema, does not**: the new pods wait at `config_fingerprint_mismatch`, or cannot use the schema, while an old one runs. Stop the old pods first, which is an outage until the new ones are ready:\n\n```sh\nkubectl scale deployment/{name} --replicas=0\nkubectl wait --for=delete pod -l app.kubernetes.io/instance={name},app.kubernetes.io/component=gateway --timeout=120s\n```\n\nThen run the migration Job if the schema changes, and apply. Run `ggctl validate --strict` first.\n",
+            "Pods that refuse the new bundle never become ready, and the old ones keep serving.\n\nReplicas serve only beside replicas with the same static settings. A new image without a schema change rolls on its own. **A change of the deployment document, or a new schema, does not**: the new pods wait at `config_fingerprint_mismatch`, or cannot use the schema, while an old one runs. Stop the old pods first, which is an outage until the new ones are ready:\n\n```sh\nkubectl scale deployment/{name} --replicas=0\nkubectl wait --for=delete pod -l app.kubernetes.io/instance={name},app.kubernetes.io/component=gateway --timeout=120s\n```\n\nThen run the migration Job if the schema changes, and apply. docs/deployment/upgrade-cluster.md has every step, how long each takes and what to do when one fails. Run `ggctl validate --strict` first.\n",
             name = release.name(),
         );
     } else {

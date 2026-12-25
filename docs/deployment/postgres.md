@@ -504,6 +504,8 @@ There is no way back to a schema-15 binary against the migrated database; recove
 
 ## Upgrading a cluster
 
+**Just need the steps?** [Upgrade a cluster (planned full stop)](upgrade-cluster.md) is one page, with a short table that says whether you need the stop. This section is the detail behind it.
+
 This section is the supported upgrade matrix (issue #426): which builds may share one database, how a deployment moves from one to the next, where rolling back stops being possible, and what proves each row. It is written for Kubernetes first; the same steps apply to any orchestrator whose rollout waits on `/readyz`. Its machine-readable twin is [`upgrade-support-matrix.json`](upgrade-support-matrix.json). `storage::migrations`' `the_published_upgrade_matrix_describes_this_binary` fails when this build's contracts, capabilities, gated operations or schema steps drift from it, `storage::contraction`'s `the_published_matrix_lists_every_shipped_contraction` when its contracting migrations do, and the release gate checks the pinned pair against the evidence it records ([below](#release-evidence-and-target-environment-evidence)).
 
 Two things decide whether two builds can serve one database at the same time: the schema point each accepts (its read/write contract), and whether each can read and enforce what the other writes. `v2.0.0-rc.1` is the first release that can join a cluster and `v2.0.0-rc.3` the newest; the other rows name development builds by commit or by schema point.
