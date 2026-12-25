@@ -62,6 +62,11 @@ RUN mkdir -p /tmp/runtime-gcc/var/lib/dpkg/status.d \
         || exit 1; \
     done
 
+# The license texts of what the gateway is built from. The Rust project ships
+# the standard library's own with the compiler.
+COPY LICENSE THIRD_PARTY_NOTICES.txt /tmp/notices/
+RUN cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /tmp/notices/RUST_STANDARD_LIBRARY.html
+
 # Preserve the deployed UID/GID and home without shipping account-management
 # tools. These are data files only; no builder libraries enter the runtime.
 RUN printf 'root:x:0:0:root:/root:/sbin/nologin\ngreengateway:x:10001:10001::/nonexistent:/sbin/nologin\n' > /tmp/runtime-passwd \
@@ -74,6 +79,7 @@ FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:a6d287ece9070d33e24682
 
 COPY --from=builder /tmp/runtime-gcc/ /
 COPY --from=builder /app/target/release/gateway /usr/local/bin/gateway
+COPY --from=builder /tmp/notices/ /usr/share/doc/greengateway/
 COPY --from=builder /tmp/runtime-passwd /etc/passwd
 COPY --from=builder /tmp/runtime-group /etc/group
 

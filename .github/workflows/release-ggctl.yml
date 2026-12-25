@@ -1,8 +1,9 @@
 name: Release ggctl
 
 # Builds ggctl for every release target, twice from scratch to prove the
-# archives reproduce, and packages each build with LICENSE, the man pages and
-# the completion scripts the binary itself generates, plus an SPDX SBOM.
+# archives reproduce, and packages each build with its license texts, the man
+# pages and the completion scripts the binary itself generates, plus an SPDX
+# SBOM.
 #
 # A pull request that can change a release runs all of that and then the
 # release check as a dry run: read-only, with no secret, no attestation and
@@ -24,6 +25,7 @@ name: Release ggctl
       - 'Cargo.lock'
       - 'Cargo.toml'
       - 'LICENSE'
+      - 'THIRD_PARTY_NOTICES.txt'
       - 'build-tools.json'
       - 'rust-toolchain.toml'
       - 'docs/schemas/**'

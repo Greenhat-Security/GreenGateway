@@ -340,9 +340,9 @@ jobs:
         run: python -m unittest discover -s scripts -p 'test_cargo_policy.py' -v
       - name: Check the locked full workspace graph
         run: python scripts/cargo_policy.py check
-      - name: Test the third-party license list generator
+      - name: Test the third-party license and notice generator
         run: python -m unittest discover -s scripts -p 'test_third_party_licenses.py' -v
-      - name: Check that the third-party license list is up to date
+      - name: Check that the third-party licenses and notices are up to date
         run: python scripts/third_party_licenses.py check
       - name: Retain policy decisions and exact exception evidence
         if: always()
