@@ -2,6 +2,8 @@
 
 New here? Run the [quick start](../README.md#quick-start), then follow **Get started** from top to bottom.
 
+> **Which version is this?** These pages describe the code on `main`, which is ahead of the last release. Anything marked **after 2.0.0-rc.3** is not in the published image yet. A gateway you build from `main` has it, although **Status** still says 2.0.0-rc.3. For the docs of one release, open the repository at its [tag](https://github.com/Greenhat-Security/GreenGateway/tags).
+
 ## Get started
 
 | Guide | What you get |
@@ -13,6 +15,7 @@ New here? Run the [quick start](../README.md#quick-start), then follow **Get sta
 
 ## I am a…
 
+- **Showing this to someone:** [a ten-minute demo](demo-script.md)
 - **Security engineer:** [security guide](security-guide.md), [security inventory](security-inventory.md), [writing a policy](policy.md), [Policy Studio](policy-studio-guide.md)
 - **Analyst or SOC:** [audit log and SIEM](audit-and-siem.md), [alerts and first response](deployment/operational-alerts.md)
 - **Compliance lead:** [compliance guide](compliance.md), [policy evidence packages](policy-evidence.md)
@@ -35,7 +38,7 @@ You can start on one host and [move to a cluster](deployment/cutover.md) later.
 
 **Identity:** [Keycloak](auth/keycloak.md) · [Auth0](auth/auth0.md) · [Microsoft Entra ID](auth/entra-id.md) · [Okta](auth/okta.md)
 
-**Upstreams and tools:** [Connections in the admin UI](connections/admin-guide.md) · [Connections in depth](connections/operator-guide.md) · [gRPC](deployment/grpc.md) · [pools, retries and health checks](deployment/production-data-plane.md) · [secrets from Vault](secrets/vault-kv-v2.md)
+**Upstreams and tools:** [Connections in the admin UI](connections/admin-guide.md) · [one credential per API](connections/one-credential-per-api.md) · [running Connections in production](connections/operator-guide.md) · [calling an API as each user](connections/per-caller-credentials.md) · [turning API documents into tools](connections/openapi-catalogs.md) · [gRPC](deployment/grpc.md) · [pools, retries and health checks](deployment/production-data-plane.md) · [secrets from Vault](secrets/vault-kv-v2.md)
 
 **Policy changes:** [Policy Studio](policy-studio-guide.md) · [tests](policy-tests.md) · [simulation](policy-simulation.md) · [replay on past traffic](policy-replay.md) · [analysis](policy-analysis.md) · [moving to policy v1](policy-migration.md)
 
@@ -47,7 +50,7 @@ You can start on one host and [move to a cluster](deployment/cutover.md) later.
 
 **Settings:** [every setting](configuration.md) · [settings catalog](configuration-catalog.md) · [upstream routes](reference/upstream-routes.md) · [authentication providers](reference/auth-providers.md) · [policy file](reference/policy-file.md) · [tools file](reference/tools-file.md) · [secret providers](reference/secret-providers.md) · [paths the gateway keeps](reference/gateway-paths.md)
 
-**Admin API:** [overview](admin-api.md) · [policy](reference/policy-api.md) · [drafts](reference/policy-drafts-api.md) · [traffic and suggestions](reference/traffic-api.md) · [schema checks](reference/schema-checks.md) · [audit and events](reference/audit-api.md) · [identities](reference/identities-api.md) · [service tokens](reference/service-tokens-api.md) · [Connections](reference/connections-api.md) · [configuration and setup](reference/configuration-api.md) · [cluster status](reference/cluster-status-api.md) · [sign-in sessions](reference/admin-sessions.md) · [idempotency keys](reference/idempotency-keys.md)
+**Admin API:** [overview](admin-api.md) · [policy](reference/policy-api.md) · [drafts](reference/policy-drafts-api.md) · [traffic and suggestions](reference/traffic-api.md) · [schema checks](reference/schema-checks.md) · [audit and events](reference/audit-api.md) · [what each audit event contains](reference/audit-events.md) · [identities](reference/identities-api.md) · [service tokens](reference/service-tokens-api.md) · [Connections](reference/connections-api.md) · [configuration and setup](reference/configuration-api.md) · [cluster status](reference/cluster-status-api.md) · [sign-in sessions](reference/admin-sessions.md) · [idempotency keys](reference/idempotency-keys.md)
 
 **Everything else:** [`ggctl` commands](ggctl.md) · [configuration events](configuration-events.md) · [how Connections authenticate](reference/connection-authentication.md) · [Policy Studio details](reference/policy-studio.md) · [JSON schemas](schemas/) · [example files](examples/)
 

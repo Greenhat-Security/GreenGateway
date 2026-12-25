@@ -75,7 +75,7 @@ The socket address the gateway binds to when it starts.
 
 Default: `0.0.0.0:8080`
 
-Format and validation: must parse as a Rust `SocketAddr`, such as `127.0.0.1:8080`, `0.0.0.0:8080`, or `[::1]:8080`. Non-Unicode values and invalid socket addresses are rejected during configuration loading.
+Format and validation: must be an IP address and port, such as `127.0.0.1:8080`, `0.0.0.0:8080`, or `[::1]:8080`. Non-Unicode values and invalid socket addresses are rejected during configuration loading.
 
 This listener and `ADMIN_LISTEN_ADDR` serve HTTP/1.1. A connection has 75 seconds to deliver a complete request head, and one that stays idle between requests is closed after the same 75 seconds. Neither limit is configurable. The clock does not run while a request is handled, while a response streams, or on a WebSocket.
 
@@ -87,7 +87,7 @@ Optional socket address for serving the gateway admin UI and control-plane API o
 
 Default: empty, which serves the admin surface on `LISTEN_ADDR` with the data-path routes, matching the single-listener default.
 
-Format and validation: unset, empty, or whitespace-only values disable split-listener mode. Non-empty values must parse as a Rust `SocketAddr`, using the same validation as `LISTEN_ADDR`. When set, `ADMIN_LISTEN_ADDR` must differ from `LISTEN_ADDR`.
+Format and validation: unset, empty, or whitespace-only values disable split-listener mode. Non-empty values must be an IP address and port, such as `0.0.0.0:8080`, using the same validation as `LISTEN_ADDR`. When set, `ADMIN_LISTEN_ADDR` must differ from `LISTEN_ADDR`.
 
 When set, GreenGateway starts two listeners in the same process. `LISTEN_ADDR` serves `/health`, `/livez`, `/startupz`, `/readyz`, `/version`, `/metrics`, and the reverse proxy fallback when `UPSTREAM_URL` is configured. `ADMIN_LISTEN_ADDR` serves the admin UI at `ADMIN_PREFIX` and admin APIs under `/v1{ADMIN_PREFIX}`. The same security middleware stack applies to both listeners; only the route sets differ.
 
@@ -110,7 +110,7 @@ Optional socket address for the transparent gRPC (HTTP/2) listener added by issu
 
 Default: empty, which means **no HTTP/2 server is constructed at all**. gRPC proxying is opt-in twice over: this address must be set, and each route that may carry gRPC must declare an `UPSTREAM_ROUTES[].grpc` policy block. A route without one is refused with `UNIMPLEMENTED` rather than proxied with invented limits.
 
-Format and validation: unset, empty, or whitespace-only values disable the listener. A non-empty value must parse as a Rust `SocketAddr`, and must differ from both `LISTEN_ADDR` and `ADMIN_LISTEN_ADDR`. A shared address is rejected at startup rather than resolved: this listener speaks HTTP/2 and nothing else, while `LISTEN_ADDR` and `ADMIN_LISTEN_ADDR` refuse an HTTP/2 connection preface, so one of the two would simply never answer.
+Format and validation: unset, empty, or whitespace-only values disable the listener. A non-empty value must be an IP address and port, such as `0.0.0.0:8080`, and must differ from both `LISTEN_ADDR` and `ADMIN_LISTEN_ADDR`. A shared address is rejected at startup rather than resolved: this listener speaks HTTP/2 and nothing else, while `LISTEN_ADDR` and `ADMIN_LISTEN_ADDR` refuse an HTTP/2 connection preface, so one of the two would simply never answer.
 
 **Why a third listener.** The data and admin listeners serve HTTP/1.1 only. With `ADMIN_LISTEN_ADDR` unset — the default — the admin API shares the data listener's socket, so an HTTP/2 mode on that listener would put h2c on the admin surface for every default deployment. The gRPC listener is therefore a separate socket with its own HTTP/2 server and its own bounds, and the other two listeners are unchanged: they still answer an HTTP/2 preface by closing the connection.
 
@@ -230,7 +230,7 @@ Deadline for a single inbound TLS handshake, in milliseconds.
 
 Default: `10000`
 
-Format and validation: must parse as an unsigned integer greater than 0. Zero is rejected at startup, because a zero deadline fails every handshake.
+Format and validation: must be a whole number greater than `0`. Zero is rejected at startup, because a zero deadline fails every handshake.
 
 A client that connects and never sends a ClientHello is dropped when this expires, and the admission slot it held is released immediately. Handshakes do not run on the listener's accept path, so a slow client cannot stall other connections; this deadline bounds how long one can hold a slot against the `TLS_MAX_CONCURRENT_HANDSHAKES` budget, and therefore how long a saturated listener keeps refusing.
 
@@ -242,7 +242,7 @@ The maximum number of inbound TLS handshakes running at once, per listener.
 
 Default: `256`
 
-Format and validation: must parse as an unsigned integer greater than 0. Zero is rejected at startup, because it would admit no connections at all.
+Format and validation: must be a whole number greater than `0`. Zero is rejected at startup, because it would admit no connections at all.
 
 Handshakes are the expensive, attacker-triggerable half of accepting a TLS connection, so this is the bound that stops a flood of half-open connections from becoming unbounded work inside the process.
 
@@ -576,7 +576,7 @@ How long, in milliseconds, a request may wait for one stage's decision record to
 
 Default: `5000`
 
-Format and validation: must parse as a `u64` between `1` and `60000`. The bound starts when the record is queued. It has no effect with `AUDIT_DURABILITY=best_effort`.
+Format and validation: must be a whole number between `1` and `60000`. The bound starts when the record is queued. It has no effect with `AUDIT_DURABILITY=best_effort`.
 
 ### AUDIT_LOG_FILE
 
@@ -606,7 +606,7 @@ Optional SQLite audit event retention window, in days.
 
 Default: empty, which disables SQLite pruning.
 
-Format and validation: must parse as a `u32` day count when set. `0` is accepted and means the same as leaving the variable empty: pruning disabled. A literal zero-day window would place the prune cutoff at the current instant and delete the entire audit history on every prune tick, so GreenGateway reads `0` as the "no retention limit" the value is normally written to mean and logs a warning at startup.
+Format and validation: must be a whole number of days when set. `0` is accepted and means the same as leaving the variable empty: pruning disabled. A literal zero-day window would place the prune cutoff at the current instant and delete the entire audit history on every prune tick, so GreenGateway reads `0` as the "no retention limit" the value is normally written to mean and logs a warning at startup.
 
 Set a positive day count to prune. This value is only applied when `AUDIT_SQLITE_PATH` is also set; if the path is unset, the parsed retention value is accepted but has no effect. Retention pruning uses the indexed epoch column and runs at most once per minute, independently of the more frequent audit flush cadence. Rows with malformed external timestamps retain a `NULL` epoch and are not deleted automatically.
 
@@ -626,7 +626,7 @@ Delay between entering the draining phase and stopping the listeners, in millise
 
 Default: `1000`
 
-Format and validation: must parse as a `u64` no greater than `30000`; `0` is allowed. On the first shutdown signal (`SIGINT` or `SIGTERM` on Unix; Ctrl-C or Ctrl-Break on Windows), GreenGateway immediately marks readiness false and emits `gateway.shutdown_started`. For the length of this delay it still accepts connections and serves new requests, so a load balancer has time to observe `/readyz` and nothing it sends in the meantime is refused.
+Format and validation: must be a whole number no greater than `30000`; `0` is allowed. On the first shutdown signal (`SIGINT` or `SIGTERM` on Unix; Ctrl-C or Ctrl-Break on Windows), GreenGateway immediately marks readiness false and emits `gateway.shutdown_started`. For the length of this delay it still accepts connections and serves new requests, so a load balancer has time to observe `/readyz` and nothing it sends in the meantime is refused.
 
 When the delay ends, the listeners stop accepting, new proxied work and retries are refused, and health checks and the other background tasks stop. Set it longer than your load balancer takes to act on a failed readiness check; with `0`, requests that arrive before it does are refused.
 
@@ -636,7 +636,7 @@ Maximum time allowed for listeners and registered background tasks to finish aft
 
 Default: `30000`
 
-Format and validation: must parse as a `u64` between `1` and `300000`. When the deadline expires, GreenGateway cancels the remaining server futures, emits `gateway.shutdown_forced` with the safe reason `deadline`, and continues to the bounded audit drain. A second termination signal forces the same path immediately with reason `second_signal`.
+Format and validation: must be a whole number between `1` and `300000`. When the deadline expires, GreenGateway cancels the remaining server futures, emits `gateway.shutdown_forced` with the safe reason `deadline`, and continues to the bounded audit drain. A second termination signal forces the same path immediately with reason `second_signal`.
 
 The same budget bounds a startup that fails before any listener serves. When building the gateway fails, authority-event delivery cannot start, or a listener cannot be bound, the background tasks startup had already started are stopped before the error is reported; if they have not stopped within `SHUTDOWN_TIMEOUT_MS`, the gateway logs a warning and reports the error anyway. There is no drain delay on this path, because nothing was served.
 
@@ -646,7 +646,7 @@ Maximum time allowed for the asynchronous audit writer to close admission and de
 
 Default: `5000`
 
-Format and validation: must parse as a `u64` between `1` and `60000`. GreenGateway admits lifecycle events through capacity reserved from ordinary request audit traffic, emits one terminal `gateway.shutdown_completed` or `gateway.shutdown_forced` event before closing the audit queue, then waits for the writer and sink-flush acknowledgement. A control-event admission failure, writer panic, drain timeout, or sink flush failure makes shutdown return an error. The always-present stdout sink participates: a failed stdout audit write is counted on `audit_events_dropped_total{reason="sink_error"}` and recorded, so the drain reports it and the process exits unsuccessfully instead of reporting a clean stop without its terminal audit record.
+Format and validation: must be a whole number between `1` and `60000`. GreenGateway admits lifecycle events through capacity reserved from ordinary request audit traffic, emits one terminal `gateway.shutdown_completed` or `gateway.shutdown_forced` event before closing the audit queue, then waits for the writer and sink-flush acknowledgement. A control-event admission failure, writer panic, drain timeout, or sink flush failure makes shutdown return an error. The always-present stdout sink participates: a failed stdout audit write is counted on `audit_events_dropped_total{reason="sink_error"}` and recorded, so the drain reports it and the process exits unsuccessfully instead of reporting a clean stop without its terminal audit record.
 
 ## Traffic discovery and identities
 
@@ -698,7 +698,7 @@ How long the cluster-mode discovery projector's leadership lease lives on the da
 
 Default: `15000`
 
-Format and validation: must parse as a `u64` millisecond duration of at least `1000`. In cluster mode (`STATE_BACKEND=postgres`) discovery is not a per-process SQLite aggregator but one replica projecting the durable audit stream into the shared discovery tables (see [the PostgreSQL deployment guide](deployment/postgres.md), "Global discovery").
+Format and validation: must be a whole number of milliseconds of at least `1000`. In cluster mode (`STATE_BACKEND=postgres`) discovery is not a per-process SQLite aggregator but one replica projecting the durable audit stream into the shared discovery tables (see [the PostgreSQL deployment guide](deployment/postgres.md), "Global discovery").
 
 Leadership is the single slot of the `discovery-projector` scope in `greengateway.execution_leases`, held under this TTL — its own setting, separate from `TOOL_LEASE_TTL_MS`, because failover of a long-running job and admission of one tool invocation have different needs.
 
@@ -710,7 +710,7 @@ How long the cluster-mode discovery projector waits when the durable audit strea
 
 Default: `250`
 
-Format and validation: must parse as a `u64` millisecond duration of at least `50`. The default matches the standalone aggregator's flush cadence, so discovery views lag live traffic by about the same amount in either mode; a replica that does not hold the lease waits four times this, with jitter, between attempts to take it. Rejected when `STATE_BACKEND=sqlite`.
+Format and validation: must be a whole number of milliseconds of at least `50`. The default matches the standalone aggregator's flush cadence, so discovery views lag live traffic by about the same amount in either mode; a replica that does not hold the lease waits four times this, with jitter, between attempts to take it. Rejected when `STATE_BACKEND=sqlite`.
 
 ### DISCOVERY_PROJECTOR_BATCH
 
@@ -718,7 +718,7 @@ How many durable audit stream rows the cluster-mode discovery projector reads pe
 
 Default: `500`
 
-Format and validation: must parse as an integer between `1` and `5000`. Each batch is one bounded stream read followed by bounded flush transactions (one per 200 applied observations and one at the batch's end), and the projector's checkpoint advances to the last position read even when nothing in the batch was an observation, so the bound is on the size of one transaction, not on how far behind the projector may fall. Rejected when `STATE_BACKEND=sqlite`.
+Format and validation: must be a whole number between `1` and `5000`. Each batch is one bounded stream read followed by bounded flush transactions (one per 200 applied observations and one at the batch's end), and the projector's checkpoint advances to the last position read even when nothing in the batch was an observation, so the bound is on the size of one transaction, not on how far behind the projector may fall. Rejected when `STATE_BACKEND=sqlite`.
 
 ### PRINCIPAL_SQLITE_PATH
 
@@ -844,7 +844,7 @@ Cumulative schema mismatch count that opens a `schema_mismatch` discovery signal
 
 Default: `5`.
 
-Format and validation: must parse as an integer greater than `0`.
+Format and validation: must be a whole number greater than `0`.
 
 Trigger condition: when an endpoint's persisted rolling/cumulative `schema_mismatch_count` crosses this threshold from below. The signal target is the endpoint `(method, endpoint_template)`. Clean schema checks with `schema_mismatch:false` and requests where no conformance check was possible do not increment the counter and therefore cannot trigger the signal. Existing endpoints loaded from `DISCOVERY_SQLITE_PATH` with counts already at or above the threshold are treated as already past the crossing point, so startup does not backfill signals for old mismatches.
 
@@ -856,7 +856,7 @@ Recent error-rate increase, as a ratio delta, that opens an `error_rate_spike` d
 
 Default: `0.40`, meaning a 40 percentage-point increase over baseline.
 
-Format and validation: must parse as a finite number greater than `0.0` and less than or equal to `1.0`.
+Format and validation: must be a number greater than `0.0` and less than or equal to `1.0`.
 
 Trigger condition: status codes `400` through `599` count as errors. The aggregator keeps a fixed recent window of the last 20 observations for each endpoint and compares that recent error rate to the endpoint's cumulative baseline excluding that recent window. A signal opens when `recent_error_rate - baseline_error_rate >= ERROR_RATE_SPIKE_SIGNAL_THRESHOLD`. This is deterministic and O(1) per observation: the endpoint aggregate tracks cumulative error count plus a fixed in-memory recent error window.
 
@@ -868,7 +868,7 @@ Prior distinct principal count required before a new authenticated principal/end
 
 Default: `1`.
 
-Format and validation: must parse as an integer greater than `0`.
+Format and validation: must be a whole number greater than `0`.
 
 Trigger condition: an authenticated `actor.user_id` makes its first observed call to an endpoint that is not brand new and already had at least this many other distinct authenticated principals in `discovery_endpoint_principals`. The signal target kind is `principal_endpoint`, with identity including the method, endpoint template, and principal. Unauthenticated requests do not participate in this detector. A brand-new endpoint's first principal does not trigger this detector; that event is covered by `new_endpoint_seen` instead.
 
@@ -880,7 +880,7 @@ Per-endpoint call-volume multiple that opens a `volume_outlier` discovery signal
 
 Default: `3.0`.
 
-Format and validation: must parse as a finite number greater than `1.0`.
+Format and validation: must be a number greater than `1.0`.
 
 Trigger condition: the aggregator groups each endpoint's traffic into non-overlapping 20-call windows using the audit event timestamps. After a baseline of three completed windows is established, each completed 20-call window is compared to the endpoint's average baseline calls-per-second rate. A signal opens when the new window is at least `VOLUME_OUTLIER_SIGNAL_THRESHOLD` times faster than baseline (`direction:"increase"`) or at most `1 / VOLUME_OUTLIER_SIGNAL_THRESHOLD` of baseline (`direction:"decrease"`). Window duration is clamped to at least one second so same-second bursts are deterministic and finite.
 
@@ -892,7 +892,7 @@ Lookback window, in hours, used by explicit rule suggestion generation for basel
 
 Default: `24`
 
-Format and validation: must parse as an integer between `1` and `876000`.
+Format and validation: must be a whole number between `1` and `876000`.
 
 It applies to baseline suggestions only. [How baseline suggestions are chosen](reference/traffic-api.md#how-baseline-suggestions-are-chosen) says what they are built from.
 
@@ -902,7 +902,7 @@ Explicit opt-in for sampled request-shape capture into the discovery SQLite data
 
 Default: `false`, which disables payload-shape capture. With the default, the request path does not create payload capture handles, observation events do not include `payload_shape`, and fresh discovery databases do not create the payload capture tables.
 
-Format and validation: must parse as a boolean. When set to `true` in standalone mode, `DISCOVERY_SQLITE_PATH` must also be set; otherwise startup fails closed with a clear configuration error because this feature has no output destination without the discovery database. In cluster mode (`STATE_BACKEND=postgres`) the destination is the shared discovery tables the projector writes, so no local path is needed (or accepted): captured shapes travel inside the `http.request_observed` event on the durable audit stream and are persisted by the projector.
+Format and validation: must be `true` or `false`. When set to `true` in standalone mode, `DISCOVERY_SQLITE_PATH` must also be set; otherwise startup fails closed with a clear configuration error because this feature has no output destination without the discovery database. In cluster mode (`STATE_BACKEND=postgres`) the destination is the shared discovery tables the projector writes, so no local path is needed (or accepted): captured shapes travel inside the `http.request_observed` event on the durable audit stream and are persisted by the projector.
 
 When enabled and sampled, GreenGateway captures request shape only:
 
@@ -921,7 +921,7 @@ Deterministic per-request sample rate for payload-shape capture.
 
 Default: `0.10`.
 
-Format and validation: must parse as a finite `f64` greater than or equal to `0.0` and less than `1.0`. Values of `1.0`, negative numbers, `NaN`, and infinity are rejected. The upper bound is intentionally exclusive so enabling payload capture cannot become exhaustive.
+Format and validation: must be a number greater than or equal to `0.0` and less than `1.0`. Values of `1.0`, negative numbers, `NaN`, and infinity are rejected. The upper bound is intentionally exclusive so enabling payload capture cannot become exhaustive.
 
 Sampling uses a canonical JSON SHA-256 hash of the request id, method, and path, then compares that hash to the configured rate. Query parameter values and body bytes are not part of the sampling seed. A rate of `0.0` creates no payload shape samples even when `PAYLOAD_CAPTURE_ENABLED=true`.
 
@@ -1113,7 +1113,7 @@ Maximum native MCP and control-plane request body size, and the early rejection 
 
 Default: `1048576` (1 MiB)
 
-Format and validation: must parse as a non-negative byte count that fits in `usize`. Requests with a `Content-Length` larger than this value are rejected early with `413 Payload Too Large`. Native MCP and control-plane handlers also count actual streamed bytes before parsing, so chunked, no-Length, and under-declared bodies cannot bypass the cap. Reverse-proxy and outbound tool payload limits use the separate egress body-size settings documented below.
+Format and validation: must be a whole number of bytes, `0` or more. Requests with a `Content-Length` larger than this value are rejected early with `413 Payload Too Large`. Native MCP and control-plane handlers also count actual streamed bytes before parsing, so chunked, no-Length, and under-declared bodies cannot bypass the cap. Reverse-proxy and outbound tool payload limits use the separate egress body-size settings documented below.
 
 The static cluster fingerprint includes `RATE_LIMIT_READ_RPS`, `RATE_LIMIT_READ_BURST`, `RATE_LIMIT_WRITE_RPS`, `RATE_LIMIT_WRITE_BURST`, `RATE_LIMIT_MAX_BUCKETS`, `RATE_LIMIT_BUCKET_TTL_MS`, and the `RATE_LIMIT_KEYRING` generation IDs and roles. A joining replica with different values remains unready with `config_fingerprint_mismatch`. Equivalent numeric values (including signed zero), reordered key entries, and different local key-file paths do not cause disagreement. Policy-defined rate overrides continue to use the shared policy revision.
 
@@ -1123,7 +1123,7 @@ Maximum request path length admitted, in bytes.
 
 Default: `8192` (8 KiB)
 
-Format and validation: must parse as an integer between `1` and `8192`. A request whose path is longer is rejected before authentication with `414 URI Too Long` and `{"error":"request path too long","max_request_path_bytes":N}`. Only the path is measured; the query string is not evaluated by policy and is bounded by the request head limit like every other header.
+Format and validation: must be a whole number between `1` and `8192`. A request whose path is longer is rejected before authentication with `414 URI Too Long` and `{"error":"request path too long","max_request_path_bytes":N}`. Only the path is measured; the query string is not evaluated by policy and is bounded by the request head limit like every other header.
 
 The ceiling is the policy kernel's own path bound: evaluation refuses a longer path as an internal error, so an operator may admit shorter paths than the kernel evaluates but never longer ones. Lowering it below the length of the gateway's own routes (the admin API under `/v1{ADMIN_PREFIX}`, for instance) makes those routes unreachable.
 
@@ -1139,7 +1139,7 @@ Global pre-authentication read-lane token refill rate for `GET` and `HEAD` reque
 
 Default: `50.0`
 
-Format and validation: must parse as a finite non-negative `f64`. The read lane uses a separate token bucket from mutating methods.
+Format and validation: must be a number, `0` or more. The read lane uses a separate token bucket from mutating methods.
 
 An IPv6 client is counted by its `/64` network, in this lane and in the write lane, because one subscriber holds at least that many addresses. Audit events keep the exact address.
 
@@ -1149,7 +1149,7 @@ Global pre-authentication read-lane token bucket burst size for `GET` and `HEAD`
 
 Default: `100`
 
-Format and validation: must parse as a `u32`. A fresh read-lane bucket starts full.
+Format and validation: must be a whole number, at most `4294967295`. A fresh read-lane bucket starts full.
 
 ### RATE_LIMIT_WRITE_RPS
 
@@ -1157,7 +1157,7 @@ Global pre-authentication write-lane token refill rate for every method other th
 
 Default: `10.0`
 
-Format and validation: must parse as a finite non-negative `f64`. The write lane uses a separate token bucket from `GET` and `HEAD`.
+Format and validation: must be a number, `0` or more. The write lane uses a separate token bucket from `GET` and `HEAD`.
 
 ### RATE_LIMIT_WRITE_BURST
 
@@ -1165,7 +1165,7 @@ Global pre-authentication write-lane token bucket burst size for every method ot
 
 Default: `20`
 
-Format and validation: must parse as a `u32`. A fresh write-lane bucket starts full.
+Format and validation: must be a whole number, at most `4294967295`. A fresh write-lane bucket starts full.
 
 ### RATE_LIMIT_KEYRING
 
@@ -1187,7 +1187,7 @@ Hard ceiling on the number of distinct rate-limit keys each limiter tracks -- th
 
 Default: `65536`
 
-Format and validation: must parse as a `usize` greater than 0.
+Format and validation: must be a whole number greater than `0`.
 
 The ceiling is what bounds the limiter's memory against cardinality attack: without it, every unique source IP (a single IPv6 /64 offers more than any ceiling) or every unique principal identity adds a bucket for the lifetime of the process, and a principal's `user_id` arrives from a token claim with no length bound of its own, so the memory per entry is attacker-influenced too.
 
@@ -1207,7 +1207,7 @@ How long a rate-limit bucket may sit idle before it is preferred for eviction wh
 
 Default: `600000` (10 minutes)
 
-Format and validation: must parse as a `u64` greater than 0.
+Format and validation: must be a whole number greater than `0`.
 
 This does not bound memory -- `RATE_LIMIT_MAX_BUCKETS` does that on its own, and there is no background sweep -- it only chooses *which* bucket is recycled under capacity pressure, biasing eviction towards buckets a caller has stopped using. There is no retry or periodic expiry: an idle bucket is examined exactly when a new key needs its slot.
 
@@ -1219,7 +1219,7 @@ Whether direct proxy peers listed in `TRUSTED_PROXY_CIDRS` may supply `X-Forward
 
 Default: `false`
 
-Format and validation: must parse as a Rust boolean, `true` or `false`. Setting this to `true` requires at least one valid `TRUSTED_PROXY_CIDRS` entry. With the default, forwarded proxy headers are ignored and the connection peer IP is used.
+Format and validation: must be `true` or `false`. Setting this to `true` requires at least one valid `TRUSTED_PROXY_CIDRS` entry. With the default, forwarded proxy headers are ignored and the connection peer IP is used.
 
 Only the direct connection peer is checked against the trusted CIDRs. For a valid `X-Forwarded-For` chain, GreenGateway walks from the nearest hop to the farthest, skips trusted proxy addresses, and selects the first untrusted address. This supports trusted proxies that append to an existing chain without allowing an attacker-prepended address to replace the actual client. A malformed forwarding chain fails closed to the connection peer and does not fall through to `X-Real-IP`.
 
@@ -1255,7 +1255,7 @@ Enables global authentication middleware.
 
 Default: `true`
 
-Format and validation: must parse as a Rust boolean, `true` or `false`. With the default, non-exempt requests run through authentication. When disabled, authentication is a no-op passthrough and no `Principal` is injected for downstream handlers.
+Format and validation: must be `true` or `false`. With the default, non-exempt requests run through authentication. When disabled, authentication is a no-op passthrough and no `Principal` is injected for downstream handlers.
 
 ### AUTH_MODE
 
@@ -1295,7 +1295,7 @@ Exempt paths are allowed through without credential extraction and do not emit a
 
 At startup, GreenGateway warns when an explicit exempt path is not gateway-owned because such a path can reach proxy fallback without authentication; this warning is non-fatal because exempting an upstream path may be intentional.
 
-Two gateway-owned public documents are exempt from authentication independently of this list, so no value of it can remove them, and neither ever reaches proxy fallback: the OAuth protected-resource metadata at `/.well-known/oauth-protected-resource` and its RFC 9728 children (see `GATEWAY_PUBLIC_URL`), and the caller-assertion JWKS at exactly `/.well-known/caller-assertion-jwks.json`. A verifier fetching either holds no gateway credential. The JWKS carries only the public half of each key an enabled Connection's `caller_assertion` signs with or publishes, and it is served, as `{"keys":[]}` when no Connection attests its caller, whether or not the feature is in use; see [Signed caller assertions](connections/operator-guide.md#signed-caller-assertions) for its contents, caching and rotation.
+Two gateway-owned public documents are exempt from authentication independently of this list, so no value of it can remove them, and neither ever reaches proxy fallback: the OAuth protected-resource metadata at `/.well-known/oauth-protected-resource` and its RFC 9728 children (see `GATEWAY_PUBLIC_URL`), and the caller-assertion JWKS at exactly `/.well-known/caller-assertion-jwks.json`. A verifier fetching either holds no gateway credential. The JWKS carries only the public half of each key an enabled Connection's `caller_assertion` signs with or publishes, and it is served, as `{"keys":[]}` when no Connection attests its caller, whether or not the feature is in use; see [Signed caller assertions](connections/per-caller-credentials.md#signed-caller-assertions) for its contents, caching and rotation.
 
 ### AUTH_PROVIDERS
 
@@ -1343,7 +1343,7 @@ Timeout for JWKS HTTP fetches, in milliseconds.
 
 Default: `2000`
 
-Format and validation: must parse as a `u64` millisecond duration.
+Format and validation: must be a whole number of milliseconds.
 
 ### JWT_JWKS_MAX_KEY_AGE_SECS
 
@@ -1351,7 +1351,7 @@ How long a fetched JWKS key set stays trusted, in seconds.
 
 Default: `300`
 
-Format and validation: must parse as a `u64` between `10` and `86400`; the floor is the validator's demand-refresh throttle (one fetch per 10 seconds per validator), below which a stale key set could not refresh on demand and every request would fail closed against a reachable issuer.
+Format and validation: must be a whole number between `10` and `86400`; the floor is the validator's demand-refresh throttle (one fetch per 10 seconds per validator), below which a stale key set could not refresh on demand and every request would fail closed against a reachable issuer.
 
 The validator refreshes its key set in the background at half this age (never faster than every 10 seconds, with jitter so replicas do not fetch in lockstep), and past this age trusts nothing: a request refreshes first or fails closed with `503`. Every successful fetch replaces the whole set, so a signing key the issuer withdrew disappears at the next scheduled refresh rather than surviving until some request happens to age the set out.
 
@@ -1363,7 +1363,7 @@ Whether bearer JWTs must include a non-empty `jti` claim.
 
 Default: `false`
 
-Format and validation: must parse as a Rust boolean, `true` or `false`. When enabled, tokens without a non-empty `jti` are rejected. A `jti` identifies a JWT; it is not consumed once. In cluster mode (`STATE_BACKEND=postgres`) every JWT that carries a `jti` is also checked against the shared revocation denylist on every request (`docs/deployment/postgres.md`, "JWT revocations"); a denylist that cannot be consulted answers `503`.
+Format and validation: must be `true` or `false`. When enabled, tokens without a non-empty `jti` are rejected. A `jti` identifies a JWT; it is not consumed once. In cluster mode (`STATE_BACKEND=postgres`) every JWT that carries a `jti` is also checked against the shared revocation denylist on every request (`docs/deployment/postgres.md`, "JWT revocations"); a denylist that cannot be consulted answers `503`.
 
 ### ROLES_CLAIM
 
@@ -1407,7 +1407,7 @@ Service-token verification cache TTL, in milliseconds.
 
 Default: `5000`
 
-Format and validation: must parse as a positive `u64` millisecond duration. The validator caches successful and failed `ggw_` bearer-token verification results in-process so normal requests do not require a fresh SQLite lookup every time. Revocations or rotations performed by this process's admin API invalidate that process's cached entry immediately, and a verification that was under way at that moment is not cached; in standalone mode, revocations made outside this process or in another process take effect no later than this TTL.
+Format and validation: must be a whole number of milliseconds greater than `0`. The validator caches successful and failed `ggw_` bearer-token verification results in-process so normal requests do not require a fresh SQLite lookup every time. Revocations or rotations performed by this process's admin API invalidate that process's cached entry immediately, and a verification that was under way at that moment is not cached; in standalone mode, revocations made outside this process or in another process take effect no later than this TTL.
 
 In cluster mode (`STATE_BACKEND=postgres`) a cached entry is additionally served only while the shared security revision still reads what it read when the entry was made — and every token create, revoke, or rotation advances that revision inside its own transaction — so a revoke committed on any replica is refused by the very next request on every replica; the TTL then bounds only repeated lookups of an unchanged token.
 
@@ -1423,7 +1423,7 @@ Maximum queued plus running tool invocations admitted by the generic tool runtim
 
 Default: `1024`
 
-Format and validation: must parse as an integer greater than `0`. This is an admission backpressure cap: once all queue slots are held by queued or running invocations, new invocations are rejected immediately instead of waiting. This controls the runtime used by the native `/mcp` endpoint for configured tools; when no tools are configured, there are no local HTTP tool invocations to admit.
+Format and validation: must be a whole number greater than `0`. This is an admission backpressure cap: once all queue slots are held by queued or running invocations, new invocations are rejected immediately instead of waiting. This controls the runtime used by the native `/mcp` endpoint for configured tools; when no tools are configured, there are no local HTTP tool invocations to admit.
 
 ### TOOL_RUNTIME_GLOBAL_CONCURRENCY
 
@@ -1431,7 +1431,7 @@ Maximum concurrently executing tool invocations across all tools.
 
 Default: `64`
 
-Format and validation: must parse as an integer greater than `0`. This is separate from `TOOL_RUNTIME_QUEUE_DEPTH`: queue depth bounds admitted work, while global concurrency bounds work actively executing after runtime admission.
+Format and validation: must be a whole number greater than `0`. This is separate from `TOOL_RUNTIME_QUEUE_DEPTH`: queue depth bounds admitted work, while global concurrency bounds work actively executing after runtime admission.
 
 ### TOOL_RUNTIME_QUEUE_TIMEOUT_MS
 
@@ -1439,7 +1439,7 @@ Maximum time an admitted tool invocation waits for global and per-tool execution
 
 Default: `1000`
 
-Format and validation: must parse as a `u64` millisecond duration greater than `0`. A queue timeout is reported distinctly from a tool execution timeout so operators can tell runtime congestion apart from slow tool work.
+Format and validation: must be a whole number of milliseconds greater than `0`. A queue timeout is reported distinctly from a tool execution timeout so operators can tell runtime congestion apart from slow tool work.
 
 ### TOOL_LEASE_TTL_MS
 
@@ -1447,7 +1447,7 @@ How long a cluster-mode execution lease lives on the database clock before an un
 
 Default: `15000`
 
-Format and validation: must parse as a `u64` millisecond duration of at least `1000`. In cluster mode (`STATE_BACKEND=postgres`) the global and per-tool concurrency limits are slots leased from `greengateway.execution_leases`, so `TOOL_RUNTIME_GLOBAL_CONCURRENCY` and each tool's `max_concurrent` bound the whole cluster rather than each replica; the local semaphores remain a per-replica bound underneath.
+Format and validation: must be a whole number of milliseconds of at least `1000`. In cluster mode (`STATE_BACKEND=postgres`) the global and per-tool concurrency limits are slots leased from `greengateway.execution_leases`, so `TOOL_RUNTIME_GLOBAL_CONCURRENCY` and each tool's `max_concurrent` bound the whole cluster rather than each replica; the local semaphores remain a per-replica bound underneath.
 
 A running invocation renews its lease at a third of this TTL and is cancelled locally (reported as `lease_lost`) on the first renewal that finds the lease gone, or once half the TTL has passed without a renewal the authority could answer -- always before the slot can be reclaimed at the TTL.
 
@@ -1459,7 +1459,7 @@ Default execution timeout for generic tool runtime invocations, in milliseconds.
 
 Default: `30000`
 
-Format and validation: must parse as a `u64` millisecond duration greater than `0`. Per-tool policy entries can override this by setting `tools.<tool_name>.timeout_ms` in the RBAC policy document once a tool registry is configured.
+Format and validation: must be a whole number of milliseconds greater than `0`. Per-tool policy entries can override this by setting `tools.<tool_name>.timeout_ms` in the RBAC policy document once a tool registry is configured.
 
 ## CSRF
 
@@ -1471,7 +1471,7 @@ MCP OAuth bootstrap is an exception: a request to `/mcp` or the configured publi
 
 Default: `true`
 
-Format and validation: must parse as a Rust boolean, `true` or `false`. The check is layered over the whole router, not just the control plane, so with the default a `POST`, `PUT`, `PATCH`, or `DELETE` on any non-exempt path -- an admin API route, an MCP route, or a path handled by the reverse-proxy fallback -- must either carry an `Authorization: Bearer` credential or present a matching CSRF cookie/header token pair.
+Format and validation: must be `true` or `false`. The check is layered over the whole router, not just the control plane, so with the default a `POST`, `PUT`, `PATCH`, or `DELETE` on any non-exempt path -- an admin API route, an MCP route, or a path handled by the reverse-proxy fallback -- must either carry an `Authorization: Bearer` credential or present a matching CSRF cookie/header token pair.
 
 A request that presents neither is answered `403 Forbidden` with `{"error":"csrf token missing or invalid"}` and never reaches the upstream. Bearer-authenticated requests bypass the check because CSRF is a browser cookie-auth concern. Safe-method responses on non-exempt paths also acquire a `Set-Cookie` for the CSRF token when the request did not already send one, so proxied `GET` responses carry that cookie too.
 
@@ -1547,7 +1547,7 @@ Optional total timeout override for configured upstream proxy requests, in milli
 
 Default: empty, which inherits `EGRESS_TIMEOUT_MS`.
 
-Format and validation: unset, empty, or whitespace-only values become `None`. Non-empty values must parse as a `u64` millisecond duration. Values must be greater than `0`: startup rejects `0` because a zero millisecond timeout elapses before the first poll, so every request that uses it fails as a timeout. This matches the existing rejection of `0` for the per-route `UPSTREAM_ROUTES[].timeout_ms`, `.response_idle_timeout_ms`, and `.connect_timeout_ms` fields. This applies only to requests sent to configured upstream proxy targets, including `UPSTREAM_URL`, `UPSTREAM_ROUTES`, and the background upstream reachability checks; other gateway-originated egress, such as JWKS fetches, continues to use `EGRESS_TIMEOUT_MS`.
+Format and validation: unset, empty, or whitespace-only values become `None`. Non-empty values must be a whole number of milliseconds. Values must be greater than `0`: startup rejects `0` because a zero millisecond timeout elapses before the first poll, so every request that uses it fails as a timeout. This matches the existing rejection of `0` for the per-route `UPSTREAM_ROUTES[].timeout_ms`, `.response_idle_timeout_ms`, and `.connect_timeout_ms` fields. This applies only to requests sent to configured upstream proxy targets, including `UPSTREAM_URL`, `UPSTREAM_ROUTES`, and the background upstream reachability checks; other gateway-originated egress, such as JWKS fetches, continues to use `EGRESS_TIMEOUT_MS`.
 
 ### UPSTREAM_RESPONSE_IDLE_TIMEOUT_MS
 
@@ -1555,7 +1555,7 @@ Optional idle timeout override between streamed upstream response body chunks, i
 
 Default: empty, which inherits `EGRESS_RESPONSE_IDLE_TIMEOUT_MS`.
 
-Format and validation: unset, empty, or whitespace-only values become `None`. Non-empty values must parse as a `u64` millisecond duration. Values must be greater than `0`: startup rejects `0` because a zero millisecond timeout elapses before the first poll, so every request that uses it fails as a timeout. This matches the existing rejection of `0` for the per-route `UPSTREAM_ROUTES[].timeout_ms`, `.response_idle_timeout_ms`, and `.connect_timeout_ms` fields. This applies only to streaming proxy responses from configured upstream proxy targets.
+Format and validation: unset, empty, or whitespace-only values become `None`. Non-empty values must be a whole number of milliseconds. Values must be greater than `0`: startup rejects `0` because a zero millisecond timeout elapses before the first poll, so every request that uses it fails as a timeout. This matches the existing rejection of `0` for the per-route `UPSTREAM_ROUTES[].timeout_ms`, `.response_idle_timeout_ms`, and `.connect_timeout_ms` fields. This applies only to streaming proxy responses from configured upstream proxy targets.
 
 ### UPSTREAM_CONNECT_TIMEOUT_MS
 
@@ -1563,7 +1563,7 @@ Optional TCP/TLS connection timeout override for configured upstream proxy reque
 
 Default: empty, which inherits `EGRESS_CONNECT_TIMEOUT_MS`.
 
-Format and validation: unset, empty, or whitespace-only values become `None`. Non-empty values must parse as a `u64` millisecond duration. Values must be greater than `0`: startup rejects `0` because a zero millisecond timeout elapses before the first poll, so every request that uses it fails as a timeout. This matches the existing rejection of `0` for the per-route `UPSTREAM_ROUTES[].timeout_ms`, `.response_idle_timeout_ms`, and `.connect_timeout_ms` fields. This applies only to requests sent to configured upstream proxy targets, including the background upstream reachability checks.
+Format and validation: unset, empty, or whitespace-only values become `None`. Non-empty values must be a whole number of milliseconds. Values must be greater than `0`: startup rejects `0` because a zero millisecond timeout elapses before the first poll, so every request that uses it fails as a timeout. This matches the existing rejection of `0` for the per-route `UPSTREAM_ROUTES[].timeout_ms`, `.response_idle_timeout_ms`, and `.connect_timeout_ms` fields. This applies only to requests sent to configured upstream proxy targets, including the background upstream reachability checks.
 
 ## Outbound requests
 
@@ -1595,7 +1595,7 @@ Total timeout for each egress HTTP request, in milliseconds.
 
 Default: `30000`
 
-Format and validation: must parse as a `u64` millisecond duration. Values must be greater than `0`: startup rejects `0` because a zero millisecond timeout elapses before the first poll, so every request that uses it fails as a timeout. This matches the existing rejection of `0` for the per-route `UPSTREAM_ROUTES[].timeout_ms`, `.response_idle_timeout_ms`, and `.connect_timeout_ms` fields. The timeout applies to the whole request, including connection, sending, and response body streaming.
+Format and validation: must be a whole number of milliseconds. Values must be greater than `0`: startup rejects `0` because a zero millisecond timeout elapses before the first poll, so every request that uses it fails as a timeout. This matches the existing rejection of `0` for the per-route `UPSTREAM_ROUTES[].timeout_ms`, `.response_idle_timeout_ms`, and `.connect_timeout_ms` fields. The timeout applies to the whole request, including connection, sending, and response body streaming.
 
 ### EGRESS_RESPONSE_IDLE_TIMEOUT_MS
 
@@ -1603,7 +1603,7 @@ Idle timeout between streamed egress response body chunks, in milliseconds.
 
 Default: `30000`
 
-Format and validation: must parse as a `u64` millisecond duration. Values must be greater than `0`: startup rejects `0` because a zero millisecond timeout elapses before the first poll, so every request that uses it fails as a timeout. This matches the existing rejection of `0` for the per-route `UPSTREAM_ROUTES[].timeout_ms`, `.response_idle_timeout_ms`, and `.connect_timeout_ms` fields. For streaming proxy responses, this timeout starts before the first body chunk and resets after every successfully received chunk. If the upstream response body is idle for longer than this window, the stream is aborted and treated as a gateway timeout.
+Format and validation: must be a whole number of milliseconds. Values must be greater than `0`: startup rejects `0` because a zero millisecond timeout elapses before the first poll, so every request that uses it fails as a timeout. This matches the existing rejection of `0` for the per-route `UPSTREAM_ROUTES[].timeout_ms`, `.response_idle_timeout_ms`, and `.connect_timeout_ms` fields. For streaming proxy responses, this timeout starts before the first body chunk and resets after every successfully received chunk. If the upstream response body is idle for longer than this window, the stream is aborted and treated as a gateway timeout.
 
 ### EGRESS_CONNECT_TIMEOUT_MS
 
@@ -1611,7 +1611,7 @@ TCP/TLS connection timeout for each egress HTTP request, in milliseconds.
 
 Default: `10000`
 
-Format and validation: must parse as a `u64` millisecond duration. Values must be greater than `0`: startup rejects `0` because a zero millisecond timeout elapses before the first poll, so every request that uses it fails as a timeout. This matches the existing rejection of `0` for the per-route `UPSTREAM_ROUTES[].timeout_ms`, `.response_idle_timeout_ms`, and `.connect_timeout_ms` fields.
+Format and validation: must be a whole number of milliseconds. Values must be greater than `0`: startup rejects `0` because a zero millisecond timeout elapses before the first poll, so every request that uses it fails as a timeout. This matches the existing rejection of `0` for the per-route `UPSTREAM_ROUTES[].timeout_ms`, `.response_idle_timeout_ms`, and `.connect_timeout_ms` fields.
 
 ### EGRESS_MAX_RESPONSE_BYTES
 
@@ -1619,7 +1619,7 @@ Maximum egress response body size, in bytes.
 
 Default: `5242880` (5 MiB)
 
-Format and validation: must parse as a non-negative byte count that fits in `usize`. The egress client streams response bodies and aborts once this cap is exceeded rather than buffering unbounded data.
+Format and validation: must be a whole number of bytes, `0` or more. The egress client streams response bodies and aborts once this cap is exceeded rather than buffering unbounded data.
 
 ### EGRESS_MAX_REQUEST_BODY_BYTES
 
@@ -1627,7 +1627,7 @@ Maximum egress request body size, in bytes.
 
 Default: `1048576` (1 MiB)
 
-Format and validation: must parse as a non-negative byte count that fits in `usize`. Caller-provided body vectors on the direct `EgressClient` request paths are checked before DNS resolution. The proxy's default buffered mode reads no more than this limit before egress.
+Format and validation: must be a whole number of bytes, `0` or more. Caller-provided body vectors on the direct `EgressClient` request paths are checked before DNS resolution. The proxy's default buffered mode reads no more than this limit before egress.
 
 A pooled route may opt into `request_body.mode: "stream"`; that mode rejects a valid known length above the limit before DNS, independently counts all actual bytes for missing, chunked, or underdeclared lengths, forwards no more than the configured maximum, and aborts on the first overflow indication. Gateway MCP `call_tool` payloads are conservatively sized before destination resolution or session initialization and are checked again at transport serialization.
 
@@ -1647,7 +1647,7 @@ Whether the egress client blocks non-global and special-use resolved IP ranges. 
 
 Default: `true`
 
-Format and validation: must parse as a Rust boolean, `true` or `false`. With the default, the egress client blocks the non-global entries in the IANA IPv4 and IPv6 special-purpose registries, including private, shared, loopback, link-local, documentation, benchmarking, deprecated transition, discard, multicast, and reserved ranges. Registry-defined global exceptions remain allowed. IPv4-mapped IPv6 and recognized NAT64 addresses are classified by their embedded IPv4 destination. If any resolved address for a hostname is non-global, the complete request is denied before the selected address is pinned.
+Format and validation: must be `true` or `false`. With the default, the egress client blocks the non-global entries in the IANA IPv4 and IPv6 special-purpose registries, including private, shared, loopback, link-local, documentation, benchmarking, deprecated transition, discard, multicast, and reserved ranges. Registry-defined global exceptions remain allowed. IPv4-mapped IPv6 and recognized NAT64 addresses are classified by their embedded IPv4 destination. If any resolved address for a hostname is non-global, the complete request is denied before the selected address is pinned.
 
 ## Database and cluster
 
@@ -1787,7 +1787,7 @@ How often, in milliseconds, a cluster-mode replica refreshes its row in the depl
 
 Default: `5000`
 
-Format and validation: must parse as a `u64` millisecond duration of at least `1000`. Cluster mode only: rejected when `STATE_BACKEND=sqlite`, which has no membership.
+Format and validation: must be a whole number of milliseconds of at least `1000`. Cluster mode only: rejected when `STATE_BACKEND=sqlite`, which has no membership.
 
 ### CLUSTER_MEMBER_STALE_MS
 
@@ -1797,7 +1797,7 @@ Because agreement is one-way, a fingerprint change completes on its own only whe
 
 Default: `30000`
 
-Format and validation: must parse as a `u64` millisecond duration of at least `3 x CLUSTER_HEARTBEAT_MS`, so one slow authority round trip never makes a live replica look gone. Cluster mode only: rejected when `STATE_BACKEND=sqlite`.
+Format and validation: must be a whole number of milliseconds of at least `3 x CLUSTER_HEARTBEAT_MS`, so one slow authority round trip never makes a live replica look gone. Cluster mode only: rejected when `STATE_BACKEND=sqlite`.
 
 ### CLUSTER_MAINTENANCE_INTERVAL_MS
 
@@ -1807,7 +1807,7 @@ A replica that does not hold the lease retries it with a jittered backoff of a q
 
 Default: `60000`
 
-Format and validation: must parse as a `u64` millisecond duration of at least `1000`. Cluster mode only: rejected when `STATE_BACKEND=sqlite`, which has no maintenance singleton.
+Format and validation: must be a whole number of milliseconds of at least `1000`. Cluster mode only: rejected when `STATE_BACKEND=sqlite`, which has no maintenance singleton.
 
 ### CLUSTER_MAINTENANCE_LEASE_TTL_MS
 
@@ -1817,7 +1817,7 @@ A crashed leader's slot returns after this TTL elapses on the database clock, an
 
 Default: `15000`
 
-Format and validation: must parse as a `u64` millisecond duration of at least `1000`. Cluster mode only: rejected when `STATE_BACKEND=sqlite`.
+Format and validation: must be a whole number of milliseconds of at least `1000`. Cluster mode only: rejected when `STATE_BACKEND=sqlite`.
 
 ### AUDIT_POSTGRES_RETENTION_DAYS
 
@@ -1835,7 +1835,7 @@ The other reasons (`starting`, `draining`, `contract_fenced`, `config_fingerprin
 
 Default: `1000`
 
-Format and validation: must parse as a `u64` millisecond duration of at most `60000`, so a readiness answer is never older than the probe interval that asked for it. Cluster mode only: rejected when `STATE_BACKEND=sqlite`, whose readiness consults no shared authority.
+Format and validation: must be a whole number of milliseconds of at most `60000`, so a readiness answer is never older than the probe interval that asked for it. Cluster mode only: rejected when `STATE_BACKEND=sqlite`, whose readiness consults no shared authority.
 
 ### CLUSTER_STATUS_EXPOSE_HOSTNAMES
 
@@ -1845,7 +1845,7 @@ Turn it on when operators need to map a roster UUID onto a pod or a host; leave 
 
 Default: `false`
 
-Format and validation: must parse as a boolean. Honoured in both modes -- unlike the other cluster settings it is not rejected under `STATE_BACKEND=sqlite`, because standalone mode serves the same endpoint and has the same hostname to report. The value is still bounded on the way out: a hostname longer than 253 characters, or carrying anything but ASCII letters, digits, `-`, `.`, or `_`, is dropped whole and the field reports `null`, so an opted-in deployment cannot turn the field into a channel for arbitrary text.
+Format and validation: must be `true` or `false`. Honoured in both modes -- unlike the other cluster settings it is not rejected under `STATE_BACKEND=sqlite`, because standalone mode serves the same endpoint and has the same hostname to report. The value is still bounded on the way out: a hostname longer than 253 characters, or carrying anything but ASCII letters, digits, `-`, `.`, or `_`, is dropped whole and the field reports `null`, so an opted-in deployment cannot turn the field into a channel for arbitrary text.
 
 ## Authority evidence
 

@@ -162,7 +162,7 @@ managed HTTP API Connection without that discovery shows how to enable it.
    2 MiB limit, in UTF-8 bytes, before it reads a file or sends anything; the
    gateway checks it again and stays authoritative. Preview stores nothing.
    The page sends only the document, never a candidate overlay: when the
-   Connection has a stored [overlay](operator-guide.md#openapi-overlays), the
+   Connection has a stored [overlay](openapi-catalogs.md#openapi-overlays), the
    preview compiles it and says so, and registration publishes it.
 2. **Review the preview.** The page shows the detected format (OpenAPI 3.x,
    or Swagger 2.0 or Google Discovery converted to OpenAPI 3.0) and each
@@ -172,9 +172,9 @@ managed HTTP API Connection without that discovery shows how to enable it.
    with its reason and, for each of its alternatives, why it does not bind
    and the scopes the Connection does not request. Skipped operations and
    generated tool names follow. See
-   [Importing Swagger 2.0 Documents](operator-guide.md#importing-swagger-20-documents)
+   [Importing Swagger 2.0 Documents](openapi-catalogs.md#importing-swagger-20-documents)
    and
-   [Importing Google Discovery Documents](operator-guide.md#importing-google-discovery-documents)
+   [Importing Google Discovery Documents](openapi-catalogs.md#importing-google-discovery-documents)
    for what each warning means.
 3. **Select tools.** A preview starts with only the bindable `GET` and
    `HEAD` tools selected. The page never selects another method for you, and
@@ -191,8 +191,8 @@ managed HTTP API Connection without that discovery shows how to enable it.
 
 To give agents read access only, narrow the Connection's scopes first and
 the selection second, as
-[Selecting read operations](operator-guide.md#selecting-read-operations)
-describes; [Security binding and read-only selection](operator-guide.md#security-binding-and-read-only-selection)
+[Selecting read operations](openapi-catalogs.md#selecting-read-operations)
+describes; [Security binding and read-only selection](openapi-catalogs.md#security-binding-and-read-only-selection)
 explains which credential binds which scheme.
 
 Preview requires `admin:tools:read`, and also
@@ -211,10 +211,10 @@ gateway's error text or anything from the document. Among them, all `409`:
   was stored; finish the rolling upgrade and register again.
 - `authentication_not_supported`: no managed OpenAPI tool sends this
   Connection's credential, as for every
-  [Google domain-wide delegation](operator-guide.md#google-domain-wide-delegation)
+  [Google domain-wide delegation](per-caller-credentials.md#google-domain-wide-delegation)
   Connection.
 - `caller_assertion_not_enforced`: the gateway cannot attest the caller on
-  this path. A [delegated issuer token](operator-guide.md#delegated-issuer-tokens)
+  this path. A [delegated issuer token](per-caller-credentials.md#delegated-issuer-tokens)
   Connection registers an uploaded document only, because a fetch from the
   upstream has no caller to exchange for.
 - `connection_disabled`: enable the Connection first.

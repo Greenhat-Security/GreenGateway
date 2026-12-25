@@ -1,5 +1,20 @@
 # Durable authority-change evidence inventory and contract
 
+When someone changes who or what the gateway trusts, such as a token, a Connection or the policy, it can keep a record that is stored together with the change, so neither exists without the other. This page is the detailed contract for that record. It is written for people who build on it or audit the design.
+
+**Most readers want another page.** To collect or export events, read [audit log and SIEM](audit-and-siem.md). To turn this on, read [`AUTHORITY_EVIDENCE_DURABILITY`](configuration.md#authority_evidence_durability).
+
+| You want to know | Read |
+| --- | --- |
+| Which changes are recorded, and where | [Coverage](#coverage-and-existing-foundations) |
+| What is not covered | [Changes the inventory does not cover](#changes-the-inventory-does-not-cover) |
+| What a record looks like | [Authority event v1](#authority-event-v1) |
+| How people and tokens are named without revealing them | [Keyed safe references](#keyed-safe-references) |
+| How records leave the gateway | [Durable delivery](#durable-delivery) for a cluster, [standalone delivery](#standalone-delivery) for one host |
+| What is refused when evidence is required | [Required-durability mode](#required-durability-mode) |
+
+## How this contract was built
+
 Part of [#425](https://github.com/Greenhat-Security/GreenGateway/issues/425), PR 1,
 the first three PR 2 slices (PostgreSQL Connection deletion evidence; service-token
 rotate/revoke and JWT revocation evidence; policy, tools and catalog publication

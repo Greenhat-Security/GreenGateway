@@ -83,7 +83,7 @@ Manually authored HTTP tools can bind to one managed Connection instead of the l
       },
       "target": {
         "type": "http",
-        "connection_id": "billing-api",
+        "connection_id": "7d3f0c52-94b1-4e0a-8f6d-2b1c5a7e9d10",
         "mapping": {
           "method": "GET",
           "path_template": "/charges/{charge_id}"
@@ -98,6 +98,8 @@ Manually authored HTTP tools can bind to one managed Connection instead of the l
   ]
 }
 ```
+
+`connection_id` is the ID the gateway gave the Connection, not its name. Copy it from the **Connections** list in the admin UI, or from `id` in `GET /v1/admin/connections`. For a walkthrough with two APIs, see [one credential per API](../connections/one-credential-per-api.md).
 
 The connection ID is definition-owned: arguments, headers, query values, and bodies cannot select or replace it. The rendered path must remain origin-relative and is appended beneath the Connection's stored `base_path`; absolute URLs, scheme-relative paths, userinfo, authority changes, dot segments, fragments, and encoded path-confusion forms fail closed. Tool admission, caller identity rules, argument-schema validation, and direct HTTP policy run before Connection lookup.
 

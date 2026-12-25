@@ -1,8 +1,45 @@
 # ggctl, the operator CLI
 
-`ggctl` is GreenGateway's operator command-line tool (issue #242, [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md)). It is a separate binary: the `gateway` server keeps its name, its no-argument startup, its Docker entrypoint and its one-shot commands (`gateway migrate`, `gateway healthcheck`, `gateway import-standalone`, ...) unchanged.
+`ggctl` checks GreenGateway's settings and policy before they go live, and backs up and changes a gateway from the command line. It is separate from the gateway, and you don't need it to run one. It is an early release, so commands may still change.
 
-**Status: alpha.** This build implements `version`, `schema`, `init`, `validate`, `pin`, `convert`, `doctor`, `diff`, `plan`, `apply`, `status`, `history`, `export`, `rollback`, `ledger seed`, `ledger verify`, `ledger rollback`, `backup create`, `backup verify`, `backup restore`, `deploy render`, the `policy` commands (`lint`, `test`, `explain`, `replay`), `evidence verify`, `mcp-config`, `completion` and `help`, the output contract, the exit codes, secure bearer-token input and the version handshake with a running gateway. `init` writes a new [configuration bundle](configuration-bundles.md) for a deployment profile, `validate` and `doctor` check one offline with the gateway's own bundle reader, `pin` rewrites its SHA-256 pins once its files validate, `convert` converts one between document versions, and `diff` compares two bundles semantically and classifies each change's risk. `validate`, `doctor` and `diff` also take an [environment file](#environment-files) instead of a bundle (`--env`, `--against-env`), for a deployment that stays in environment mode, and run the gateway's own configuration compiler over it. `doctor --state-dir` checks a stopped standalone state directory and its stores offline, under the directory's lock. The `ledger` commands seed, verify and roll back a standalone state directory's [configuration revision ledger](configuration-ledger.md) offline, under the directory's lock. The `backup` commands back up the stores beneath a standalone state directory offline, under the directory's lock, verify a backup completely, and restore one into an empty or stopped state directory, which they leave as it was on any failure ([standalone backups](standalone-backup.md)). [`deploy render`](#deploy-render) writes the files Docker Compose, Kubernetes or Cloudflare needs to run a bundle. The [policy commands](#policy-commands) ask a gateway's own policy validator and evaluator (issue #243), and [`evidence verify`](#evidence-verify) checks a policy evidence package's integrity offline. `mcp-config` writes a credential-free MCP client configuration template from a running gateway. [`plan`, `apply` and `rollback`](#plan-apply-and-rollback) change the configuration of a running gateway that serves from its ledger, and [`status` and `history`](#status-and-history) read it. A name this build does not implement is refused as an unknown command (exit 2). A gateway [serves a bundle](configuration-bundles.md) or its [ledger](configuration-ledger.md#starting-from-the-ledger) from its start.
+| You want to | Use |
+| --- | --- |
+| Find mistakes in your settings before a restart | [`validate`](#validate) and [`doctor`](#doctor) |
+| See what a settings change does, and how risky it is | [`diff`](#diff) |
+| Check, test or replay a policy against a running gateway | [`policy lint`, `test`, `explain`, `replay`](#policy-commands) |
+| Back up and restore a gateway on one host | [`backup`](#backup-create), with the [backup guide](standalone-backup.md) |
+| Keep all settings in versioned files | [`init`](#init), [`pin`](#pin), [`convert`](#convert), with [configuration bundles](configuration-bundles.md) |
+| Change a running gateway from those files | [`plan`, `apply`, `rollback`](#plan-apply-and-rollback), [`status`, `history`](#status-and-history), [`export`](#export) |
+| Repair the settings history of a stopped gateway | [`ledger`](#ledger-seed), with the [ledger guide](configuration-ledger.md) |
+| Write files for Compose, Kubernetes or Cloudflare | [`deploy render`](#deploy-render) |
+| Check a policy evidence package | [`evidence verify`](#evidence-verify) |
+| Write the settings an MCP client needs | [`mcp-config`](#mcp-config) |
+
+## Get started
+
+Download the archive for your system from the [release page](https://github.com/Greenhat-Security/GreenGateway/releases/tag/ggctl-v0.1.0) and [verify it](#verifying-a-release), or [build it](#building). Then check a settings file. This needs no running gateway:
+
+```sh
+ggctl validate --env gateway.env
+```
+
+To ask a running gateway, save an admin token in a file that only you can read, outside the repository, and give the address of the **admin API**. With the [quick start](../README.md#quick-start) running:
+
+```sh
+(umask 077; docker compose -f docker-compose.quickstart.yml run --rm --no-deps demo \
+  node scripts/dev-token.mjs --role admin > ~/gg-token)
+
+ggctl policy lint dev/quickstart/policy.json \
+  --server http://127.0.0.1:8080/v1/admin --token-file ~/gg-token
+```
+
+| If you see | Do this |
+| --- | --- |
+| `remote.plaintext_refused` | Plain `http` works only with an IP address of your own machine. Write `127.0.0.1`, not `localhost`. Use `https` for anything else |
+| `remote.invalid_server_url` | Add `/v1/admin` to the address |
+| A complaint about the token file's permissions | Run `chmod 600 ~/gg-token` |
+
+Every command prints text for people, or JSON with `--format json`, and says how it went in its [exit code](#exit-codes). `ggctl help COMMAND` shows its options. The design is in [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md).
 
 ## Building
 

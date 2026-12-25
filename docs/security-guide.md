@@ -21,6 +21,7 @@ For keys, algorithms and stored data, see the [security inventory](security-inve
 
 ## What it does not do
 
+- **It is not a web application firewall.** It does not look for attacks such as SQL injection or cross-site scripting inside requests.
 - **It does not read prompts or model output.** It controls which tool an agent may call, not whether the call is a good idea. An agent tricked into a permitted call is still permitted.
 - **It does not replace your API's own checks.** It can say "this role may read orders". It cannot say "this customer may read only their own orders".
 - **It does not protect against its own host.** Whoever controls the machine, its environment or its files controls the gateway.

@@ -248,7 +248,7 @@ Legacy routes may still configure an upstream credential with `add_request_heade
 
 Adding or stripping any owned credential header in route configuration is rejected at startup and rechecked against live Connection changes at request time. A Connection that attests its caller also owns its `caller_assertion.header_name`: a caller-supplied value is removed, a route transform that names it is rejected the same way, and the signed assertion for the request's principal is written after the credential set; a request without a principal to attest is answered `403`.
 
-See [Signed caller assertions](../connections/operator-guide.md#proxied-requests).
+See [Signed caller assertions](../connections/per-caller-credentials.md#proxied-requests).
 
 ## TLS to the upstream
 
@@ -270,6 +270,8 @@ The proxy and RBAC middleware use the same route-selection implementation. For a
 
 Every legacy or pooled route endpoint is health-checked independently where configured and auto-seeded into the egress allowlist. Managed Connection destinations are deliberately not auto-seeded: explicitly allow each Connection host through `EGRESS_ALLOWED_HOSTS` or policy `egress.hosts`. This keeps destination administration separate from network authorization.
 
+`connection_id` is the ID the gateway gave the Connection, not its name. Copy it from the **Connections** list in the admin UI, or from `id` in `GET /v1/admin/connections`.
+
 Example:
 
 ```json
@@ -277,7 +279,7 @@ Example:
   {
     "id": "billing-route",
     "path_prefix": "/billing",
-    "connection_id": "billing-api",
+    "connection_id": "7d3f0c52-94b1-4e0a-8f6d-2b1c5a7e9d10",
     "add_request_headers": {
       "x-gateway-route": "billing"
     }
