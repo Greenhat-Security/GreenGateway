@@ -129,6 +129,36 @@ These are the events most teams use. [What each event contains](reference/audit-
 
 - **Sign-in and policy decisions are stored before the request goes on.** If they can't be stored, the request is refused with `503`. This is [`AUDIT_DURABILITY=required`](configuration.md#audit_durability), the default.
 - **Other events are written just after.** That includes the final `http.request_observed` and the tool events. A crash can lose the newest ones.
-- **The log is not tamper-evident.** Whoever controls the host can change it. Ship it to a system they don't control.
+- **The log is not tamper-evident unless you turn that on.** Whoever controls the host can change it. Ship it to a system they don't control, and on a single gateway see [Tamper-evident audit log](#tamper-evident-audit-log).
 - **Nothing is deleted by default.** Set [`AUDIT_SQLITE_RETENTION_DAYS`](configuration.md#audit_sqlite_retention_days), or [`AUDIT_POSTGRES_RETENTION_DAYS`](configuration.md#audit_postgres_retention_days) in a cluster.
 - **It holds personal data:** names, email addresses and IP addresses. It holds no tokens, passwords, request bodies or tool arguments.
+
+## Tamper-evident audit log
+
+Off by default, and for a single gateway only (`STORAGE_MODE=standalone` with [`AUDIT_SQLITE_PATH`](configuration.md#audit_sqlite_path)). A cluster refuses the setting; ship a cluster's log to a system the database's administrators don't control.
+
+Set [`AUDIT_CHAIN_KEY_FILE`](configuration.md#audit_chain_key_file) to a file of 32 to 4096 random bytes that only the gateway's account can read:
+
+```sh
+head -c 48 /dev/urandom > /etc/greengateway/audit-chain.key
+chmod 600 /etc/greengateway/audit-chain.key
+```
+
+From the next start, every event the gateway writes gets an entry in a chain kept beside it. Each entry is a keyed hash (HMAC-SHA256) over the event and the entry before it. Changing or deleting an event, inserting one, or cutting entries out breaks the chain.
+
+**Check it** with **Logs > Check the log for tampering**, or:
+
+```sh
+curl -sS -H "Authorization: Bearer $TOKEN" https://gateway.example.com/v1/admin/audit/integrity
+```
+
+The answer says how many events were checked and, when the check fails, the first entry that does not match and why. It needs `admin:audit:read`. The metric `greengateway_audit_chain_verified` is `1` after a check that passed and `0` after one that failed.
+
+What it does and does not show:
+
+- **It shows a change made without the key**, for example by someone who can write the database file but not read the key. Keep the key away from the database file and its backups.
+- **It does not stop someone who holds the key.** They can rewrite the log and the chain together. Only shipping events to another system covers that.
+- **Events written before you turned it on are not covered.** The check counts them separately.
+- **Retention still works.** The gateway removes whole old stretches of the chain and records, under the key, where the chain now starts.
+- **Losing or replacing the key** makes every earlier entry fail the check. Move the old database file aside and start a new one when you change the key.
+

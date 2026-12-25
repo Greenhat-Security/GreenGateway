@@ -547,6 +547,16 @@ The policy covers every name under the gateway's host: a browser that has seen i
 
 ## Audit and shutdown
 
+### AUDIT_CHAIN_KEY_FILE
+
+Optional key file that makes the SQLite audit store tamper-evident. With it, the gateway chains every event it stores to the one before it with HMAC-SHA256 under this key. An event that is edited, removed or reordered afterwards breaks the chain, and `GET /v1{ADMIN_PREFIX}/audit/integrity` and the Logs page say where. See [Audit and SIEM](audit-and-siem.md#tamper-evident-audit-log).
+
+Default: empty, which keeps no chain.
+
+Format and validation: unset, empty, or whitespace-only values become `None`. Otherwise a path to a file of at least 32 and at most 4096 bytes, used as the key as it is. On Unix the file must be a regular file that its group and others cannot read. Startup refuses the setting without [`AUDIT_SQLITE_PATH`](#audit_sqlite_path), and cluster mode refuses it: a cluster's audit store is PostgreSQL, which this release does not chain.
+
+Keep the key away from whoever can write the audit database: the chain proves nothing against someone who holds both. Changing the key starts a new chain, and events stored under the old key then report as unverifiable.
+
 ### AUDIT_DURABILITY
 
 Whether a request's security decision must be durably recorded before the gateway acts on it.

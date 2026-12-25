@@ -12,6 +12,7 @@ import {
   fetchAuditEvents,
 } from '../lib/audit';
 import { LogExport } from './LogExport';
+import { LogIntegrity } from './LogIntegrity';
 import {
   AUDIT_REASON_CODES,
   COMMON_AUDIT_EVENT_TYPES,
@@ -314,6 +315,7 @@ export function LogExplorer() {
           disabled={isLoading || error !== null}
           hidesGateway={unfiltered && !showGateway && events.length > quiet.length}
         />
+        <LogIntegrity />
         {unfiltered ? (
           <GatewayTrafficToggle hidden={events.length - quiet.length} shown={showGateway} noun="requests" onChange={setShowGateway} />
         ) : null}

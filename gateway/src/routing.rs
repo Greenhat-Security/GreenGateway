@@ -283,6 +283,10 @@ pub(super) fn add_admin_api_routes(
             Router::new()
                 .route(routes.admin.audit_route.as_str(), get(audit_query_endpoint))
                 .route(
+                    routes.admin.audit_integrity_route.as_str(),
+                    get(audit_integrity_endpoint),
+                )
+                .route(
                     routes.admin.events_stream_route.as_str(),
                     get(audit_events_stream_endpoint),
                 )

@@ -103,6 +103,7 @@ fn stream_harness(limits: AuditStreamLimits) -> Harness {
         .route(AUDIT_EVENTS_STREAM_ROUTE, get(audit_events_stream_endpoint))
         .with_state(AuditAdminState {
             query_store: None,
+            chain: None,
             event_sender: events.clone(),
             rbac_state: Some(rbac.clone()),
             stream_limits: limits,

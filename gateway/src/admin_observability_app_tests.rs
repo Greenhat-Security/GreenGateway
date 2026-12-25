@@ -2057,6 +2057,7 @@ mod durable_sse_tests {
             .route(AUDIT_EVENTS_STREAM_ROUTE, get(audit_events_stream_endpoint))
             .with_state(AuditAdminState {
                 query_store: None,
+                chain: None,
                 event_sender: event_sender.clone(),
                 rbac_state: Some(policy),
                 stream_limits,

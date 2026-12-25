@@ -789,6 +789,8 @@ async fn the_admin_openapi_status_schemas_accept_every_body_the_routes_send() {
                     .contains(&schema_name.as_str())
                 || super::admin_audit_openapi_tests::AUDIT_FAMILY_SCHEMAS
                     .contains(&schema_name.as_str())
+                || super::admin_audit_openapi_tests::AUDIT_INTEGRITY_SCHEMAS
+                    .contains(&schema_name.as_str())
                 || super::admin_tokens_openapi_tests::TOKEN_FAMILY_SCHEMAS
                     .contains(&schema_name.as_str())
                 || super::admin_sign_in_openapi_tests::SIGN_IN_FAMILY_SCHEMAS

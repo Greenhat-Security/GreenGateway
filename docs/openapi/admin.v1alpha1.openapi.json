@@ -1902,6 +1902,52 @@
         }
       }
     },
+    "/v1/admin/audit/integrity": {
+      "get": {
+        "operationId": "getAuditIntegrity",
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Check that the stored audit log has not been altered",
+        "description": "Requires admin:audit:read. With AUDIT_CHAIN_KEY_FILE set, a single gateway chains every event it stores in its SQLite audit store to the one before it with HMAC-SHA256. This walks the whole chain and reports whether it holds, and the first place it does not: an event that was edited, removed, inserted or reordered after it was stored. It reads every chained event, so its cost grows with the store. Without the setting, and in cluster mode, it answers `{\"enabled\": false}`. `head` is the newest link: a copy of it kept outside the gateway shows a store that was cut short or replaced by an older one, which the chain by itself cannot. Read-only.",
+        "x-greengateway-permission": "admin:audit:read",
+        "responses": {
+          "200": {
+            "description": "The result of the check.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditIntegrity"
+                },
+                "example": {
+                  "enabled": true,
+                  "verified": true,
+                  "events_checked": 1204,
+                  "events_before_chain": 0,
+                  "pruned_through": 0,
+                  "head": {
+                    "sequence": 1204,
+                    "mac": "5f3c9a0e6b1d47a2c8e0f4b7d9a1c3e5f7092b4d6e8a0c2e4f6a8b0c2d4e6f80"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/AuditRbacNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/AuditQueryFailed"
+          }
+        }
+      }
+    },
     "/v1/admin/events/stream": {
       "get": {
         "operationId": "streamAuditEvents",
@@ -19621,6 +19667,87 @@
           "ended": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "AuditIntegrity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether this gateway chains its audit store. When false, no other member is present."
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "Whether the whole chain holds."
+          },
+          "events_checked": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Chained events whose content and link were checked and hold."
+          },
+          "events_before_chain": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Stored events the chain does not cover, because they were stored before it was turned on."
+          },
+          "pruned_through": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The last sequence number retention removed; 0 when none."
+          },
+          "head": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sequence",
+              "mac"
+            ],
+            "properties": {
+              "sequence": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "mac": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "The newest link, in lowercase hex."
+              }
+            }
+          },
+          "first_failure": {
+            "$ref": "#/components/schemas/AuditIntegrityFailure"
+          }
+        }
+      },
+      "AuditIntegrityFailure": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "anchor_invalid",
+              "sequence_gap",
+              "event_missing",
+              "event_altered",
+              "link_broken",
+              "event_outside_chain"
+            ]
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "event_id": {
+            "type": "string"
           }
         }
       }

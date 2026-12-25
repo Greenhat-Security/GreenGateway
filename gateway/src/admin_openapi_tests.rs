@@ -54,6 +54,7 @@ const ADMIN_ROUTE_LEDGER: &[(&str, Coverage)] = &[
     ("/v1{ADMIN_PREFIX}/config/operations/{id}", Documented),
     // Audit.
     ("/v1{ADMIN_PREFIX}/audit", Documented),
+    ("/v1{ADMIN_PREFIX}/audit/integrity", Documented),
     ("/v1{ADMIN_PREFIX}/events/stream", Documented),
     // Service tokens.
     ("/v1{ADMIN_PREFIX}/tokens", Documented),
@@ -281,6 +282,7 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
         ui_asset_route,
         api_prefix,
         audit_route,
+        audit_integrity_route,
         events_stream_route,
         auth_login_route,
         auth_callback_route,
@@ -383,6 +385,7 @@ fn classified_admin_route_fields() -> (RouteFields, RouteFields) {
     ];
     let api = vec![
         ("audit_route", audit_route),
+        ("audit_integrity_route", audit_integrity_route),
         ("events_stream_route", events_stream_route),
         ("auth_login_route", auth_login_route),
         ("auth_callback_route", auth_callback_route),
@@ -1307,6 +1310,16 @@ fn check_operation_security(
 /// pointer (`#/...`) of the schema: the code omits each of them when unset,
 /// never sending null (spec s19d, owner decision 2).
 const OPTIONAL_MEMBERS: &[(&str, &str)] = &[
+    // A gateway that keeps no chain answers `enabled: false` alone, and only
+    // a chain that does not hold has a first failure, which names what it can.
+    ("#/components/schemas/AuditIntegrity", "verified"),
+    ("#/components/schemas/AuditIntegrity", "events_checked"),
+    ("#/components/schemas/AuditIntegrity", "events_before_chain"),
+    ("#/components/schemas/AuditIntegrity", "pruned_through"),
+    ("#/components/schemas/AuditIntegrity", "head"),
+    ("#/components/schemas/AuditIntegrity", "first_failure"),
+    ("#/components/schemas/AuditIntegrityFailure", "sequence"),
+    ("#/components/schemas/AuditIntegrityFailure", "event_id"),
     // Only a rollback names what it restored, and only a set or list counts
     // its entries.
     ("#/components/schemas/ConfigRevisionRecord", "rollbackOf"),

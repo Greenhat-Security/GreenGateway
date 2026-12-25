@@ -503,6 +503,19 @@ pub const FIELDS: &[Field] = &[
         },
         cloudflare: Cloudflare::Forwarded,
     },
+    // A host path to key material, which no bundle carries.
+    Field {
+        id: "audit_chain_key_file",
+        environment: "AUDIT_CHAIN_KEY_FILE",
+        domain: Domain::Storage,
+        field_type: FieldType::Path,
+        default: DefaultValue::Unset,
+        blank: Blank::Unset,
+        sensitivity: Sensitivity::HostPath,
+        state_backends: StateBackends::Standalone,
+        bundle: BundleMapping::Unplaced,
+        cloudflare: Cloudflare::Forwarded,
+    },
     Field {
         id: "shutdown_drain_delay_ms",
         environment: "SHUTDOWN_DRAIN_DELAY_MS",

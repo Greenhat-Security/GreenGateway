@@ -84,6 +84,7 @@ One row per field, in the order the compiler reads them.
 | [`AUDIT_SQLITE_PATH`](configuration.md#audit_sqlite_path) | restart | bundle resource or fixed file beneath `GATEWAY_STATE_DIR` | refused | forwarded |
 | [`AUDIT_SUCCESSFUL_PROBES_METRICS_ONLY`](configuration.md#audit_successful_probes_metrics_only) | restart | `spec.audit.successful_probes_metrics_only` | refused | forwarded |
 | [`AUDIT_SQLITE_RETENTION_DAYS`](configuration.md#audit_sqlite_retention_days) | restart | `spec.audit.sqlite_retention_days` | refused | forwarded |
+| [`AUDIT_CHAIN_KEY_FILE`](configuration.md#audit_chain_key_file) | restart | refused until ADR-0008 places it | refused | forwarded |
 | [`SHUTDOWN_DRAIN_DELAY_MS`](configuration.md#shutdown_drain_delay_ms) | restart | `spec.shutdown.drain_delay_ms` | refused | forwarded |
 | [`SHUTDOWN_TIMEOUT_MS`](configuration.md#shutdown_timeout_ms) | restart | `spec.shutdown.timeout_ms` | refused | forwarded |
 | [`AUDIT_DRAIN_TIMEOUT_MS`](configuration.md#audit_drain_timeout_ms) | restart | `spec.audit.drain_timeout_ms` | refused | forwarded |
