@@ -37,7 +37,9 @@ The same token works for the API:
 curl -H "Authorization: Bearer $(node scripts/dev-token.mjs)" http://localhost:8080/v1/admin/status
 ```
 
-It also works for the MCP endpoint at `http://localhost:8080/mcp`, because its `aud` names exactly that address. For a gateway at another address, name it, or the MCP endpoint refuses the token:
+It also works for the MCP endpoint, `http://localhost:8080/mcp`.
+
+**Is your gateway at another address or port?** Pass that address, whatever you use the token for. The token then names it. A gateway with `GATEWAY_PUBLIC_URL` set refuses a token on `/mcp` that names another address:
 
 ```sh
 node scripts/dev-token.mjs --url http://localhost:8081
@@ -64,7 +66,7 @@ There are two ways to get one:
 
 If the UI answers **Token not accepted**, look at the newest `auth.failure` event in the audit log. Its `reason` names the check that failed, such as `token expired` or `token audience does not match`; the answer to the caller never does. If you are signed in but pages say you lack permission, the token is fine and its roles are not: compare the roles claim with the policy's `roles`.
 
-Service tokens (the **Tokens** page) are for software. You need to be signed in to create one, so they are not the way to a first sign-in, and the gateway keeps no session for them.
+[Service tokens](service-credentials.md) (the **Tokens** page) are for software. You need to be signed in to create one, so they are not the way to a first sign-in, and the gateway keeps no session for them.
 
 ## Staying signed in after a reload
 

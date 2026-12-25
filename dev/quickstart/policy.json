@@ -61,7 +61,7 @@
     { "methods": ["GET", "POST", "PUT", "PATCH", "DELETE"], "path_prefix": "/v1/admin", "permission": "admin:console" },
     { "methods": ["GET"], "path_prefix": "/orders", "permission": "orders:read" },
     { "methods": ["POST", "PUT", "PATCH", "DELETE"], "path_prefix": "/orders", "permission": "orders:write" },
-    { "methods": ["POST"], "path_prefix": "/mcp", "permission": "mcp:use" }
+    { "methods": ["GET", "POST"], "path_prefix": "/mcp", "permission": "mcp:use" }
   ],
   "tools": {
     "lookup_order": {

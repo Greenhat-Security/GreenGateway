@@ -63,9 +63,9 @@ What you can do depends on whether the release changes the database. The changel
 | The release | How to upgrade | How to go back |
 | --- | --- | --- |
 | Leaves the database schema alone | One replica at a time, if the [upgrade matrix](deployment/postgres.md#the-supported-matrix) lists the pair | First undo any change the old version can't read, such as a policy v1 document or a role description. Use a replica of the new version for that. Then put the old version back, one replica at a time. See [aborting a rollout](deployment/postgres.md#aborting-a-rollout) and [the rollback cutoff](deployment/postgres.md#the-rollback-cutoff) |
-| Says **Coordinated upgrade required** | Back up, stop every replica, run `gateway migrate up` with the new version, start one replica, then the rest | You can't. The old version refuses the new schema. Fix the problem with a newer version |
+| Says **Coordinated upgrade required** | [Upgrade with a planned full stop](deployment/upgrade-cluster.md): the steps in order, how long each takes and what callers see | You can't. The old version refuses the new schema. Fix the problem with a newer version |
 
-Follow the steps for your pair of versions in the [PostgreSQL guide](deployment/postgres.md#upgrading-a-cluster). A database backup is for disasters, not for going back: restoring it also undoes every later revocation. See [the rollback boundary](deployment/rollback-boundary.md).
+The [PostgreSQL guide](deployment/postgres.md#upgrading-a-cluster) has the details of every pair of versions. A database backup is for disasters, not for going back: restoring it also undoes every later revocation. See [the rollback boundary](deployment/rollback-boundary.md).
 
 ## Cloudflare
 

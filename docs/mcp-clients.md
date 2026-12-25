@@ -69,7 +69,7 @@ Three different authorities are involved, and none implies another.
   ```json
   {
     "roles": {"mcp-client": {"permissions": ["mcp:use"]}},
-    "routes": [{"methods": ["POST"], "path_prefix": "/mcp", "permission": "mcp:use"}],
+    "routes": [{"methods": ["GET", "POST"], "path_prefix": "/mcp", "permission": "mcp:use"}],
     "tools": {"search_docs": {"allowed_roles": ["mcp-client"]}}
   }
   ```
