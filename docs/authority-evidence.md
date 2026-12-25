@@ -331,7 +331,7 @@ retry returns the same receipt (operation UUID, target token ID and revocation t
 and emits no second evidence row.
 A different binding conflicts. Caller IDs use UUIDv7. Earlier and unkeyed
 changes use generated UUIDv4 IDs and cannot be claimed as keyed operations.
-Both negotiated representations carry the supplied UUID as their operation ID. [Service token admin API](configuration.md#service_token_cache_ttl_ms)
+Both negotiated representations carry the supplied UUID as their operation ID. [Service token admin API](reference/service-tokens-api.md)
 
 Each revision axis has explicit semantics. Connection/secret deletion projects
 `after: null` with its previous revision; preserve the existing outbox's

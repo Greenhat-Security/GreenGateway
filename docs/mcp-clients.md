@@ -10,7 +10,7 @@ GreenGateway generates configuration templates for MCP clients that connect to i
 
 The same document is available in three places, all rendered by the shared `gateway-config` library:
 
-- **Admin API:** `GET /v1{ADMIN_PREFIX}/mcp/client-configs` returns the `McpClientConfigs` document ([schema](schemas/mcp-client-configs.v1alpha1.schema.json), [OpenAPI](openapi/admin-mcp-client-configs.v1alpha1.openapi.json)). See [the admin route](configuration.md#mcp-client-templates).
+- **Admin API:** `GET /v1{ADMIN_PREFIX}/mcp/client-configs` returns the `McpClientConfigs` document ([schema](schemas/mcp-client-configs.v1alpha1.schema.json), [OpenAPI](openapi/admin-mcp-client-configs.v1alpha1.openapi.json)). See [the admin route](reference/configuration-api.md#mcp-client-templates).
 - **Admin UI:** the **MCP clients** page shows the endpoint, whether OAuth is available, and the template for the chosen client and authentication as read-only text.
 - **`ggctl`:** `ggctl mcp-config --server URL --client generic|claude-desktop|cursor|vscode [--auth oauth|token] [--name NAME]` writes one template to standard output; see [`ggctl mcp-config`](ggctl.md#mcp-config).
 

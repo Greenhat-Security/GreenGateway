@@ -85,7 +85,7 @@ The suite stored beside the policy
 ## Server-side drafts
 
 Candidate policies saved on the server
-([configuration](configuration.md#policy_file), "Server-side policy drafts").
+([policy drafts](reference/policy-drafts-api.md)).
 
 **Retained**
 - The candidate policy, its owner (canonical issuer and subject), revision and
@@ -109,7 +109,7 @@ Candidate policies saved on the server
 
 **Excluded**
 - Draft audit events carry no policy content (documented in
-  [configuration](configuration.md#policy_file); no test asserts its absence
+  [policy drafts](reference/policy-drafts-api.md#publishing); no test asserts its absence
   from every draft event).
 
 **Verified by:** `gateway/src/admin_policy_drafts_tests.rs#an_expired_draft_is_gone_for_every_route`; `gateway/src/admin_policy_drafts_tests.rs#policy_drafts_belong_to_their_owner_alone`; `gateway/src/admin_policy_drafts_tests.rs#an_owner_holds_a_bounded_number_of_drafts_and_deleting_frees_one`; `gateway/src/storage/contract_tests.rs#sqlite_policy_drafts_share_the_history_database_and_survive_reopen`
@@ -347,7 +347,7 @@ required-suite refusal, the suite's status, version, ETag and summary counts)
 ## Audit-derived detail (rule hits, shadow review, preview)
 
 The rule hit counts, the shadow review and the rule preview, which read
-retained audit records ([configuration](configuration.md#policy_file)).
+retained audit records ([policy admin API](reference/policy-api.md#previews-hits-and-tests)).
 
 **Retained**
 - Nothing of their own. The preview evaluates its candidate rule without

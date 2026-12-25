@@ -461,7 +461,7 @@ plus `empty_simulation`, `empty_edits`, `too_many_edits`,
 - `resource_snapshot` is the policy resource snapshot read just before the
   cases were evaluated, in the form `POST /v1{ADMIN_PREFIX}/policy/validate`
   reports it (see `resource_snapshot` in
-  [the configuration reference](configuration.md#policy_file)): its
+  [the policy admin API](reference/policy-api.md#checking-a-policy)): its
   `components`, `complete`, `unavailable` when a component could not be read,
   and `digest`. The same resources give the same snapshot, so two identical
   requests report the same one.
@@ -658,5 +658,5 @@ Not part of this slice, and not to be inferred from it:
 The admin UI's Policy Studio has a Simulate view over this API (#243 slice
 18): it simulates the open draft's text, unsaved edits included, or the live
 policy, and shows each answer's logical decision, enforcement and effective
-action as separate steps. See **Policy Studio workbench** in
-[the configuration reference](configuration.md#policy_file).
+action as separate steps. See the
+[Policy Studio workbench](reference/policy-studio.md#workbench).

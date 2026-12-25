@@ -1,6 +1,6 @@
 # Writing a policy
 
-A policy is one JSON file that says who may do what. You can edit it in the admin UI or as a file. This page covers what most policies need. Every field is in the [reference](configuration.md#policy_file).
+A policy is one JSON file that says who may do what. You can edit it in the admin UI or as a file. This page covers what most policies need. Every field is in the [reference](reference/policy-file.md).
 
 ## Roles, routes and rules
 

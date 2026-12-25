@@ -52,7 +52,7 @@ Add one more line in these cases:
 | --- | --- |
 | The API or the identity provider has a private address, such as `10.x` | `EGRESS_DENY_PRIVATE_IPS=false` |
 | A load balancer or proxy sits in front | `TRUST_PROXY_HEADERS=true` and `TRUSTED_PROXY_CIDRS` with its addresses |
-| You have several APIs | `UPSTREAM_ROUTES` [in place of `UPSTREAM_URL`](configuration.md#upstream_routes) |
+| You have several APIs | `UPSTREAM_ROUTES` [in place of `UPSTREAM_URL`](reference/upstream-routes.md) |
 
 ## 3. Write a first policy
 

@@ -900,9 +900,8 @@ observed in those events.
 
 The page lists the jobs it started. If a start response was lost, the page
 checks the original idempotency key. An empty window is labelled
-`no_data`, and an incomplete result satisfies no gate. See
-**Policy Studio workbench** in
-[the configuration reference](configuration.md#policy_file).
+`no_data`, and an incomplete result satisfies no gate. See the
+[Policy Studio workbench](reference/policy-studio.md#workbench).
 
 ### Side effects
 

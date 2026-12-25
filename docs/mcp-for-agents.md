@@ -125,7 +125,7 @@ Every response has an `X-Request-Id` header. Give it to the administrator, who c
 | You have | Use |
 | --- | --- |
 | An HTTP API with an OpenAPI document | **OpenAPI tools** in the admin UI, or a [Connection](connections/operator-guide.md) |
-| An HTTP API without one | A [tools file](configuration.md#tools_file), like [the quick start's](../dev/quickstart/tools.json) |
+| An HTTP API without one | A [tools file](reference/tools-file.md), like [the quick start's](../dev/quickstart/tools.json) |
 | Another MCP server | An MCP [Connection](connections/admin-guide.md) |
 
 Then name each tool in the [policy](policy.md). A tool the policy does not name is not offered to anyone.

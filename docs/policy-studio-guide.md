@@ -24,8 +24,8 @@ Where the deployment's configuration owns the policy, as with a
 offers no draft or publication; validation, simulation, tests, replay and
 analysis still work.
 
-Needs: [POLICY_FILE](configuration.md#policy_file) (the **Policy Studio**
-paragraph and the policy administration permissions).
+Needs: [the Studio reference](reference/policy-studio.md#editing) and the
+[policy administration permissions](reference/policy-api.md#reading-and-permissions).
 
 **Verified by:** `admin-ui/src/views/PolicyStudioView.test.tsx#is read-only without admin:policy:write and shows egress without editing it`; `admin-ui/src/views/PolicyStudioView.test.tsx#offers no policy change when the deployment configuration owns the policy`; `admin-ui/src/views/PolicyStudioWorkbench.test.tsx#offers runs only for the permissions the server reports`; `admin-ui/src/views/PolicyStudioSuggestions.test.tsx#gates every action on the permissions the gateway reports`; `admin-ui/src/views/PolicyStudioView.test.tsx#explains that drafts are unavailable when the gateway has no draft store`
 
@@ -43,8 +43,7 @@ draft changed elsewhere offers an explicit choice instead of overwriting it.
 Drafts and unsaved edits are held in page memory, never in browser storage,
 and leaving the page with unsaved edits asks first.
 
-Needs: [POLICY_FILE](configuration.md#policy_file) (**Server-side policy
-drafts**: the routes, their permissions, the bounds and the expiry).
+Needs: [policy drafts](reference/policy-drafts-api.md) (the routes, their permissions, the bounds and the expiry).
 
 **Verified by:** `gateway/src/admin_policy_drafts_tests.rs#a_policy_draft_is_inactive_until_published_under_both_preconditions`; `gateway/src/admin_policy_drafts_tests.rs#policy_drafts_belong_to_their_owner_alone`; `gateway/src/admin_policy_drafts_tests.rs#an_expired_draft_is_gone_for_every_route`; `admin-ui/src/views/PolicyStudioView.test.tsx#edits a rule in a structured editor and validates the exact text as it is typed`; `admin-ui/src/views/PolicyStudioView.test.tsx#keeps only the validation answer for the text still on screen`; `admin-ui/src/views/PolicyStudioView.test.tsx#saves under the draft ETag and offers explicit choices when the draft changed elsewhere`; `admin-ui/src/views/PolicyStudioView.test.tsx#asks before leaving with unsaved edits and keeps the draft out of browser storage`
 
@@ -77,8 +76,7 @@ policy but could not replace the candidate. Every policy write, a draft
 publication included, runs the same checks and refuses a lockout with
 `400`, writing nothing and auditing `policy.publication_refused`.
 
-Needs: [POLICY_FILE](configuration.md#policy_file) (**Cross-resource
-validation**: every finding code and the uses it blocks). What an operator
+Needs: [checking a policy](reference/policy-api.md#checking-a-policy) (every finding code and the uses it blocks). What an operator
 can do when admin access is lost anyway is in [Recovery and
 lockout](deployment/recovery-and-lockout.md).
 
@@ -101,8 +99,7 @@ not](policy-simulation.md#what-a-simulation-means-and-what-it-does-not),
 [Discovering simulation
 limits](policy-simulation.md#discovering-simulation-limits), [Limits and
 what comes later](policy-simulation.md#limits-and-what-comes-later)); the
-permissions in [POLICY_FILE](configuration.md#policy_file) (**Policy Studio
-workbench**).
+permissions in [the workbench reference](reference/policy-studio.md#workbench).
 
 **Verified by:** `admin-ui/src/views/PolicyStudioWorkbench.test.tsx#simulates the unsaved draft against the live revision and shows each answer as a waterfall`; `admin-ui/src/views/PolicyStudioWorkbench.test.tsx#reports a stale live revision and a refused case without a result`; `gateway/src/admin_policy_simulations_tests.rs#an_inline_candidate_is_validated_like_a_policy_write_and_never_stored`
 
@@ -140,7 +137,7 @@ are bounded per principal and expire.
 Needs: [Replay jobs](policy-replay.md#replay-jobs)
 ([Bounds](policy-replay.md#bounds), [Impact
 comparison](policy-replay.md#impact-comparison)); the permissions in
-[POLICY_FILE](configuration.md#policy_file) (**Policy Studio workbench**).
+[the workbench reference](reference/policy-studio.md#workbench).
 
 **Verified by:** `admin-ui/src/views/PolicyStudioWorkbench.test.tsx#replays a window as a job, polls it, and shows no data as its own state`; `admin-ui/src/views/PolicyStudioWorkbench.test.tsx#checks an unconfirmed replay start under the same key instead of starting another`; `gateway/src/admin_policy_replays_tests.rs#a_replay_job_runs_to_an_aggregate_deterministic_result_and_audits_its_lifecycle`; `gateway/src/admin_policy_replays_tests.rs#a_job_is_served_only_to_the_principal_that_started_it`; `gateway/src/admin_policy_replays_tests.rs#finished_results_are_bounded_per_principal_and_expire`
 
@@ -173,8 +170,8 @@ suggestion is accepted only by publishing its draft with the suggestion's
 binding, after a confirmation, and the draft can also be published without
 accepting it.
 
-Needs: [POLICY_FILE](configuration.md#policy_file) (**Policy Studio
-suggestions** and **Publishing a draft that holds a suggestion's rule**).
+Needs: [suggestions in the Studio](reference/policy-studio.md#suggestions) and
+[publishing a draft](reference/policy-drafts-api.md#publishing).
 
 **Verified by:** `admin-ui/src/views/PolicyStudioSuggestions.test.tsx#lists each suggestion with its evidence, freshness, routing and position, and labels superseded ones in text`; `admin-ui/src/views/PolicyStudioSuggestions.test.tsx#a superseded suggestion offers only dismiss`; `gateway/src/admin_suggestion_drafts_tests.rs#a_suggestion_opens_as_an_inactive_draft_pinned_to_the_live_policy`; `admin-ui/src/views/PolicyStudioSuggestions.test.tsx#accepts the suggestion only by publishing its draft with the binding, after confirmation`; `admin-ui/src/views/PolicyStudioSuggestions.test.tsx#publishes without accepting when the operator chooses so, and explains a stale binding`; `gateway/src/admin_suggestion_acceptance_tests.rs#a_publication_bound_to_its_suggestion_accepts_it_with_the_draft`
 
@@ -208,9 +205,8 @@ leaves the live policy as it is. Another signed-in person who holds
 `admin:policy:approve` reads the comparison there and approves or rejects it,
 and an approved change is then published from the same page.
 
-Needs: [POLICY_FILE](configuration.md#policy_file) (the publication checks
-under **Server-side policy drafts**, the history listing and
-`POST /v1{ADMIN_PREFIX}/policy/rollback/{version}`).
+Needs: [the publication checks](reference/policy-drafts-api.md#publishing), and
+[history and rollback](reference/policy-api.md#history-and-rollback).
 
 **Verified by:** `admin-ui/src/views/PolicyStudioView.test.tsx#publishes only a saved, valid draft, after confirmation, bound to the reviewed revisions`; `admin-ui/src/views/PolicyStudioView.test.tsx#withdraws a publish confirmation when the draft changes and publishes only what was reviewed`; `gateway/src/admin_policy_drafts_tests.rs#publishing_a_draft_whose_base_moved_is_refused_until_it_is_rebased`; `gateway/src/admin_policy_drafts_tests.rs#publishing_a_draft_whose_resources_changed_is_refused_until_it_is_reviewed_again`; `gateway/src/admin_policy_drafts_tests.rs#a_draft_with_risks_is_published_only_with_an_exact_recent_acknowledgement`; `admin-ui/src/views/PolicyStudioView.test.tsx#names the risks a publication carries and validates again when resources moved`; `admin-ui/src/views/PolicyStudioView.test.tsx#says whether the resources a draft was saved against changed, and validates again when that refuses a publication`; `admin-ui/src/views/PolicyStudioView.test.tsx#shows a stale base and rebases only when asked, without merging`; `admin-ui/src/views/PolicyStudioView.test.tsx#treats a lost save answer as unknown and reads the draft instead of retrying`; `gateway/src/admin_policy_app_tests.rs#policy_history_records_every_policy_mutation_path_once`; `gateway/src/admin_policy_app_tests.rs#policy_rollback_restores_snapshot_appends_history_and_requires_write_permission`; `admin-ui/src/views/PolicyHistoryView.test.tsx#rolls back with a fresh current policy ETag and refreshes the first history page`; `admin-ui/src/views/PolicyHistoryView.test.tsx#renders read-only principals without enabled rollback controls`; `admin-ui/src/lib/policyComparison.test.ts#names the added, the removed and only the one rule that moved`; `admin-ui/src/views/PolicyApprovalsView.test.tsx#shows what a request changes and approves it`; `gateway/src/admin_policy_approvals_tests.rs#every_publication_path_waits_for_a_second_person`
 

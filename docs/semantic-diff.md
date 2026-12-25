@@ -11,7 +11,7 @@ gateway compare two bundles read with the production validators, and the
 standalone ledger's plans
 ([configuration-ledger.md](configuration-ledger.md#plans-and-conditional-apply))
 diff a candidate against the head this way and require every risk code to be
-acknowledged before an apply. The [plan routes](configuration.md#configuration-changes)
+acknowledged before an apply. The [plan routes](reference/configuration-api.md#configuration-changes)
 and [`ggctl plan`](ggctl.md#plan-apply-and-rollback) report those comparisons.
 `ggctl diff --env FILE --against-env FILE` compiles both files with the
 gateway's own configuration compiler (`gateway_config::compiler`) and

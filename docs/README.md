@@ -45,7 +45,11 @@ You can start on one host and [move to a cluster](deployment/cutover.md) later.
 
 ## Reference
 
-[Settings](configuration.md) · [settings catalog](configuration-catalog.md) · [admin API](admin-api.md) · [`ggctl` commands](ggctl.md) · [configuration events](configuration-events.md) · [JSON schemas](schemas/) · [example files](examples/)
+**Settings:** [every setting](configuration.md) · [settings catalog](configuration-catalog.md) · [upstream routes](reference/upstream-routes.md) · [authentication providers](reference/auth-providers.md) · [policy file](reference/policy-file.md) · [tools file](reference/tools-file.md) · [secret providers](reference/secret-providers.md) · [paths the gateway keeps](reference/gateway-paths.md)
+
+**Admin API:** [overview](admin-api.md) · [policy](reference/policy-api.md) · [drafts](reference/policy-drafts-api.md) · [traffic and suggestions](reference/traffic-api.md) · [schema checks](reference/schema-checks.md) · [audit and events](reference/audit-api.md) · [identities](reference/identities-api.md) · [service tokens](reference/service-tokens-api.md) · [Connections](reference/connections-api.md) · [configuration and setup](reference/configuration-api.md) · [cluster status](reference/cluster-status-api.md) · [sign-in sessions](reference/admin-sessions.md) · [idempotency keys](reference/idempotency-keys.md)
+
+**Everything else:** [`ggctl` commands](ggctl.md) · [configuration events](configuration-events.md) · [how Connections authenticate](reference/connection-authentication.md) · [Policy Studio details](reference/policy-studio.md) · [JSON schemas](schemas/) · [example files](examples/)
 
 ## How it is built
 

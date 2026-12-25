@@ -140,7 +140,7 @@ ggctl diff deploy/bundle --server https://gateway.example.test/v1/admin --token-
 
 `status` prints the digest of the served bundle. `diff --check` exits `4` when the gateway is configured with anything else. The objects themselves carry the labels or annotations `greengateway.dev/source-digest` and `greengateway.dev/image-digest`.
 
-In bundle mode the gateway also notices when the mounted files change under it. It keeps serving what it started with and reports [drift](../configuration.md#configuration-drift).
+In bundle mode the gateway also notices when the mounted files change under it. It keeps serving what it started with and reports [drift](../reference/configuration-api.md#configuration-drift).
 
 ## What is tested, and what is not
 
