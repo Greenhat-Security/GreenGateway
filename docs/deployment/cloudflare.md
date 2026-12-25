@@ -147,7 +147,7 @@ That is necessary but not sufficient. GreenGateway ignores forwarded headers unl
 - The pending-login store's per-IP cap is likewise shared, so one client can exhaust admin SSO logins for all operators.
 - Audit and observation records attribute every request to the same address.
 
-Both variables are forwarded by the wrapper. Determine the peer CIDR for your deployment rather than copying one: read the `client_ip` recorded in an audit event from a known caller, and confirm it changes per caller once the CIDR is set. Setting `TRUSTED_PROXY_CIDRS` wider than the actual peer range would let a caller that can reach the container directly spoof its own identity, so keep it as narrow as the observed peer address allows.
+Both variables are forwarded by the wrapper. Determine the peer CIDR for your deployment rather than copying one: open an event of a known caller on the admin UI's Logs page, read its `source_ip`, and confirm it changes per caller once the CIDR is set. On one deployment, on 25 December 2026, the peer was `10.1.0.0`, before and after a container restart, so `10.1.0.0/32` was enough there. With a single container, a deploy that changes only variables may leave the running container in place; the new values then apply once it has slept, after ten minutes without requests, and started again. Setting `TRUSTED_PROXY_CIDRS` wider than the actual peer range would let a caller that can reach the container directly spoof its own identity, so keep it as narrow as the observed peer address allows.
 
 ### Configuration changes and recovery
 

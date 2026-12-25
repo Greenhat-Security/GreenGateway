@@ -23,6 +23,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Start GreenGateway with one command and only Docker (part of #44). `docker compose -f docker-compose.quickstart.yml run --rm demo` runs the published image in front of a sample orders API, makes a few calls as an AI agent, shows which the policy refused, and prints a sign-in token. Its policy also shows an `auditor` role that can read the admin pages and change nothing. CI runs it on every change.
 - Rewrite the README, and add short guides (part of #44): [protect your API](docs/protect-an-api.md), [writing a policy](docs/policy.md), [MCP for agent developers](docs/mcp-for-agents.md), [audit log and SIEM](docs/audit-and-siem.md), a [security guide](docs/security-guide.md), a [compliance guide](docs/compliance.md), [running several replicas](docs/deployment/cluster.md) and a [documentation index](docs/README.md).
 - Split the configuration reference (part of #44). [`docs/configuration.md`](docs/configuration.md) now holds the settings, starting with the ones most deployments need, and is well under half its former length. The policy file, upstream routes, secret providers and admin API each have a page under [`docs/reference/`](docs/README.md#reference). No setting or behaviour changed.
+- Correct the Cloudflare guide's steps for telling callers apart (part of #44): the audit field is `source_ip`, and a change of variables alone reaches a single container only when it next starts.
 
 ## [2.0.0-rc.3] - 2026-12-25
 
