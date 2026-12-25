@@ -60,7 +60,7 @@ Add one more line in these cases:
 
 ```json
 {
-  "schema_version": "0.1.0",
+  "schema_version": "1.0.0",
   "id": "orders",
   "default_action": "deny",
   "enforcement_mode": "shadow",
@@ -79,15 +79,16 @@ Add one more line in these cases:
     "reporting": { "permissions": ["orders:read"] }
   },
   "routes": [
-    { "methods": ["GET", "POST", "PUT", "PATCH", "DELETE"], "path_prefix": "/v1/admin", "permission": "admin:console" },
-    { "methods": ["GET"], "path_prefix": "/orders", "permission": "orders:read" },
-    { "methods": ["POST", "PUT", "PATCH", "DELETE"], "path_prefix": "/orders", "permission": "orders:write" }
+    { "id": "admin-console", "methods": ["GET", "POST", "PUT", "PATCH", "DELETE"], "path_prefix": "/v1/admin", "permission": "admin:console" },
+    { "id": "read-orders", "methods": ["GET"], "path_prefix": "/orders", "permission": "orders:read" },
+    { "id": "change-orders", "methods": ["POST", "PUT", "PATCH", "DELETE"], "path_prefix": "/orders", "permission": "orders:write" }
   ]
 }
 ```
 
 - **`"enforcement_mode": "shadow"`** forwards a request the policy would deny, and records it. This is why nothing breaks yet.
 - **The three roles** are an administrator, a person who may look but not change, and a service that reads orders.
+- **Each route has an `id`** of your choice, which must be unique. `"schema_version": "1.0.0"` requires it.
 - **`admin:console`** is a permission name chosen here to let people reach the admin API. Each admin page still checks its own permission, in shadow mode too.
 
 [Writing a policy](policy.md) explains the rest.

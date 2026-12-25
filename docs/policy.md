@@ -43,6 +43,21 @@ Block one path for one role, whatever its permissions are:
 }
 ```
 
+Say what a rule is for and who owns it. This needs `"schema_version": "1.0.0"`, and never changes what the rule does. The [quick start policy](../dev/quickstart/policy.json) has two such rules:
+
+```json
+{
+  "id": "deny-order-export",
+  "metadata": {
+    "name": "No bulk export of orders",
+    "description": "The full export holds customer data.",
+    "owner": "Security team"
+  },
+  "path": "/orders/export",
+  "action": "deny"
+}
+```
+
 Allow a tool to two roles:
 
 ```json
