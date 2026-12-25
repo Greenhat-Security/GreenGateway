@@ -74,4 +74,4 @@ For Docker, [`docker-compose.ha.yml`](docker-compose.ha.yml) runs all of this on
 
 ## Upgrades
 
-Read the changelog first. A release that doesn't change the database schema can roll out one replica at a time, if the [upgrade matrix](postgres.md#the-supported-matrix) lists that pair of releases. Most schema changes need every replica stopped, then `gateway migrate up`, then the new version. After a migration the old version can't come back, so [back up first](backup-and-recovery.md) and follow [the upgrade guide](postgres.md#upgrading-a-cluster).
+Read the changelog first. A release that doesn't change the database schema can roll out one replica at a time, if the [upgrade matrix](postgres.md#the-supported-matrix) lists that pair of releases. Most schema changes need every replica stopped, then `gateway migrate up`, then the new version. After a migration the old version can't come back, so [back up first](backup-and-recovery.md) and follow [the upgrade guide](postgres.md#upgrading-a-cluster). The [short version](../upgrade.md#a-cluster) says when you can go back.

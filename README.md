@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/Greenhat-Security/GreenGateway/releases"><img src="https://img.shields.io/github/v/release/Greenhat-Security/GreenGateway?include_prereleases&filter=v*&label=release" alt="Latest release"></a>
   <a href="https://github.com/Greenhat-Security/GreenGateway/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/Greenhat-Security/GreenGateway/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="#project-status"><img src="https://img.shields.io/badge/status-pre--GA-orange" alt="Status: pre-GA"></a>
+  <a href="#project-status"><img src="https://img.shields.io/badge/status-release%20candidate-orange" alt="Status: release candidate"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license"></a>
 </p>
 
@@ -124,9 +124,9 @@ The optional command-line tool, [`ggctl`](docs/ggctl.md), checks, compares and r
 
 ## Project status
 
-GreenGateway is **pre-GA**. The features on this page are built and tested, but there is no supported release line or SLA yet.
+GreenGateway 2.0 is a **release candidate**. The features on this page are built and tested, but there is no supported release line or SLA until 2.0.0 is final. A page that says "alpha" at the top describes a part whose format may still change.
 
-- **2.0.0 release candidates** are the versions to try. Read the [changelog](CHANGELOG.md) before you move between them.
+- **2.0.0 release candidates** are the versions to try. Read the [changelog](CHANGELOG.md) before you move between them, and follow the [upgrade guide](docs/upgrade.md).
 - **1.0.1** is the last release before 2.0.0. It gets no fixes. Security fixes go to `main`.
 - **For a pilot,** keep your existing controls in place, start in shadow mode, and test with your own traffic. The [security guide](docs/security-guide.md) has a checklist.
 
@@ -138,6 +138,8 @@ We welcome issues, docs, examples and code. Start with the [contributing guide](
 cargo build --workspace   # needs the Rust and Node.js versions in build-tools.json
 AUDIT_SQLITE_PATH=target/dev-audit.sqlite cargo run -p gateway
 ```
+
+**Need help?** See [where to ask](SUPPORT.md).
 
 **Found a vulnerability?** Please [report it privately](https://github.com/Greenhat-Security/GreenGateway/security/advisories/new), not in an issue. See the [security policy](SECURITY.md).
 

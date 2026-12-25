@@ -118,7 +118,7 @@ Every response has an `X-Request-Id` header. Give it to the administrator, who c
 
 - `tools/list` leaves out tools the role may not call. It never says why.
 - The gateway removes the agent's own token before it calls the API, and adds the API's credential if one is configured.
-- The arguments are not stored. The audit log keeps a SHA-256 digest of them.
+- The audit log records the tool, the caller and the outcome, not the arguments. One exception: when an HTTP rule denies or shadows the request a tool makes, the event holds that request's path, and an argument may be part of it.
 
 ## Publish tools
 

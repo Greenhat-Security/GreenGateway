@@ -68,8 +68,12 @@ Add one more line in these cases:
     "admin": { "permissions": ["*"] },
     "auditor": {
       "permissions": [
-        "admin:console", "admin:status:read", "admin:traffic:read", "admin:audit:read",
-        "admin:audit:stream", "admin:policy:read", "admin:principals:read"
+        "admin:console", "admin:audit:read", "admin:audit:stream", "admin:cluster:read",
+        "admin:config:read", "admin:connections:read", "admin:mcp:clients:read",
+        "admin:policy:analyze", "admin:policy:evidence:read", "admin:policy:read",
+        "admin:policy:simulate", "admin:principals:read", "admin:schema:read",
+        "admin:signals:read", "admin:status:read", "admin:suggestions:read",
+        "admin:tokens:read", "admin:tools:read", "admin:traffic:read"
       ]
     },
     "reporting": { "permissions": ["orders:read"] }
