@@ -363,8 +363,21 @@ fn routes(
                 if earlier.permission != route.permission {
                     permission_changed += 1;
                 }
-                if route.enforcement_mode == Some(EnforcementMode::Shadow)
-                    && earlier.enforcement_mode != route.enforcement_mode
+                // Which requests the route takes: a wider prefix, method list
+                // or host list lets in what the route did not cover.
+                if earlier.path_prefix != route.path_prefix
+                    || earlier.methods != route.methods
+                    || earlier.hosts != route.hosts
+                {
+                    add(access, "route_matches_differently", 1);
+                }
+                // The mode in force is the route's own, or the policy's. A
+                // change of the policy's mode is reported once, above.
+                let was = earlier.enforcement_mode.unwrap_or(before.enforcement_mode);
+                let is = route.enforcement_mode.unwrap_or(after.enforcement_mode);
+                if is == EnforcementMode::Shadow
+                    && was != EnforcementMode::Shadow
+                    && before.enforcement_mode == after.enforcement_mode
                 {
                     add(access, "route_only_reports", 1);
                 }
@@ -695,6 +708,39 @@ mod tests {
         let detail = policy_change_detail(&policy(base()), &policy(limited));
         assert_eq!(detail["sections_without_detail"], json!(["rate_limits"]));
         assert_eq!(detail["access_changes"], json!([]));
+    }
+
+    #[test]
+    fn a_route_that_matches_more_or_falls_back_to_reporting_is_an_access_change() {
+        let v1 = |prefix: &str, mode: Option<&str>| {
+            let mut route = json!({
+                "id": "reports",
+                "methods": ["GET"],
+                "path_prefix": prefix,
+                "permission": "data:read"
+            });
+            if let Some(mode) = mode {
+                route["enforcement_mode"] = json!(mode);
+            }
+            policy(json!({
+                "schema_version": "1.0.0",
+                "default_action": "deny",
+                "enforcement_mode": "shadow",
+                "roles": { "reader": { "permissions": ["data:read"] } },
+                "routes": [route],
+                "rules": []
+            }))
+        };
+        // The same route, the same permission, a wider prefix.
+        let detail =
+            policy_change_detail(&v1("/public", Some("enforce")), &v1("/", Some("enforce")));
+        assert_eq!(
+            codes(&detail),
+            [("route_matches_differently".to_owned(), 1)]
+        );
+        // Dropping the route's own "enforce" leaves it to the policy's shadow mode.
+        let detail = policy_change_detail(&v1("/public", Some("enforce")), &v1("/public", None));
+        assert_eq!(codes(&detail), [("route_only_reports".to_owned(), 1)]);
     }
 
     #[test]

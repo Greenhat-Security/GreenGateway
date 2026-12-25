@@ -26,6 +26,7 @@ const ACCESS: Record<string, (count: number) => string> = {
   rules_reordered: () => 'the rules were reordered',
   route_added: (n) => `${plural(n, 'route')} added`,
   route_permission_changed: (n) => `${plural(n, 'route')} now ${n === 1 ? 'asks' : 'ask'} for a different permission`,
+  route_matches_differently: (n) => `${plural(n, 'route')} now ${n === 1 ? 'takes' : 'take'} different requests`,
   route_only_reports: (n) => `${plural(n, 'route')} now only ${n === 1 ? 'reports' : 'report'}`,
   routes_reordered: () => 'the routes were reordered',
   tool_made_callable: (n) => `${plural(n, 'tool')} made callable`,
