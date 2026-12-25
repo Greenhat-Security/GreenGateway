@@ -272,6 +272,11 @@
                   "lifecycle": {
                     "phase": "ready",
                     "accepting_work": true
+                  },
+                  "governance": {
+                    "policy_approval_required": false,
+                    "audit_retention_days": 90,
+                    "audit_tamper_evident": false
                   }
                 }
               }
@@ -1817,6 +1822,15 @@
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9_.:/+=-]{1,128}$"
+            }
+          },
+          {
+            "name": "source_ip",
+            "in": "query",
+            "description": "Only events recorded from exactly this client address: an IPv4 or IPv6 address as events show it in source_ip, or the word unknown. Never a prefix or a range.",
+            "schema": {
+              "type": "string",
+              "maxLength": 45
             }
           },
           {
@@ -12387,7 +12401,8 @@
           "trust_proxy_headers",
           "csrf_enabled",
           "egress",
-          "lifecycle"
+          "lifecycle",
+          "governance"
         ],
         "properties": {
           "version": {
@@ -12436,6 +12451,9 @@
           },
           "lifecycle": {
             "$ref": "#/components/schemas/AdminStatusLifecycle"
+          },
+          "governance": {
+            "$ref": "#/components/schemas/AdminStatusGovernance"
           }
         }
       },
@@ -12456,6 +12474,7 @@
           "csrf_enabled",
           "egress",
           "lifecycle",
+          "governance",
           "upstream"
         ],
         "properties": {
@@ -12505,6 +12524,9 @@
           },
           "lifecycle": {
             "$ref": "#/components/schemas/AdminStatusLifecycle"
+          },
+          "governance": {
+            "$ref": "#/components/schemas/AdminStatusGovernance"
           },
           "upstream": {
             "description": "Upstream health. Present only when the gateway proxies (UPSTREAM_URL or proxy routes are configured).",
@@ -12649,6 +12671,34 @@
           },
           "accepting_work": {
             "description": "Whether this process accepts new work.",
+            "type": "boolean"
+          }
+        }
+      },
+      "AdminStatusGovernance": {
+        "description": "Change-control and audit settings as they are in force.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policy_approval_required",
+          "audit_retention_days",
+          "audit_tamper_evident"
+        ],
+        "properties": {
+          "policy_approval_required": {
+            "description": "POLICY_APPROVAL_REQUIRED: a policy change needs a second person's approval.",
+            "type": "boolean"
+          },
+          "audit_retention_days": {
+            "description": "Days audit events are kept (AUDIT_SQLITE_RETENTION_DAYS, or AUDIT_POSTGRES_RETENTION_DAYS in a cluster); null when nothing is deleted.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "audit_tamper_evident": {
+            "description": "AUDIT_CHAIN_KEY_FILE is set: the standalone audit log keeps a tamper-evident chain.",
             "type": "boolean"
           }
         }

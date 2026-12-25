@@ -132,6 +132,31 @@ function StatusSummary({ status }: { status: GatewayStatus }) {
           />
         </StatusSection>
 
+        {status.governance ? (
+          <StatusSection title="Change control and audit">
+            <StatusItem
+              label="Policy changes"
+              value={
+                status.governance.policy_approval_required
+                  ? 'Need a second person’s approval'
+                  : 'Published by one person'
+              }
+            />
+            <StatusItem
+              label="Audit events kept"
+              value={
+                status.governance.audit_retention_days === null
+                  ? 'Never deleted'
+                  : `${status.governance.audit_retention_days} days`
+              }
+            />
+            <StatusItem
+              label="Tamper-evident audit log"
+              value={enabledLabel(status.governance.audit_tamper_evident)}
+            />
+          </StatusSection>
+        ) : null}
+
         <StatusSection title="Rate limits">
           <StatusItem
             label="Read"

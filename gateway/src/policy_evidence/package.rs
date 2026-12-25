@@ -74,6 +74,7 @@ const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 /// names them. Any other value is reported as `unrecognized`, never repeated.
 const RECORDED_OPERATIONS: &[&str] = &[
     "imported_from_standalone",
+    "policy_approval_published",
     "policy_draft_published",
     "policy_replaced",
     "policy_rolled_back",
@@ -738,6 +739,49 @@ fn approval_view(publication: &PublicationRecord) -> (Value, Option<String>) {
                 );
                 recorded_base = Some(base_etag.to_owned());
             }
+        }
+        // A change one person asked for and another approved. The package
+        // says that two people took part and when the second agreed, and
+        // still names neither.
+        "policy_approval_published" => {
+            let mut second = Map::new();
+            if let Some(requested) = member("requested_action")
+                .and_then(Value::as_str)
+                .and_then(|action| RECORDED_OPERATIONS.iter().find(|known| **known == action))
+            {
+                second.insert("requested_operation".to_owned(), json!(requested));
+            }
+            if let Some(approved_at) =
+                member("approved_at")
+                    .and_then(Value::as_str)
+                    .filter(|text| {
+                        time::OffsetDateTime::parse(
+                            text,
+                            &time::format_description::well_known::Rfc3339,
+                        )
+                        .is_ok()
+                    })
+            {
+                second.insert("approved_at".to_owned(), json!(approved_at));
+            }
+            // The two people are stored as `{issuer, subject}`. They are
+            // compared here and never echoed.
+            let person = |name: &str| {
+                let person = member(name)?.as_object()?;
+                Some((
+                    person.get("issuer")?.as_str()?,
+                    person.get("subject")?.as_str()?,
+                ))
+            };
+            if let (Some(requested_by), Some(approved_by)) =
+                (person("requested_by"), person("approved_by"))
+            {
+                second.insert(
+                    "approved_by_another_person".to_owned(),
+                    json!(requested_by != approved_by),
+                );
+            }
+            view.insert("second_approval".to_owned(), Value::Object(second));
         }
         "policy_rolled_back" => {
             if let Some(target) = member("target_version").and_then(safe_integer) {

@@ -129,8 +129,20 @@ pub(super) struct StatusResponse {
     pub(super) csrf_enabled: bool,
     pub(super) egress: EgressStatus,
     pub(super) lifecycle: LifecycleStatus,
+    pub(super) governance: GovernanceStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) upstream: Option<proxy::UpstreamHealthAdminResponse>,
+}
+
+/// The settings an auditor asks about first, as they are in force.
+#[derive(Serialize)]
+pub(super) struct GovernanceStatus {
+    /// `POLICY_APPROVAL_REQUIRED`.
+    pub(super) policy_approval_required: bool,
+    /// How long audit events are kept, or `None` when nothing is deleted.
+    pub(super) audit_retention_days: Option<u32>,
+    /// `AUDIT_CHAIN_KEY_FILE` is set (ADR-0011).
+    pub(super) audit_tamper_evident: bool,
 }
 
 #[derive(Serialize)]
@@ -147,6 +159,7 @@ pub(super) struct AuditQueryParams {
     pub(super) reason: Option<String>,
     pub(super) request_id: Option<String>,
     pub(super) client_request_id: Option<String>,
+    pub(super) source_ip: Option<String>,
     pub(super) actor: Option<String>,
     pub(super) method: Option<String>,
     pub(super) path: Option<String>,
@@ -1727,9 +1740,30 @@ impl StatusResponse {
                 phase: state.lifecycle.phase_name(),
                 accepting_work: state.lifecycle.accepting_work(),
             },
+            governance: GovernanceStatus {
+                policy_approval_required: config.policy_approval_required,
+                audit_retention_days: audit_retention_days_in_force(config),
+                audit_tamper_evident: config.audit_chain_key_file.is_some(),
+            },
             upstream,
         }
     }
+}
+
+/// How long the audit store this gateway actually writes keeps its events.
+/// Only the active store counts: cluster mode ignores the SQLite setting, and
+/// a single gateway without `AUDIT_SQLITE_PATH` has no store to prune (the
+/// sink builder turns its retention off). `None` is "kept until removed by
+/// hand", or no audit store at all.
+pub(super) fn audit_retention_days_in_force(config: &crate::config::Config) -> Option<u32> {
+    let days = if config.state_backend == crate::config::StateBackend::Postgres {
+        config.audit_postgres_retention_days
+    } else if config.audit_sqlite_path.is_some() {
+        config.audit_sqlite_retention_days
+    } else {
+        None
+    };
+    days.filter(|days| *days > 0)
 }
 
 /// What a handler that accepts a suggestion (the accept route, or a draft
@@ -1920,6 +1954,13 @@ impl AuditQueryParams {
         {
             return Err("client_request_id");
         }
+        // An address as events record it, or the `unknown` they record
+        // when none could be read. Matched exactly, never as a prefix.
+        if self.source_ip.as_deref().is_some_and(|source_ip| {
+            source_ip != "unknown" && source_ip.parse::<std::net::IpAddr>().is_err()
+        }) {
+            return Err("source_ip");
+        }
 
         Ok(audit::query::AuditQueryFilters {
             from,
@@ -1928,6 +1969,7 @@ impl AuditQueryParams {
             reason: self.reason,
             request_id: self.request_id,
             client_request_id: self.client_request_id,
+            source_ip: self.source_ip,
             actor: self.actor,
             actor_issuer: None,
             actor_auth_mode: None,

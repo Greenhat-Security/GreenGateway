@@ -284,6 +284,7 @@ mod tests {
                 reason: None,
                 request_id: None,
                 client_request_id: None,
+                source_ip: None,
                 actor: None,
                 actor_issuer: None,
                 actor_auth_mode: None,

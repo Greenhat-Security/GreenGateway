@@ -71,6 +71,19 @@ describe('LogExplorer', () => {
     expect(await screen.findByText(text)).toBeTruthy();
   });
 
+  it('asks for the events of one client address', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, { events: [], next_cursor: null })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderLogExplorer('/logs?source_ip=203.0.113.7');
+
+    expect(await screen.findByDisplayValue('203.0.113.7')).toBeTruthy();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const sent = new URL(String(fetchMock.mock.calls[0][0]), 'http://localhost').searchParams;
+    expect(sent.get('source_ip')).toBe('203.0.113.7');
+  });
+
   it('opens on the request a link names, and forgets it when cleared', async () => {
     const fetchMock = vi.fn().mockImplementation(() =>
       Promise.resolve(jsonResponse(200, { events: [auditEvent({ request_id: 'gw/2+', payload: { path: '/orders' } })], next_cursor: null })));

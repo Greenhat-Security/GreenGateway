@@ -186,6 +186,24 @@ fn parameter_names(operation: &Value, location: &str) -> BTreeSet<String> {
         .collect()
 }
 
+#[test]
+fn the_source_address_filter_takes_a_whole_address_or_unknown() {
+    let filters = |source_ip: &str| {
+        serde_json::from_value::<AuditQueryParams>(json!({ "source_ip": source_ip }))
+            .expect("the parameter reads")
+            .into_filters()
+    };
+    for accepted in ["203.0.113.7", "2001:db8::1", "unknown"] {
+        assert_eq!(
+            filters(accepted).expect(accepted).source_ip.as_deref(),
+            Some(accepted)
+        );
+    }
+    for refused in ["203.0.113", "203.0.113.0/24", "10.0.0.1 OR 1=1", ""] {
+        assert_eq!(filters(refused).err(), Some("source_ip"), "{refused:?}");
+    }
+}
+
 /// The query parameters `audit_query_endpoint` reads. The destructuring
 /// names every field and uses no `..`, so a new field does not compile
 /// until it is listed here, and then fails until the document lists it.
@@ -197,6 +215,7 @@ fn audit_query_parameter_names() -> BTreeSet<String> {
         reason,
         request_id,
         client_request_id,
+        source_ip,
         actor,
         method,
         path,
@@ -213,6 +232,7 @@ fn audit_query_parameter_names() -> BTreeSet<String> {
         ("reason", reason),
         ("request_id", request_id),
         ("client_request_id", client_request_id),
+        ("source_ip", source_ip),
         ("actor", actor),
         ("method", method),
         ("path", path),
@@ -849,7 +869,8 @@ async fn the_admin_openapi_audit_operations_match_the_router() {
         ("before_id=-1".to_owned(), "before_id"),
         ("reason=Bad".to_owned(), "reason"),
         ("method=get".to_owned(), "method"),
-        ("source_ip=10.0.0.1".to_owned(), "unknown parameter"),
+        ("client_ip=10.0.0.1".to_owned(), "unknown parameter"),
+        ("source_ip=10.0.0".to_owned(), "source_ip"),
         ("reason=".to_owned(), "reason"),
         (format!("reason={too_long_reason}"), "reason"),
     ] {

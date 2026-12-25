@@ -1716,6 +1716,49 @@ fn the_approval_repeats_only_what_the_gateway_records_in_its_own_shapes() {
     }));
     assert!(malformed.get("draft").is_none());
 
+    // A change a second person approved is named as one, with no identity.
+    let approved = approval(json!({
+        "action": "policy_approval_published",
+        "approval_id": SUMMARY_CANARY,
+        "requested_action": "rule_updated",
+        "requested_by": { "issuer": SUMMARY_CANARY, "subject": format!("asker-{SUMMARY_CANARY}") },
+        "approved_by": { "issuer": SUMMARY_CANARY, "subject": format!("approver-{SUMMARY_CANARY}") },
+        "approved_at": "2026-10-28T10:59:00Z",
+    }));
+    assert_eq!(approved["operation"], "policy_approval_published");
+    assert_eq!(approved["actor"], "withheld");
+    assert_eq!(
+        approved["second_approval"],
+        json!({
+            "requested_operation": "rule_updated",
+            "approved_at": "2026-10-28T10:59:00Z",
+            "approved_by_another_person": true,
+        })
+    );
+    let unshaped = approval(json!({
+        "action": "policy_approval_published",
+        "requested_action": SUMMARY_CANARY,
+        "approved_at": SUMMARY_CANARY,
+    }));
+    assert_eq!(unshaped["second_approval"], json!({}));
+    // The same person under both names is said to be the same person, and a
+    // person stored in any other shape is not compared at all.
+    let same = approval(json!({
+        "action": "policy_approval_published",
+        "requested_by": { "issuer": "https://issuer.example", "subject": "one" },
+        "approved_by": { "issuer": "https://issuer.example", "subject": "one" },
+    }));
+    assert_eq!(
+        same["second_approval"],
+        json!({ "approved_by_another_person": false })
+    );
+    let strings = approval(json!({
+        "action": "policy_approval_published",
+        "requested_by": "one",
+        "approved_by": "two",
+    }));
+    assert_eq!(strings["second_approval"], json!({}));
+
     let unknown = approval(json!({ "action": SUMMARY_CANARY, "note": SUMMARY_CANARY }));
     assert_eq!(unknown["operation"], "unrecognized");
     let unrecorded = approval(json!({ "note": SUMMARY_CANARY }));
@@ -2234,10 +2277,20 @@ fn a_package_matches_the_published_package_schema() {
     let mut bare_draft = draft_inputs();
     bare_draft.analysis = None;
     bare_draft.replay = None;
+    let approved = with_publication(complete_inputs(), |record, _| {
+        record.diff_summary = json!({
+            "action": "policy_approval_published",
+            "requested_action": "rule_updated",
+            "requested_by": "asker",
+            "approved_by": "approver",
+            "approved_at": "2026-10-28T10:59:00Z",
+        });
+    });
     for inputs in [
         complete_inputs(),
         bare,
         uncompared,
+        approved,
         draft_inputs(),
         bare_draft,
     ] {
