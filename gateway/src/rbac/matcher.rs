@@ -195,7 +195,7 @@ impl RuleMatcher {
                 .map(|rule| {
                     (
                         rule,
-                        rule.http_truth(method, path, principal, dispatch_context, facts),
+                        rule.enforced_http_truth(method, path, principal, dispatch_context, facts),
                     )
                 }),
         )
@@ -211,14 +211,30 @@ impl RuleMatcher {
         dispatch_context: RuleDispatchContext<'_>,
         facts: &PolicyFacts,
     ) -> RuleScan {
-        self.scan_matching_paths_by_action(
-            method,
-            paths,
-            principal,
-            dispatch_context,
-            &[RuleAction::Deny, RuleAction::Allow],
-            facts,
-        )
+        for action in [RuleAction::Deny, RuleAction::Allow] {
+            let scan = first_match(self.rules.iter().map(|rule| {
+                let truth = if rule.action == action {
+                    paths.iter().fold(Truth::False, |truth, path| {
+                        truth.or_else(|| {
+                            rule.enforced_http_truth(
+                                method,
+                                path,
+                                principal,
+                                dispatch_context,
+                                facts,
+                            )
+                        })
+                    })
+                } else {
+                    Truth::False
+                };
+                (rule, truth)
+            }));
+            if scan != RuleScan::NoMatch {
+                return scan;
+            }
+        }
+        RuleScan::NoMatch
     }
 
     /// Returns the first matching deny while ignoring allow and shadow rules,
@@ -435,8 +451,16 @@ fn first_match<'a>(rules: impl Iterator<Item = (&'a CompiledRule, Truth)>) -> Ru
 /// Standalone method matcher reusing the hardened, anchored implementation
 /// backing `RuleMatcher`, for callers (e.g. rate-limit overrides) that need
 /// the same semantics without a full `Rule`.
+///
+/// It answers what `MethodMatcher::new(methods).matches(method)` answers,
+/// without building the matcher: this runs for every route a request reaches,
+/// and the matcher copies the list each time it is built.
 pub(crate) fn method_matches(methods: &[String], method: &str) -> bool {
-    MethodMatcher::new(methods).matches(method)
+    methods.is_empty()
+        || methods.iter().any(|configured| configured.trim() == "*")
+        || methods
+            .iter()
+            .any(|configured| configured.trim().eq_ignore_ascii_case(method))
 }
 
 /// Standalone path-pattern matcher reusing the hardened, anchored
@@ -652,6 +676,49 @@ impl CompiledRule {
                 .is_none_or(|dispatch| dispatch.matches(dispatch_context))
             && self.principal.matches(principal);
         self.with_conditions(predicates_hold, principal, facts)
+    }
+
+    /// [`Self::http_truth`] for the scan a first-matching shadow rule adds.
+    /// That scan is extra work on a request the shadow would have ended, so
+    /// a rule whose first path segment already rules it out is answered here,
+    /// without the matcher's allocations.
+    fn enforced_http_truth(
+        &self,
+        method: &str,
+        path: &str,
+        principal: Option<&Principal>,
+        dispatch_context: RuleDispatchContext<'_>,
+        facts: &PolicyFacts,
+    ) -> Truth {
+        if self.first_segment_rules_out(path) {
+            return Truth::False;
+        }
+        self.http_truth(method, path, principal, dispatch_context, facts)
+    }
+
+    /// Whether the rule's path cannot match `path` because the pattern opens
+    /// with a literal segment that is not the path's first segment. A literal
+    /// in first place matches exactly that segment and nothing else can stand
+    /// before it, so this is the matcher's own answer for these rules. `false`
+    /// means only "not told here".
+    fn first_segment_rules_out(&self, path: &str) -> bool {
+        let RuleTarget::Http {
+            path: rule_path,
+            fold_ascii_case: false,
+            ..
+        } = &self.target
+        else {
+            return false;
+        };
+        let Some(PathSegment::Literal(literal)) =
+            rule_path.segments.as_deref().and_then(<[_]>::first)
+        else {
+            return false;
+        };
+        let Some(tail) = path.strip_prefix('/') else {
+            return false;
+        };
+        tail.split('/').next() != Some(literal.as_str())
     }
 
     fn tool_truth(
@@ -1383,6 +1450,80 @@ mod tests {
             && rule.enabled
             && reference_pattern_matches(&rule.path, path)
             && rule.principal.matches(principal)
+    }
+
+    #[test]
+    fn method_matches_answers_what_the_compiled_matcher_answers() {
+        let lists: [&[&str]; 7] = [
+            &[],
+            &["GET"],
+            &["get", " POST "],
+            &["*"],
+            &["GET", " * "],
+            &[""],
+            &["DELETE", "PATCH"],
+        ];
+        for list in lists {
+            let methods: Vec<String> = list.iter().map(|method| (*method).to_owned()).collect();
+            for method in ["GET", "get", "POST", "PATCH", "", "*", "OPTIONS"] {
+                assert_eq!(
+                    method_matches(&methods, method),
+                    MethodMatcher::new(&methods).matches(method),
+                    "{methods:?} {method:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_segment_check_never_disagrees_with_the_matcher() {
+        let patterns = [
+            "/orders/**",
+            "/orders/{id}/export",
+            "/**",
+            "/*",
+            "/",
+            "//x",
+            "/Orders",
+            "/a/b",
+            "/{id}",
+            "/orders",
+            "/or{x}ders/y",
+        ];
+        let paths = [
+            "/orders",
+            "/orders/1/export",
+            "/",
+            "//x",
+            "/Orders",
+            "/a/b",
+            "/a",
+            "orders",
+            "",
+            "/orders/",
+            "/b/a",
+        ];
+        for pattern in patterns {
+            for fold in [false, true] {
+                let rule: Rule = serde_json::from_value(serde_json::json!({
+                    "path": pattern,
+                    "action": "deny",
+                    "case_insensitive": fold,
+                }))
+                .expect("a rule");
+                let matcher = RuleMatcher::new(&[rule]);
+                let compiled = &matcher.rules[0];
+                for path in paths {
+                    let facts = &super::super::conditions::UNCAPTURED_FACTS;
+                    let context = RuleDispatchContext::contextless();
+                    assert_eq!(
+                        compiled.enforced_http_truth("GET", path, None, context, facts),
+                        compiled.http_truth("GET", path, None, context, facts),
+                        "{pattern} {path} fold={fold}"
+                    );
+                }
+            }
+        }
     }
 
     fn reference_method_matches(methods: &[String], method: &str) -> bool {

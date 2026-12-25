@@ -547,6 +547,7 @@ impl CompiledPolicy {
                 return Ok(result.incomplete(ToolLimitation::MatcherFact));
             }
         };
+        let mut observed = None;
         // A shadow rule observes and never opens access: when the first
         // match is one, the first rule that is not a shadow is asked. A deny
         // there decides, with the shadow reported beside it; otherwise the
@@ -587,7 +588,7 @@ impl CompiledPolicy {
                         // Neither preview consumer is asked to emit an
                         // observation.
                         if !preview {
-                            result.observation = Some(RuleReference::Direct(shadow.rule_index));
+                            observed = Some(RuleReference::Direct(shadow.rule_index));
                         }
                         Some(deny)
                     }
@@ -617,11 +618,7 @@ impl CompiledPolicy {
                 result.reason = ToolReason::MatchedRule;
                 match decision.action {
                     RuleAction::Allow => {}
-                    RuleAction::Deny => {
-                        let observation = result.observation;
-                        result = result.deny(ToolReason::MatchedRule);
-                        result.observation = observation;
-                    }
+                    RuleAction::Deny => result = result.deny(ToolReason::MatchedRule),
                     RuleAction::Shadow => {
                         result.logical = LogicalDecision::Deny;
                         result.effect = PolicyEffect::Observe;
@@ -629,6 +626,8 @@ impl CompiledPolicy {
                 }
             }
         }
+        // Set last: an answer that denies starts from no observation.
+        result.observation = observed;
         Ok(result)
     }
 }
