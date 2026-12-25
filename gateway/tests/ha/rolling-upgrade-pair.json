@@ -2,14 +2,14 @@
   "schema": 1,
   "issue": 426,
   "prepared": {
-    "commit": "f505d474ca775fe1f55c542ac97d5c8ca892a02e",
-    "describes": "The 2.0.0-rc.2 release (#1010). Its manifest ends at migration 38 and it serves exactly schema 38."
+    "commit": "61c1b9784ac9f53907488d7d312cdeb87f12a7dd",
+    "describes": "The 2.0.0-rc.3 release (#1026). Its manifest ends at migration 39 and it serves exactly schema 39."
   },
   "successor": {
-    "commit": "4b92434286c067c5ed114fd13931bd6efb0bdb57",
-    "describes": "The first commit after the release: it moves references to #1007. It adds no migration, registers no operation and serves exactly schema 38."
+    "commit": "07f4ea7e2f03e96d61986285c9140529bef6f7b8",
+    "describes": "The first commit after the release: it changes one test message. It adds no migration, registers no operation and serves exactly schema 39."
   },
-  "schema_version": 38,
+  "schema_version": 39,
   "schema_step": null,
   "operation": null,
   "capability": null,
