@@ -309,6 +309,9 @@ impl Run<'_> {
             .find(|(_, rule)| {
                 is_http_rule(rule)
                     && unconditional(rule)
+                    // A shadow rule only records: the default still decides
+                    // below it.
+                    && rule.action != RuleAction::Shadow
                     && rule.principal.is_unconstrained()
                     && rule.dispatch.is_none()
                     && matches_every_method(&rule.methods)

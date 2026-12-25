@@ -617,6 +617,24 @@ fn rules_an_earlier_rule_does_not_fully_cover_are_not_reported_as_covered() {
 }
 
 #[test]
+fn a_catch_all_shadow_rule_does_not_mask_the_default() {
+    let mut document = base(
+        json!([{ "id": "watch-all", "path": "/**", "action": "shadow" }]),
+        json!([]),
+    );
+    document["default_action"] = json!("deny");
+    document["enforcement_mode"] = json!("shadow");
+    let outcome = run(&policy(document));
+    let finding = only(&outcome, FindingCode::GlobalShadowEnforcement);
+    assert_eq!(finding.details["default_softened"], json!(true));
+    assert_eq!(
+        finding.patch.as_ref().map(|patch| patch.access_effect),
+        Some(AccessEffect::Narrowing),
+        "enforcing the policy blocks what the default denies below the shadow rule"
+    );
+}
+
+#[test]
 fn a_deny_below_a_broader_shadow_rule_still_decides_and_is_not_reported() {
     let mut document = base(
         json!([
