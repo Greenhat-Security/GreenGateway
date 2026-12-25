@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AuditEvent } from './audit';
-import { summarizeRefusals } from './refusalSummary';
+import { rankRefusals, summarizeRefusals } from './refusalSummary';
 
 function event(event_type: string, payload: AuditEvent['payload'], user?: string): AuditEvent {
   return {
@@ -39,5 +39,20 @@ describe('summarizeRefusals', () => {
 
   it('is empty when nothing was refused', () => {
     expect(summarizeRefusals([event('authz.allowed', {}, 'alice')])).toEqual([]);
+  });
+});
+
+describe('rankRefusals', () => {
+  it('ranks callers, addresses and paths among the refusals only', () => {
+    const events = [
+      event('authz.denied', { path: '/a', policy_reason: 'missing_permission' }, 'mallory'),
+      event('authz.denied', { path: '/a', policy_reason: 'missing_permission' }, 'mallory'),
+      event('http.request_observed', { path: '/b', status: 429 }),
+      event('http.request_observed', { path: '/c', status: 200 }, 'alice'),
+    ];
+    const ranking = rankRefusals(events);
+    expect(ranking.callers).toEqual([['mallory', 2], ['not signed in', 1]]);
+    expect(ranking.addresses).toEqual([['127.0.0.1', 3]]);
+    expect(ranking.paths).toEqual([['/a', 2], ['/b', 1]]);
   });
 });

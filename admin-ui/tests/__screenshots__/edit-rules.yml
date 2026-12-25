@@ -44,25 +44,12 @@
         - code: pd_dddddddddddddddddddddddddddddddd
       - term: Revision
       - definition: 2 Open Saved
-      - term: Live policy
-      - definition:
-        - code: "\"sha256:workbench-live\""
-      - term: Pinned base
-      - definition:
-        - code: "\"sha256:workbench-live\""
-        - text: Current
-      - term: Saved candidate
-      - definition:
-        - code: "\"sha256:workbench-candidate\""
-      - term: Semantic digest
-      - definition:
-        - code: sha256:workbench-semantic
-      - term: Resource snapshot
-      - definition:
-        - code: "000000000000"
+      - term: Based on the live policy
+      - definition: Current
       - term: Expires
       - definition:
         - time: 2026-10-29 09:30:00 UTC
+      - group: Revision fingerprints
       - button "Save draft" [disabled]
       - button "Discard edits" [disabled]
       - button "Rebase onto live policy" [disabled]

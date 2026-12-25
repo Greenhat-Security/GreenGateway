@@ -1927,6 +1927,8 @@ fn a_replay_job_has_no_side_effect_but_its_own_lifecycle_records() {
                 Some(POLICY_REPLAYS_ADMIN_ROUTE | POLICY_REPLAY_ADMIN_ROUTE)
             ))
             || name == metrics::INFLIGHT_REQUESTS
+            || name.starts_with(metrics::HTTP_RESPONSES_TOTAL)
+            || name.starts_with(metrics::HTTP_REQUEST_DURATION_SECONDS)
             || (name == metrics::RATE_LIMIT_BUCKETS
                 && matches!(label("limiter"), Some("read" | "write")));
         assert!(own_envelope, "a replay recorded {line}");

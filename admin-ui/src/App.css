@@ -2642,6 +2642,15 @@ input[type="file"]::file-selector-button {
   overflow-wrap: anywhere;
 }
 
+.policy-studio-fingerprints {
+  margin-top: 8px;
+}
+
+.policy-studio-fingerprints summary {
+  cursor: pointer;
+  color: var(--gh-sys-fg-muted);
+}
+
 .policy-studio-revisions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -4028,6 +4037,43 @@ input[type="file"]::file-selector-button {
 
 .refusal-summary-detail {
   color: var(--gh-sys-fg-muted);
+}
+
+.policy-file-edits {
+  margin-bottom: 16px;
+}
+
+.policy-file-edits h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.policy-file-edits ul {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 6px;
+}
+
+.refusal-ranking {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-3, 0.75rem);
+  margin: 0.75rem 0;
+}
+
+.refusal-ranking dt {
+  font-weight: 600;
+}
+
+.refusal-ranking dd {
+  margin: 0.25rem 0 0;
+  display: grid;
+  gap: 0.15rem;
+}
+
+.refusal-ranking-row code {
+  overflow-wrap: anywhere;
 }
 
 .access-role {

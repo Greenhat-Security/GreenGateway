@@ -173,6 +173,35 @@ impl EnvFile {
             .collect()
     }
 
+    /// Keys that are not settings but sit within two edits of one, as the
+    /// 1-based line and the setting the inventory spells: `POLICY_FLIE`
+    /// on line 4 gives `(4, "POLICY_FILE")`. Only the inventory's own
+    /// spelling is returned, never the key, so nothing the file holds is
+    /// echoed. Short keys are left out: two edits of a short name could be
+    /// anything.
+    pub fn likely_misspellings(&self) -> Vec<(usize, &'static str)> {
+        let known = || {
+            compiler::source::SELECTORS
+                .into_iter()
+                .chain(compiler::inventory::CONFIG_INPUTS.iter().copied())
+        };
+        let mut found = self
+            .variables
+            .iter()
+            .filter(|(key, _)| key.len() >= 8 && !known().any(|setting| setting == key.as_str()))
+            .filter_map(|(key, assignment)| {
+                known()
+                    .filter(|setting| setting.len().abs_diff(key.len()) <= 2)
+                    .map(|setting| (edit_distance(key, setting), setting))
+                    .filter(|(distance, _)| *distance <= 2)
+                    .min()
+                    .map(|(_, setting)| (assignment.line, setting))
+            })
+            .collect::<Vec<_>>();
+        found.sort_unstable();
+        found
+    }
+
     /// Compiles the variables the file sets, and nothing else: every other
     /// input is unset, as it would be in a process environment holding only
     /// these. A malformed line sets nothing, so a file with one still
@@ -202,9 +231,46 @@ impl fmt::Debug for EnvFile {
     }
 }
 
+/// Edits (insert, delete, substitute, or swap two neighbours) between two
+/// names, compared byte by byte: setting names are ASCII.
+fn edit_distance(left: &str, right: &str) -> usize {
+    let (left, right) = (left.as_bytes(), right.as_bytes());
+    let mut before = vec![0usize; right.len() + 1];
+    let mut previous = (0..=right.len()).collect::<Vec<_>>();
+    for row in 1..=left.len() {
+        let mut current = vec![row; right.len() + 1];
+        for column in 1..=right.len() {
+            let cost = usize::from(left[row - 1] != right[column - 1]);
+            current[column] = (previous[column] + 1)
+                .min(current[column - 1] + 1)
+                .min(previous[column - 1] + cost);
+            if row > 1
+                && column > 1
+                && left[row - 1] == right[column - 2]
+                && left[row - 2] == right[column - 1]
+            {
+                current[column] = current[column].min(before[column - 2] + 1);
+            }
+        }
+        before = previous;
+        previous = current;
+    }
+    previous[right.len()]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_close_to_a_setting_is_located_and_only_the_setting_is_named() {
+        let file = EnvFile::parse(
+            "LISTEN_ADDR=0.0.0.0:8080\nPOLICY_FLIE=5\nMY_OWN_SECRET_KEY=x\nPATH=/bin\n",
+        );
+        assert_eq!(file.likely_misspellings(), [(2, "POLICY_FILE")]);
+        assert_eq!(edit_distance("POLICY_FLIE", "POLICY_FILE"), 1);
+        assert_eq!(edit_distance("UPSTREAM_URLS", "UPSTREAM_URL"), 1);
+    }
 
     const CANARY: &str = "zqcanaryenvfile";
 

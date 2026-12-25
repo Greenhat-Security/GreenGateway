@@ -4541,6 +4541,32 @@ async fn every_pre_forward_denial_performs_zero_physical_proxy_work() {
     probe.assert_no_work("direct-rule denial must perform zero proxy work");
     assert_upstream_receives_no_request(&mut captured, "direct-rule denial").await;
 
+    // An unsafe path on a proxied route is refused by policy and tells the
+    // caller why, for a route with no host too (UPSTREAM_URL has none).
+    for path in ["/orders/a%20b", "/orders//b"] {
+        let mut config = proxy_config(upstream_addr);
+        config.policy_file = Some(direct_policy.path.to_string_lossy().into_owned());
+        let (router, probe) = proxy_router_with_work_probe(config, test_audit_log(), upstream_ip);
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .body(Body::empty())
+                    .expect("unsafe-path request should build"),
+            )
+            .await
+            .expect("unsafe-path request should complete");
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body should read");
+        let body: serde_json::Value = serde_json::from_slice(&body).expect("body should be JSON");
+        assert_eq!(body["reason"], "unsafe_path", "{path}");
+        assert!(body["detail"].is_string(), "{path}");
+        probe.assert_no_work("unsafe-path denial must perform zero proxy work");
+        assert_upstream_receives_no_request(&mut captured, "explained unsafe-path denial").await;
+    }
+
     let (router, probe) =
         proxy_router_with_work_probe(proxy_config(upstream_addr), test_audit_log(), upstream_ip);
     let response = router

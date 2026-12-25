@@ -8,6 +8,7 @@ const REASONS: Readonly<Record<string, string>> = {
   role_denied: 'no role of the caller may call this tool',
   unknown_tool: 'the policy does not name this tool',
   missing_credential: 'no credential was sent',
+  rate_limited: 'too many requests from this address; refused before sign-in was checked',
   policy_approval_required: 'a second person has to approve it first',
 };
 

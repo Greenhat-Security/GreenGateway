@@ -1,3 +1,4 @@
+import { toCsv, withExportTime } from './csv';
 import { isGatewayPath } from './gatewayTraffic';
 import { isPolicyRuleEnabled, type PolicyDocument, policyRoutes } from './policy';
 
@@ -91,14 +92,8 @@ export function roleAccess(policy: PolicyDocument): RoleAccess[] {
     .sort((a, b) => a.role.localeCompare(b.role));
 }
 
-function csvCell(value: string): string {
-  // A leading =, +, - or @ would run as a formula in a spreadsheet.
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return /[",\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
-}
-
 /** The review as a spreadsheet: one row per role and route it reaches. */
-export function roleAccessCsv(access: RoleAccess[]): string {
+export function roleAccessCsv(access: RoleAccess[], exportedAt?: Date): string {
   const rows = [['role', 'granted_by', 'path_or_tool', 'methods', 'hosts', 'area', 'enforced']];
   for (const entry of access) {
     if (entry.reach.length === 0 && entry.rules.length === 0) {
@@ -127,5 +122,5 @@ export function roleAccessCsv(access: RoleAccess[]): string {
       ]);
     }
   }
-  return `${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`;
+  return toCsv(exportedAt ? withExportTime(rows, exportedAt) : rows);
 }
