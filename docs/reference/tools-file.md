@@ -54,6 +54,18 @@ A tool in this file is not available to anyone until the [policy](../policy.md) 
 "tools": { "refund_order": { "allowed_roles": ["support"], "timeout_ms": 10000, "max_concurrent": 4 } }
 ```
 
+## Changing the file
+
+The gateway watches the file and loads a change within a few seconds, without a restart. A file it can't accept changes nothing: the tools it had stay, and its own log says `tool registry reload rejected` and why.
+
+**In a container, mount the folder and not the single file.** Docker ties a single-file mount to the file that was there at the start, so the gateway doesn't notice an edit, and an editor that saves by replacing the file leaves it reading the old one. The quick start mounts a single file, so restart its gateway after an edit:
+
+```sh
+docker compose -f docker-compose.quickstart.yml restart gateway
+```
+
+The same goes for `POLICY_FILE`. A gateway with [`AUTHORITY_EVIDENCE_DURABILITY=required`](../configuration.md#authority_evidence_durability) loads either file only when it starts.
+
 ## Upstream and roles
 
 - **One API.** Every tool here, and every tool made from a pasted OpenAPI document, calls the address in `UPSTREAM_URL`. The gateway does not start with `TOOLS_FILE` set and `UPSTREAM_URL` unset, and `UPSTREAM_URL` can't be combined with `UPSTREAM_ROUTES`. The `servers` list of an OpenAPI document is not read.

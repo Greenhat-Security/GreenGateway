@@ -13,6 +13,7 @@ New here? Run the [quick start](../README.md#quick-start), then follow **Get sta
 | [Writing a policy](policy.md) | Roles, routes and rules, and which one decides |
 | [Run it in staging](staging.md) | The five alerts to set, what a `503` means, and how to get back in |
 | [MCP for agent developers](mcp-for-agents.md) | An agent that lists and calls tools, and knows every way it can be refused |
+| [Give a service or CI job a credential](service-credentials.md) | A token with one role and an end date |
 
 ## I am a…
 
@@ -45,7 +46,7 @@ You can start on one host and [move to a cluster](deployment/cutover.md) later.
 
 **Configuration as files:** [what a bundle is](configuration-bundles.md) · [move to one](moving-to-a-bundle.md) · [keep it in Git](gitops.md) · [roll it out](deployment/bundle-rollouts.md) · [Setup Center](setup-center.md)
 
-**Operations:** [upgrade and roll back](upgrade.md) · [run several replicas](deployment/cluster.md) · [PostgreSQL in depth](deployment/postgres.md) · [back up one host](standalone-backup.md) · [back up a cluster](deployment/backup-and-recovery.md) · [locked out?](deployment/recovery-and-lockout.md) · [alerts](deployment/operational-alerts.md) · [database TLS](deployment/tls.md) · [pool sizing](deployment/pool-sizing.md) · [failover](deployment/failover.md) · [test before go-live](deployment/qualification.md)
+**Operations:** [upgrade and roll back](upgrade.md) · [run several replicas](deployment/cluster.md) · [upgrade a cluster](deployment/upgrade-cluster.md) · [PostgreSQL in depth](deployment/postgres.md) · [back up one host](standalone-backup.md) · [back up a cluster](deployment/backup-and-recovery.md) · [locked out?](deployment/recovery-and-lockout.md) · [alerts](deployment/operational-alerts.md) · [database TLS](deployment/tls.md) · [pool sizing](deployment/pool-sizing.md) · [failover](deployment/failover.md) · [test before go-live](deployment/qualification.md)
 
 ## Reference
 

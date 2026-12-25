@@ -1,5 +1,7 @@
 # Service tokens
 
+New to them? Start with [Give a service or CI job a credential](../service-credentials.md).
+
 The admin routes that issue, rotate and revoke [service tokens](../configuration.md#service_token_sqlite_path).
 
 ## Issuing and listing

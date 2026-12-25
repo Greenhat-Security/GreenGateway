@@ -51,7 +51,9 @@ The permissions of the other routes are in the reference.
 | `429` | Too many requests. Wait for the seconds in `Retry-After`, which is sent after 2.0.0-rc.3 |
 | `503` | Something the gateway needs is unavailable. For a configuration change nothing was recorded, unless the body says otherwise |
 
-A refusal is `{"error": "...", "reason": "..."}`. Decide by `reason`, which is stable. `error` is for people and can change.
+A refusal is `{"error": "..."}`. Where one status has several causes, such as `409`, it also has a `reason`. Decide by the status and `reason`, which is stable. `error` is for people and can change.
+
+A `401`, or a `403` from the policy, is only `{"error": "unauthorized"}` or `{"error": "forbidden"}`, for the admin API and for your own APIs alike. The caller is not told which rule refused it. The audit log is: look up the response's `X-Request-Id` under **Logs**. One `403` does say why, `"reason": "unsafe_path"`, because the path itself is at fault.
 
 ## Compatibility
 

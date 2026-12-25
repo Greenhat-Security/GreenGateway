@@ -4,6 +4,20 @@ Every setting of the gateway, by environment variable. To set one up from the st
 
 ## Settings most deployments need
 
+This is enough to put one gateway in front of one API. Everything else has a default:
+
+```ini
+GATEWAY_PUBLIC_URL=https://gateway.example.com
+UPSTREAM_URL=http://orders-api:8080
+AUTH_PROVIDERS=[{"name":"company","type":"jwt","issuer":"https://id.example.com","audience":"greengateway"}]
+POLICY_FILE=/state/policy.json
+AUDIT_SQLITE_PATH=/state/audit.sqlite
+DISCOVERY_SQLITE_PATH=/state/discovery.sqlite
+PRINCIPAL_SQLITE_PATH=/state/principals.sqlite
+SERVICE_TOKEN_SQLITE_PATH=/state/service-tokens.sqlite
+POLICY_HISTORY_SQLITE_PATH=/state/policy-history.sqlite
+```
+
 | Setting | What it does |
 | --- | --- |
 | [`GATEWAY_PUBLIC_URL`](#gateway_public_url) | The address callers use |

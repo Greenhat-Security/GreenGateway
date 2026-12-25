@@ -16,7 +16,7 @@ Everything here runs against the [quick start](../README.md#quick-start). If you
 **Which token?** When the gateway has `GATEWAY_PUBLIC_URL` set, a token for the rest of the API is not enough:
 
 - **A JWT** must name the MCP address, such as `https://gateway.example.com/mcp`, in its `aud` claim, as well as the audience the gateway asks for. Your identity provider adds it.
-- **A service token** from the gateway's **Tokens** page must have the scope `mcp:tools`, and the role your policy gives the agent.
+- **A service token** from the gateway's **Tokens** page must have the scope `mcp:tools`, and the role your policy gives the agent. [How to make one](service-credentials.md).
 
 For the quick start, print a token for the `agent` role:
 
@@ -162,7 +162,8 @@ A refused **connection** is a plain HTTP error. A refused **tool call** is HTTP 
 | You get | It means | What to do |
 | --- | --- | --- |
 | HTTP `401` | The token is missing, expired, or not made out to `/mcp` | Get a new token. The `WWW-Authenticate` header says where the gateway's OAuth metadata is |
-| HTTP `403` | The role may not use `/mcp` at all | Ask the gateway's administrator |
+| HTTP `403` | The role may not use `/mcp` at all. If only `GET` is refused, see [below](#what-works-and-what-does-not) | Ask the gateway's administrator |
+| HTTP `405` to a `GET` | Expected. The gateway doesn't stream, so there is nothing to listen to | Nothing. Clients carry on with `POST` |
 | HTTP `406` | The `Accept` header lacks one of the two types | Send both |
 | HTTP `429` | Too many requests | Wait, then retry |
 | HTTP `503` | The gateway cannot check or record the request just now | Retry with a delay |
@@ -188,7 +189,14 @@ The gateway serves tools, and only tools.
 | `initialize`, `ping`, `tools/list`, `tools/call` | Work |
 | Resources, prompts, completion, log levels, tasks | Not served. Their methods answer `-32601` |
 | Streamed answers and progress | Not sent. Each call gets one JSON answer when it is done |
+| `GET /mcp`, which asks for a stream | Not served |
 | Protocol versions after 2025-11-25 | Not served |
+
+**A client logs `Failed to open SSE stream`?** After it connects, the TypeScript SDK also sends `GET /mcp`. If the policy allows only `POST` there, the answer is `403`, and the SDK reports an error although the calls work. Allow both methods on the route. The answer is then `405`, which clients take as "no stream here":
+
+```json
+{ "methods": ["GET", "POST"], "path_prefix": "/mcp", "permission": "mcp:use" }
+```
 
 Resources that a connected MCP server offers are listed for administrators in the admin UI, but not for agents.
 
