@@ -764,10 +764,18 @@ fn approval_view(publication: &PublicationRecord) -> (Value, Option<String>) {
             {
                 second.insert("approved_at".to_owned(), json!(approved_at));
             }
-            if let (Some(requested_by), Some(approved_by)) = (
-                member("requested_by").and_then(Value::as_str),
-                member("approved_by").and_then(Value::as_str),
-            ) {
+            // The two people are stored as `{issuer, subject}`. They are
+            // compared here and never echoed.
+            let person = |name: &str| {
+                let person = member(name)?.as_object()?;
+                Some((
+                    person.get("issuer")?.as_str()?,
+                    person.get("subject")?.as_str()?,
+                ))
+            };
+            if let (Some(requested_by), Some(approved_by)) =
+                (person("requested_by"), person("approved_by"))
+            {
                 second.insert(
                     "approved_by_another_person".to_owned(),
                     json!(requested_by != approved_by),

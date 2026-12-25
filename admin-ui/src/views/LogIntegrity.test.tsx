@@ -29,6 +29,21 @@ describe('LogIntegrity', () => {
     expect(await screen.findByText(/No sign of tampering: 1,200 events match the chain/)).toBeTruthy();
   });
 
+  it('does not call a log clean when nothing was checked', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(200, { enabled: true, verified: true, events_checked: 0, events_before_chain: 812 }),
+      ),
+    );
+    render(<LogIntegrity />);
+    fireEvent.click(screen.getByRole('button', { name: 'Check the log for tampering' }));
+    expect(
+      await screen.findByText(/Nothing could be checked: the chain covers no events, and 812 events are outside it/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/No sign of tampering/)).toBeNull();
+  });
+
   it('names the first entry that does not match', async () => {
     vi.stubGlobal(
       'fetch',

@@ -137,7 +137,13 @@ pub(super) async fn audit_integrity_endpoint(
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
-        audit::chain::verify(&connection, &chain.key)
+        // One snapshot for the anchor and the walk. Without it, retention
+        // committing between the two moves the anchor past entries the walk
+        // then misses, and an honest log reads as one with a gap.
+        connection.execute_batch("BEGIN DEFERRED")?;
+        let report = audit::chain::verify(&connection, &chain.key);
+        let _ = connection.execute_batch("ROLLBACK");
+        report
     })
     .await;
     match checked {
@@ -147,6 +153,24 @@ pub(super) async fn audit_integrity_endpoint(
                     failure = ?report.first_failure,
                     "the audit chain does not verify"
                 );
+                // The gauge forgets a failure at the next clean check and a
+                // log line is not the audit stream. This is the record that
+                // reaches whoever collects audit events.
+                if let Some(rbac_state) = state.rbac_state.as_ref() {
+                    rbac_state.audit.emit(audit::AuditEvent::new(
+                        audit::event::AUDIT_INTEGRITY_FAILED,
+                        "audit-integrity-check",
+                        "internal",
+                        Some(auth::actor_from_principal(&principal)),
+                        json!({
+                            "outcome": "failure",
+                            "first_failure": &report.first_failure,
+                            "events_checked": report.events_checked,
+                            "events_before_chain": report.events_before_chain,
+                            "pruned_through": report.pruned_through,
+                        }),
+                    ));
+                }
             }
             ::metrics::gauge!(crate::metrics::AUDIT_CHAIN_VERIFIED).set(if report.verified {
                 1.0

@@ -1742,15 +1742,28 @@ impl StatusResponse {
             },
             governance: GovernanceStatus {
                 policy_approval_required: config.policy_approval_required,
-                audit_retention_days: config
-                    .audit_sqlite_retention_days
-                    .or(config.audit_postgres_retention_days)
-                    .filter(|days| *days > 0),
+                audit_retention_days: audit_retention_days_in_force(config),
                 audit_tamper_evident: config.audit_chain_key_file.is_some(),
             },
             upstream,
         }
     }
+}
+
+/// How long the audit store this gateway actually writes keeps its events.
+/// Only the active store counts: cluster mode ignores the SQLite setting, and
+/// a single gateway without `AUDIT_SQLITE_PATH` has no store to prune (the
+/// sink builder turns its retention off). `None` is "kept until removed by
+/// hand", or no audit store at all.
+pub(super) fn audit_retention_days_in_force(config: &crate::config::Config) -> Option<u32> {
+    let days = if config.state_backend == crate::config::StateBackend::Postgres {
+        config.audit_postgres_retention_days
+    } else if config.audit_sqlite_path.is_some() {
+        config.audit_sqlite_retention_days
+    } else {
+        None
+    };
+    days.filter(|days| *days > 0)
 }
 
 /// What a handler that accepts a suggestion (the accept route, or a draft
