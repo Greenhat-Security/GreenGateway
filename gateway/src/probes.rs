@@ -519,7 +519,16 @@ pub(super) async fn proxy_fallback(
     record_request(PROXY_FALLBACK_ROUTE);
 
     let path = request.uri().path();
-    if path_match::is_unsafe_request_path(path) || state.routes.is_gateway_owned_path(path) {
+    // An encoded path is served only with the admission route classification
+    // left on the request (ADR-0012). Without it, it is as unsafe as before.
+    let unsafe_path = match request
+        .extensions()
+        .get::<crate::upstream_route::CanonicalRequestPath>()
+    {
+        Some(canonical) => !path_match::is_canonical_encoded_path(&canonical.0),
+        None => path_match::is_unsafe_request_path(path),
+    };
+    if unsafe_path || state.routes.is_gateway_owned_path(path) {
         return StatusCode::NOT_FOUND.into_response();
     }
 

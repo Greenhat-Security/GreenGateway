@@ -308,7 +308,7 @@ fn live_selection(
     state
         .policy
         .load()
-        .select(method, path, principal)
+        .select(method, path, false, principal)
         .map(|selected| {
             selected.map(|selected| {
                 (

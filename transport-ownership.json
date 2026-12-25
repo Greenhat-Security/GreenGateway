@@ -11829,7 +11829,7 @@
         "unexpanded-attribute"
       ],
       "scope": "gateway::middleware::rbac::rbac_middleware#1",
-      "sha256": "a71440b8386fd759ee81cd2f5c0346139e59f80cfbff1668c43c6e676e504b74",
+      "sha256": "2e92cfdff353a4a1dfa4b5a400a4778af5faec78bf573d208665985cf44e402b",
       "owner": "GreenGateway maintainers",
       "purpose": "Issue #422 HTTP adapter: evaluate the admitted immutable policy snapshot and translate its result into existing audit and response behavior. Existing cfg/cfg_attr inputs only; no new transport, provider, resolver or process authority. Reviewed for #243: the decision is now asked with the facts serving_facts takes from the authenticated principal (its verified organization in mapped-role mode), a pure data read that adds no transport, provider, resolver or process authority. Reviewed for #243 (request conditions): the facts now come from policy_facts::http_request_facts -- the canonical client address under the state's ClientIpPolicy, the referenced request headers, the strictly decoded query and an injected clock -- and a query that does not decode strictly is refused as policy_query_undecodable; pure reads of the admitted request that add no transport, provider, resolver or process authority. Reviewed for #243 (decision facts): a complete verdict's PolicyDecision now carries PolicyDecisionFacts built from the evaluation context, the captured facts and the evaluation it already holds, for the request's observation; a pure data value that adds no transport, provider, resolver or process authority."
     },

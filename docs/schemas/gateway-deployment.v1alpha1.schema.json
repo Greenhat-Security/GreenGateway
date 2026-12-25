@@ -1004,6 +1004,9 @@
         "forward_cookie_session": {
           "type": "boolean"
         },
+        "allow_encoded_path": {
+          "type": "boolean"
+        },
         "body_limit_profile": {
           "enum": ["greenpm_research_v1"]
         },

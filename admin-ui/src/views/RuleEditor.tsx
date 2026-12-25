@@ -34,6 +34,7 @@ import { useUnsavedChanges } from '../lib/unsavedChanges';
 import { pathCaseGap } from '../lib/pathCase';
 import { POLICY_V1_SCHEMA_VERSION } from './policy-studio/model';
 import { PathCaseWarning } from './PathCaseWarning';
+import { pathSpelling } from '../lib/pathSpelling';
 import { RuleWorkspaceNav } from './RuleWorkspaceNav';
 import { EventTime } from './EventTime';
 
@@ -277,6 +278,10 @@ export function RuleEditor() {
     rules[index] = { enabled: rules[index]?.enabled, ...candidateRule };
     return pathCaseGap({ ...policy, rules }, index);
   }, [candidateRule, policy, requestedRuleId]);
+  const spelling = useMemo(
+    () => (form.matcherType === 'tool' ? null : pathSpelling(form.path.trim())),
+    [form.matcherType, form.path],
+  );
   const candidateKey = useMemo(
     () => JSON.stringify(candidateRule),
     [candidateRule],
@@ -953,6 +958,37 @@ export function RuleEditor() {
               </section>
 
               {caseGap ? <PathCaseWarning gap={caseGap} /> : null}
+              {spelling?.kind === 'respell' ? (
+                <div className="alert warning" role="note">
+                  <strong>This path is not in the spelling the gateway matches.</strong>
+                  <span>
+                    Written this way the rule is saved but never matches. On a route that allows
+                    encoded paths, the gateway compares rules with{' '}
+                    <code>{spelling.canonical}</code>: a space and letters outside ASCII are
+                    escaped in upper case, and <code>@ : + , =</code> are written as themselves.
+                  </span>
+                  <span>
+                    <button
+                      type="button"
+                      className="button secondary"
+                      onClick={() => updatePath(spelling.canonical)}
+                    >
+                      Use {spelling.canonical}
+                    </button>
+                  </span>
+                </div>
+              ) : null}
+              {spelling?.kind === 'never' ? (
+                <div className="alert warning" role="note">
+                  <strong>No request can match this path.</strong>
+                  <span>
+                    The gateway refuses every request whose path carries{' '}
+                    <code>{spelling.escape}</code>, so this rule is saved but never matches. Only
+                    an escaped space, an escaped <code>@ : + , =</code> and escaped letters outside
+                    ASCII reach a rule, and only on a route that allows encoded paths.
+                  </span>
+                </div>
+              ) : null}
               {candidateRule.action === 'shadow' ? (
                 <ShadowOnlyRecordsNote refused={shadowRefused} />
               ) : null}

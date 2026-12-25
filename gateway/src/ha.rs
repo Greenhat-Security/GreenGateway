@@ -760,6 +760,11 @@ fn insert_route(input: &mut BTreeMap<String, String>, prefix: &str, route: &Upst
     if route.forward_cookie_session {
         input.insert(format!("{prefix}.forward_cookie_session"), "true".into());
     }
+    // The same rule: off keeps the prior projection, on must agree everywhere,
+    // because replicas that disagree would refuse and serve the same path.
+    if route.allow_encoded_path {
+        input.insert(format!("{prefix}.allow_encoded_path"), "true".into());
+    }
     // Disabled profiles preserve the prior projection for rolling upgrades.
     // Enabled byte budgets and buffering behavior must agree across replicas.
     if let Some(profile) = route.body_limit_profile {

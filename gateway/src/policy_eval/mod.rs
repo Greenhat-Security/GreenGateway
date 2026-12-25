@@ -136,7 +136,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     auth::{AuthMethod, Principal},
-    path_match::{is_unsafe_request_path, path_prefix_matches},
+    path_match::{is_canonical_encoded_path, path_prefix_matches},
     rbac::{
         identity_mappings::CompiledIdentityMappings,
         matcher::{method_matches, path_pattern_matches, RuleDispatchContext, RuleScan},
@@ -1838,7 +1838,9 @@ pub(crate) fn validate_path(path: &str) -> Result<(), EvaluationError> {
     if !path.starts_with('/')
         || path.contains(['?', '#'])
         || path.bytes().any(|byte| byte <= b' ' || byte == 127)
-        || is_unsafe_request_path(path)
+        // The one spelling an opted-in route produces (ADR-0012) is a path
+        // like any other here; every other escape is still malformed.
+        || !is_canonical_encoded_path(path)
     {
         return Err(EvaluationError::MalformedPath);
     }

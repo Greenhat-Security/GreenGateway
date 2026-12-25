@@ -484,7 +484,7 @@ fn a_candidate_the_evaluator_cannot_judge_is_proposed_and_counted() {
     }));
     let observed = [ObservedEndpoint {
         method: "GET".to_owned(),
-        endpoint_template: "/files/a%20b".to_owned(),
+        endpoint_template: "/files/a%2Fb".to_owned(),
         route_host: None,
         route_path_prefix: None,
         upstream_origin: None,
@@ -494,7 +494,7 @@ fn a_candidate_the_evaluator_cannot_judge_is_proposed_and_counted() {
     let matrix = RoleEndpointObservationMatrix {
         observations: vec![RoleEndpointObservation {
             method: "GET".to_owned(),
-            endpoint_template: "/files/a%20b".to_owned(),
+            endpoint_template: "/files/a%2Fb".to_owned(),
             issuer: Some(ISSUER.to_owned()),
             auth_method: "bearer_token".to_owned(),
             route_host: None,
@@ -516,7 +516,7 @@ fn a_candidate_the_evaluator_cannot_judge_is_proposed_and_counted() {
     assert!(legacy_policy_has_covering_action(
         &policy,
         "GET",
-        "/files/a%20b",
+        "/files/a%2Fb",
         &baseline_matcher("reader", ISSUER, "bearer_token"),
         &[RuleAction::Allow, RuleAction::Shadow],
         None,

@@ -31,7 +31,7 @@ use crate::{
     authority_events::required::{AuthorityOperation, BackgroundEvidenceGate},
     client_ip::{canonical_client_ip, request_id, ClientIpPolicy},
     config::Config,
-    path_match::{exempt_path_matches, is_unsafe_request_path},
+    path_match::{exempt_path_matches, is_canonical_encoded_path, is_unsafe_request_path},
     policy_eval::{
         stages::{NoStages, StageSink, ToolRules, ToolStage},
         tools::{
@@ -2065,18 +2065,28 @@ pub async fn rbac_middleware(
     > = None;
     #[cfg(not(feature = "postgres"))]
     let pinned_connections: Option<Arc<()>> = None;
-    let path = req.uri().path();
     let proxy_context = req
         .extensions()
         .get::<ProxyRouteAuthorizationContext>()
         .cloned();
+    // An encoded path is judged in the canonical spelling route classification
+    // admitted for a route with `allow_encoded_path` (ADR-0012), and only when
+    // this request is proxied. Every other unsafe path is refused, as before.
+    let canonical_path = req
+        .extensions()
+        .get::<ProxyRouteObservationContext>()
+        .and_then(|_| {
+            req.extensions()
+                .get::<upstream_route::CanonicalRequestPath>()
+                .map(|path| Arc::clone(&path.0))
+        });
+    let path = canonical_path.as_deref().unwrap_or(req.uri().path());
 
-    // Conservative fail-closed guard for the current local-handler stage. When
-    // the Phase 3 reverse proxy lands, upgrade this to proper path
-    // normalization (percent-decode plus dot-segment resolution) before route
-    // matching so legitimate percent-encoded upstream paths can be supported.
-    // Until then, rejecting unsafe raw paths is the safe default.
-    if is_unsafe_request_path(path) {
+    let unsafe_path = match canonical_path {
+        Some(_) => !is_canonical_encoded_path(path),
+        None => is_unsafe_request_path(path),
+    };
+    if unsafe_path {
         let context = audit_context(&req, &state.client_ip_policy);
         let principal = req.extensions().get::<auth::Principal>().cloned();
         let receipt = emit_denied(&state, &context, principal.as_ref(), "unsafe_path", None);

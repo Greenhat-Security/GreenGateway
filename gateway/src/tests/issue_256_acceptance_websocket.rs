@@ -468,6 +468,7 @@ fn websocket_config(
     configure(&mut websocket);
 
     let route = config::UpstreamRouteConfig {
+        allow_encoded_path: false,
         id: Some("ws-route".to_owned()),
         forward_cookie_session: false,
         body_limit_profile: None,

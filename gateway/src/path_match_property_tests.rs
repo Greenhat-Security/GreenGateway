@@ -4,7 +4,8 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config, RngAlgorithm, RngSeed};
 
 use super::{
-    exempt_path_matches, is_unsafe_request_path, path_prefix_matches, GATEWAY_EXACT_ROUTE_PATHS,
+    canonical_encoded_path, exempt_path_matches, is_canonical_encoded_path, is_unsafe_request_path,
+    path_prefix_matches, GATEWAY_EXACT_ROUTE_PATHS,
 };
 
 fn property_config() -> Config {
@@ -86,5 +87,90 @@ proptest! {
         let directory = format!("{prefix}/");
         prop_assert!(path_prefix_matches(&descendant, &directory));
         prop_assert!(!path_prefix_matches(&prefix, &directory));
+    }
+}
+
+/// Paths built from the pieces an attack on the encoded-path option would
+/// use: plain text, separators, dots, and escapes of every kind.
+fn encoded_path_soup() -> impl Strategy<Value = String> {
+    let piece = prop_oneof![
+        "[a-zA-Z0-9_@:+,=-]{1,6}",
+        Just("/".to_owned()),
+        Just(".".to_owned()),
+        Just("..".to_owned()),
+        Just("%20".to_owned()),
+        Just("%".to_owned()),
+        Just(";".to_owned()),
+        Just("\\".to_owned()),
+        (0u8..=255).prop_map(|byte| format!("%{byte:02X}")),
+        (0u8..=255).prop_map(|byte| format!("%{byte:02x}")),
+        "\\PC".prop_map(|c: String| {
+            c.bytes()
+                .map(|byte| format!("%{byte:02X}"))
+                .collect::<String>()
+        }),
+    ];
+    proptest::collection::vec(piece, 1..12).prop_map(|pieces| format!("/{}", pieces.concat()))
+}
+
+proptest! {
+    #![proptest_config(Config { cases: 4_096, ..property_config() })]
+
+    /// ADR-0012. Whatever is admitted has one spelling, is stable, and hides
+    /// nothing that changes how a path is cut up or resolved.
+    #[test]
+    fn an_admitted_encoded_path_is_canonical_and_hides_no_structure(path in encoded_path_soup()) {
+        let Some(canonical) = canonical_encoded_path(&path) else {
+            return Ok(());
+        };
+        prop_assert!(is_canonical_encoded_path(&canonical), "{path} -> {canonical}");
+        // Stable: canonicalising again changes nothing.
+        if canonical.contains('%') {
+            let again = canonical_encoded_path(&canonical);
+            prop_assert_eq!(again.as_deref(), Some(canonical.as_str()));
+        }
+        // What the escapes stand for, decoded in full, is still a safe path:
+        // no separator, dot segment, backslash, semicolon or control
+        // character came out of an escape.
+        let mut decoded = Vec::new();
+        let bytes = canonical.as_bytes();
+        let mut index = 0;
+        while index < bytes.len() {
+            if bytes[index] == b'%' {
+                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).expect("hex");
+                decoded.push(u8::from_str_radix(hex, 16).expect("hex"));
+                index += 3;
+            } else {
+                decoded.push(bytes[index]);
+                index += 1;
+            }
+        }
+        let decoded = String::from_utf8(decoded).expect("escapes form UTF-8");
+        prop_assert!(!decoded.contains('%'), "{canonical}");
+        prop_assert!(!decoded.chars().any(|c| c.is_ascii_control()), "{canonical}");
+        prop_assert!(!is_unsafe_request_path(&decoded), "{canonical} decodes to {decoded}");
+        // Same number of segments before and after: no escape was a slash.
+        prop_assert_eq!(decoded.matches('/').count(), path.matches('/').count());
+        // Trailing spaces dropped from each segment still leave a safe path.
+        let trimmed = decoded
+            .split('/')
+            .map(|segment| segment.trim_end_matches(' '))
+            .collect::<Vec<_>>()
+            .join("/");
+        prop_assert!(
+            !trimmed.split('/').any(|segment| segment == "." || segment == ".."),
+            "{canonical}"
+        );
+    }
+
+    /// A path the old check accepted is still accepted, and nothing with an
+    /// escape passes the old check.
+    #[test]
+    fn the_canonical_check_agrees_with_the_old_one_on_paths_without_escapes(path in encoded_path_soup()) {
+        if path.contains('%') {
+            prop_assert!(is_unsafe_request_path(&path));
+        } else {
+            prop_assert_eq!(is_canonical_encoded_path(&path), !is_unsafe_request_path(&path));
+        }
     }
 }

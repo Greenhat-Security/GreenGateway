@@ -2079,6 +2079,7 @@ fn from_config_auto_seeds_all_route_upstream_hosts_into_allowlist() {
     let mut config = test_config();
     config.upstream_routes = vec![
         crate::config::UpstreamRouteConfig {
+            allow_encoded_path: false,
             id: None,
             forward_cookie_session: false,
             body_limit_profile: None,
@@ -2106,6 +2107,7 @@ fn from_config_auto_seeds_all_route_upstream_hosts_into_allowlist() {
             openapi_spec_path: None,
         },
         crate::config::UpstreamRouteConfig {
+            allow_encoded_path: false,
             id: None,
             forward_cookie_session: false,
             body_limit_profile: None,
@@ -2133,6 +2135,7 @@ fn from_config_auto_seeds_all_route_upstream_hosts_into_allowlist() {
             openapi_spec_path: None,
         },
         crate::config::UpstreamRouteConfig {
+            allow_encoded_path: false,
             id: Some("payments".to_owned()),
             forward_cookie_session: false,
             body_limit_profile: None,
