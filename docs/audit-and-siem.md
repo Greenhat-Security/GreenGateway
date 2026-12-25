@@ -96,7 +96,7 @@ These are the events most teams use. [What each event contains](reference/audit-
 | `http.request_observed` | A request ends. Has the status, latency, decision and upstream |
 | `auth.success`, `auth.failure` | A credential is accepted or refused. `reason` says why |
 | `authz.allowed`, `authz.denied` | The policy decides |
-| `authz.would_deny` | Shadow mode or a shadow rule lets a request through that it would have refused |
+| `authz.would_deny` | Shadow mode or a shadow rule matched a request it would have refused. The request goes through, unless another part of the policy refuses it, and then `authz.denied` follows |
 | `tool.invoke_start`, `tool.invoke_success`, `tool.invoke_failure` | An MCP tool runs |
 | `tool.invoke_rejected` | A tool call is refused |
 | `policy.changed` | A new policy is live. Names who changed it |
@@ -118,6 +118,7 @@ These are the events most teams use. [What each event contains](reference/audit-
 | An agent out of bounds | Any `tool.invoke_rejected` for a production agent |
 | A caller over its limit | After 2.0.0-rc.3: many `http.request_observed` events with `policy_reason` `rate_limited` from one `source_ip` |
 | Probing | Many `authz.denied` events for one `actor` on different paths |
+| Access was widened | After 2.0.0-rc.3: `policy.changed` or `policy.file_reloaded` where `changes.access_changes` is not empty. [What the codes mean](reference/audit-events.md#what-a-policy-change-did) |
 | Policy changed outside the admin UI | Any `policy.file_reloaded` |
 | Unexpected administration | `policy.changed`, `service_token.changed` or `connection.changed` outside your change window |
 | Lost events | The metric `audit_events_dropped_total` rises |

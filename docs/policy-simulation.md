@@ -42,7 +42,7 @@ as an allow:
 | --- | --- | --- |
 | `logical` | `allow`, `deny`, `indeterminate` | What the policy decided. A shadow rule's would-deny is `deny`. |
 | `enforcement` | `enforced`, `shadowed`, `not_applicable` | Whether a denial blocks or is only observed. `not_applicable` for an allow and for an undecided case. |
-| `effective_action` | `would_forward`, `would_block`, `unknown` | What the request would meet at this stage. A shadowed deny is `would_forward`; an undecided case is `unknown`, never a forward. |
+| `effective_action` | `would_forward`, `would_block`, `unknown` | What the request would meet at this stage. A shadowed deny is `would_forward`; where the policy without its shadow rules refuses the request, the answer is that refusal, `would_block`; an undecided case is `unknown`, never a forward. |
 
 A simulation changes nothing. It does not write, activate or rewrite a policy
 (a candidate is validated, compiled for the run and discarded), emits no
@@ -285,7 +285,7 @@ something it can infer.
 | --- | --- |
 | `terminal` | The outcome only: `logical`, `enforcement`, `effective_action`, stable `reason`, `complete` and any stable `limitation`. A rate case gives the selected override's position, and a sequence's lane and step outcomes. |
 | `matched` | The element that decided (`matched`): a rule by position, action and `id`; a route by position, `id` (v1), required `permission` and `permission_granted`. For HTTP, the shadow rule that was only `observation` beside a host-bound route's decision. A rate case adds the override's `id` (v1), `requests_per_second` and `burst`, and a sequence the limits its bucket was built from. An egress case adds the position in its hypothetical address list of the address that would be pinned (`pinned_address`) or that was refused (`refused_address`) -- never the address. |
-| `full` | One step per evaluator stage of the case's lane, in order, each `matched`, `no_match`, `not_applicable`, `skipped` (after the decision) or `unknown` (after an undecided answer). HTTP: `facts`, `request_host`, `direct_rules`, `upstream_host_binding`, `routes`, `default`, with the element, permission check and enforcement mode where they apply. A tool operation: `facts`, `tool_entry` (with `enabled`), `tool_identity`, `tool_rules` (with the matched rule and its action). A rendered tool request: `facts`, `rendered_http_rules`. A rate case: `facts`, `anonymous_bypass` (`matched` when the live bypass for a request without a principal applied), `rate_overrides` (with the matched override by position and `id`). Egress cases have no stages. |
+| `full` | One step per evaluator stage of the case's lane, in order, each `matched`, `no_match`, `not_applicable`, `skipped` (after the decision) or `unknown` (after an undecided answer). HTTP: `facts`, `request_host`, `direct_rules`, `upstream_host_binding`, `routes`, `default`, with the element, permission check and enforcement mode where they apply. When a shadow rule matches first, `direct_rules` carries `"observes_only": true`, and `next_rule` names the first matching rule below it that is not a shadow; the later steps then show what decided. A tool operation: `facts`, `tool_entry` (with `enabled`), `tool_identity`, `tool_rules` (with the matched rule and its action). A rendered tool request: `facts`, `rendered_http_rules`. A rate case: `facts`, `anonymous_bypass` (`matched` when the live bypass for a request without a principal applied), `rate_overrides` (with the matched override by position and `id`). Egress cases have no stages. |
 
 A full trace is bounded: a simulation returns at most 4096 stage steps in
 total, across every lane. Past that, an evaluation reports
@@ -351,9 +351,9 @@ plus `empty_simulation`, `empty_edits`, `too_many_edits`,
   "mode": "synthetic",
   "request_digest": "sha256:...",
   "evaluator": {
-    "http_semantics_version": "gg-http-alias-v1",
+    "http_semantics_version": "gg-http-alias-v2",
     "http_context_version": 3,
-    "tool_semantics_version": "gg-tool-policy-v2",
+    "tool_semantics_version": "gg-tool-policy-v3",
     "tool_context_version": 1,
     "egress_semantics_version": "gg-static-egress-v1",
     "egress_context_version": 1,
@@ -370,7 +370,7 @@ plus `empty_simulation`, `empty_edits`, `too_many_edits`,
     "complete": true,
     "components": {
       "gateway_build": "1.0.1",
-      "evaluator": { "http": "gg-http-alias-v1", "http_context": 3, "...": "..." },
+      "evaluator": { "http": "gg-http-alias-v2", "http_context": 3, "...": "..." },
       "configuration": "sha256:...",
       "egress": "sha256:...",
       "tools": "sha256:...",

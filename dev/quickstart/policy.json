@@ -1,12 +1,14 @@
 {
-  "schema_version": "0.1.0",
+  "schema_version": "1.0.0",
   "id": "quickstart",
   "default_action": "deny",
   "roles": {
     "admin": {
+      "description": "Runs the gateway. May do everything.",
       "permissions": ["*"]
     },
     "auditor": {
+      "description": "Reads every admin page and changes nothing.",
       "permissions": [
         "admin:console",
         "admin:audit:read",
@@ -30,6 +32,7 @@
       ]
     },
     "approver": {
+      "description": "Reads every admin page and approves other people's policy changes.",
       "permissions": [
         "admin:console",
         "admin:audit:read",
@@ -54,14 +57,50 @@
       ]
     },
     "agent": {
+      "description": "An AI agent that looks up orders.",
       "permissions": ["orders:read", "mcp:use"]
     }
   },
+  "rules": [
+    {
+      "id": "deny-order-export",
+      "metadata": {
+        "name": "No bulk export of orders",
+        "description": "Orders are looked up one at a time. The full export holds customer data.",
+        "owner": "Security team"
+      },
+      "methods": ["GET"],
+      "path": "/orders/export",
+      "action": "deny"
+    },
+    {
+      "id": "freeze-orders",
+      "metadata": {
+        "name": "Freeze orders",
+        "description": "Off by default. Turn it on during an incident to make orders read-only for everyone.",
+        "owner": "Orders team"
+      },
+      "enabled": false,
+      "methods": ["POST", "PUT", "PATCH", "DELETE"],
+      "path": "/orders/**",
+      "action": "deny"
+    }
+  ],
   "routes": [
-    { "methods": ["GET", "POST", "PUT", "PATCH", "DELETE"], "path_prefix": "/v1/admin", "permission": "admin:console" },
-    { "methods": ["GET"], "path_prefix": "/orders", "permission": "orders:read" },
-    { "methods": ["POST", "PUT", "PATCH", "DELETE"], "path_prefix": "/orders", "permission": "orders:write" },
-    { "methods": ["GET", "POST"], "path_prefix": "/mcp", "permission": "mcp:use" }
+    {
+      "id": "admin-console",
+      "methods": ["GET", "POST", "PUT", "PATCH", "DELETE"],
+      "path_prefix": "/v1/admin",
+      "permission": "admin:console"
+    },
+    { "id": "read-orders", "methods": ["GET"], "path_prefix": "/orders", "permission": "orders:read" },
+    {
+      "id": "change-orders",
+      "methods": ["POST", "PUT", "PATCH", "DELETE"],
+      "path_prefix": "/orders",
+      "permission": "orders:write"
+    },
+    { "id": "mcp", "methods": ["GET", "POST"], "path_prefix": "/mcp", "permission": "mcp:use" }
   ],
   "tools": {
     "lookup_order": {

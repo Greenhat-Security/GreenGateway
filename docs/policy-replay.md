@@ -111,7 +111,7 @@ it -- and writes v2.
       "lane": "http",
       "policy_etag": "\"sha256:...\"",
       "policy_semantic_digest": "sha256:...",
-      "semantics_version": "gg-http-alias-v1",
+      "semantics_version": "gg-http-alias-v2",
       "context_version": 3,
       "facts_available": 31,
       "routing": "proxy_dispatch",
@@ -189,7 +189,7 @@ a `policy_decision_facts` member, in the `policy-decision.v1` format, on
   "schema_version": "policy-decision.v1",
   "lane": "tool",
   "policy_etag": "\"sha256:...\"",
-  "semantics_version": "gg-tool-policy-v2",
+  "semantics_version": "gg-tool-policy-v3",
   "context_version": 1,
   "facts_available": 36,
   "reason": "matched_rule",
@@ -203,7 +203,7 @@ a `policy_decision_facts` member, in the `policy-decision.v1` format, on
 | `lane` | `http` or `tool` |
 | `policy_etag` | The ETag the admin API reports for the installed policy that decided: the one `GET .../policy` sends and a replay's `base_etag` names |
 | `policy_semantic_digest` | That policy's ADR-0004 semantic digest, the one `POST .../policy/validate` reports. Absent for a 0.x policy, which has no normative normalization and so no semantic digest |
-| `semantics_version`, `context_version` | The evaluator's semantics version (`gg-http-alias-v1` for the HTTP lane, `gg-tool-policy-v2` for the tool lane) and the version of the evaluation context it was given |
+| `semantics_version`, `context_version` | The evaluator's semantics version (`gg-http-alias-v2` for the HTTP lane, `gg-tool-policy-v3` for the tool lane) and the version of the evaluation context it was given |
 | `facts_available` | Which of the evaluator's inputs it had, as the bits below |
 | `routing` | HTTP only: `unclassified`, `contextless`, `mcp_alias` (an MCP route alias, decided under the canonical `/mcp` identity as well) or `proxy_dispatch` |
 | `reason` | The verdict's stable reason code: the observation's `policy_reason`, or the invocation's |
