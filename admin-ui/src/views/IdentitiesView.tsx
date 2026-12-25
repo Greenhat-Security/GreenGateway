@@ -11,6 +11,9 @@ import {
   fetchPrincipals,
   principalDetailPath,
 } from '../lib/principals';
+import { saveFile } from '../lib/auditExport';
+import { toCsv, withExportTime } from '../lib/csv';
+import { type LastSeenRoles, useLastSeenRoles } from '../lib/lastSeenRoles';
 import { AdminSessionsPanel } from './AdminSessionsPanel';
 import { FilterBar } from './FilterBar';
 
@@ -50,6 +53,33 @@ export function IdentitiesView() {
   const [loadError, setLoadError] = useState<PrincipalLoadError | null>(null);
   const capabilities = useAdminCapabilities();
   const canReadPrincipals = hasAdminPermission(capabilities, PRINCIPAL_READ_PERMISSION);
+  // Roles come from the audit log, so only for someone who may read it.
+  const canReadAudit = hasAdminPermission(capabilities, 'admin:audit:read');
+  const lastSeenRoles = useLastSeenRoles(principals, canReadAudit);
+
+  function downloadCsv() {
+    const rows = [[
+      'subject', 'issuer', 'auth_method', 'email', 'org_id', 'first_seen', 'last_seen',
+      'request_count', 'roles_last_seen', 'roles_seen_at',
+    ]];
+    for (const principal of principals) {
+      const seen = lastSeenRoles(principal.subject, principal.issuer);
+      rows.push([
+        principal.subject,
+        principal.issuer,
+        principal.auth_method,
+        principal.email ?? '',
+        principal.org_id ?? '',
+        principal.first_seen,
+        principal.last_seen,
+        String(principal.request_count),
+        seen?.roles ? seen.roles.join(' ') : '',
+        seen?.at ?? '',
+      ]);
+    }
+    saveFile(`greengateway-identities-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(withExportTime(rows)), 'text/csv;charset=utf-8');
+  }
+
   // Fetch once after the first grant. A resource 403 must not trigger a retry loop.
   const [readRequested, setReadRequested] = useState(false);
   useEffect(() => { if (canReadPrincipals) setReadRequested(true); }, [canReadPrincipals]);
@@ -163,6 +193,23 @@ export function IdentitiesView() {
           </div>
           <span className="result-count">{resultCount}</span>
         </div>
+        <p className="rule-order-note">
+          Everyone and everything the gateway has seen sign in. The gateway does not store who
+          holds a role: your identity provider does. <strong>Roles (last seen)</strong> shows the
+          roles each one carried on its most recent logged request.{' '}
+          <Link to="/access-review">See what each role can do</Link>.
+        </p>
+        <div className="form-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={downloadCsv}
+            disabled={principals.length === 0}
+          >
+            Download as CSV
+          </button>
+          {nextCursor ? <span className="rule-hint">The file holds the rows loaded so far. Load more first for the rest.</span> : null}
+        </div>
 
         <FilterBar applied={appliedFilters} onSubmit={applyFilters}>
           <div className="filter-grid">
@@ -233,7 +280,7 @@ export function IdentitiesView() {
                     <th>Email</th>
                     <th>Org ID</th>
                     <th>Activity</th>
-                    <th>Anomalies</th>
+                    <th>Roles (last seen)</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -287,13 +334,11 @@ export function IdentitiesView() {
                           </span>
                         </div>
                       </td>
-                      <td data-label="Anomalies">
-                        <span
-                          className="badge neutral"
-                          title="Per-principal anomaly counts require a list-response summary."
-                        >
-                          —
-                        </span>
+                      <td data-label="Roles (last seen)">
+                        <LastSeenRolesCell
+                          canRead={canReadAudit}
+                          seen={lastSeenRoles(principal.subject, principal.issuer)}
+                        />
                       </td>
                     </tr>
                   ))}
@@ -497,4 +542,20 @@ function toPrincipalLoadError(error: unknown): PrincipalLoadError {
   }
 
   return { kind: 'network', message: 'Network request failed.' };
+}
+
+function LastSeenRolesCell({ canRead, seen }: { canRead: boolean; seen: LastSeenRoles | undefined }) {
+  if (!canRead) {
+    return <span className="rule-hint" title="Needs admin:audit:read">Not shown</span>;
+  }
+  if (seen === undefined) return <span className="rule-hint">Looking…</span>;
+  if (seen.roles === null) return <span className="rule-hint">None recorded</span>;
+  if (seen.roles.length === 0) return <span className="rule-hint">No roles</span>;
+  return (
+    <span className="rule-method-list" title={seen.at ? `On the request logged at ${seen.at}` : undefined}>
+      {seen.roles.map((role) => (
+        <code className="rule-chip" key={role}>{role}</code>
+      ))}
+    </span>
+  );
 }

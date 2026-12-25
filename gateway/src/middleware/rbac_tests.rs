@@ -1690,6 +1690,48 @@ async fn unsafe_paths_fail_closed_with_unsafe_path_reason() {
 }
 
 #[tokio::test]
+async fn an_unsafe_path_on_a_proxied_route_tells_the_caller_why() {
+    let body = axum::body::to_bytes(unsafe_path_forbidden().into_body(), usize::MAX)
+        .await
+        .expect("body should read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("body should be JSON");
+    assert_eq!(body["error"], json!("forbidden"));
+    assert_eq!(body["reason"], json!("unsafe_path"));
+    assert!(body["detail"].is_string());
+
+    // Only an unsafe path on a proxied route is explained; the gateway's own
+    // routes and every other reason keep the bare body.
+    for (reason, proxied, explained) in [
+        ("unsafe_path", true, true),
+        ("unsafe_path", false, false),
+        ("default_deny", true, false),
+    ] {
+        let (state, _capture) = test_state(test_policy(DefaultAction::Deny, &[], &[]), &[]);
+        let receipt = state.audit.record(AuditEvent::new(
+            AUTHZ_DENIED,
+            "request",
+            "127.0.0.1",
+            None,
+            json!({}),
+        ));
+        let response = RecordedRefusal::forbidden(&state.audit, receipt, reason)
+            .explained_to(proxied)
+            .answer()
+            .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body should read");
+        let body: serde_json::Value = serde_json::from_slice(&body).expect("body should be JSON");
+        assert_eq!(
+            body.get("reason").is_some(),
+            explained,
+            "{reason} {proxied}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn safe_paths_continue_to_normal_rule_evaluation() {
     let (state, capture) = test_state(test_policy(DefaultAction::Deny, &[], &[]), &[]);
 

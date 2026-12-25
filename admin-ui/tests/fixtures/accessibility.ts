@@ -683,7 +683,7 @@ export async function expectVisibleFocus(page: Page, { forcedColors }: { forcedC
 export async function tabTo(
   page: Page,
   target: Locator,
-  { forcedColors, backward = false, max = 40 }: { forcedColors: boolean; backward?: boolean; max?: number },
+  { forcedColors, backward = false, max = 48 }: { forcedColors: boolean; backward?: boolean; max?: number },
 ): Promise<void> {
   await expect(target).toBeVisible();
   expect(await target.evaluate((node) => (node as HTMLElement).tabIndex), 'tabTo target is in the tab order').toBeGreaterThanOrEqual(0);

@@ -1,4 +1,6 @@
 import { FormEvent, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { saveFile } from '../lib/auditExport';
+import { toCsv, withExportTime } from '../lib/csv';
 import { Link } from 'react-router-dom';
 
 import { AdminApiError, CallerOperationIntent } from '../lib/api';
@@ -305,6 +307,17 @@ export function TokensView() {
             <h2 id="tokens-heading">Service tokens</h2>
           </div>
           <span className="result-count">{resultCount}</span>
+        </div>
+        <div className="form-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => downloadTokensCsv(tokens)}
+            disabled={tokens.length === 0}
+          >
+            Download as CSV
+          </button>
+          {nextCursor ? <span className="rule-hint">The file holds the rows loaded so far. Load more first for the rest.</span> : null}
         </div>
 
         {oneTimeToken ? (
@@ -855,4 +868,33 @@ function toTokensViewError(error: unknown): TokensViewError {
   }
 
   return { kind: 'network', message: 'Network request failed.' };
+}
+
+/** The loaded tokens for an access review. It never holds a token's secret. */
+function downloadTokensCsv(tokens: readonly TokenRecord[]) {
+  const rows = [[
+    'name', 'id', 'token_prefix', 'scopes', 'created_by', 'created_at', 'expires_at',
+    'last_used_at', 'revoked_at', 'status',
+  ]];
+  const now = Date.now();
+  for (const token of tokens) {
+    const status = token.revoked_at
+      ? 'revoked'
+      : token.expires_at && Date.parse(token.expires_at) <= now
+        ? 'expired'
+        : 'active';
+    rows.push([
+      token.name ?? '',
+      token.id,
+      token.token_prefix,
+      token.scopes.join(' '),
+      token.created_by,
+      token.created_at,
+      token.expires_at ?? 'never',
+      token.last_used_at ?? 'never',
+      token.revoked_at ?? '',
+      status,
+    ]);
+  }
+  saveFile(`greengateway-service-tokens-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(withExportTime(rows)), 'text/csv;charset=utf-8');
 }

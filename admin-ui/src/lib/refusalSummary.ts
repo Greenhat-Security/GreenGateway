@@ -57,3 +57,33 @@ export function summarizeRefusals(events: readonly AuditEvent[]): RefusalGroup[]
     }))
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 }
+
+export type RefusalRanking = {
+  /** Who was refused most; a request refused before sign-in has no caller. */
+  callers: Array<[string, number]>;
+  addresses: Array<[string, number]>;
+  paths: Array<[string, number]>;
+};
+
+function top(counts: Map<string, number>, limit: number): Array<[string, number]> {
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit);
+}
+
+/** The callers, addresses and paths refused most among some events. */
+export function rankRefusals(events: readonly AuditEvent[], limit = 3): RefusalRanking {
+  const callers = new Map<string, number>();
+  const addresses = new Map<string, number>();
+  const paths = new Map<string, number>();
+  const bump = (counts: Map<string, number>, key: string | null) => {
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+  };
+  for (const event of events) {
+    if (labelFor(event) === null) continue;
+    bump(callers, event.actor?.user_id ?? 'not signed in');
+    bump(addresses, text(event.source_ip));
+    bump(paths, text(event.payload.path));
+  }
+  return { callers: top(callers, limit), addresses: top(addresses, limit), paths: top(paths, limit) };
+}

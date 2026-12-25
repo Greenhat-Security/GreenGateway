@@ -44,25 +44,12 @@
         - code: pd_cccccccccccccccccccccccccccccccc
       - term: Revision
       - definition: 3 Open Unsaved edits
-      - term: Live policy
-      - definition:
-        - code: "\"sha256:screenshot-live\""
-      - term: Pinned base
-      - definition:
-        - code: "\"sha256:screenshot-live\""
-        - text: Current
-      - term: Saved candidate
-      - definition:
-        - code: "\"sha256:screenshot-candidate\""
-      - term: Semantic digest
-      - definition:
-        - code: sha256:screenshot-semantic
-      - term: Resource snapshot
-      - definition:
-        - code: "000000000000"
+      - term: Based on the live policy
+      - definition: Current
       - term: Expires
       - definition:
         - time: 2026-10-29 09:30:00 UTC
+      - group: Revision fingerprints
       - button "Save draft"
       - button "Discard edits"
       - button "Rebase onto live policy" [disabled]

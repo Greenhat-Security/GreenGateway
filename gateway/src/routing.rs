@@ -1239,12 +1239,33 @@ pub(super) fn metrics_recorder_builder() -> PrometheusBuilder {
             &[0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0],
         )
         .expect("static policy simulation duration buckets are valid")
+        .set_buckets_for_metric(
+            metrics_exporter_prometheus::Matcher::Full(
+                metrics::HTTP_REQUEST_DURATION_SECONDS.to_owned(),
+            ),
+            &[
+                0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0,
+            ],
+        )
+        .expect("static request duration buckets are valid")
 }
 
 /// Everything [`install_metrics_recorder`] does to the registry once the
 /// recorder is in place.
 pub(super) fn register_metrics(cluster: bool) {
     ::metrics::describe_counter!(REQUEST_COUNTER, "HTTP requests served by GreenGateway");
+    ::metrics::describe_counter!(
+        metrics::HTTP_RESPONSES_TOTAL,
+        "Responses sent, by HTTP method and status class"
+    );
+    ::metrics::describe_histogram!(
+        metrics::HTTP_REQUEST_DURATION_SECONDS,
+        "Seconds from a request's arrival to its response headers, by status class"
+    );
+    ::metrics::describe_gauge!(
+        metrics::READYZ_READY,
+        "1 when /readyz would answer 200, 0 for any reason it would not"
+    );
     ::metrics::describe_counter!(
         metrics::POLICY_SIMULATIONS_TOTAL,
         "Authorized policy simulation responses by outcome"

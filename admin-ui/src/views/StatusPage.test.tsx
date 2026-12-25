@@ -55,6 +55,42 @@ describe('StatusPage', () => {
     expect(await screen.findByText(text)).toBeTruthy();
   });
 
+  it('says a pool with no health check is not checked, without counts', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(
+          200,
+          gatewayStatus({
+            upstream: {
+              ready: true,
+              pools: [
+                {
+                  pool_id: 'legacy',
+                  required_for_readiness: false,
+                  minimum_healthy: 0,
+                  eligible_endpoints: 1,
+                  total_endpoints: 1,
+                  ready: true,
+                  health_checked: false,
+                  endpoints: [
+                    { endpoint_id: 'legacy-a', state: 'healthy', last_checked: null, last_failure_category: null },
+                  ],
+                },
+              ],
+            },
+          }),
+        ),
+      ),
+    );
+
+    renderStatusPage();
+
+    expect(await screen.findByText('Upstream pool legacy')).toBeTruthy();
+    expect(screen.getByText('Not checked')).toBeTruthy();
+    expect(screen.queryByText(/1 of 1/)).toBeNull();
+  });
+
   it('shows each upstream pool and how many of its endpoints take traffic', async () => {
     vi.stubGlobal(
       'fetch',

@@ -68,7 +68,7 @@ export function AccessReviewView() {
 
   function download() {
     const stamp = new Date().toISOString().slice(0, 10);
-    saveFile(`greengateway-access-review-${stamp}.csv`, roleAccessCsv(access), 'text/csv;charset=utf-8');
+    saveFile(`greengateway-access-review-${stamp}.csv`, roleAccessCsv(access, new Date()), 'text/csv;charset=utf-8');
   }
 
   return (

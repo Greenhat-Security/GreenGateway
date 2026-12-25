@@ -182,6 +182,23 @@ function StatusSummary({ status }: { status: GatewayStatus }) {
 /** One upstream pool: how many of its endpoints take traffic, and each one. */
 function UpstreamPool({ pool }: { pool: UpstreamPoolStatus }) {
   const down = pool.total_endpoints - pool.eligible_endpoints;
+  if (pool.health_checked === false) {
+    return (
+      <StatusSection title={`Upstream pool ${pool.pool_id}`}>
+        <StatusItem
+          label="Health"
+          value="Not checked. This pool has no health check, so the gateway cannot tell whether its endpoints answer and keeps sending them traffic when they are down."
+        />
+        <StatusItem
+          label="To fix"
+          value="Add a health_check to this pool in the upstream routes setting."
+        />
+        {pool.endpoints.map((endpoint) => (
+          <StatusItem key={endpoint.endpoint_id} label={endpoint.endpoint_id} value="Not checked" />
+        ))}
+      </StatusSection>
+    );
+  }
   return (
     <StatusSection title={`Upstream pool ${pool.pool_id}`}>
       <StatusItem

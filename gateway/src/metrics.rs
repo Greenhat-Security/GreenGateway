@@ -136,6 +136,48 @@ pub const CLUSTER_MAINTENANCE_LEADER: &str = "greengateway_cluster_maintenance_l
 /// says nothing about the authority-backed reasons.
 pub const GATEWAY_READY: &str = "greengateway_gateway_ready";
 
+/// Whether `/readyz` would answer 200 right now: `1` when it would, `0` for
+/// any reason it would not, including the ones [`GATEWAY_READY`] leaves out
+/// (a required upstream pool without enough healthy endpoints, storage, the
+/// cluster gates). Published on every `/readyz` answer and on every scrape,
+/// so an alert on this gauge sees what the load balancer sees.
+pub const READYZ_READY: &str = "greengateway_readyz_ready";
+
+/// Responses the gateway has sent, by HTTP method and status class
+/// (`2xx` … `5xx`). Both labels come from fixed sets: a method outside the
+/// common ones is `OTHER`, so a caller cannot mint a series. An error ratio
+/// is `5xx` over the sum.
+pub const HTTP_RESPONSES_TOTAL: &str = "greengateway_http_responses_total";
+
+/// Seconds from a request entering the observation layer to its response
+/// headers, as a histogram by status class, for latency objectives.
+pub const HTTP_REQUEST_DURATION_SECONDS: &str = "greengateway_http_request_duration_seconds";
+
+/// The fixed method label for [`HTTP_RESPONSES_TOTAL`].
+pub fn method_label(method: &str) -> &'static str {
+    match method {
+        "GET" => "GET",
+        "POST" => "POST",
+        "PUT" => "PUT",
+        "PATCH" => "PATCH",
+        "DELETE" => "DELETE",
+        "HEAD" => "HEAD",
+        "OPTIONS" => "OPTIONS",
+        _ => "OTHER",
+    }
+}
+
+/// The fixed status-class label for the request metrics.
+pub fn status_class_label(status: u16) -> &'static str {
+    match status / 100 {
+        1 => "1xx",
+        2 => "2xx",
+        3 => "3xx",
+        4 => "4xx",
+        _ => "5xx",
+    }
+}
+
 /// Whether this replica has begun draining: `1` from the moment the
 /// lifecycle cancels background work, `0` before. One-way within a boot.
 pub const GATEWAY_DRAINING: &str = "greengateway_gateway_draining";

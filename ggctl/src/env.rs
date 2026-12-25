@@ -118,6 +118,7 @@ impl EnvRead {
         let settings = file.settings();
         Some(EnvRecord {
             other_variables: file.len() - settings.len(),
+            likely_misspellings: file.likely_misspellings(),
             settings,
             duplicate_keys: file.duplicate_keys().len(),
         })
@@ -229,6 +230,11 @@ pub(crate) struct EnvRecord {
     other_variables: usize,
     /// How many assignments repeat a key an earlier line assigned.
     duplicate_keys: usize,
+    /// Lines whose key is not a setting but is within two edits of one,
+    /// with that setting as the inventory spells it. For the human form
+    /// only: the report's schema is closed, and the key is never echoed.
+    #[serde(skip)]
+    likely_misspellings: Vec<(usize, &'static str)>,
 }
 
 impl EnvRecord {
@@ -240,6 +246,12 @@ impl EnvRecord {
                 out,
                 "  other keys     {} (not gateway settings, never named)",
                 self.other_variables
+            )?;
+        }
+        for (line, setting) in &self.likely_misspellings {
+            writeln!(
+                out,
+                "  check line {line}: its key is not a setting, and is close to {setting}"
             )?;
         }
         if self.duplicate_keys > 0 {

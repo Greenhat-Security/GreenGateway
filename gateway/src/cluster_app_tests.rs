@@ -709,7 +709,12 @@ const CANARIES: [(&str, &str); 8] = [
 /// The only label *names* an HA metric may carry. The exporter adds
 /// `quantile` to summaries itself, so it is allowed here without being
 /// something the gateway chose.
-const ALLOWED_HA_LABEL_NAMES: [&str; 10] = [
+const ALLOWED_HA_LABEL_NAMES: [&str; 13] = [
+    // The request metrics: a fixed method set, a status class, and the
+    // latency histogram's bucket bound.
+    "method",
+    "status_class",
+    "le",
     "job",
     "outcome",
     "task",
@@ -797,6 +802,18 @@ fn ha_label_vocabularies() -> Vec<(&'static str, &'static str, Vec<&'static str>
             metrics::EXECUTION_LEASE_FAILURES_TOTAL,
             "kind",
             tools::lease::LEASE_FAILURE_KINDS.to_vec(),
+        ),
+        (
+            metrics::HTTP_RESPONSES_TOTAL,
+            "method",
+            vec![
+                "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "OTHER",
+            ],
+        ),
+        (
+            metrics::HTTP_RESPONSES_TOTAL,
+            "status_class",
+            vec!["1xx", "2xx", "3xx", "4xx", "5xx"],
         ),
     ];
     #[cfg(feature = "postgres")]

@@ -191,13 +191,16 @@ export function RolesSection({
   onChange,
 }: SectionProps) {
   const addRef = useRef<HTMLButtonElement>(null);
+  const orderRef = useRef<string[] | null>(null);
   if (!memberShapeIsEditable(document, 'roles', 'object')) {
     return <ShapeNotice member="roles" />;
   }
   const roles = objectMember(document, 'roles');
   // The gateway keeps roles unordered, so the order it answers in can change
-  // between visits. Cards in name order stay where a reader left them.
-  const names = Object.keys(roles).sort((left, right) => left.localeCompare(right));
+  // between visits. Cards start in name order and then stay where they are:
+  // a rename is applied on every keystroke, and re-sorting then would move
+  // another role's card under the cursor, so the next key renames that one.
+  const names = stableOrder(orderRef, Object.keys(roles));
   const readPermissions = knownPermissions(document).filter(
     (permission) => permission.endsWith(':read') || permission === 'admin:audit:stream',
   );
@@ -568,6 +571,19 @@ export function RoutesSection({
               register={register}
               onChange={(next) => update({ ...route, permission: next })}
             />
+            {unheldPermission(document, route.permission) === 'nobody' ? (
+              <p className="alert warning" role="status">
+                No role holds <code>{String(route.permission)}</code>, so every request to this
+                route is refused. Check the spelling, or add the permission to a role under
+                Roles.
+              </p>
+            ) : unheldPermission(document, route.permission) === 'wildcard-only' ? (
+              <p className="alert warning" role="status">
+                No role names <code>{String(route.permission)}</code>. Only a role that holds
+                every permission (<code>*</code>) can use this route. Check the spelling, or add
+                the permission to a role under Roles.
+              </p>
+            ) : null}
             <TokenListField
               label="Methods"
               pointer={pointerTo('routes', index, 'methods')}
@@ -2347,6 +2363,48 @@ function TokenListField({
 // The name of a map member (a role or a tool). A rename that would empty
 // the name or collide with another entry is held back and explained, so an
 // edit never drops or merges an entry.
+/**
+ * The order to show renameable members in. The first call sorts by name; later
+ * calls keep each member where it was. A rename (one name gone, one new) takes
+ * the old name's place, and any other new name goes to the end.
+ */
+export function stableOrder(ref: { current: string[] | null }, current: string[]): string[] {
+  const previous = ref.current;
+  if (previous === null) {
+    ref.current = [...current].sort((left, right) => left.localeCompare(right));
+    return ref.current;
+  }
+  const present = new Set(current);
+  const known = new Set(previous);
+  const gone = previous.filter((name) => !present.has(name));
+  const added = current.filter((name) => !known.has(name));
+  let next: string[];
+  if (gone.length === 1 && added.length === 1) {
+    next = previous.map((name) => (name === gone[0] ? added[0] : name));
+  } else {
+    next = [...previous.filter((name) => present.has(name)), ...added.sort((left, right) => left.localeCompare(right))];
+  }
+  ref.current = next;
+  return next;
+}
+
+/**
+ * Whether no role names a route's permission. `'nobody'`: no role holds it
+ * at all, so the route lets nobody through. `'wildcard-only'`: only roles
+ * that hold every permission (`*`) do, which is what a misspelt permission
+ * looks like.
+ */
+export function unheldPermission(
+  document: JsonObject,
+  permission: unknown,
+): 'nobody' | 'wildcard-only' | null {
+  if (typeof permission !== 'string' || permission.trim() === '') return null;
+  const roles = isJsonObject(document.roles) ? Object.values(document.roles) : [];
+  const held = roles.map((role) => (isJsonObject(role) ? stringList(role.permissions) : []));
+  if (held.some((permissions) => permissions.includes(permission))) return null;
+  return held.some((permissions) => permissions.includes('*')) ? 'wildcard-only' : 'nobody';
+}
+
 function MemberNameField({
   label,
   name,
