@@ -535,7 +535,7 @@ The policy covers every name under the gateway's host: a browser that has seen i
 
 ### AUDIT_DURABILITY
 
-Whether a request's security decision must be durably recorded before the gateway acts on it (issue #425).
+Whether a request's security decision must be durably recorded before the gateway acts on it.
 
 Default: `required`.
 
@@ -1017,7 +1017,7 @@ This is deliberately separate from `DISCOVERY_SQLITE_PATH` and `AUDIT_SQLITE_PAT
 
 ### POLICY_TESTS_REQUIRED
 
-Whether every policy change must pass the [stored policy test suite](policy-tests.md#requiring-the-stored-suite-before-activation) before it is activated (issue #243). Read in both modes.
+Whether every policy change must pass the [stored policy test suite](policy-tests.md#requiring-the-stored-suite-before-activation) before it is activated. Read in both modes.
 
 Default: `false`.
 
@@ -1069,7 +1069,7 @@ In cluster mode, run every replica with the same value: turning it on changes th
 
 ### POLICY_EVIDENCE_SIGNING_KEY_ALIAS
 
-The secret alias of the Ed25519 private key the gateway signs [policy evidence packages](policy-evidence.md#signed-attestations) with (issue #243). It names the key; the material stays in the secret provider. Read in both modes.
+The secret alias of the Ed25519 private key the gateway signs [policy evidence packages](policy-evidence.md#signed-attestations) with. It names the key; the material stays in the secret provider. Read in both modes.
 
 Default: empty (unset), which signs nothing: `POST /v1{ADMIN_PREFIX}/policy/evidence/{id}/attestation` answers `409 policy_evidence_signing_not_configured`, and packages stay unsigned.
 
@@ -1783,7 +1783,7 @@ Format and validation: an integer greater than 0 and at most 600000.
 
 ### CLUSTER_HEARTBEAT_MS
 
-How often, in milliseconds, a cluster-mode replica refreshes its row in the deployment's membership roster, `greengateway.cluster_members` (issue #241, PR 13). Every heartbeat carries the replica's instance and boot identity, binary version, migration-manifest and document-schema ranges, static-configuration fingerprint, the security revisions it has compiled and last observed, so the roster shows each replica's reconciliation lag, and the capabilities this binary implements (migration 17, issue #426), which gated operations require of every live member. The row is also written at boot, stamped `ready_at` once the replica is serving and agrees with the roster, and stamped `draining_at` when it begins draining.
+How often, in milliseconds, a cluster-mode replica refreshes its row in the deployment's membership roster, `greengateway.cluster_members`. Every heartbeat carries the replica's instance and boot identity, binary version, migration-manifest and document-schema ranges, static-configuration fingerprint, the security revisions it has compiled and last observed, so the roster shows each replica's reconciliation lag, and the capabilities this binary implements (migration 17, issue #426), which gated operations require of every live member. The row is also written at boot, stamped `ready_at` once the replica is serving and agrees with the roster, and stamped `draining_at` when it begins draining.
 
 Default: `5000`
 
@@ -1801,7 +1801,7 @@ Format and validation: must be a whole number of milliseconds of at least `3 x C
 
 ### CLUSTER_MAINTENANCE_INTERVAL_MS
 
-How often, in milliseconds, the replica holding the maintenance lease runs one bounded pass of the singleton housekeeping jobs (issue #241, PR 13): JWT revocation cleanup, rate-limit idle sweep, pending-login prune, admin session prune, stale member sweep, PostgreSQL audit retention (when `AUDIT_POSTGRES_RETENTION_DAYS` is set), authority-event retention, and execution-lease reaping, in that fixed order, each bounded to 1000 rows per step.
+How often, in milliseconds, the replica holding the maintenance lease runs one bounded pass of the singleton housekeeping jobs: JWT revocation cleanup, rate-limit idle sweep, pending-login prune, admin session prune, stale member sweep, PostgreSQL audit retention (when `AUDIT_POSTGRES_RETENTION_DAYS` is set), authority-event retention, and execution-lease reaping, in that fixed order, each bounded to 1000 rows per step.
 
 A replica that does not hold the lease retries it with a jittered backoff of a quarter of this interval plus or minus up to an eighth, the offset fixed by its instance ID, so a leader's crash is followed by one staggered takeover rather than a stampede.
 
@@ -1829,7 +1829,7 @@ Format and validation: an integer day count of at most `36500`; `0` is treated a
 
 ### READINESS_PROBE_CACHE_MS
 
-How long, in milliseconds, `/readyz` reuses one authority observation (issue #241, PR 14). In cluster mode the readiness chain consults the deployment's database with a single bounded read -- is this session writable, and how many migrations does the ledger carry -- which answers the `storage_unavailable` and `schema_incompatible` reasons. That one read is cached for this window and shared by every concurrent probe, so however often an orchestrator probes and however many replicas it probes, each replica costs the database at most one check per window.
+How long, in milliseconds, `/readyz` reuses one authority observation. In cluster mode the readiness chain consults the deployment's database with a single bounded read -- is this session writable, and how many migrations does the ledger carry -- which answers the `storage_unavailable` and `schema_incompatible` reasons. That one read is cached for this window and shared by every concurrent probe, so however often an orchestrator probes and however many replicas it probes, each replica costs the database at most one check per window.
 
 The other reasons (`starting`, `draining`, `contract_fenced`, `config_fingerprint_mismatch`, `instance_lease_invalid`, `security_revision_not_compiled`, `required_upstream_unavailable`) read process-local state and are re-evaluated on every probe regardless of this setting. `0` consults the authority on every probe.
 
@@ -1839,7 +1839,7 @@ Format and validation: must be a whole number of milliseconds of at most `60000`
 
 ### CLUSTER_STATUS_EXPOSE_HOSTNAMES
 
-Whether the cluster status API may report this replica's own hostname (issue #241, PR 14). When `true`, `local.hostname` on `GET /v1{ADMIN_PREFIX}/cluster` carries the value of `HOSTNAME` (or `COMPUTERNAME` on Windows), read once at startup; when `false`, the field is `null`. It is only ever *this* process's hostname -- no membership column holds another replica's, so `GET /v1{ADMIN_PREFIX}/cluster/replicas` has none to report at any setting.
+Whether the cluster status API may report this replica's own hostname. When `true`, `local.hostname` on `GET /v1{ADMIN_PREFIX}/cluster` carries the value of `HOSTNAME` (or `COMPUTERNAME` on Windows), read once at startup; when `false`, the field is `null`. It is only ever *this* process's hostname -- no membership column holds another replica's, so `GET /v1{ADMIN_PREFIX}/cluster/replicas` has none to report at any setting.
 
 Turn it on when operators need to map a roster UUID onto a pod or a host; leave it off and nothing else on that surface changes. Everything else in these responses is a number, a UUID, or a string recognized against a fixed shape, so a hostname is the one piece of deployment topology an operator has to ask for rather than receive by default.
 
@@ -1851,7 +1851,7 @@ Format and validation: must be `true` or `false`. Honoured in both modes -- unli
 
 ### AUTHORITY_EVIDENCE_DURABILITY
 
-Whether the gateway refuses an authority change it cannot evidence instead of performing it (issue #425, PR 4; see [Required-durability mode](authority-evidence.md#required-durability-mode)). It is read in both modes, like the sink and key settings below; only the journal's capacity and retention are cluster-only.
+Whether the gateway refuses an authority change it cannot evidence instead of performing it (see [Required-durability mode](authority-evidence.md#required-durability-mode)). It is read in both modes, like the sink and key settings below; only the journal's capacity and retention are cluster-only.
 
 Default: `best_effort`
 
@@ -1879,7 +1879,7 @@ The limits that remain are listed under [Remaining limits](authority-evidence.md
 
 ### AUTHORITY_EVENT_SINK
 
-Where the authority-event dispatcher delivers committed authority evidence (issue #425, PR 3; see [Durable delivery](authority-evidence.md#durable-delivery)). In cluster mode every committed Connection create, replace (with its credential binding change, when it has one) and delete, service-token issue, rotate or revoke, effective JWT revoke, admin session grant and withdrawal, and (since migration 32) policy, tools and stored policy test suite commit and managed catalog publication is journaled in `greengateway.authority_event_journal` in its own transaction, whatever this setting says.
+Where the authority-event dispatcher delivers committed authority evidence (see [Durable delivery](authority-evidence.md#durable-delivery)). In cluster mode every committed Connection create, replace (with its credential binding change, when it has one) and delete, service-token issue, rotate or revoke, effective JWT revoke, admin session grant and withdrawal, and (since migration 32) policy, tools and stored policy test suite commit and managed catalog publication is journaled in `greengateway.authority_event_journal` in its own transaction, whatever this setting says.
 
 With a sink configured, one replica at a time -- whichever holds the `authority-event-dispatcher` execution lease -- reads the journal after its durable cursor in batches of at most 100, by default projects each row into an `authority_event_delivery.v1` record ([schema](schemas/authority_event_delivery.v1.schema.json)) whose actor and resource are keyed safe references, hands the batch to the sink, and advances the cursor only after the sink accepted it.
 

@@ -1,6 +1,6 @@
 # Standalone configuration revision ledger
 
-Status: alpha (issue #242; [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md#ledger-mode-standalone)).
+Status: alpha ([ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md#ledger-mode-standalone)).
 
 The revision ledger records every configuration bundle a standalone deployment
 applies: an append-only, hash-chained history of immutable revisions in one

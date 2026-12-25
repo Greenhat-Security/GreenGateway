@@ -11,6 +11,7 @@ New here? Run the [quick start](../README.md#quick-start), then follow **Get sta
 | [Protect your API](protect-an-api.md) | The gateway in front of one of your APIs, with your sign-in, in an afternoon |
 | [Your first sign-in token](first-token.md) | Into the admin UI |
 | [Writing a policy](policy.md) | Roles, routes and rules, and which one decides |
+| [Run it in staging](staging.md) | The five alerts to set, what a `503` means, and how to get back in |
 | [MCP for agent developers](mcp-for-agents.md) | An agent that lists and calls tools, and knows every way it can be refused |
 
 ## I am a…
@@ -19,7 +20,7 @@ New here? Run the [quick start](../README.md#quick-start), then follow **Get sta
 - **Security engineer:** [security guide](security-guide.md), [security inventory](security-inventory.md), [writing a policy](policy.md), [Policy Studio](policy-studio-guide.md)
 - **Analyst or SOC:** [audit log and SIEM](audit-and-siem.md), [alerts and first response](deployment/operational-alerts.md)
 - **Compliance lead:** [compliance guide](compliance.md), [policy evidence packages](policy-evidence.md)
-- **Platform engineer:** [choose a deployment](#choose-a-deployment), [settings](configuration.md), [`ggctl`](ggctl.md)
+- **Platform engineer:** [run it in staging](staging.md), [choose a deployment](#choose-a-deployment), [settings](configuration.md), [`ggctl`](ggctl.md)
 - **Agent developer:** [MCP for agent developers](mcp-for-agents.md), [MCP client setup](mcp-clients.md)
 
 ## Choose a deployment
@@ -56,4 +57,4 @@ You can start on one host and [move to a cluster](deployment/cutover.md) later.
 
 ## How it is built
 
-For contributors: [architecture](architecture.md) · [decision records](adr/README.md) · [application modules](architecture/application-modules.md) · [cluster state model](architecture/ha-state-model.md) · [security test coverage](testing/security-coverage.md) · [releasing](RELEASING.md)
+For contributors: [architecture](architecture.md) · [decision records](adr/README.md) · [application modules](architecture/application-modules.md) · [cluster state model](architecture/ha-state-model.md) · [security test coverage](testing/security-coverage.md) · [alert acceptance](testing/issue-440-acceptance.md) · [releasing](RELEASING.md)

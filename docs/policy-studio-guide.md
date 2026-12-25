@@ -1,6 +1,6 @@
 # Policy Studio operator guide
 
-This guide is a status view of main. It walks through the Policy Studio in
+This guide walks through the Policy Studio in
 the admin UI in the order an operator uses it, from a draft to a published
 policy version, and for each step links the page that defines its
 permissions, settings and limits instead of restating them. It covers both
@@ -249,13 +249,13 @@ plane](deployment/postgres.md#the-policy-control-plane).
 
 What the Studio keeps, shows and leaves out, and for how long, is in the
 privacy document; what is enforced against each threat of ADR-0004 is in
-the threat summary; and which tests check each of issue #243's required
-verifications is in the verification ledger. The Studio keeps cases,
+the threat summary; and which tests check each required
+verification is in the verification ledger. The Studio keeps cases,
 results and stored-package lists in page memory, not in browser storage or
 URLs.
 
 Needs: [Policy Studio privacy](policy-studio-privacy.md), [Policy Studio
-threat summary](policy-studio-threats.md), [Issue #243 verification
+threat summary](policy-studio-threats.md), [verification
 ledger](testing/issue-243-verification.md).
 
 **Verified by:** `admin-ui/tests/policy-studio-live.spec.ts#keeps hypothetical callers, cases and results out of URLs and browser storage`; `admin-ui/src/views/PolicyStudioWorkbench.test.tsx#keeps stored packages out of browser storage`

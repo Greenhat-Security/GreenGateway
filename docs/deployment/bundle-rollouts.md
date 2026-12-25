@@ -1,6 +1,6 @@
 # Deploying, changing and rolling back a bundle
 
-Status: alpha (issue #242). This guide runs a gateway from a [configuration bundle](../configuration-bundles.md) on Docker Compose or Kubernetes with the files [`ggctl deploy render`](../ggctl.md#deploy-render) writes. For Cloudflare, which mounts no bundle, see [the Cloudflare guide](cloudflare.md). For a gateway configured by its environment, see [the Compose operating notes](compose-operating-notes.md) and [deploy/kubernetes](../../deploy/kubernetes/README.md).
+Status: alpha. This guide runs a gateway from a [configuration bundle](../configuration-bundles.md) on Docker Compose or Kubernetes with the files [`ggctl deploy render`](../ggctl.md#deploy-render) writes. For Cloudflare, which mounts no bundle, see [the Cloudflare guide](cloudflare.md). For a gateway configured by its environment, see [the Compose operating notes](compose-operating-notes.md) and [deploy/kubernetes](../../deploy/kubernetes/README.md).
 
 ## Before the first deployment
 

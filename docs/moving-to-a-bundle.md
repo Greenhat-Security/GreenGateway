@@ -1,6 +1,6 @@
 # Moving from environment variables to a bundle
 
-Status: alpha (issue #242). A gateway configured by environment variables keeps working, and nothing rewrites its configuration. This guide is for moving one to a [configuration bundle](configuration-bundles.md), which can be reviewed, compared and rolled back as a unit.
+Status: alpha. A gateway configured by environment variables keeps working, and nothing rewrites its configuration. This guide is for moving one to a [configuration bundle](configuration-bundles.md), which can be reviewed, compared and rolled back as a unit.
 
 ## 1. Get the bundle
 

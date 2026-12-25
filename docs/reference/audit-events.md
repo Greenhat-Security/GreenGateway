@@ -37,6 +37,8 @@ When the request comes from a tool, a denial also has `tool_name` and `invocatio
 | `request_host` | The host the caller asked for |
 | `auth_outcome`, `auth_reason` | Whether the caller was identified, and why not |
 | `policy_decision`, `policy_reason`, `matched_rule_id` | What the policy decided, and by which rule |
+| `rate_limited` | `true` when the gateway's rate limiter refused the request. `policy_reason` is then `rate_limited`, and `actor` is `null`, because the limiter runs before sign-in. After 2.0.0-rc.3 |
+| `client_request_id` | The `X-Request-Id` the caller sent, if it sent one valid value. It is not unique and proves nothing about the caller. After 2.0.0-rc.3 |
 | `path_prefix`, `permission` | The route that matched |
 | `policy_decision_facts` | The same decision in detail, for tools that replay it |
 | `upstream_route_id`, `upstream_pool_id`, `upstream_endpoint_id`, `upstream_origin` | Which API it went to |
@@ -62,7 +64,7 @@ A tool call makes more than one of these events with the same `request_id`: one 
 | Event | Fields |
 | --- | --- |
 | `policy.changed` | `changed_sections`: such as `["rules"]`. `diff_summary`: what was done, with the `rule_id`. `before` and `after`: how many entries each section had. `risks`: warnings about the new policy. `approval`: `approval_id`, `requested_by` and `approved_by`, when a second person approved it |
-| `policy.file_reloaded` | `policy_file`, `trigger`, `outcome`, `previous_etag`, `etag`, `policy_id`, `default_action`, and the number of `roles`, `routes` and `rules` |
+| `policy.file_reloaded` | `policy_file`, `trigger`, `outcome`, `previous_etag`, `etag`, `policy_id`, `default_action`, and the number of `roles`, `routes` and `rules`. After 2.0.0-rc.3 also `previous_default_action`, `previous_roles`, `previous_routes` and `previous_rules` |
 | `policy.file_reload_failed` | `policy_file`, `trigger`, `outcome`, `reason` |
 | `policy.approval_requested`, `policy.approval_approved`, `policy.approval_rejected`, `policy.approval_withdrawn` | `approval_id`, `action`: such as `rule_deleted`. `requested_by`, `base_etag`, `candidate_etag` |
 

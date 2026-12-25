@@ -6,7 +6,7 @@ hypothetical caller where the lane has one, and the decision you expect.
 `POST /v1{ADMIN_PREFIX}/policy/tests/runs` runs a suite against the active
 policy, against a candidate you send with it, or against one of your
 server-side drafts or a version of the policy history, and answers JSON, SARIF
-2.1.0 or JUnit XML (issue #243, slice 11; isolated rate sequences and egress
+2.1.0 or JUnit XML (isolated rate sequences and egress
 cases in slice 12). A deployment can also keep one suite beside its policy, as
 a versioned resource with a strong ETag (`GET`/`PUT
 /v1{ADMIN_PREFIX}/policy/tests`), and a run or an
@@ -402,7 +402,7 @@ What the gate does not cover:
   `gateway import-standalone` are not publications through the API and are
   not gated: whoever can write the policy file or run the import is trusted
   with the policy.
-- Bundle activation (#242) has no runtime path in this build: nothing opens a
+- Bundle activation has no runtime path in this build: nothing opens a
   revision ledger or selects a bundle at startup, so there is no activation
   there to gate yet.
 
@@ -586,8 +586,7 @@ Diagnostic codes: `invalid_type`, `missing_field`, `unknown_field`,
   [the policy admin API](reference/policy-api.md#checking-a-policy)): its
   `components`, `complete`, `unavailable` when a component could not be read,
   and `digest`.
-- `resource_freshness` is `{"status", "reasons"}`, the form suggestions use
-  (#835). After the run the gateway reads the snapshot again and names a
+- `resource_freshness` is `{"status", "reasons"}`, the form suggestions use. After the run the gateway reads the snapshot again and names a
   reason for each component that differs, in this order:
   `gateway_build_changed`, `evaluator_changed`, `configuration_changed`,
   `egress_changed`, `tools_changed`, `connections_changed`; then

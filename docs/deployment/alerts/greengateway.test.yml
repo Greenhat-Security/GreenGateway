@@ -1854,3 +1854,52 @@ tests:
               summary: 'Standalone authority-event delivery steps keep failing'
               runbook_url: 'https://github.com/Greenhat-Security/GreenGateway/blob/main/docs/deployment/operational-alerts.md#standalone-authority-event-delivery'
       - {eval_time: 20m, alertname: GreenGatewayStandaloneAuthorityEventDeliveryFailures, exp_alerts: []}
+
+  # gateway-1 loses a required upstream from 2m to 8m. gateway-2 is refused by /readyz only
+  # while it starts, until 5m, which the startup rule covers.
+  - name: 'a running gateway that readyz refuses alerts and recovers; startup does not'
+    interval: 30s
+    input_series:
+      - *series_up_gateway_1_standalone
+      - series: 'greengateway_gateway_ready{job="greengateway",instance="gateway-1",deployment_mode="standalone"}'
+        values: '1+0x40'
+      - series: 'greengateway_readyz_ready{job="greengateway",instance="gateway-1",deployment_mode="standalone"}'
+        values: '1+0x3 0+0x11 1+0x24'
+      - series: 'up{job="greengateway",instance="gateway-2",deployment_mode="standalone"}'
+        values: '1+0x40'
+      - series: 'greengateway_gateway_ready{job="greengateway",instance="gateway-2",deployment_mode="standalone"}'
+        values: '0+0x9 1+0x30'
+      - series: 'greengateway_readyz_ready{job="greengateway",instance="gateway-2",deployment_mode="standalone"}'
+        values: '0+0x9 1+0x30'
+    alert_rule_test:
+      - {eval_time: 3m30s, alertname: GreenGatewayNotReady, exp_alerts: []}
+      - eval_time: 4m
+        alertname: GreenGatewayNotReady
+        exp_alerts:
+          - exp_labels: {job: 'greengateway', instance: 'gateway-1', deployment_mode: 'standalone', severity: 'critical', owner: 'gateway-operations'}
+            exp_annotations:
+              summary: 'Gateway is running but /readyz refuses traffic'
+              runbook_url: 'https://github.com/Greenhat-Security/GreenGateway/blob/main/docs/deployment/operational-alerts.md#not-ready-and-server-errors'
+      - {eval_time: 8m, alertname: GreenGatewayNotReady, exp_alerts: []}
+
+  # gateway-1 answers 100 requests a minute, and 10 of them fail from 5m to 15m. gateway-2 fails
+  # every request but answers only two a minute.
+  - name: 'a server error rate alerts and recovers; a quiet gateway does not'
+    interval: 30s
+    input_series:
+      - series: 'greengateway_http_responses_total{job="greengateway",instance="gateway-1",deployment_mode="standalone",method="GET",status_class="2xx"}'
+        values: '0+45x60'
+      - series: 'greengateway_http_responses_total{job="greengateway",instance="gateway-1",deployment_mode="standalone",method="GET",status_class="5xx"}'
+        values: '0+0x10 5+5x19 100+0x30'
+      - series: 'greengateway_http_responses_total{job="greengateway",instance="gateway-2",deployment_mode="standalone",method="GET",status_class="5xx"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: GreenGatewayServerErrors, exp_alerts: []}
+      - eval_time: 14m
+        alertname: GreenGatewayServerErrors
+        exp_alerts:
+          - exp_labels: {job: 'greengateway', instance: 'gateway-1', deployment_mode: 'standalone', severity: 'warning', owner: 'gateway-operations'}
+            exp_annotations:
+              summary: 'More than 5% of responses are server errors'
+              runbook_url: 'https://github.com/Greenhat-Security/GreenGateway/blob/main/docs/deployment/operational-alerts.md#not-ready-and-server-errors'
+      - {eval_time: 25m, alertname: GreenGatewayServerErrors, exp_alerts: []}
