@@ -124,7 +124,10 @@ metadata is included in every passing report.
 
 1. Update the lockfile with the pinned compiler, keeping the full workspace and
    shipped features represented. Do not edit lock checksums manually.
-2. Run the policy checker. Review new sources, license expressions and duplicate
+2. Run `python scripts/third_party_licenses.py write` and commit any change to
+   [`THIRD_PARTY_LICENSES.md`](../../THIRD_PARTY_LICENSES.md). CI refuses a list
+   that is out of date.
+   Run the policy checker. Review new sources, license expressions and duplicate
    groups. A newly banned TLS stack requires an architecture decision, not a
    routine exception. Registry/Git origins remain closed by default.
 3. For unavoidable duplicate changes, inspect `cargo tree --locked --all-features

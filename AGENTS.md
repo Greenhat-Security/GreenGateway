@@ -4,7 +4,7 @@
 
 This is the orientation doc for anyone, human or AI agent, picking up an issue in this repository.
 
-[`CLAUDE.md`](CLAUDE.md) is its companion, not a competitor: this file stays canonical for conventions, commands, and guardrails, and `CLAUDE.md` adds what this file leaves out — the workspace shape including the `admin-ui` build coupling, the nine ADRs (one still proposed), and the `.env.example` drift test. Keep the two in step; when one changes a fact the other repeats, change both in the same commit.
+[`CLAUDE.md`](CLAUDE.md) is its companion, not a competitor: this file stays canonical for conventions, commands, and guardrails, and `CLAUDE.md` adds what this file leaves out — the workspace shape including the `admin-ui` build coupling, the ten ADRs (one still proposed), and the `.env.example` drift test. Keep the two in step; when one changes a fact the other repeats, change both in the same commit.
 
 ## Project Summary
 
@@ -34,6 +34,7 @@ RUSTFLAGS="-D warnings" cargo test --workspace --locked
 python scripts/transport_guard.py check
 python scripts/cargo_policy.py install   # `check` execs the pinned cargo-deny directly
 python scripts/cargo_policy.py check
+python scripts/third_party_licenses.py check   # `write` updates the list
 ```
 
 Five things about this repository surprise people, human and agent alike, and each costs a red CI run to discover.
