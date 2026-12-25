@@ -1,14 +1,66 @@
 # Tools file
 
-What a [`TOOLS_FILE`](../configuration.md#tools_file) entry holds, how a call reaches its upstream, and the tool inventory. To define your first tool, read [MCP for agent developers](../mcp-for-agents.md).
+[`TOOLS_FILE`](../configuration.md#tools_file) turns calls to your HTTP API into MCP tools. Each entry says what the tool is called, which arguments it takes, and which request to send. To define your first tool, read [MCP for agent developers](../mcp-for-agents.md).
+
+## At a glance
+
+A tool that refunds an order. `order_id` goes into the path, `notify` into the query, and `amount_cents` into the JSON body:
+
+```json
+{
+  "schema_version": "0.1.0",
+  "tools": [
+    {
+      "name": "refund_order",
+      "description": "Refund one order.",
+      "input_json_schema": {
+        "type": "object",
+        "required": ["order_id", "amount_cents"],
+        "properties": {
+          "order_id": { "type": "string" },
+          "amount_cents": { "type": "integer", "minimum": 1 },
+          "notify": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      },
+      "upstream": {
+        "method": "POST",
+        "path_template": "/orders/{order_id}/refunds",
+        "query_params": [{ "arg_name": "notify", "query_name": "notify" }],
+        "body": { "mode": "body_args_json" }
+      }
+    }
+  ]
+}
+```
+
+| Field | What it holds |
+| --- | --- |
+| `name` | The name agents call and the policy uses. Unique in the file. Required |
+| `description` | What the agent reads to decide when to use the tool. Required |
+| `title` | A display name |
+| `input_json_schema` | A JSON Schema of the arguments. The gateway refuses a call that does not fit it. Required |
+| `upstream.method` | The HTTP method. Required |
+| `upstream.path_template` | The path, with each argument as `{name}`. Required |
+| `upstream.query_params` | Arguments to send in the query |
+| `upstream.body.mode` | `body_args_json` sends the arguments that are not in the path or query. `whole_args_json` sends all of them. Without `body`, no body is sent |
+| `annotations` | Hints for the MCP client, such as `readOnlyHint`. They grant nothing |
+| `target`, `source` | Send the call through a [Connection](#calling-through-a-connection) |
+| `composite`, `visibility`, `transform`, `enum_bindings` | Several calls in one tool, hidden tools, reshaped responses and live lists of values. See the [schema](../schemas/tools.v0.schema.json) |
+
+A tool in this file is not available to anyone until the [policy](../policy.md) names it under `tools`:
+
+```json
+"tools": { "refund_order": { "allowed_roles": ["support"], "timeout_ms": 10000, "max_concurrent": 4 } }
+```
 
 ## Upstream and roles
 
-Every tool in the file, and every tool registered from a pasted OpenAPI document, calls the one upstream `UPSTREAM_URL` names: the gateway refuses to start with `TOOLS_FILE` set and `UPSTREAM_URL` unset, and `UPSTREAM_URL` cannot be combined with `UPSTREAM_ROUTES`. An OpenAPI document's `servers` list is not read. Tools that call a different service, or several services beside proxied routes, are registered through a managed Connection, which carries its own address.
-
-This is deliberately separate from `POLICY_FILE`. `TOOLS_FILE` defines what a tool is and how the generic executor maps arguments onto an upstream HTTP request. The RBAC policy's `tools` section controls whether a configured tool may run, which roles may invoke it through `allowed_roles`, which identity boundaries may invoke it through `issuers` and `auth_methods`, and its runtime timeout and concurrency limits. Non-empty dimensions are combined with AND semantics. Empty or omitted `allowed_roles`, `issuers`, or `auth_methods` means that dimension is unconstrained beyond `enabled`.
-
-`allowed_roles` matching is exact-string and case-sensitive, consistent with role matching elsewhere in the RBAC system. If your identity provider's role claims don't match your policy file's casing exactly (e.g. an IdP emitting `Admin` against a policy file expecting `admin`), the mismatch will silently deny access rather than error — double-check casing when a tool call is unexpectedly rejected by role policy.
+- **One API.** Every tool here, and every tool made from a pasted OpenAPI document, calls the address in `UPSTREAM_URL`. The gateway does not start with `TOOLS_FILE` set and `UPSTREAM_URL` unset, and `UPSTREAM_URL` can't be combined with `UPSTREAM_ROUTES`. The `servers` list of an OpenAPI document is not read.
+- **Several APIs.** Use a [Connection](#calling-through-a-connection) for each. It carries its own address and credential.
+- **Who may call.** The policy can limit a tool by role (`allowed_roles`), identity provider (`issuers`) and way of signing in (`auth_methods`). A caller must pass every list that is not empty. An empty list, or none, allows everyone who can reach `/mcp`.
+- **Case matters.** `Admin` from your identity provider is not `admin` in the policy. The call is refused, without an error that points at the spelling.
+- **Limits.** A call may take 30 seconds and 8 may run at once, unless the policy sets `timeout_ms` and `max_concurrent`.
 
 ## Calling through a Connection
 

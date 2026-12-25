@@ -30,6 +30,17 @@ This is a merge example, not a complete secret or replacement route table. Unkno
 
 Only canonical lowercase UUID paths and the exact methods select the larger limits; query strings and alternative encodings do not. The upload budget applies before declared-body admission and during actual buffered reads, including requests without a length. Export buffering fails before successful headers or attachment bytes leave Gateway. Gateway does not inspect ZIP contents: the application's uncompressed-size check is required. Binary response bytes, Content-Disposition, Content-Type, private cache policy, CSP, nosniff and integrity-hash headers survive the ordinary hop-by-hop header filter.
 
+## The body limit profile
+
+`body_limit_profile` is absent by default. The only supported value, `"greenpm_research_v1"`, enables two fixed research-operation budgets on the cookie-session route with ID `greenpm-owned`, prefix `/api/greenpm-owned` and exact HTTPS origin `https://greenpm-api.fly.dev`. Startup rejects another identity, prefix, origin, or transport; all existing cookie-session authentication/CSRF/buffered-HTTP requirements remain mandatory. This deliberately application-bound profile is not a general path or numeric override.
+
+- Exact `POST /api/greenpm-owned/tasks/{canonical-lowercase-uuid}/research/evidence`: `1572864` request bytes, enforced both by raw `Content-Length` admission and by actual buffered/egress reads. The JSON content-type gate remains in place.
+- Exact `GET /api/greenpm-owned/projects/{canonical-lowercase-uuid}/research/export`: `23068672` response bytes. The gateway buffers the bounded archive under the ordinary deadline/cancellation before releasing success headers; overflow or body errors return `502`, and timeout returns `504`.
+
+Query strings, encoded path segments/separators, uppercase or malformed UUIDs, additional segments and other methods do not select the profile. Other requests and responses, including artifact downloads, keep their configured global bounds (defaults: 1 MiB requests, 5 MiB responses). The profile does not change routing, authorize any operation, remove destination validation, follow redirects, or disable audit. GreenPM independently enforces 1 MiB decoded artifacts and 20 MiB uncompressed archive contents.
+
+Research exports have a dedicated one-buffer admission budget per Gateway process, independent of ordinary route concurrency. Busy exports return `503` with `Retry-After: 5` before any body/origin work. The permit remains held through downstream completion, cancellation, deadline or shutdown; retained archive chunks are independent allocations of at most 64 KiB. Enabling the profile changes the HA static-config fingerprint, so replicas cannot silently disagree on the limits. A fleet of N replicas permits at most N such buffers; apply the same profile consistently.
+
 ## Exact policy addition
 
 The [seven-rule fragment](../examples/greenpm-research-rules.json) adds nine method/path pairs. Merge those rules immediately before `greenpm-owned-deny-other-operations` in the active policy. Preserve all existing rules, order and other policy sections. Each allow requires the `greenpm-owned` dispatch and `provider:greenhat-session` / `session_cookie` principal boundary. The fragment does not grant project membership or review permission; the API continues to enforce those.

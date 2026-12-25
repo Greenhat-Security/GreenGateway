@@ -1,6 +1,67 @@
 # Upstream routes
 
-Every option of an [`UPSTREAM_ROUTES`](../configuration.md#upstream_routes) entry.
+An upstream route sends requests for one path, one host name, or both, to one of your services. [`UPSTREAM_ROUTES`](../configuration.md#upstream_routes) holds them as a JSON list. This page describes every field. If you have only one service, `UPSTREAM_URL` is enough and you need none of this.
+
+## At a glance
+
+Two services behind one gateway, the second with two servers, a health check and retries:
+
+```json
+[
+  {
+    "path_prefix": "/orders",
+    "upstream_url": "https://orders.internal.example"
+  },
+  {
+    "id": "billing",
+    "path_prefix": "/billing",
+    "upstreams": [
+      { "id": "billing-a", "url": "https://billing-a.internal.example" },
+      { "id": "billing-b", "url": "https://billing-b.internal.example" }
+    ],
+    "health_check": { "path": "/ready" },
+    "retry": { "max_attempts": 2 }
+  }
+]
+```
+
+The gateway keeps the whole path, so `/orders/42` reaches `https://orders.internal.example/orders/42`. A route only says where a request goes. The [policy](../policy.md) still decides who may send it.
+
+**Which requests.** Set at least one:
+
+| Field | Matches |
+| --- | --- |
+| `path_prefix` | The path and everything below it. `/api` matches `/api/users`, not `/apiary`. The longest prefix wins |
+| `host` | One host name, without a port. It needs a policy route with the same name in `hosts`. See [how a route is matched](#how-a-route-is-matched) |
+
+**Where to.** Set exactly one:
+
+| Field | Use it for |
+| --- | --- |
+| `upstream_url` | One server, no options to tune |
+| `upstreams` | One or more servers, and everything marked "pool" below |
+| `connection_id` | A [Connection](../connections/admin-guide.md), when the gateway must add an API key or token |
+
+**Options.** All are optional:
+
+| Field | What it does | Pool only |
+| --- | --- | --- |
+| `id` | Names the route in logs and rules. Required with `upstreams` and `connection_id` | |
+| `timeout_ms`, `connect_timeout_ms`, `response_idle_timeout_ms` | [Time limits](#other-route-fields) | |
+| `add_request_headers`, `strip_request_headers` | [Headers](#headers-and-credentials) to add or remove | |
+| `tls_ca_bundle_path` | Trust a [private certificate authority](#tls-to-the-upstream) | |
+| `openapi_spec_path` | [Compare traffic](#openapi-documents) with your API's OpenAPI document | |
+| `request_body` | [Stream uploads](#request-bodies) instead of holding them in memory | |
+| `sse` | [Long event streams](#server-sent-events) | |
+| `load_balancing`, `limits` | [Share of traffic](#load-balancing-and-limits) per server, and how many requests at once | |
+| `health_check` | [Stop using a server that is down](#health-checks). Without it, a dead server keeps getting requests | |
+| `retry` | [Try again](#retries) on another server. Only for `GET`, `HEAD` and `OPTIONS` | Yes |
+| `circuit_breaker` | [Pause a failing server](#circuit-breaker) | Yes |
+| `websocket`, `grpc` | [WebSocket](#websocket) and [gRPC](#grpc) | Yes |
+| `forward_cookie_session` | [Pass the browser session on](../deployment/greenpm-session-transition.md) to one trusted application | |
+| `body_limit_profile` | Larger limits built for [one application](../deployment/greenpm-research-evidence.md#the-body-limit-profile). Leave it unset | |
+
+The rest of this page gives the exact rules, limits and defaults.
 
 ## Where a route sends traffic
 
@@ -68,17 +129,6 @@ The optional SSE fields are:
 Unlimited duration or bytes does not remove the other resource bounds: the effective `response_idle_timeout_ms` remains finite and is reset by every received chunk, including SSE keepalives, while `limits.max_in_flight` continues to bound concurrent streams. Backpressure is demand-driven with at most one response chunk in hand. Dropping the client response cancels upstream work and releases admission; shutdown drains an existing SSE stream until the process deadline and then records a `shutdown` terminal outcome.
 
 Every non-empty ordinary response stream and every SSE response emits a payload-free `upstream.stream_terminated` audit event after completion. Outcomes are bounded categories: `completed`, `client_cancelled`, `shutdown`, `upstream_error`, `size_limit`, `idle_timeout`, `duration_limit`, or `request_timeout`. The event includes only the request envelope, stable pool/endpoint IDs, response status, bytes received and handed downstream, time to headers/first byte, total duration, and attempt count. SSE contents, paths, URLs, resolved addresses, and raw transport errors are never captured. The initial HTTP observation sets `upstream_stream_terminal_pending:true` until this correlated terminal event provides the final result.
-
-## Fixed body limit profile
-
-`body_limit_profile` is absent by default. The only supported value, `"greenpm_research_v1"`, enables two fixed research-operation budgets on the cookie-session route with ID `greenpm-owned`, prefix `/api/greenpm-owned` and exact HTTPS origin `https://greenpm-api.fly.dev`. Startup rejects another identity, prefix, origin, or transport; all existing cookie-session authentication/CSRF/buffered-HTTP requirements remain mandatory. This deliberately application-bound profile is not a general path or numeric override.
-
-- Exact `POST /api/greenpm-owned/tasks/{canonical-lowercase-uuid}/research/evidence`: `1572864` request bytes, enforced both by raw `Content-Length` admission and by actual buffered/egress reads. The JSON content-type gate remains in place.
-- Exact `GET /api/greenpm-owned/projects/{canonical-lowercase-uuid}/research/export`: `23068672` response bytes. The gateway buffers the bounded archive under the ordinary deadline/cancellation before releasing success headers; overflow or body errors return `502`, and timeout returns `504`.
-
-Query strings, encoded path segments/separators, uppercase or malformed UUIDs, additional segments and other methods do not select the profile. Other requests and responses, including artifact downloads, keep their configured global bounds (defaults: 1 MiB requests, 5 MiB responses). The profile does not change routing, authorize any operation, remove destination validation, follow redirects, or disable audit. GreenPM independently enforces 1 MiB decoded artifacts and 20 MiB uncompressed archive contents. See the [research rollout guide](../deployment/greenpm-research-evidence.md) for exact policy and activation order.
-
-Research exports have a dedicated one-buffer admission budget per Gateway process, independent of ordinary route concurrency. Busy exports return `503` with `Retry-After: 5` before any body/origin work. The permit remains held through downstream completion, cancellation, deadline or shutdown; retained archive chunks are independent allocations of at most 64 KiB. Enabling the profile changes the HA static-config fingerprint, so replicas cannot silently disagree on the limits. A fleet of N replicas permits at most N such buffers; apply the same profile consistently.
 
 ## WebSocket
 

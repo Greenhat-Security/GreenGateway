@@ -63,4 +63,4 @@ An export stops at 20,000 events and says so when there are more. For more, narr
 - **Tamper evidence.** The audit log is not signed or chained. That is why you ship it elsewhere.
 - **Who holds which role.** Your identity provider knows. Review access there.
 - **People with two accounts.** Someone with accounts at two of your identity providers counts as two people for approval.
-- **A service level or support contract.** The project is [pre-GA](../README.md#project-status).
+- **A service level or support contract.** Version 2.0 is a [release candidate](../README.md#project-status).

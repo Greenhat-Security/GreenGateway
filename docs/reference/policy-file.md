@@ -2,39 +2,94 @@
 
 Every member of the policy document. If you are writing your first policy, start with [Writing a policy](../policy.md).
 
+## At a glance
+
+| Member | What it holds | Details |
+| --- | --- | --- |
+| `schema_version` | `0.1.0`, or `1.0.0` for [policy v1](#policy-v1). Required | |
+| `id` | A name for the policy, for your records | |
+| `default_action` | `allow` or `deny`, when nothing matches. Set it to `deny` | |
+| `enforcement_mode` | `enforce`, or `shadow` to record what would be denied and forward it | |
+| `roles` | The permissions of each role | [Roles](#roles) |
+| `routes` | The permission each path needs | [Route rules](#route-rules) |
+| `rules` | Exceptions, checked before the routes | [Direct rules](#direct-rules) |
+| `tools` | Who may call each MCP tool, for how long and how many at once | [Tools file](tools-file.md#upstream-and-roles) |
+| `rate_limits` | Extra limits for some callers or paths | [Rate limits](#rate-limits) |
+| `egress` | Which hosts, networks and ports the gateway may call | [Schema](../schemas/policy.v0.schema.json) |
+| `identity_mappings` | Roles from verified facts, not only from the token's role claim. Policy v1 only | [Identity mappings](#identity-mappings-and-conditions) |
+
+The first match wins in `routes`, `rules` and `rate_limits`, so order matters. In a matcher such as `methods` or `issuers`, an empty list means "any".
+
 ## Policy v1
 
-**Policy v1** (`"schema_version": "1.0.0"`, issue #243; schema [`docs/schemas/policy.v1.schema.json`](../schemas/policy.v1.schema.json)) has exactly the semantics of the 0.x document with the same members: it authorizes the same requests the same way. What it adds is identity and strictness.
+Set `"schema_version": "1.0.0"` when you need identity mappings, rule conditions or [metadata](#metadata). The members you already use mean the same in both versions. Nothing moves your policy to v1 by itself; see [moving to policy v1](../policy-migration.md).
 
-Every direct rule, route, and rate override must carry an `id` of 1 to 64 ASCII letters, digits, `.`, `_`, or `-`, starting with a letter or digit, and ids are unique across `rules`, `routes`, and `rate_limits` together, so an element can be named after it is reordered. Every object accepts only the members the schema defines: an unknown member is an error, not a warning, at the top level and inside every element.
+Version 1 is stricter:
 
-No object may repeat a member name, no member may be `null` (a 0.x reader takes `null` as "omitted" for some members; v1 gives it no reading), the document may be at most 1 MiB, and every number must be finite with a magnitude of at most 9007199254740991, so the document has one RFC 8785 (JCS) canonical form. Only the exact string `1.0.0` selects v1; `1.0`, `1.0.1`, or `1.1.0` is rejected, not read as v1.
+- **Every rule, route and rate limit needs an `id`,** unique across all of them: 1 to 64 letters, digits, `.`, `_` or `-`, starting with a letter or digit.
+- **Unknown members are errors,** at every level. So are repeated members and `null`.
+- **Limits:** at most 1 MiB, and no number larger than 9007199254740991 either way.
+- **Only `1.0.0` selects it.** `1.0` or `1.1.0` is refused.
 
-A 0.x document is read exactly as before. It may not carry the `id` members v1 adds to routes and rate overrides, so it means the same thing to every gateway that accepts it, including releases that predate v1.
-
-Nothing rewrites a policy file from one format to the other: moving to v1 is an explicit step, an edit or a call to the [conversion endpoint](policy-api.md#converting-a-0x-policy), and a release that predates v1 refuses a v1 document outright. In cluster mode (`STATE_BACKEND=postgres`) replicas of this release read and write both formats: each advertises document formats `0..1` and the `policy_document_v1` capability on the roster. Committing a v1 document is the gated operation `policy.document_v1` (issue #243).
-
-Every policy write that would commit one -- `PUT /v1{ADMIN_PREFIX}/policy`, a rollback to a v1 revision, the rule-management routes over a v1 policy (bound shadow promotion included), policy draft publication, and discovery suggestion acceptance -- first asks the cluster's operation gate, and commits only while every live replica, draining ones included, advertises the capability and a document range reaching format 1.
-
-While a replica of an earlier release is live the write is refused with `409` and reason `capability_not_advertised`, nothing is written, and the refusal is audited as `cluster.operation_refused`; a roster that cannot be read refuses it with `503`. `POST /v1{ADMIN_PREFIX}/policy/validate` reports the same condition in advance as `document_format_unsupported_in_cluster`, which blocks only publication. Drafts, simulations and test runs take a v1 candidate in cluster mode as in standalone mode; only publication asks the roster.
-
-A rollback to a 0.x revision asks nothing of the roster and commits that revision exactly as it was stored, at its original ETag. An earlier release never reads a v1 document as anything else: a running replica of one stops compiling the active revision and answers `/readyz` with `security_revision_not_compiled`, and a starting one refuses to start, until a 0.x document is active again, so the first committed v1 document is a [rollback cutoff](../deployment/postgres.md#the-rollback-cutoff) for those releases.
-
-`gateway import-standalone` carries a v1 policy or policy history across only while no live replica of the target is one that cannot read format 1 ([the cutover](../deployment/cutover.md)).
+The [schema](../schemas/policy.v1.schema.json) lists every member. A 0.x document can't carry the v1 `id` members on routes and rate limits, so it means the same to every release that accepts it. For clusters and older releases, see [compatibility](#cluster-and-older-releases).
 
 ## Identity mappings and conditions
 
-**Identity mappings and rule conditions** (policy v1 only, issue #243; schema [`docs/schemas/policy.v1.schema.json`](../schemas/policy.v1.schema.json)). This release **enforces identity mappings** on every serving lane: the HTTP lane (direct shadow observations included), tool invocation admission, tool listing and inventory eligibility, the rendered-HTTP rules of local and OpenAPI tools, rate-override selection, and the management lane -- every admin permission check, `GET /v1{ADMIN_PREFIX}/capabilities`, the `X-GreenGateway-Policy-Write` header, and the scope check of service-token creation and rotation.
+Both need policy v1.
+
+- **An identity mapping** gives roles to callers by facts their identity provider vouched for, such as their organization. Once `identity_mappings` is present, even empty, roles come only from mappings, and the token's own role claim no longer counts by itself.
+- **A condition** narrows one rule, for example to an office network or a tool argument.
+
+This gives the `support` role to Example Corp's support staff, and denies them exports from outside the office network:
+
+```json
+{
+  "schema_version": "1.0.0",
+  "default_action": "deny",
+  "roles": {
+    "admin": { "permissions": ["*"] },
+    "support": { "permissions": ["orders:read"] }
+  },
+  "identity_mappings": [
+    {
+      "id": "administrators",
+      "issuer": "https://idp.example.com",
+      "claimed_roles": ["admin"],
+      "grant_roles": ["admin"]
+    },
+    {
+      "id": "example-corp-support",
+      "issuer": "https://idp.example.com",
+      "organizations": ["example-corp"],
+      "claimed_roles": ["support"],
+      "grant_roles": ["support"]
+    }
+  ],
+  "rules": [
+    {
+      "id": "exports-from-the-office",
+      "path": "/orders/export",
+      "principal": { "roles": ["support"] },
+      "conditions": { "not": { "source_network": { "cidrs": ["203.0.113.0/24"] } } },
+      "action": "deny"
+    }
+  ],
+  "routes": [
+    { "id": "admin", "path_prefix": "/v1/admin", "permission": "admin:console" },
+    { "id": "read-orders", "methods": ["GET"], "path_prefix": "/orders", "permission": "orders:read" }
+  ]
+}
+```
+
+The first mapping keeps the administrators in: the gateway refuses to publish a policy that nobody could change afterwards.
+
+When a fact a rule needs is unknown, the request is refused, never guessed.
+
+### Exact rules
+
+Identity mappings apply everywhere roles do: the HTTP lane (direct shadow observations included), tool invocation admission, tool listing and inventory eligibility, the rendered-HTTP rules of local and OpenAPI tools, rate-override selection, and the management lane -- every admin permission check, `GET /v1{ADMIN_PREFIX}/capabilities`, the `X-GreenGateway-Policy-Write` header, and the scope check of service-token creation and rotation.
 
 All of them resolve a principal's internal roles by the same mappings from the same facts, so one request is never judged by two role sets. It also **enforces every rule condition**: `organization`, `scope`, `claim`, `source_network`, `header`, `query` and `time_window` leaves on the HTTP lane and the tool lanes, and `tool_argument` leaves on tool invocation admission, decided only once the call's arguments have passed the tool's input schema (below).
-
-Earlier releases refused a document with a `tool_argument` leaf with `typed_matchers_not_enforced`, and before that every rule condition and identity mapping the same way; that code is gone, and such a document is accepted wherever another v1 document is, subject to the cross-resource check of its pointers (`condition_pointer_ineligible`).
-
-A 0.x document that sets either member is refused with `member_requires_v1`; earlier releases ignored a top-level `identity_mappings` member in a 0.x document with a warning, and this one refuses it rather than accept a document that asks for a mapping nothing applies.
-
-Cluster mode judges a v1 document exactly as standalone mode does (above): its replicas serve identity mappings and every rule condition on the same lanes, so mapped-role mode and rule conditions are available in both modes.
-
-Committing a document whose rules carry `conditions` in cluster mode is also the gated operation `policy.rule_conditions`, admitted only while every live replica advertises the `policy_rule_conditions` capability, and one whose conditions contain a `tool_argument` leaf is also `policy.tool_argument_conditions`, admitted only while every live replica also advertises `policy_tool_argument_conditions`, because a replica of an earlier release refuses such a document rather than serve it (see [PostgreSQL deployment](../deployment/postgres.md)).
 
 - `identity_mappings` is an ordered array. Present, even empty, it puts the policy in **mapped-role mode**: a principal then holds exactly the internal roles the mappings that apply to it grant, and its claimed roles (the provider's role claim, or a service token's scopes) are only attributes a mapping may test. Each mapping has an `id` (unique across `rules`, `routes`, `rate_limits` and `identity_mappings`), one required `issuer`, optional `auth_methods`, `subjects`, `organizations`, `claimed_roles` and `scopes` lists, and a required, non-empty `grant_roles` list whose every entry must be defined under `roles`.
 
@@ -210,3 +265,23 @@ When a policy is loaded, an authenticated request whose path the policy evaluato
 Authorization refuses exactly these requests with the same answer and reason, so the response is unchanged; what changed is that such a request no longer spends a matching entry's burst, and so is never answered `429` instead. A selection the evaluator cannot complete is refused the same way, with `policy_evaluation_incomplete`; it never lets a request pass unmetered.
 
 A policy installed while requests are in flight applies to the next request, with fresh buckets for its entries.
+
+## Cluster and older releases
+
+Nothing rewrites a policy file from one format to the other: moving to v1 is an explicit step, an edit or a call to the [conversion endpoint](policy-api.md#converting-a-0x-policy), and a release that predates v1 refuses a v1 document outright. In cluster mode (`STATE_BACKEND=postgres`) replicas of this release read and write both formats: each advertises document formats `0..1` and the `policy_document_v1` capability on the roster. Committing a v1 document is the gated operation `policy.document_v1` (issue #243).
+
+Every policy write that would commit one -- `PUT /v1{ADMIN_PREFIX}/policy`, a rollback to a v1 revision, the rule-management routes over a v1 policy (bound shadow promotion included), policy draft publication, and discovery suggestion acceptance -- first asks the cluster's operation gate, and commits only while every live replica, draining ones included, advertises the capability and a document range reaching format 1.
+
+While a replica of an earlier release is live the write is refused with `409` and reason `capability_not_advertised`, nothing is written, and the refusal is audited as `cluster.operation_refused`; a roster that cannot be read refuses it with `503`. `POST /v1{ADMIN_PREFIX}/policy/validate` reports the same condition in advance as `document_format_unsupported_in_cluster`, which blocks only publication. Drafts, simulations and test runs take a v1 candidate in cluster mode as in standalone mode; only publication asks the roster.
+
+A rollback to a 0.x revision asks nothing of the roster and commits that revision exactly as it was stored, at its original ETag. An earlier release never reads a v1 document as anything else: a running replica of one stops compiling the active revision and answers `/readyz` with `security_revision_not_compiled`, and a starting one refuses to start, until a 0.x document is active again, so the first committed v1 document is a [rollback cutoff](../deployment/postgres.md#the-rollback-cutoff) for those releases.
+
+`gateway import-standalone` carries a v1 policy or policy history across only while no live replica of the target is one that cannot read format 1 ([the cutover](../deployment/cutover.md)).
+
+Earlier releases refused a document with a `tool_argument` leaf with `typed_matchers_not_enforced`, and before that every rule condition and identity mapping the same way; that code is gone, and such a document is accepted wherever another v1 document is, subject to the cross-resource check of its pointers (`condition_pointer_ineligible`).
+
+A 0.x document that sets either member is refused with `member_requires_v1`; earlier releases ignored a top-level `identity_mappings` member in a 0.x document with a warning, and this one refuses it rather than accept a document that asks for a mapping nothing applies.
+
+Cluster mode judges a v1 document exactly as standalone mode does (above): its replicas serve identity mappings and every rule condition on the same lanes, so mapped-role mode and rule conditions are available in both modes.
+
+Committing a document whose rules carry `conditions` in cluster mode is also the gated operation `policy.rule_conditions`, admitted only while every live replica advertises the `policy_rule_conditions` capability, and one whose conditions contain a `tool_argument` leaf is also `policy.tool_argument_conditions`, admitted only while every live replica also advertises `policy_tool_argument_conditions`, because a replica of an earlier release refuses such a document rather than serve it (see [PostgreSQL deployment](../deployment/postgres.md)).

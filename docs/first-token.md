@@ -37,7 +37,7 @@ The same token works for the API:
 curl -H "Authorization: Bearer $(node scripts/dev-token.mjs)" http://localhost:8080/v1/admin/status
 ```
 
-It also works for the MCP endpoint, `http://localhost:8080/mcp`, because its `aud` names that address as well.
+It also works for the MCP endpoint at `http://localhost:8080/mcp`, because its `aud` names exactly that address. On another port, the MCP endpoint refuses it.
 
 ## With your identity provider
 

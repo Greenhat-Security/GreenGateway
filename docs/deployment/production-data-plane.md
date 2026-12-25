@@ -1,6 +1,6 @@
 # Production data-plane deployment
 
-GreenGateway is alpha software. This guide describes the bounded proxy data
+GreenGateway 2.0 is a release candidate. This guide describes the bounded proxy data
 plane and gives operators a reviewable deployment starting point; it is not a
 claim that every environment can use the project without its own threat review,
 capacity test, and rollback exercise.

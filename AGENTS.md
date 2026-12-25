@@ -12,7 +12,7 @@ GreenGateway is an open-source, self-hosted universal MCP and API gateway writte
 
 ## Current Repo State And Structure
 
-GreenGateway is alpha software, and code lands incrementally according to the project roadmap.
+GreenGateway 2.0 is a release candidate, and code lands incrementally according to the project roadmap.
 
 The Cargo workspace has three packages: `gateway`, the gateway binary; `ggctl`, the operator CLI binary; and `gateway-config`, the library of configuration contracts the two share (issue #242, ADR-0008). Beside them, `admin-ui/` is the React front end that `gateway` builds and embeds. The gateway's concerns, such as middleware and hardening, authentication, RBAC and policy enforcement, egress firewalling, audit, Connections, tools and MCP, are modules of the one `gateway` crate rather than separate library crates. [docs/architecture.md](docs/architecture.md) describes the request lifecycle and which module owns each concern, and [docs/architecture/application-modules.md](docs/architecture/application-modules.md) maps the application modules `gateway/src/main.rs` declares and where their tests live.
 

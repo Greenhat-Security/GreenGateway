@@ -26,7 +26,7 @@ New here? Run the [quick start](../README.md#quick-start), then follow **Get sta
 | **Use it for** | A pilot or one team | High availability | A hosted evaluation |
 | **Stores its records in** | SQLite files on a volume | PostgreSQL 16 that you run | The container's temporary disk |
 | **When a gateway stops** | Traffic stops | Another replica serves | Traffic stops, and records are lost |
-| **Upgrades** | A short restart | One replica at a time. Some releases change the database and need every replica stopped; the changelog says so | Deploy again |
+| **[Upgrades](upgrade.md)** | A short restart | One replica at a time. Some releases change the database and need every replica stopped; the changelog says so | Deploy again |
 | **Start with** | [Protect your API](protect-an-api.md) | [Run several replicas](deployment/cluster.md) | [Cloudflare guide](deployment/cloudflare.md) |
 
 You can start on one host and [move to a cluster](deployment/cutover.md) later.
@@ -41,7 +41,7 @@ You can start on one host and [move to a cluster](deployment/cutover.md) later.
 
 **Configuration as files:** [what a bundle is](configuration-bundles.md) · [move to one](moving-to-a-bundle.md) · [keep it in Git](gitops.md) · [roll it out](deployment/bundle-rollouts.md) · [Setup Center](setup-center.md)
 
-**Operations:** [run several replicas](deployment/cluster.md) · [PostgreSQL in depth](deployment/postgres.md) · [back up one host](standalone-backup.md) · [back up a cluster](deployment/backup-and-recovery.md) · [locked out?](deployment/recovery-and-lockout.md) · [alerts](deployment/operational-alerts.md) · [database TLS](deployment/tls.md) · [pool sizing](deployment/pool-sizing.md) · [failover](deployment/failover.md) · [test before go-live](deployment/qualification.md)
+**Operations:** [upgrade and roll back](upgrade.md) · [run several replicas](deployment/cluster.md) · [PostgreSQL in depth](deployment/postgres.md) · [back up one host](standalone-backup.md) · [back up a cluster](deployment/backup-and-recovery.md) · [locked out?](deployment/recovery-and-lockout.md) · [alerts](deployment/operational-alerts.md) · [database TLS](deployment/tls.md) · [pool sizing](deployment/pool-sizing.md) · [failover](deployment/failover.md) · [test before go-live](deployment/qualification.md)
 
 ## Reference
 
