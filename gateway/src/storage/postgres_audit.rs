@@ -995,6 +995,13 @@ impl AuditEventStore for PostgresAuditEventStore {
                 crate::MAX_REQUEST_ID_BYTES
             ));
         }
+        if let Some(client_request_id) = filters.client_request_id.as_deref() {
+            params.push(Box::new(client_request_id.to_owned()));
+            clauses.push(format!(
+                "(jsonb_typeof(payload_json->'client_request_id') = 'string' AND payload_json->>'client_request_id' = ${})",
+                params.len()
+            ));
+        }
         if let Some(reason) = filters.reason.as_deref() {
             params.push(Box::new(reason.to_owned()));
             clauses.push(format!(

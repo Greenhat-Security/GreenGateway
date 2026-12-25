@@ -177,6 +177,7 @@ async fn audit_event_store_contract(store: &dyn AuditEventStore) {
             matched_rule_id: None,
             reason: None,
             request_id: None,
+            client_request_id: None,
             limit: 100,
             before_id: None,
         })
@@ -202,6 +203,7 @@ async fn audit_event_store_contract(store: &dyn AuditEventStore) {
             matched_rule_id: None,
             reason: None,
             request_id: None,
+            client_request_id: None,
             limit: 100,
             before_id: None,
         })
@@ -350,6 +352,7 @@ async fn audit_request_id_filter_contract(store: &dyn AuditEventStore) {
 
     let mut filters = AuditQueryFilters {
         request_id: Some("gw/one+1=".to_owned()),
+        client_request_id: None,
         ..query_filters(None, 10)
     };
     let page = store
@@ -369,6 +372,34 @@ async fn audit_request_id_filter_contract(store: &dyn AuditEventStore) {
         .await
         .expect("an unknown request ID should query");
     assert!(page.events.is_empty());
+
+    // The ID a caller sent is kept on the request record, apart from the
+    // request's own ID, and found by its own filter only.
+    let mut sent = contract_event(
+        "request-id-sent",
+        "http.request_observed",
+        json!({ "client_request_id": "caller/one" }),
+    );
+    sent.request_id = "gw/two".to_owned();
+    let mut not_text = contract_event(
+        "request-id-sent-number",
+        "http.request_observed",
+        json!({ "client_request_id": 7 }),
+    );
+    not_text.request_id = "caller/one".to_owned();
+    store
+        .insert_events(&[sent, not_text])
+        .await
+        .expect("caller request ID fixtures should insert");
+    let filters = AuditQueryFilters {
+        client_request_id: Some("caller/one".to_owned()),
+        ..query_filters(None, 10)
+    };
+    let page = store
+        .query_events(&filters)
+        .await
+        .expect("a caller's request ID should query");
+    assert_eq!(event_ids(&page), ["request-id-sent"]);
 }
 
 async fn request_observation_contract(store: &dyn AuditEventStore) {
@@ -5793,6 +5824,7 @@ fn query_filters(before_id: Option<i64>, limit: usize) -> AuditQueryFilters {
         matched_rule_id: None,
         reason: None,
         request_id: None,
+        client_request_id: None,
         limit,
         before_id,
     }

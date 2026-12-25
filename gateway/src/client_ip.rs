@@ -97,6 +97,12 @@ pub(crate) fn client_limit_key(client_ip: &str) -> String {
     }
 }
 
+/// The `X-Request-Id` the caller sent, which the gateway records on the
+/// request record as `client_request_id` and never uses as the request's own
+/// ID.
+#[derive(Clone, Debug)]
+pub struct ClientRequestId(pub String);
+
 pub fn request_id(headers: &HeaderMap, extensions: &Extensions) -> String {
     headers
         .get(crate::REQUEST_ID_HEADER)

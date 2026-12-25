@@ -564,8 +564,10 @@ fn hard_shutdown_cancels_sse_before_persisted_audit_drain() {
         .collect::<Vec<_>>();
     assert!(
         events.iter().any(|event| {
+            // The one stream of this test; the gateway's own request ID
+            // names it, never the caller's.
             event["event_type"] == "upstream.stream_terminated"
-                && event["request_id"] == "sse-hard-shutdown"
+                && event["request_id"] != "sse-hard-shutdown"
                 && event["payload"]["outcome"] == "shutdown"
         }),
         "forced SSE termination must be persisted before audit drain"

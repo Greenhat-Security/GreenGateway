@@ -667,18 +667,26 @@ async function fetchAuditEvents({ baseUrl, token, runId, fromTimestamp }) {
       throw new Error(`audit query returned ${response.status}: ${body}`);
     }
     const pageBody = await response.json();
-    events.push(
-      ...(pageBody.events || []).filter((event) =>
-        String(event.request_id || "").startsWith(runId),
-      ),
-    );
+    events.push(...(pageBody.events || []));
     if (pageBody.next_cursor === null || pageBody.next_cursor === undefined) {
       break;
     }
     beforeId = pageBody.next_cursor;
   }
 
-  return events;
+  return eventsOfRun(events, runId);
+}
+
+// The gateway gives every request its own ID and keeps the X-Request-Id this
+// script sent on the request's record as `client_request_id`. A run's events
+// are the ones that share a request ID with such a record.
+function eventsOfRun(events, runId) {
+  const requests = new Set(
+    events
+      .filter((event) => String(event.payload?.client_request_id || "").startsWith(runId))
+      .map((event) => event.request_id),
+  );
+  return events.filter((event) => requests.has(event.request_id));
 }
 
 async function pollAuditEvents(options, isComplete) {

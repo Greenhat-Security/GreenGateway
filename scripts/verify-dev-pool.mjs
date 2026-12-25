@@ -400,9 +400,14 @@ async function auditEvents(baseUrl, token, fromTimestamp, runId) {
   if (result.status !== 200 || !Array.isArray(result.body?.events)) {
     throw new Error(`audit query returned ${result.status}`);
   }
-  return result.body.events.filter((event) =>
-    String(event.request_id || "").startsWith(runId),
+  // The gateway gives every request its own ID and keeps the X-Request-Id
+  // this script sent on the request's record as `client_request_id`.
+  const requests = new Set(
+    result.body.events
+      .filter((event) => String(event.payload?.client_request_id || "").startsWith(runId))
+      .map((event) => event.request_id),
   );
+  return result.body.events.filter((event) => requests.has(event.request_id));
 }
 
 async function waitForObservations(

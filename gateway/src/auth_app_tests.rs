@@ -105,7 +105,7 @@ async fn observe_auth_forwards_anonymous_request_to_rbac_enforcement() {
         .iter()
         .find(|event| event.event_type == "auth.failure")
         .expect("auth failure should be captured");
-    assert_eq!(auth_failure.request_id, request_id);
+    assert!(belongs_to_request(&events, auth_failure, request_id));
     assert_eq!(auth_failure.payload["path"], json!("/__test/principal"));
     assert_eq!(auth_failure.payload["reason"], json!("missing_credential"));
 
@@ -113,7 +113,7 @@ async fn observe_auth_forwards_anonymous_request_to_rbac_enforcement() {
         .iter()
         .find(|event| event.event_type == "authz.denied")
         .expect("authz denied should be captured");
-    assert_eq!(authz_denied.request_id, request_id);
+    assert!(belongs_to_request(&events, authz_denied, request_id));
     assert_eq!(authz_denied.payload["path"], json!("/__test/principal"));
     assert_eq!(authz_denied.payload["path_prefix"], json!("/__test"));
     assert_eq!(authz_denied.payload["permission"], json!("test:read"));
@@ -123,7 +123,10 @@ async fn observe_auth_forwards_anonymous_request_to_rbac_enforcement() {
         .iter()
         .find(|event| event.event_type == "http.request_observed")
         .expect("observation event should be captured");
-    assert_eq!(observed.request_id, request_id);
+    // The gateway's own ID ties the three records together; the caller's
+    // value is kept on the request record only.
+    uuid::Uuid::parse_str(&observed.request_id).expect("the gateway generates the request ID");
+    assert_eq!(observed.payload["client_request_id"], json!(request_id));
     assert_eq!(observed.payload["status"], json!(403));
     assert_eq!(
         observed.payload["auth_outcome"],

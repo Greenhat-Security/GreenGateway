@@ -914,10 +914,16 @@ impl Phase8Harness {
     }
 
     fn events(&self, event_type: &str, request_id: &str) -> Vec<audit::AuditEvent> {
-        self.capture
-            .events()
-            .into_iter()
-            .filter(|event| event.event_type == event_type && event.request_id == request_id)
+        // `request_id` is the X-Request-Id the test's client sent on every
+        // request of its session; the gateway keeps it on each request
+        // record and gives each request its own ID.
+        let events = self.capture.events();
+        events
+            .iter()
+            .filter(|event| {
+                event.event_type == event_type && belongs_to_request(&events, event, request_id)
+            })
+            .cloned()
             .collect()
     }
 
@@ -925,7 +931,9 @@ impl Phase8Harness {
         wait_for_delivered_audit_events(&self.capture, event_type, |events| {
             events
                 .iter()
-                .filter(|event| event.event_type == event_type && event.request_id == request_id)
+                .filter(|event| {
+                    event.event_type == event_type && belongs_to_request(events, event, request_id)
+                })
                 .count()
                 >= count
         })
@@ -1112,7 +1120,8 @@ async fn e2e_attested_internal_api_names_each_caller_beside_the_service_bearer()
     assert_eq!(requests.len(), 2, "one upstream request per call");
     let jwks = harness.anonymous_jwks().await;
     let mut subjects = Vec::new();
-    for (request, (user, request_id, text)) in requests.iter().zip(callers) {
+    let mut jtis = Vec::new();
+    for (request, (user, _, text)) in requests.iter().zip(callers) {
         // The service credential and the assertion ride together: the bearer
         // says the gateway is calling, the assertion on whose behalf.
         assert_eq!(
@@ -1137,7 +1146,11 @@ async fn e2e_attested_internal_api_names_each_caller_beside_the_service_bearer()
         assert_eq!(claims["caller_iss"], json!(CALLER_IDP));
         assert_eq!(claims["caller_sub"], json!(user));
         assert_eq!(claims["sub"], json!(format!("{CALLER_IDP}#{user}")));
-        assert_eq!(claims["jti"], json!(request_id));
+        // The assertion's ID is the gateway's own request ID, which a caller
+        // cannot choose or repeat.
+        let jti = claims["jti"].as_str().expect("jti is text").to_owned();
+        uuid::Uuid::parse_str(&jti).expect("the gateway generates the request ID");
+        jtis.push(jti);
         // Bound to the request as the upstream received it: the request line
         // and a digest of the exact body bytes.
         assert_eq!(claims["method"], json!(request.method));
@@ -1149,6 +1162,7 @@ async fn e2e_attested_internal_api_names_each_caller_beside_the_service_bearer()
         subjects.push(claims["sub"].clone());
     }
     assert_ne!(subjects[0], subjects[1]);
+    assert_ne!(jtis[0], jtis[1]);
     // Only the internal API was called: no exchange, no Gmail.
     assert_eq!(harness.stub.exchange_count(), 0);
     assert_eq!(harness.stub.gmail_count(), 0);
@@ -1161,7 +1175,7 @@ async fn e2e_attested_internal_api_names_each_caller_beside_the_service_bearer()
         assert_eq!(upstream.payload["outcome"], json!("success"));
         assert_eq!(
             upstream.payload["caller_assertion"],
-            json!({ "kid": ATTESTED_KID, "jti": request_id })
+            json!({ "kid": ATTESTED_KID, "jti": upstream.request_id })
         );
         let actor = upstream.actor.as_ref().expect("the call names its actor");
         assert_eq!(actor.user_id, user);

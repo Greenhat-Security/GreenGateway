@@ -1074,11 +1074,12 @@ async fn admin_api_answers_are_never_stored_and_other_answers_keep_their_own_rul
 }
 
 #[tokio::test]
-async fn a_caller_request_id_is_kept_only_when_it_is_one_short_identifier() {
+async fn a_caller_request_id_is_never_the_request_id_and_is_kept_only_when_short() {
+    let capture = audit::sink::tests::CaptureSink::default();
     let router = app(
         test_config(Vec::new()),
         PrometheusBuilder::new().build_recorder().handle(),
-        test_audit_log(),
+        audit::AuditLog::new(Arc::new(capture.clone())),
         test_audit_event_sender(),
     )
     .expect("app should build");
@@ -1094,7 +1095,7 @@ async fn a_caller_request_id_is_kept_only_when_it_is_one_short_identifier() {
         (vec!["<b>markup</b>"], false),
         (vec!["first", "second"], false),
     ] {
-        let mut request = Request::builder().uri("/livez");
+        let mut request = Request::builder().uri("/not-a-route");
         for value in &sent {
             request = request.header(REQUEST_ID_HEADER, *value);
         }
@@ -1109,11 +1110,28 @@ async fn a_caller_request_id_is_kept_only_when_it_is_one_short_identifier() {
             .iter()
             .map(|value| value.to_str().expect("request id should be text"))
             .collect::<Vec<_>>();
+        // The answer always carries the gateway's own ID, never the caller's.
+        assert_eq!(answered.len(), 1, "{sent:?}");
+        uuid::Uuid::parse_str(answered[0]).expect("the gateway generates the request ID");
+        let own = answered[0].to_owned();
+        wait_for_delivered_audit_events(&capture, "the request record", |events| {
+            events
+                .iter()
+                .any(|event| event.event_type == "http.request_observed" && event.request_id == own)
+        })
+        .await;
+        let events = capture.events();
+        let record = events
+            .iter()
+            .find(|event| event.event_type == "http.request_observed" && event.request_id == own)
+            .expect("the request record was awaited");
         if kept {
-            assert_eq!(answered, sent);
+            assert_eq!(record.payload["client_request_id"], json!(sent[0]));
         } else {
-            assert_eq!(answered.len(), 1, "{sent:?}");
-            uuid::Uuid::parse_str(answered[0]).expect("a generated id should replace it");
+            assert!(
+                record.payload.get("client_request_id").is_none(),
+                "{sent:?}"
+            );
         }
     }
 }
@@ -2714,7 +2732,14 @@ async fn routing_table_strips_configured_and_request_id_headers() {
         .expect("proxy request should complete");
 
     assert_eq!(response.status(), StatusCode::CREATED);
-    assert_eq!(response.headers().get(REQUEST_ID_HEADER), Some(&request_id));
+    // The answer carries the gateway's own ID, never the caller's.
+    let answered = response
+        .headers()
+        .get(REQUEST_ID_HEADER)
+        .expect("the answer names its request");
+    assert_ne!(answered, &request_id);
+    uuid::Uuid::parse_str(answered.to_str().expect("request id should be text"))
+        .expect("the gateway generates the request ID");
     let upstream =
         next_proxied_request(&mut captured, "upstream should receive proxied request").await;
     assert!(!upstream.headers.contains_key("x-client-secret"));
@@ -3629,9 +3654,10 @@ async fn an_upstream_answer_that_names_an_admin_cookie_is_audited() {
     // The second request's own event comes after anything it could have
     // recorded, so one rejection by then is all there is.
     wait_for_delivered_audit_events(&capture, "the second request's event", |events| {
-        events
-            .iter()
-            .any(|event| event.event_type == "http.request_observed" && event.request_id == "own-1")
+        events.iter().any(|event| {
+            event.event_type == "http.request_observed"
+                && event.payload["client_request_id"] == json!("own-1")
+        })
     })
     .await;
     let rejected = capture
@@ -3640,7 +3666,11 @@ async fn an_upstream_answer_that_names_an_admin_cookie_is_audited() {
         .filter(|event| event.event_type == audit::event::UPSTREAM_ADMIN_COOKIE_REJECTED)
         .collect::<Vec<_>>();
     assert_eq!(rejected.len(), 1);
-    assert_eq!(rejected[0].request_id, "plants-1");
+    assert!(belongs_to_request(
+        &capture.events(),
+        &rejected[0],
+        "plants-1"
+    ));
     assert_eq!(
         rejected[0].payload,
         json!({ "route_id": "app-route", "removed": 1 })
