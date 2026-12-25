@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use deadpool_postgres::{ClientWrapper, StatementCache};
+use deadpool_postgres::{ClientWrapper, Pool, StatementCache};
 
 use super::{postgres::timed_operation, RepositoryError, RepositoryErrorKind};
 
@@ -80,6 +80,16 @@ pub(crate) fn take_answer(client: &ClientWrapper) -> bool {
         .get_mut(&key(client))
         .and_then(|connection| connection.answered.take())
         .is_some_and(|answered| answered.elapsed() < ANSWER_STAYS_FRESH)
+}
+
+/// Check every idle connection of `pool` before its next use. A database that
+/// just dropped one connection has probably dropped the others, whatever they
+/// answered before.
+pub(super) fn forget_answers(pool: &Pool) {
+    pool.retain(|client, _| {
+        take_answer(client);
+        true
+    });
 }
 
 /// [`timed_operation`] for a call whose every statement commits by itself.
