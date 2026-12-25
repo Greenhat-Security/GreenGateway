@@ -4040,3 +4040,8 @@ input[type="file"]::file-selector-button {
   margin: 0 0 4px;
   font-size: 1rem;
 }
+
+.access-rule-grants {
+  margin: 4px 0 0;
+  padding-left: 1.2em;
+}

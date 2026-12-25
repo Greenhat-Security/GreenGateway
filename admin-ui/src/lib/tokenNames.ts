@@ -7,6 +7,9 @@ const PRINCIPAL_PREFIX = 'service-token:';
 /** Token ID to the name its creator gave it; empty for someone who may not list tokens. */
 export type TokenNames = ReadonlyMap<string, string>;
 
+// 200 tokens a page: enough for 5,000 before the rest fall back to their IDs.
+const MAX_TOKEN_PAGES = 25;
+
 export const NO_TOKEN_NAMES: TokenNames = new Map();
 
 /**
@@ -22,16 +25,22 @@ export function TokenNamesSource({ onNames }: { onNames: (names: TokenNames) => 
   useEffect(() => {
     if (!canRead) return;
     let isCurrent = true;
-    fetchTokens(undefined, 200)
-      .then((page) => {
+    // Every page, or a name on a later one could not be shown or filtered by.
+    (async () => {
+      const next = new Map<string, string>();
+      let cursor: string | undefined;
+      for (let page = 0; page < MAX_TOKEN_PAGES; page += 1) {
+        const result = await fetchTokens(cursor, 200);
         if (!isCurrent) return;
-        const next = new Map<string, string>();
-        for (const token of page.tokens) {
+        for (const token of result.tokens) {
           const name = token.name?.trim();
           if (name) next.set(token.id, name);
         }
-        onNames(next);
-      })
+        if (!result.next_cursor) break;
+        cursor = result.next_cursor;
+      }
+      onNames(next);
+    })()
       // The names are a convenience: without them the log shows the IDs.
       .catch(() => undefined);
     return () => {

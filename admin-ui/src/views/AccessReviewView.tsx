@@ -81,11 +81,11 @@ export function AccessReviewView() {
         </span>
       </div>
       <p className="rule-order-note">
-        Each role of the live policy, the permissions it holds and the routes those permissions
-        open. A caller gets a role from its sign-in token or, for a service token, from its
-        scopes. A request no route or rule allows is{' '}
+        Each role of the live policy, the permissions it holds, the routes those permissions
+        open and the allow rules that let it through without one. A caller gets a role from its
+        sign-in token or, for a service token, from its scopes. A request no route or rule allows is{' '}
         <strong>{policy.default_action === 'deny' ? 'refused' : 'allowed'}</strong> (the policy’s
-        default). A rule on the <Link to="/rules">Rules</Link> page can still refuse a request
+        default). A deny rule on the <Link to="/rules">Rules</Link> page can still refuse a request
         listed here, so this is the widest each role reaches.
       </p>
       <div className="form-actions">
@@ -153,6 +153,7 @@ function RoleCard({ entry, showGateway }: { entry: RoleAccess; showGateway: bool
                     <code className="endpoint-template">{reach.path_prefix}</code>{' '}
                     <span className="policy-route-note">
                       {reach.path_prefix === '/' ? 'every path' : 'and everything below it'}
+                      {reach.hosts.length > 0 ? `, on ${reach.hosts.join(', ')} only` : ''}
                     </span>
                   </td>
                   <td data-label="Methods">
@@ -166,6 +167,26 @@ function RoleCard({ entry, showGateway }: { entry: RoleAccess; showGateway: bool
           </table>
         </div>
       )}
+      {entry.rules.length > 0 ? (
+        <>
+          <p className="rule-hint">
+            Also let through by {entry.rules.length === 1 ? 'this allow rule' : 'these allow rules'},
+            which are asked before the routes:
+          </p>
+          <ul className="access-rule-grants">
+            {entry.rules.map((grant) => (
+              <li key={grant.rule}>
+                <code>{grant.methods.length === 0 ? '' : `${grant.methods.join(', ')} `}{grant.target}</code>{' '}
+                <span className="policy-route-note">
+                  rule {grant.rule}
+                  {grant.anyRole ? ', which allows every role' : ''}
+                  {grant.narrowed ? ', with further conditions on the caller or request' : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
     </section>
   );
 }
