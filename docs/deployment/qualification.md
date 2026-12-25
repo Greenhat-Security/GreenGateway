@@ -264,8 +264,8 @@ platform's own failover time. While the primary is unavailable every replica
 should answer `503` and `/readyz` should report `storage_unavailable`.
 
 **Recovery point.** Every probe request carries an `x-request-id` marker
-(`<run-id>-<sequence>`), and the gateway records it as the audit event's
-`request_id`. Confirm once, before the drill, that your ingress passes a client
+(`<run-id>-<sequence>`), and the gateway keeps it on the request's audit event
+as `client_request_id`. Confirm once, before the drill, that your ingress passes a client
 `x-request-id` through unchanged. After recovery, wait until
 `greengateway_audit_queue_depth` is back to zero on every replica, run the
 `audit-markers.sql` the observer wrote against the new primary with a read-only

@@ -41,7 +41,9 @@ A request the policy refused, as `authz.denied`:
 
 The envelope has a [JSON schema](schemas/audit_event.v0.schema.json). For the fields inside `payload`, see [what each event contains](reference/audit-events.md).
 
-> **A caller can choose the request ID.** In 2.0.0-rc.3, the gateway keeps an `X-Request-Id` that the caller sends, so two requests can share one. Don't use it as proof of anything. Use `event_id` to tell events apart, and `actor` and `source_ip` to tell callers apart. If a proxy of yours sits in front, have it replace the header.
+**Request IDs.** After 2.0.0-rc.3, the gateway makes a new ID for every request, whatever the caller sends. If the caller sent its own `X-Request-Id`, that value is on the request's `http.request_observed` event as `client_request_id`. Search for it in **Logs** with **Caller's request ID**. A caller can send any value, so it proves nothing about who called.
+
+> **On 2.0.0-rc.3 and earlier, a caller can choose the request ID.** The gateway keeps the `X-Request-Id` a caller sends, so two requests can share one. Use `event_id` to tell events apart. If a proxy of yours sits in front, have it replace the header.
 
 ## Get events out
 

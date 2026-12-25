@@ -38,6 +38,7 @@ When the request comes from a tool, a denial also has `tool_name` and `invocatio
 | `auth_outcome`, `auth_reason` | Whether the caller was identified, and why not |
 | `policy_decision`, `policy_reason`, `matched_rule_id` | What the policy decided, and by which rule |
 | `rate_limited` | `true` when the gateway's rate limiter refused the request. `policy_reason` is then `rate_limited`, and `actor` is `null`, because the limiter runs before sign-in. After 2.0.0-rc.3 |
+| `client_request_id` | The `X-Request-Id` the caller sent, if it sent one valid value. It is not unique and proves nothing about the caller. After 2.0.0-rc.3 |
 | `path_prefix`, `permission` | The route that matched |
 | `policy_decision_facts` | The same decision in detail, for tools that replay it |
 | `upstream_route_id`, `upstream_pool_id`, `upstream_endpoint_id`, `upstream_origin` | Which API it went to |
