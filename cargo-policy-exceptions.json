@@ -18,7 +18,7 @@
         ],
         "0.23.1": [
           "gateway-config@0.1.0",
-          "gateway@2.0.0-rc.2",
+          "gateway@2.0.0-rc.3",
           "hyper-util@0.1.22",
           "jsonwebtoken@12.0.0",
           "metrics-exporter-prometheus@0.19.0",
@@ -223,7 +223,7 @@
         "0.4.3": [
           "crypto-common@0.2.2",
           "deadpool-postgres@0.14.2",
-          "gateway@2.0.0-rc.2",
+          "gateway@2.0.0-rc.3",
           "ggctl@0.1.0",
           "jobserver@0.1.35",
           "jsonwebtoken@12.0.0",
@@ -379,7 +379,7 @@
           "borsh-derive@1.8.1",
           "displaydoc@0.2.7",
           "futures-macro@0.3.34",
-          "gateway@2.0.0-rc.2",
+          "gateway@2.0.0-rc.3",
           "jiff-static@1.1.0",
           "jsonschema-macros-core@0.65.0",
           "ref-cast-impl@1.0.27",
@@ -408,7 +408,7 @@
           "axum@0.8.9"
         ],
         "0.30.0": [
-          "gateway@2.0.0-rc.2"
+          "gateway@2.0.0-rc.3"
         ]
       }
     },
@@ -427,7 +427,7 @@
           "reqwest@0.13.5"
         ],
         "0.7.1": [
-          "gateway@2.0.0-rc.2"
+          "gateway@2.0.0-rc.3"
         ]
       }
     },
@@ -443,7 +443,7 @@
       ],
       "parents": {
         "0.29.0": [
-          "gateway@2.0.0-rc.2",
+          "gateway@2.0.0-rc.3",
           "tokio-tungstenite@0.29.0"
         ],
         "0.30.0": [
@@ -537,7 +537,7 @@
           "cap-fs-ext@4.0.3",
           "cap-primitives@4.0.3",
           "errno@0.3.14",
-          "gateway@2.0.0-rc.2",
+          "gateway@2.0.0-rc.3",
           "mio@1.2.3",
           "nu-ansi-term@0.50.3",
           "quinn-udp@0.5.16",
