@@ -264,10 +264,10 @@ recovery method.
 Connections support `none`, a header API key, a static bearer token, OAuth
 2.0 client credentials, a delegated issuer token, which calls the upstream as
 each caller with that caller's own token (see
-[Delegated issuer tokens](per-caller-credentials.md#delegated-issuer-tokens)), and a Google domain-wide
+[Delegated issuer tokens](delegated-tokens.md)), and a Google domain-wide
 delegation, which does the same for Google Workspace APIs without any grant
 store or service-account key (see
-[Google domain-wide delegation](per-caller-credentials.md#google-domain-wide-delegation)). Every
+[Google domain-wide delegation](google-delegation.md)). Every
 enabled secret-backed primary or additional binding requires a compatible
 configured alias. Authentication and TLS material require HTTPS.
 
@@ -371,7 +371,7 @@ generation used by that request and does not replay the rejected operation.
 Authorization-code, PKCE, device-code, resource-owner-password, refresh-token,
 implicit, and JWT assertion flows are not Connection authentication modes, and
 token exchange is offered only as a per-caller
-[delegated issuer token](per-caller-credentials.md#delegated-issuer-tokens). `client_secret_post`, `private_key_jwt`, and automatic
+[delegated issuer token](delegated-tokens.md). `client_secret_post`, `private_key_jwt`, and automatic
 issuer/token-endpoint discovery are also unsupported. Do not emulate them with
 custom request headers or a tool argument; retain the legacy integration or
 place a purpose-built token broker behind an independently secured Connection.
@@ -406,7 +406,7 @@ a tool, read a resource, or publish a catalog.
 
 A delegated issuer token Connection is tested as the administrator who runs
 the test, with their own exchanged token; see
-[Testing a delegated Connection](per-caller-credentials.md#testing-a-delegated-connection).
+[Testing a delegated Connection](delegated-tokens.md#testing-a-delegated-connection).
 
 Run Test after:
 

@@ -50,7 +50,7 @@ The gateway keeps the whole path, so `/orders/42` reaches `https://orders.intern
 | `timeout_ms`, `connect_timeout_ms`, `response_idle_timeout_ms` | [Time limits](#other-route-fields) | |
 | `add_request_headers`, `strip_request_headers` | [Headers](#headers-and-credentials) to add or remove | |
 | `tls_ca_bundle_path` | Trust a [private certificate authority](#tls-to-the-upstream) | |
-| `allow_encoded_path` | [Accept paths with spaces, accents and escaped `@`](#paths-with-encoded-characters). After 2.0.0-rc.3 | |
+| `allow_encoded_path` | [Accept paths with spaces, accents and escaped `@`](#paths-with-encoded-characters) | |
 | `openapi_spec_path` | [Compare traffic](#openapi-documents) with your API's OpenAPI document | |
 | `request_body` | [Stream uploads](#request-bodies) instead of holding them in memory | |
 | `sse` | [Long event streams](#server-sent-events) | |
@@ -239,7 +239,7 @@ Route entries may also set these optional per-upstream fields:
 
 ## Paths with encoded characters
 
-The gateway refuses a path with a `%` in it, because a gateway and an API that decode it differently would disagree about what was asked for. That also refuses `/files/annual%20report.pdf`. After 2.0.0-rc.3, `"allow_encoded_path": true` on a route accepts the harmless cases:
+The gateway refuses a path with a `%` in it, because a gateway and an API that decode it differently would disagree about what was asked for. That also refuses `/files/annual%20report.pdf`. `"allow_encoded_path": true` on a route accepts the harmless cases:
 
 ```json
 { "id": "files", "path_prefix": "/files", "upstream_url": "https://files.internal.example", "allow_encoded_path": true }
@@ -289,7 +289,7 @@ Legacy routes may still configure an upstream credential with `add_request_heade
 
 Adding or stripping any owned credential header in route configuration is rejected at startup and rechecked against live Connection changes at request time. A Connection that attests its caller also owns its `caller_assertion.header_name`: a caller-supplied value is removed, a route transform that names it is rejected the same way, and the signed assertion for the request's principal is written after the credential set; a request without a principal to attest is answered `403`.
 
-See [Signed caller assertions](../connections/per-caller-credentials.md#proxied-requests).
+See [Signed caller assertions](../connections/caller-assertions.md#proxied-requests).
 
 ## TLS to the upstream
 

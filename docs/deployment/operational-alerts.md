@@ -69,11 +69,11 @@ below have no application labels; scrape labels identify the replica.
 | Existing signal | Emission and meaning | Limit |
 | --- | --- | --- |
 | `greengateway_gateway_ready`, `greengateway_gateway_draining` | [Lifecycle](../../gateway/src/lifecycle.rs), at construction, transitions and scrape. `(0,0)` means starting, `(1,0)` lifecycle ready, `(0,1)` draining. | Lifecycle ready does **not** mean the authority, security gate or required upstream is ready. |
-| `greengateway_readyz_ready` | [Probes](../../gateway/src/probes.rs), on every `/readyz` answer and every scrape. `1` exactly when `/readyz` would answer `200`. After 2.0.0-rc.3. | A pool without a `health_check` is not checked, so its API can be down while this stays `1`. |
-| `greengateway_http_responses_total{method,status_class}` | [Observation](../../gateway/src/middleware/observation.rs): responses sent, with `status_class` `1xx` to `5xx`. After 2.0.0-rc.3. | Created on the first response of each kind. It does not say which route or API. |
-| `greengateway_http_request_duration_seconds{status_class}` | The same place: a histogram of the time from a request's arrival to its response headers. After 2.0.0-rc.3. | It does not include the time to send the body. |
-| `greengateway_upstream_endpoint_healthy{pool,endpoint}` | [Health checks](../../gateway/src/proxy/health.rs), when an endpoint's state changes: `1` while it takes traffic, `0` once it is taken out. After 2.0.0-rc.3. | Only endpoints with a `health_check`, and absent until the first result that decides the state. |
-| `greengateway_policy_file_reloads_total{outcome}` | [Policy file watcher](../../gateway/src/middleware/rbac.rs): reloads of `POLICY_FILE`, as `applied`, `unchanged` or `failed`. After 2.0.0-rc.3. | A series appears with its first reload. `failed` means that the old policy stays in force. |
+| `greengateway_readyz_ready` | [Probes](../../gateway/src/probes.rs), on every `/readyz` answer and every scrape. `1` exactly when `/readyz` would answer `200`. | A pool without a `health_check` is not checked, so its API can be down while this stays `1`. |
+| `greengateway_http_responses_total{method,status_class}` | [Observation](../../gateway/src/middleware/observation.rs): responses sent, with `status_class` `1xx` to `5xx`. | Created on the first response of each kind. It does not say which route or API. |
+| `greengateway_http_request_duration_seconds{status_class}` | The same place: a histogram of the time from a request's arrival to its response headers. | It does not include the time to send the body. |
+| `greengateway_upstream_endpoint_healthy{pool,endpoint}` | [Health checks](../../gateway/src/proxy/health.rs), when an endpoint's state changes: `1` while it takes traffic, `0` once it is taken out. | Only endpoints with a `health_check`, and absent until the first result that decides the state. |
+| `greengateway_policy_file_reloads_total{outcome}` | [Policy file watcher](../../gateway/src/middleware/rbac.rs): reloads of `POLICY_FILE`, as `applied`, `unchanged` or `failed`. | A series appears with its first reload. `failed` means that the old policy stays in force. |
 | `greengateway_audit_queue_depth`, `greengateway_audit_queue_capacity`, `greengateway_audit_queue_oldest_age_seconds` | [Audit writer](../../gateway/src/audit/mod.rs), sampled on scrape. Includes queued work and asynchronous sink backlog; oldest age also captures an in-flight delivery stuck with an empty channel. | Queue capacity depends on the configured sink. Use the exported capacity, not a hard-coded event count. |
 | `audit_events_dropped_total{reason=...}` | Audit admission and sink delivery failures; `reason` is a fixed classification. Every `reason` is exported at `0` from startup (`postgres` only in cluster mode). | A loss counter, not a recoverable backlog. Process restarts limit what a scrape sees. |
 | `greengateway_audit_flush_total{outcome="failure"}` | Audit sink flush failures, including terminal flush. Exported at `0` from startup. | Failure requires investigation; the rule does not identify which records remain durable. A process may exit before its final counter is scraped. |
@@ -531,7 +531,7 @@ refuses to start without a sink (and, today, with one too).
 The release owner and security on-call handle provenance/SBOM/signature failures.
 Stop promotion or deployment of the affected digest, retain the verification
 result and reviewed source identity, and follow [Verifying image provenance and
-retrieving the SBOM](../RELEASING.md#verifying-image-provenance-and-retrieving-the-sbom).
+retrieving the SBOM](../verify-an-image.md).
 Distinguish unavailable evidence from a verified identity or digest mismatch;
 neither is permission to bypass verification. A prior approved binary is an
 option only within the documented schema/security rollback boundary. This is a
@@ -556,9 +556,9 @@ No rule watches these:
 | Not covered | Where to look instead |
 | --- | --- |
 | Calls the gateway refused because of their destination | The audit log |
-| Failed sign-ins and policy refusals | The audit log, and the refusal summary in **Logs** (after 2.0.0-rc.3) |
+| Failed sign-ins and policy refusals | The audit log, and the refusal summary in **Logs** |
 | Whether your identity provider can be reached | Watch the provider itself |
-| Requests the rate limiter refused | `policy_reason` `rate_limited` in the audit log (after 2.0.0-rc.3). In a cluster, also `greengateway_rate_limit_shared_decisions_total` |
+| Requests the rate limiter refused | `policy_reason` `rate_limited` in the audit log. In a cluster, also `greengateway_rate_limit_shared_decisions_total` |
 | Whether a system downstream received the exported evidence | That system |
 
 Counters restart at zero with the process, so an event just before a crash can

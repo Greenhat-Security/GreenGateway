@@ -1921,7 +1921,7 @@ run in CI against its disposable loopback database, and again over verified TLS
 Migration 24 leaves migration 23's two tables unchanged. `catalog_change_evidence`
 joins this contract with migration 25, which adds this section's three columns
 under the same CHECK. The schema-25 release applied it, as a rolling step from the
-release that approved it ([schema 24 to 25](deployment/postgres.md#rolling-upgrade-schema-24-to-25)),
+release that approved it ([schema 24 to 25](deployment/postgres-past-upgrades.md#rolling-upgrade-schema-24-to-25)),
 and recorded nothing in them; this release records the whole actor on every
 catalog publication, refusing before the transaction opens an actor it cannot
 record exactly. A catalog row committed before this release records none of the

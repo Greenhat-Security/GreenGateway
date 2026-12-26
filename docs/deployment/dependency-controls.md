@@ -296,7 +296,7 @@ The GitHub CLI verifier version and Linux archive SHA are recorded in
 transfer actions use full commit SHAs. Updating these requires the publication,
 scan, evidence and tool-contract regression suites and a real trusted candidate
 verification. Failed/skipped verification or a digest different from the scan/build
-output prevents promotion. See [operator verification and offline evidence](../RELEASING.md#verifying-image-provenance-and-retrieving-the-sbom).
+output prevents promotion. See [operator verification and offline evidence](../verify-an-image.md).
 
 ## Signed ggctl release evidence
 

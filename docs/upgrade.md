@@ -14,6 +14,8 @@ Read this before you change the version of a gateway you care about. It covers o
 3. **Check your settings against the new version,** if you use [`ggctl`](ggctl.md): `ggctl validate --env gateway.env`.
 4. **Try it on a copy** first if you can.
 
+Moving on from 2.0.0-rc.3? [What is new since then](whats-new.md) starts with the two things that behave differently.
+
 ## One gateway
 
 These steps assume the folder from [Protect your API](protect-an-api.md): `compose.yaml` with the gateway's data in `./state`. Traffic stops for as long as the copy and the restart take.

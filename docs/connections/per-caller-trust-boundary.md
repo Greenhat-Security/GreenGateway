@@ -18,7 +18,7 @@ failure reasons and step-by-step procedures stay in the
 | The upstream receives | The Connection's own credential, if it has one, plus a short-lived JWT the gateway signs that names the caller | The caller's own access token, as `Authorization: Bearer` | The caller's own Google access token, as `Authorization: Bearer` |
 | Who decides access upstream | The upstream, from the assertion's `caller_iss` and `caller_sub` | The issuer, by the grant it holds for the caller, then the upstream | Google, by the scopes the Workspace administrator authorised for the service account, then the upstream API, as the user the caller's email names |
 | The gateway holds | A signing key, by alias | A signing key and a token-exchange client secret, by alias, and the issued tokens in a bounded memory cache | No secret: the `id` of a workload identity profile from startup configuration, and the minted tokens in a bounded memory cache |
-| Reference | [Signed caller assertions](per-caller-credentials.md#signed-caller-assertions) | [Delegated issuer tokens](per-caller-credentials.md#delegated-issuer-tokens) | [Google domain-wide delegation](per-caller-credentials.md#google-domain-wide-delegation) |
+| Reference | [Signed caller assertions](caller-assertions.md) | [Delegated issuer tokens](delegated-tokens.md) | [Google domain-wide delegation](google-delegation.md) |
 
 A delegated issuer token Connection always carries a `caller_assertion`
 block: the assertion is the subject token of the exchange and goes to the
@@ -61,8 +61,8 @@ dispatch endpoint for a direct managed OpenAPI mutation. The lane rule is
 `credential_servable_on` for the credential; the managed OpenAPI catalog
 lifecycle asks the same two functions, so what cannot be served cannot be
 registered or stay live. See
-[Which calls are attested](per-caller-credentials.md#which-calls-are-attested) and
-[Which calls are served](per-caller-credentials.md#which-calls-are-served).
+[Which calls are attested](caller-assertions.md#which-calls-are-attested) and
+[Which calls are served](delegated-tokens.md#which-calls-are-served).
 
 ## What each component can do in the wrong hands
 
@@ -193,7 +193,7 @@ From most to least sensitive. The domain-wide delegation's own list is
 
 | What | Bound | Dropped or replaced when |
 | --- | --- | --- |
-| Delegated access tokens | 1,024 callers per replica across every delegated Connection. Each is reused for at most 900 seconds, whatever `expires_in` says; the issuer must state an `expires_in` of 1 second to 7 days. | Refreshed a fifth of its lifetime early (at most 30 seconds) plus up to 5 seconds of jitter. No longer served after a save that changes the Connection or an egress policy change, whose first call drops the idle tokens of the earlier configuration. Dropped on an upstream `401` for that token, a [purge](per-caller-credentials.md#purging-a-principals-tokens), idle eviction when the cache is full, and a restart. |
+| Delegated access tokens | 1,024 callers per replica across every delegated Connection. Each is reused for at most 900 seconds, whatever `expires_in` says; the issuer must state an `expires_in` of 1 second to 7 days. | Refreshed a fifth of its lifetime early (at most 30 seconds) plus up to 5 seconds of jitter. No longer served after a save that changes the Connection or an egress policy change, whose first call drops the idle tokens of the earlier configuration. Dropped on an upstream `401` for that token, a [purge](delegated-tokens.md#purging-a-principals-tokens), idle eviction when the cache is full, and a restart. |
 | Google access tokens | A cache of their own: 1,024 callers per replica across every domain-wide delegation Connection, each reused for at most 900 seconds. | Refreshed and dropped as delegated tokens are, a principal purge included. Google offers no revocation, so a dropped token stays valid there until it expires. |
 | A stored test's token | Not cached: one exchange or mint per test of a per-caller Connection, inline and within the test's deadline. | Dropped when the test's one request ends. A purge cannot revoke it, since the gateway no longer holds it: it stays valid at the issuer, or at Google, until it expires. |
 | Subject tokens | Not cached: one per exchange, with a fresh `jti` and no request binding. | Each exchange signs a new one. |
@@ -278,8 +278,8 @@ that signed one, counting from 1 in the order they are sent.
 `connection_google_delegation_token_total`,
 `connection_delegated_token_purge_total` and
 `connection_delegated_token_revocation_total` count the same decisions. See
-[Audit and metrics](per-caller-credentials.md#audit-and-metrics) for the delegated
-payloads and [Google domain-wide delegation](per-caller-credentials.md#google-domain-wide-delegation)
+[Audit and metrics](delegated-tokens.md#audit-and-metrics) for the delegated
+payloads and [Google domain-wide delegation](google-delegation.md)
 for the mint's.
 
 ### Disabling a user
@@ -302,7 +302,7 @@ When a user is disabled:
    issuer: `POST /v1{ADMIN_PREFIX}/principal/delegated-tokens/revoke` with
    their issuer and subject (`admin:principals:write`). It drops their
    delegated and Google tokens alike, on every replica in cluster mode. See
-   [Purging a principal's tokens](per-caller-credentials.md#purging-a-principals-tokens),
+   [Purging a principal's tokens](delegated-tokens.md#purging-a-principals-tokens),
    and [Cluster mode](#cluster-mode) for what a `409` or `503` there means.
 3. Revoke the user's grant at the issuer. A purge does not stop a user whose
    credentials still validate and whose grant the issuer still holds: their
@@ -319,7 +319,7 @@ revokes it: it stays valid until it expires.
 After an incident that may have exposed the client secret or the signing key:
 disable the Connection, revoke the grants at the issuer, rotate the client
 secret, retire the signing key by publishing a new key under a new `kid`
-([Rotating a signing key](per-caller-credentials.md#rotating-a-signing-key)), and only
+([Rotating a signing key](caller-assertions.md#rotating-a-signing-key)), and only
 then re-enable the Connection. A disabled Connection publishes no keys, so
 disabling it also withdraws its keys from the JWKS at the next fetch, unless
 another enabled Connection publishes the same key; a verifier that honours
@@ -415,7 +415,7 @@ Everything above holds on every replica. What changes with several replicas:
   replica predates the record) or `503` (the gate or the authority could not
   answer) means only the replica that answered was purged: finish the
   rollout or restore the authority and ask again. See
-  [Purges in cluster mode](per-caller-credentials.md#purges-in-cluster-mode).
+  [Purges in cluster mode](delegated-tokens.md#purges-in-cluster-mode).
 - **A revoked JWT purges every replica too.** When a replica refuses a token
   whose `jti` was revoked with `gateway revoke-jwt` (see
   [JWT revocations](../deployment/postgres.md#jwt-revocations)), it records
@@ -499,7 +499,7 @@ provide:
 - **Assertion verifiers** fetch the JWKS over HTTPS, pin `iss`, `aud`, `typ`
   and the algorithm, keep a replay cache keyed on `sub` and `jti`, and with
   `bind_request` compare the method, request target and body digest; see
-  [Verifying an assertion](per-caller-credentials.md#verifying-an-assertion). A
+  [Verifying an assertion](caller-assertions.md#verifying-an-assertion). A
   composite tool's leaves and a managed MCP session's requests each carry a
   distinct `jti`, so such a cache accepts every request of one call.
 - **Least privilege for the four permissions above**, and alerting on
@@ -604,7 +604,7 @@ and exchanges it at Google's token endpoint with the JWT bearer grant
   it obtains; changes to the Workspace delegation list and to Token Creator
   grants on the account are recorded only by Google.
 
-The [operator guide](per-caller-credentials.md#google-domain-wide-delegation) walks
+The [operator guide](google-delegation.md) walks
 through the setup step by step.
 
 ### Not covered
@@ -735,7 +735,7 @@ transport can send. The gateway signs the verified occurrence ID, method,
 path and query, body digest and absolute URL digest. The upstream verifies
 these claims and atomically deduplicates the occurrence before applying the
 write. A consumed occurrence stays spent even if the response is lost.
-[Preparation, upstream verification and recovery](per-caller-credentials.md#preparing-and-reviewing-a-mutation).
+[Preparation, upstream verification and recovery](caller-assertions.md#preparing-and-reviewing-a-mutation).
 
 [Phase 8 scope](https://github.com/Greenhat-Security/GreenGateway/issues/446) ·
 [Approval authority follow-up](https://github.com/Greenhat-Security/GreenGateway/issues/757)
