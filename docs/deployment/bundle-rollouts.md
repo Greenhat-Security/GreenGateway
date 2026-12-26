@@ -11,7 +11,7 @@ ggctl pin deploy/bundle
 ggctl validate deploy/bundle --strict
 ```
 
-You also need the gateway image by digest. Use the digest whose [provenance you verified](../RELEASING.md#verifying-image-provenance-and-retrieving-the-sbom), not a tag: `render` refuses a tag, because a tag can move.
+You also need the gateway image by digest. Use the digest whose [provenance you verified](../verify-an-image.md), not a tag: `render` refuses a tag, because a tag can move.
 
 Render into a new directory:
 

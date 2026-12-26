@@ -21,7 +21,7 @@ Don't reuse `admin`. A leaked token can do whatever its roles can.
 
 ## 2. Create the token
 
-In the admin UI, open **Tokens**. Give the token a name that says who uses it, choose the role as its scope and set an expiry. After 2.0.0-rc.3 the form starts at 90 days from today. Or use the API:
+In the admin UI, open **Tokens**. Give the token a name that says who uses it, choose the role as its scope and set an expiry. The form starts at 90 days from today. Or use the API:
 
 ```sh
 curl https://gateway.example.com/v1/admin/tokens \
@@ -32,7 +32,7 @@ curl https://gateway.example.com/v1/admin/tokens \
 
 **The token is shown once.** Put `plaintext_token` straight into your secret store. The gateway keeps only a hash and can't show it again.
 
-- **Check the spelling of the scope.** Each scope is the name of a role. The API accepts a name no role has, and such a token is refused everywhere.
+- **Check the spelling of the scope.** Each scope is the name of a role. The API also accepts a name that is no role. Such a token has no permissions, but it still gets in wherever a rule or a tool names it, so a misspelled scope can open more, or less, than you meant.
 - **For `/mcp`**, add the scope `mcp:tools` beside the role when `GATEWAY_PUBLIC_URL` is set. See [MCP for agent developers](mcp-for-agents.md#connect).
 - **Without `expires_at`** the token works until you revoke it. The API has no default.
 

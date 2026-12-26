@@ -220,7 +220,7 @@ For `http`, `tool` and `tool_http` cases:
 | Member | Meaning |
 | --- | --- |
 | `logical` | Required: `allow` or `deny`. A shadow rule's would-deny is `deny`. |
-| `effect` | Optional: `allow`, `block` or `observe` (denied in logic, forwarded because of shadow enforcement). After 2.0.0-rc.3 a shadow rule gives `observe` only where the rest of the policy forwards the request; otherwise the case gets the refusal. |
+| `effect` | Optional: `allow`, `block` or `observe` (denied in logic, forwarded because of shadow enforcement). A shadow rule gives `observe` only where the rest of the policy forwards the request; otherwise the case gets the refusal. |
 | `reason` | Optional stable reason code. HTTP: `matched_rule`, `missing_permission`, `missing_principal`, `default_allow`, `default_deny`, `host_policy_required`. Tool lane: `unknown_tool`, `disabled`, `role_not_allowed`, `matched_rule`, `allowed`, `not_in_policy`, `policy_disabled`, `principal_not_eligible`, `policy_denied`, `eligible`, `no_http_rule`. |
 | `matched` | Optional: `"none"`, `{"rule": "<rule id>"}` (a direct rule's `id`, or its position for a rule without one, as the other policy APIs name it), or, for `http` only, `{"route": <position>}`. |
 

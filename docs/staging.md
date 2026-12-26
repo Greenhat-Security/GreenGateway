@@ -23,10 +23,12 @@ The [sample rules](deployment/alerts/greengateway.rules.yml) have 30 alerts. Sen
 | Alert | What it tells you | First step |
 | --- | --- | --- |
 | `GreenGatewayMetricsTargetDown` | The gateway doesn't answer Prometheus | `docker compose logs gateway` |
-| `GreenGatewayNotReady` (after 2.0.0-rc.3) | The gateway runs, but refuses traffic | Read the reason at `/readyz` |
-| `GreenGatewayServerErrors` (after 2.0.0-rc.3) | More than 5% of answers are server errors | [Is it the API or the gateway?](deployment/operational-alerts.md#not-ready-and-server-errors) |
+| `GreenGatewayNotReady` | The gateway runs, but refuses traffic | Read the reason at `/readyz` |
+| `GreenGatewayServerErrors` | More than 5% of answers are server errors | [Is it the API or the gateway?](deployment/operational-alerts.md#not-ready-and-server-errors) |
 | `GreenGatewayAuditDurabilityRefusals` | Requests get `503` because they can't be recorded | [See below](#a-503-with-audit-unavailable) |
 | `GreenGatewayAuditLoss` | Audit events were lost | Note the time, then fix the storage. [What to do](deployment/operational-alerts.md#audit-delivery) |
+
+On 2.0.0-rc.3, `GreenGatewayNotReady` and `GreenGatewayServerErrors` never fire, because it lacks their metrics. Check `/readyz` from outside there.
 
 To set them up:
 

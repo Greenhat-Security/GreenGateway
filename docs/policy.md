@@ -58,7 +58,7 @@ Say what a rule is for and who owns it. This needs `"schema_version": "1.0.0"`, 
 }
 ```
 
-After 2.0.0-rc.3 you can fill these in under **About this rule** in the rule editor, and **Rules** lists the rule by its name. If the editor offers a conversion instead, your policy still has the older format: [convert it in Policy Studio](policy-migration.md#converting).
+You can also fill these in under **About this rule** in the rule editor, and **Rules** lists the rule by its name. If the editor offers a conversion instead, your policy still has the older format: [convert it in Policy Studio](policy-migration.md#converting).
 
 Allow a tool to two roles:
 
@@ -70,13 +70,13 @@ In a rule's path, `*` stands for one segment, `**` for any number of segments, a
 
 ## Things that surprise people
 
-- **Letter case matters.** A deny rule for `/admin` does not match `/Admin`. If your API ignores case, turn on **Ignore upper and lower case** in the rule editor, or add `"case_insensitive": true` to the rule (after 2.0.0-rc.3). Setting the default to `deny` is still the safer choice.
-- **An encoded path has one spelling.** On a route that [accepts encoded paths](reference/upstream-routes.md#paths-with-encoded-characters) (after 2.0.0-rc.3), a rule for `/files/caf%c3%a9` never matches. Write `/files/caf%C3%A9`.
+- **Letter case matters.** A deny rule for `/admin` does not match `/Admin`. If your API ignores case, turn on **Ignore upper and lower case** in the rule editor, or add `"case_insensitive": true` to the rule. Setting the default to `deny` is still the safer choice.
+- **An encoded path has one spelling.** On a route that [accepts encoded paths](reference/upstream-routes.md#paths-with-encoded-characters), a rule for `/files/caf%c3%a9` never matches. Write `/files/caf%C3%A9`.
 - **A role name must match exactly.** `Admin` from your identity provider is not `admin` in the policy.
 - **MCP needs two grants.** The caller needs the permission of the `/mcp` route and must be allowed for the tool.
 - **A tool the policy does not name does not exist** for callers. Name every tool you publish under `tools`.
-- **A rule can't open a tool to a role the tool leaves out.** The tool's `allowed_roles` always applies. Add the role there. After 2.0.0-rc.3 the rule editor warns you.
-- **A shadow rule only records** (after 2.0.0-rc.3). A request that the rest of the policy refuses is still refused. In 2.0.0-rc.3 and earlier, a shadow rule let such a request through, so check your shadow rules [before you upgrade](upgrade.md#shadow-rules-after-200-rc3).
+- **A rule can't open a tool to a role the tool leaves out.** The tool's `allowed_roles` always applies. Add the role there. The rule editor warns you.
+- **A shadow rule only records.** A request that the rest of the policy refuses is still refused. In 2.0.0-rc.3 and earlier, a shadow rule let such a request through, so check your shadow rules [before you upgrade](upgrade.md#shadow-rules-after-200-rc3).
 - **Shadow mode covers HTTP routes and rules only.** With `enforcement_mode` set to `shadow`, a tool call that `allowed_roles` refuses is still refused, and so is an admin action without its permission.
 - **HTTP rules see tool calls too.** When a tool calls an HTTP API, rules also check the method and path it calls. They don't for tools of another MCP server. Write a `tool_name` rule for those.
 
@@ -87,6 +87,6 @@ In a rule's path, `*` stands for one segment, `**` for any number of segments, a
 3. **Enforce.** Promote it to **Deny**.
 4. **Roll back** from **History** if you need to.
 
-For larger changes, [Policy Studio](policy-studio-guide.md) keeps a draft, simulates it and lists what will change before you publish. After 2.0.0-rc.3 it opens with only these tools, and **Show all tools** adds the rest. To make a second person approve every change, set [`POLICY_APPROVAL_REQUIRED=true`](configuration.md#policy_approval_required).
+For larger changes, [Policy Studio](policy-studio-guide.md) keeps a draft, simulates it and lists what will change before you publish. It opens with only these tools, and **Show all tools** adds the rest. To make a second person approve every change, set [`POLICY_APPROVAL_REQUIRED=true`](configuration.md#policy_approval_required).
 
 You can also edit the file. The gateway picks up the change and records `policy.file_reloaded`. A file it cannot accept leaves the old policy in place and records `policy.file_reload_failed`.
