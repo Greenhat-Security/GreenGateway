@@ -1352,6 +1352,16 @@ input[type="file"]::file-selector-button {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.rule-check-row.with-hint {
+  align-items: flex-start;
+  margin-top: 12px;
+}
+
+.rule-check-row.with-hint .rule-hint {
+  display: block;
+  margin-top: 2px;
+}
+
 .rule-check-row {
   display: flex;
   min-height: 40px;

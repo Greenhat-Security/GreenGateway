@@ -162,7 +162,17 @@ impl UpstreamHealthState {
         let transition = if succeeded {
             streak.consecutive_failures = 0;
             streak.consecutive_successes = streak.consecutive_successes.saturating_add(1);
-            if streak.consecutive_successes >= healthy_threshold {
+            // An endpoint nobody has judged yet is admitted by its first
+            // successful check. The threshold guards against readmitting one
+            // that was failing, and there is no such evidence at start: making
+            // a healthy pool wait out a whole interval refused every request
+            // for that long after each restart.
+            let needed = if active_check && previous == HEALTH_UNKNOWN {
+                1
+            } else {
+                healthy_threshold
+            };
+            if streak.consecutive_successes >= needed {
                 snapshot.last_failure_category = None;
                 // Only the active probe readmits an endpoint. Passive successes are the
                 // in-flight tail of requests that were dispatched before exclusion, so
@@ -769,10 +779,8 @@ mod tests {
         let config = test_health_config();
         let now = OffsetDateTime::UNIX_EPOCH;
 
-        assert!(!health.eligible());
-        health
-            .update(true, now, true, &config, "active", None)
-            .await;
+        // Not yet judged: the first good check admits it, without the
+        // threshold, so a healthy pool serves as soon as it has been seen.
         assert!(!health.eligible());
         health
             .update(true, now, true, &config, "active", None)
@@ -786,13 +794,41 @@ mod tests {
             .update(false, now, true, &config, "active", Some("http_connect"))
             .await;
         assert!(!health.eligible());
+        // Once it has failed, it needs the whole threshold to come back.
         health
             .update(true, now, true, &config, "active", None)
             .await;
+        assert!(!health.eligible());
         health
             .update(true, now, true, &config, "active", None)
             .await;
         assert!(health.eligible());
+    }
+
+    #[tokio::test]
+    async fn an_endpoint_that_fails_its_first_checks_needs_the_whole_threshold() {
+        let health = UpstreamHealthState::new("payments", "primary", None);
+        let config = test_health_config();
+        let now = OffsetDateTime::UNIX_EPOCH;
+        for _ in 0..config.unhealthy_threshold {
+            health
+                .update(false, now, true, &config, "active", Some("http_connect"))
+                .await;
+        }
+        health
+            .update(true, now, true, &config, "active", None)
+            .await;
+        assert!(!health.eligible());
+        health
+            .update(true, now, true, &config, "active", None)
+            .await;
+        assert!(health.eligible());
+        // A proxied success never admits an endpoint, judged or not.
+        let passive = UpstreamHealthState::new("payments", "secondary", None);
+        passive
+            .update(true, now, false, &config, "passive", None)
+            .await;
+        assert!(!passive.eligible());
     }
 
     #[tokio::test]
