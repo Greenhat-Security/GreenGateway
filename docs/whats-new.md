@@ -28,6 +28,7 @@ The database doesn't change, so a cluster needs no migration.
 | **Status** | Whether a second approver is required, how long events are kept, and which upstream pools take traffic |
 | **Tokens** | An expiry 90 days from today by default, and a warning about a scope that no role, rule or tool names |
 | **Monitoring** | [Metrics](deployment/operational-alerts.md) for error rate, latency, readiness, upstream health and policy reloads, and two alerts: `GreenGatewayNotReady` and `GreenGatewayServerErrors` |
+| **OpenAPI import** | A warning about [parameters a tool can't send](connections/openapi-catalogs.md#parameters-a-tool-cannot-send), before you register it |
 | **Health checks** | An API with a [health check](reference/upstream-routes.md#health-checks) takes traffic after its first good check, not about ten seconds after a start |
 | **Callers** | `Retry-After` on a `429`, the reason on a path refused with `unsafe_path`, and the needed scope on a `401` from `/mcp` |
 

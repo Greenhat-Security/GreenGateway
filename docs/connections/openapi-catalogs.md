@@ -425,6 +425,36 @@ not request. At most 16 alternatives are explained;
 | `oauth2_without_client_credentials` | A user-consent `oauth2` scheme, and the Connection's credential is shared by every caller. |
 | `open_id_connect` | An `openIdConnect` scheme, and the Connection's credential is shared by every caller. |
 
+### Parameters a tool cannot send
+
+A generated tool has arguments for path and query parameters, and for the
+request body. A parameter that the document puts in a header or a cookie gets
+no argument, whatever format was imported. If the API requires it, it is
+likely to refuse every call of that tool.
+
+Before you register anything, both import screens show a warning that names
+these parameters. In the API it is the preview's `unmapped_parameters`, with
+up to 256 entries:
+
+| Field | Meaning |
+| --- | --- |
+| `tool_name`, `method`, `path_template` | The tool, and the operation it was made from |
+| `name`, `location` | The parameter, and where the document puts it: `header` or `cookie` |
+| `required` | Whether the document says that the API needs it |
+
+A Connection's preview leaves the member out when there is nothing to report.
+
+If a required one is listed:
+
+- **A header with the same value for every call**, such as an API version or a
+  tenant key: store the value as a secret, and have the Connection send it as an
+  [additional header](operator-guide.md#additional-secret-headers-and-identity-aware-proxies).
+- **A header that is the API's credential:** set it as the Connection's
+  [credential](one-credential-per-api.md). It can stay on the list, because the
+  preview does not know what the Connection sends.
+- **A cookie, or a header that differs per call:** don't register the tool. The
+  gateway has no way to send it.
+
 ### Selecting read operations
 
 To give agents read access only, narrow the Connection first and the catalog
