@@ -585,7 +585,20 @@ pub(super) struct OpenApiToolsPreviewResponse {
     pub(super) tools: Vec<tools::definitions::ToolDefinition>,
     pub(super) operation_id_fallbacks: Vec<OpenApiToolNameFallbackResponse>,
     pub(super) skipped_operations: Vec<OpenApiSkippedOperationResponse>,
+    pub(super) unmapped_parameters: Vec<OpenApiUnmappedParameterResponse>,
     pub(super) api_key_header_auth_requirements: Vec<OpenApiApiKeyHeaderAuthRequirementResponse>,
+}
+
+/// A parameter a generated tool cannot send: the document declares it in a
+/// header or a cookie, and only path and query parameters become arguments.
+#[derive(Serialize)]
+pub(super) struct OpenApiUnmappedParameterResponse {
+    pub(super) method: String,
+    pub(super) path_template: String,
+    pub(super) tool_name: String,
+    pub(super) name: String,
+    pub(super) location: String,
+    pub(super) required: bool,
 }
 
 #[derive(Serialize)]
@@ -658,6 +671,10 @@ pub(super) struct ManagedOpenApiPreviewResponse {
     pub(super) incompatibilities: Vec<ManagedOpenApiIncompatibilityResponse>,
     pub(super) operation_id_fallbacks: Vec<OpenApiToolNameFallbackResponse>,
     pub(super) skipped_operations: Vec<OpenApiSkippedOperationResponse>,
+    /// Left out when the document declares none, so such a preview keeps the
+    /// shape it had.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) unmapped_parameters: Vec<OpenApiUnmappedParameterResponse>,
     pub(super) overlay: ManagedOpenApiOverlayReportResponse,
     /// Only for a document converted to OpenAPI 3.0 first (issue #443); an
     /// OpenAPI 3.x preview keeps its previous shape exactly.

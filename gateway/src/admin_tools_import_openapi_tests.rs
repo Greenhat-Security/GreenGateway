@@ -17,10 +17,11 @@ use super::*;
 use std::collections::BTreeSet;
 
 /// Every component schema this family adds.
-pub(super) const TOOLS_IMPORT_FAMILY_SCHEMAS: [&str; 9] = [
+pub(super) const TOOLS_IMPORT_FAMILY_SCHEMAS: [&str; 10] = [
     "OpenApiToolsPreview",
     "OpenApiToolNameFallback",
     "OpenApiSkippedOperation",
+    "OpenApiUnmappedParameter",
     "OpenApiApiKeyHeaderAuthRequirement",
     "OpenApiToolsRegisterRequest",
     "OpenApiToolsRegistration",
@@ -1701,12 +1702,14 @@ async fn the_admin_openapi_tools_import_schemas_accept_every_body_the_routes_sen
         tools: Vec::new(),
         operation_id_fallbacks: Vec::new(),
         skipped_operations: Vec::new(),
+        unmapped_parameters: Vec::new(),
         api_key_header_auth_requirements: Vec::new(),
     };
     let OpenApiToolsPreviewResponse {
         tools: _,
         operation_id_fallbacks: _,
         skipped_operations: _,
+        unmapped_parameters: _,
         api_key_header_auth_requirements: _,
     } = &preview;
     let fallback = OpenApiToolNameFallbackResponse {
@@ -1797,6 +1800,7 @@ async fn the_admin_openapi_tools_import_schemas_accept_every_body_the_routes_sen
                 "tools",
                 "operation_id_fallbacks",
                 "skipped_operations",
+                "unmapped_parameters",
                 "api_key_header_auth_requirements",
             ]),
         ),
@@ -1820,6 +1824,25 @@ async fn the_admin_openapi_tools_import_schemas_accept_every_body_the_routes_sen
                 "original_operation_id",
                 "reason",
                 "property_name",
+            ]),
+        ),
+        (
+            "OpenApiUnmappedParameter",
+            serialized_members(&OpenApiUnmappedParameterResponse {
+                method: "POST".to_owned(),
+                path_template: "/customers/{customer_id}/notes".to_owned(),
+                tool_name: "addNote".to_owned(),
+                name: "X-Tenant".to_owned(),
+                location: "header".to_owned(),
+                required: true,
+            }),
+            names([
+                "method",
+                "path_template",
+                "tool_name",
+                "name",
+                "location",
+                "required",
             ]),
         ),
         (

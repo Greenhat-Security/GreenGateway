@@ -49,6 +49,8 @@ export type OpenApiToolsPreviewResponse = {
   tools: ToolDefinition[];
   operation_id_fallbacks: OpenApiToolNameFallback[];
   skipped_operations: OpenApiSkippedOperation[];
+  /** Header and cookie parameters the tools cannot send; absent from an older gateway. */
+  unmapped_parameters?: unknown;
   api_key_header_auth_requirements: OpenApiApiKeyHeaderAuthRequirement[];
 };
 

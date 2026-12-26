@@ -4354,6 +4354,16 @@
                       "reason": "unsafe_trace_method"
                     }
                   ],
+                  "unmapped_parameters": [
+                    {
+                      "method": "POST",
+                      "path_template": "/customers/{customer_id}/notes",
+                      "tool_name": "addNote",
+                      "name": "X-Tenant",
+                      "location": "header",
+                      "required": true
+                    }
+                  ],
                   "api_key_header_auth_requirements": []
                 }
               }
@@ -13457,6 +13467,7 @@
           "tools",
           "operation_id_fallbacks",
           "skipped_operations",
+          "unmapped_parameters",
           "api_key_header_auth_requirements"
         ],
         "properties": {
@@ -13479,6 +13490,14 @@
             "description": "The operations no tool was generated for.",
             "items": {
               "$ref": "#/components/schemas/OpenApiSkippedOperation"
+            }
+          },
+          "unmapped_parameters": {
+            "type": "array",
+            "description": "The header and cookie parameters the generated tools' operations declare. A tool sends none of them: only path and query parameters become tool arguments. At most 256 are listed.",
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/OpenApiUnmappedParameter"
             }
           },
           "api_key_header_auth_requirements": {
@@ -13551,6 +13570,40 @@
           },
           "property_name": {
             "type": "string"
+          }
+        }
+      },
+      "OpenApiUnmappedParameter": {
+        "type": "object",
+        "description": "A parameter the operation of a generated tool declares in a header or a cookie. The tool has no argument for it and the gateway's request to the API leaves it out, so an API that requires it refuses the call. `location` is the document's own `in` value in lower case; `name` and `location` are cut at 256 characters.",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "path_template",
+          "tool_name",
+          "name",
+          "location",
+          "required"
+        ],
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "path_template": {
+            "type": "string"
+          },
+          "tool_name": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean",
+            "description": "Whether the document marks the parameter as required."
           }
         }
       },

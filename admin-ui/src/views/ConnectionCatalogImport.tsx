@@ -27,6 +27,7 @@ import {
   ConnectionContractError,
   type ConnectionDetail,
 } from '../lib/connections';
+import { UnmappedParameters } from './UnmappedParameters';
 
 const TOOLS_READ_PERMISSION = 'admin:tools:read';
 const TOOLS_WRITE_PERMISSION = 'admin:tools:write';
@@ -468,6 +469,11 @@ function CatalogImportWorkspace({
               {selectedRows.length} of {boundRows.length} bindable selected
             </span>
           </div>
+          <UnmappedParameters
+            parameters={preview.value.unmapped_parameters}
+            headingId="connection-catalog-unmapped-heading"
+            viaConnection
+          />
           <CatalogSkippedOperations
             skipped={preview.value.skipped_operations}
           />

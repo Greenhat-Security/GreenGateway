@@ -31,6 +31,35 @@ describe('OpenApiToolsView', () => {
     expect(fetcher.fetch.mock.calls.some(([url]) => String(url).includes('/policy'))).toBe(false);
   });
 
+  it('says which header parameter a generated tool leaves out', async () => {
+    vi.stubGlobal(
+      'fetch',
+      openApiToolsFetchMock({
+        previewBody: {
+          ...previewResponse(),
+          unmapped_parameters: [
+            {
+              method: 'GET',
+              path_template: '/widgets/{widgetId}',
+              tool_name: 'getWidget',
+              name: 'X-Tenant',
+              location: 'header',
+              required: true,
+            },
+          ],
+        },
+      }).fetch,
+    );
+    renderOpenApiToolsView();
+    fireEvent.change(screen.getByLabelText('OpenAPI spec'), { target: { value: widgetSpec } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+
+    expect(
+      await screen.findByText('One parameter in the document gets no tool argument'),
+    ).toBeTruthy();
+    expect(screen.getByText('X-Tenant')).toBeTruthy();
+  });
+
   it('previews pasted OpenAPI tools with skipped operations and upstream auth warnings', async () => {
     vi.stubGlobal('fetch', openApiToolsFetchMock().fetch);
 
@@ -48,6 +77,7 @@ describe('OpenApiToolsView', () => {
     expect(screen.getByText('GET /widgets/{widgetId}')).toBeTruthy();
     expect(screen.getByText('Requires upstream auth - not wired')).toBeTruthy();
     expect(screen.getByText('updateWidget')).toBeTruthy();
+    expect(screen.queryByText(/gets? no tool argument/)).toBeNull();
     expect(
       screen.getByText('body_property_parameter_name_collision: id'),
     ).toBeTruthy();
