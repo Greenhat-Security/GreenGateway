@@ -53,6 +53,26 @@ describe('TokensView', () => {
     expect(await screen.findByRole('button', { name: 'Create token' })).toBeTruthy();
   });
 
+  it('treats a role that only an allow rule names as a role', async () => {
+    vi.stubGlobal(
+      'fetch',
+      tokensFetchMock({
+        policy: policyDocument({
+          roles: { 'token-admin': { permissions: ['admin:tokens:read', 'admin:tokens:write', 'admin:policy:read'] } },
+          rules: [{ id: 'orders', action: 'allow', path: '/orders/**', principal: { roles: ['orders-reader'] } }],
+        }),
+        page: tokenPage({ tokens: [tokenRecord({ id: 'tok_rule', scopes: ['orders-reader'] })] }),
+      }).fetch,
+    );
+    renderTokensView();
+
+    expect(await screen.findByText('orders-reader')).toBeTruthy();
+    expect(screen.queryByText('orders-reader (not a role)')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Scopes'), { target: { value: 'orders-reader' } });
+    expect(await screen.findByRole('button', { name: 'Create token' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Create token anyway' })).toBeNull();
+  });
+
   it('starts a new token with an expiry 90 days out, which can be cleared', async () => {
     vi.stubGlobal(
       'fetch',

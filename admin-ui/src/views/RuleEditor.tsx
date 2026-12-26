@@ -800,10 +800,11 @@ export function RuleEditor() {
                         <code>{'{name}'}</code> for a named segment.
                       </p>
                     )}
-                    <label className="rule-checkbox" htmlFor="rule-case-insensitive">
+                    <label className="rule-check-row with-hint" htmlFor="rule-case-insensitive">
                       <input
                         id="rule-case-insensitive"
                         type="checkbox"
+                        className="rule-checkbox"
                         checked={form.action === 'deny' && form.caseInsensitive}
                         disabled={form.action !== 'deny'}
                         onChange={(event) =>

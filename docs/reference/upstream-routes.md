@@ -94,14 +94,14 @@ When both active work and queue capacity are exhausted, or a queued request time
 
 ## Health checks
 
-`health_check` enables endpoint-specific active and passive health tracking for a route. Endpoints begin in `unknown` and are excluded from selection until they reach `healthy_threshold`; an endpoint remains eligible until it reaches `unhealthy_threshold`. If no endpoint is eligible, the route returns the sanitized `503 Service Unavailable` response without attempting a different logical route. The active-check fields and bounds are:
+`health_check` enables endpoint-specific active and passive health tracking for a route. Endpoints begin in `unknown` and are used from their first successful active check. (In 2.0.0-rc.3 and earlier they need `healthy_threshold` successes first, so with the defaults a route answers `503` for about ten seconds after a start.) An endpoint remains eligible until it reaches `unhealthy_threshold`. If no endpoint is eligible, the route returns the sanitized `503 Service Unavailable` response without attempting a different logical route. The active-check fields and bounds are:
 
 - `method`: `GET` (default) or `HEAD`.
 - `path`: safe absolute path without a query or fragment, default `/`, maximum 1024 bytes.
 - `interval_ms`: interval between checks, default `10000`, range 100-3600000.
 - `jitter_ms`: centered per-check jitter, default `0`, and less than `interval_ms`.
 - `timeout_ms`: per-check timeout, default `1000`, range 10-60000 and no greater than `interval_ms`.
-- `healthy_threshold`: consecutive successes required for eligibility, default `2`, range 1-1000. Only active-check successes readmit an endpoint, so the in-flight tail of requests that were dispatched before an exclusion cannot undo it.
+- `healthy_threshold`: consecutive successes an excluded endpoint needs before it is used again, default `2`, range 1-1000. Only active-check successes readmit an endpoint, so the in-flight tail of requests that were dispatched before an exclusion cannot undo it.
 - `unhealthy_threshold`: consecutive failures required for exclusion, default `3`, range 1-1000. The active check and passive observations keep independent streaks, so a proxied success never cancels an active-probe failure streak and either streak reaching the threshold excludes the endpoint; a state change clears the other source's streak so pre-transition evidence cannot immediately re-trigger.
 - `expected_statuses`: unique active-check success statuses, default `[200,204]`, at most 32 values in 100-599.
 - `passive_failure_statuses`: unique proxied response statuses counted as failures, default `[500,502,503,504]`, at most 32 values in 500-599. Connection, DNS-resolution, request, and response-idle timeout failures also count; client/configuration and request-body errors do not.

@@ -12352,7 +12352,7 @@
         "unexpanded-macro"
       ],
       "scope": "gateway::proxy::health::impl  UpstreamHealthState::update#1",
-      "sha256": "1f82db34d04328a4fef6477affdc72d5c3f5cdc27bc58b9cec6c04de6ca50a7e",
+      "sha256": "ec0fde70f046a5de18dba3c1c6d1c9d32e3114e11ab742d81eba1499dbb59d36",
       "owner": "GreenGateway maintainers",
       "purpose": "Sets the per-endpoint health gauge with the metrics macros; no transport."
     },

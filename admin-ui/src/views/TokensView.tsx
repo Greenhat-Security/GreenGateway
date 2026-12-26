@@ -1,4 +1,5 @@
 import { FormEvent, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { roleAccess } from '../lib/accessReview';
 import { saveFile } from '../lib/auditExport';
 import { toCsv, withExportTime } from '../lib/csv';
 import { Link } from 'react-router-dom';
@@ -103,7 +104,7 @@ export function TokensView() {
     () => normalizeScopes(scopeDraft),
     [scopeDraft],
   );
-  // Role names of the live policy, for the hint; empty when it cannot be read.
+  // Role names the live policy uses, for the hint; empty when it cannot be read.
   const [policyRoles, setPolicyRoles] = useState<string[]>([]);
   // Asked for only by someone who may read the policy: token administration
   // must never depend on, or probe, a permission of another area.
@@ -116,7 +117,9 @@ export function TokensView() {
     let isCurrent = true;
     fetchPolicy()
       .then(({ policy }) => {
-        if (isCurrent) setPolicyRoles(Object.keys(policy.roles ?? {}).sort());
+        // Every role the policy names: a role that only an allow rule or a
+        // tool names still decides what a token with that scope may do.
+        if (isCurrent) setPolicyRoles(roleAccess(policy).map(({ role }) => role).sort());
       })
       .catch(() => {
         // The form works without the hint, and this page needs no policy permission.
@@ -384,8 +387,9 @@ export function TokensView() {
                 {unknownScopes.length === 1 ? 'This scope is' : 'These scopes are'} not a role in
                 the live policy: {unknownScopes.join(', ')}.
               </strong>{' '}
-              A token gets no permission from a scope that is not a role, so check the spelling
-              before you create it.
+              No role, rule or tool in the policy names {unknownScopes.length === 1 ? 'it' : 'them'},
+              so a token gets nothing from {unknownScopes.length === 1 ? 'it' : 'them'}. Check the
+              spelling before you create it.
             </div>
           ) : null}
           {expiresDate === '' && normalizedScopes.length > 0 ? (
@@ -598,7 +602,7 @@ function ScopeList({ token, policyRoles }: { token: TokenRecord; policyRoles: st
           <span
             className="badge warning"
             key={scope}
-            title="No role in the live policy has this name, so this scope grants nothing"
+            title="No role, rule or tool in the live policy names this, so this scope grants nothing"
           >
             {scope} (not a role)
           </span>

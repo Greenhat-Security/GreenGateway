@@ -38,7 +38,7 @@ For a short list, see [what's new since 2.0.0-rc.3](docs/whats-new.md). The data
 - **Logs** explain each event in a sentence above its JSON, count and rank the refusals, can show one row per request, filter by method, reason and client address, show a service token by its name, and keep the filters in the address so that a search can be shared as a link.
 - **Status** shows each upstream pool and whether its endpoints take traffic, and says "Not checked" for a pool without a `health_check`. **Change control and audit** says whether a policy change needs a second person, how long events are kept and whether the tamper-evident log is on. `GET /v1{ADMIN_PREFIX}/status` carries these as `health_checked` and `governance`.
 - **Identities** shows the roles each identity carried on its most recent logged request, for a reader with `admin:audit:read`.
-- **Tokens:** a new token starts with an expiry 90 days out, which can be changed or cleared (the API default is unchanged). The page marks a scope that is no role in the live policy.
+- **Tokens:** a new token starts with an expiry 90 days out, which can be changed or cleared (the API default is unchanged). The page marks a scope that no role, allow rule or tool of the live policy names.
 - **CSV downloads** of roles, identities, tokens and the policy history.
 - **Approvals** says when approval is required, and a registered tool that the policy does not name says how to allow it.
 
@@ -75,6 +75,8 @@ For a short list, see [what's new since 2.0.0-rc.3](docs/whats-new.md). The data
 - History showed the publication time as the approval time. An approved version now records `approved_at`, also in the `approval` member of `policy.changed`.
 - A change held for a second approver reads as "sent for approval" on Rules and Shadow review instead of an error.
 - The refusal summary on the Logs page disappeared for a search by status, and the CSV export left `reason` empty on request records.
+- **Health checks:** an endpoint that has not been judged yet is used from its first successful check. It used to wait for `healthy_threshold` consecutive successes like an endpoint that had been failing, so with the defaults a healthy pool answered `503` for one whole `interval_ms` (ten seconds) after every start, while `/readyz` reported ready unless the pool set `required_for_readiness`. An endpoint that has been excluded still needs the whole threshold to come back, and one whose first checks fail is excluded as before.
+- **Tamper-evident audit log** (builds of `main` since it was added, no release): with `AUDIT_CHAIN_KEY_FILE` set, a gateway that started while the previous process was still stopping could answer `503 audit_unavailable` to every signed-in request until the next restart. A chained batch now chains on from the store when the store is ahead of the head it holds.
 - The tool detail page opens for a tool whose JSON body takes its remaining arguments (`body_args_json`).
 - **Create rule** from a tool call in Live tail names the tool.
 - The `README.md` that `ggctl deploy render` writes for a cluster no longer says to run the migration Job before every upgrade without stopping the pods first.
