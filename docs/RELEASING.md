@@ -81,6 +81,10 @@ request after the release, and merge it with a merge commit.
    changelog update and land it on `main`.
    Set the image version in `docker-compose.quickstart.yml` too. The README's
    quick start cannot pull it until the release's image is published.
+   Name the release in the pages that say which one is newest: `README.md`,
+   `docs/README.md`, `docs/whats-new.md`, `docs/compliance.md`, `docs/upgrade.md`,
+   `docs/deployment/postgres.md` and `docs/deployment/upgrade-cluster.md`. Notes on
+   what an older release does differently stay.
 4. Create and push the release tag from the release commit:
 
    ```sh
