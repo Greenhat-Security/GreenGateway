@@ -58,6 +58,7 @@ For a short list, see [what's new since 2.0.0-rc.3](docs/whats-new.md). The data
 
 ### Changed
 
+- The development policy, `dev/policy.json`, is policy v1 (part of #44). Rule names, reasons and owners need policy v1, and the file was the old format, so every rule made in the dev stack showed as `rule-<uuid>`. It is now the gateway's own conversion of the old file, which decides the same, with two additions: the `/mcp` route allows `GET` as well as `POST`, since an MCP client opens its event stream with `GET` and the official TypeScript client logged a "Forbidden" error without it, and one named example rule, "Keep internal paths private", denies everything under `/__dev-echo/internal`. Permission names are unchanged. A dev stack that already has a policy keeps it.
 - `GET /v1{ADMIN_PREFIX}/audit` answers `400` to a query parameter it does not read, where it used to ignore it and return unfiltered rows.
 - A rate-limited request carries `Retry-After`.
 - A path refused for its encoding on a route the gateway proxies answers `403` with `"reason":"unsafe_path"` and a sentence of detail instead of a bare `forbidden`. The gateway's own routes keep the bare body their contract gives.
