@@ -32,7 +32,7 @@ Start the [quick start](../README.md#quick-start) with approval turned on. In Po
 POLICY_APPROVAL_REQUIRED=true docker compose -f docker-compose.quickstart.yml run --rm demo
 ```
 
-1. Sign in at http://localhost:8080/admin with the token it prints, and save a new rule. A version after 2.0.0-rc.3 asks you to confirm it first. The gateway holds it and files a request.
+1. Sign in at http://localhost:8080/admin with the token it prints, and save a new rule. It asks you to confirm the rule first. The gateway holds it and files a request.
 2. Print a token for a second person:
 
    ```sh
@@ -44,7 +44,7 @@ POLICY_APPROVAL_REQUIRED=true docker compose -f docker-compose.quickstart.yml ru
 
 ## Collect evidence
 
-If you don't see one of these, your version may be older. See [what is new since 2.0.0-rc.3](whats-new.md).
+If you don't see one of these, your version may be older. See [what is new in 2.0.0-rc.4](whats-new.md).
 
 | Evidence | Where |
 | --- | --- |

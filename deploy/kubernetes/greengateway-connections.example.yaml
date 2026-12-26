@@ -92,7 +92,7 @@ spec:
       containers:
         - name: gateway
           # Promoted audit fixes; revision and digest verified by the release checks.
-          image: ghcr.io/greenhat-security/greengateway:026c451dd2d9c83fcf86dc9c7782448cfd5e2579@sha256:f87e1958f9f2837ed124dee03da782b9f5a399753f121781f4d8f93472fa94d4
+          image: ghcr.io/greenhat-security/greengateway:f24fc52605c8ff33539fef4a4f3264eb2973f944@sha256:f9733b855a625d9d327010c57edcbc7db529c13bcd158b1b3860ddaaf9c7e02d
           imagePullPolicy: IfNotPresent
           env:
             - name: ADMIN_LISTEN_ADDR

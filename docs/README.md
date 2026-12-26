@@ -2,7 +2,7 @@
 
 New here? Run the [quick start](../README.md#quick-start), then follow **Get started** from top to bottom.
 
-> **Something described here is missing in your gateway?** These pages describe the code on `main`, which is ahead of the published image. See [what is new since 2.0.0-rc.3](whats-new.md), or read [the docs of 2.0.0-rc.3](https://github.com/Greenhat-Security/GreenGateway/tree/v2.0.0-rc.3/docs).
+> **Something described here is missing in your gateway?** These pages describe the code on `main`, which can be ahead of the published image. See [what is new in 2.0.0-rc.4](whats-new.md), or read [the docs of 2.0.0-rc.4](https://github.com/Greenhat-Security/GreenGateway/tree/v2.0.0-rc.4/docs).
 
 ## Get started
 
