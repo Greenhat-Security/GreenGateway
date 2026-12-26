@@ -54,7 +54,7 @@ Its [CI and promotion](https://github.com/Greenhat-Security/GreenGateway/actions
 passed before this pin was advanced, and that run's promotion records the digest.
 The published runtime platform is `linux/amd64`; node selectors keep these
 workloads on compatible nodes. A release cannot pin its own image, so check for a
-newer one, and verify [its provenance](../../docs/RELEASING.md#verifying-image-provenance-and-retrieving-the-sbom)
+newer one, and verify [its provenance](../../docs/verify-an-image.md)
 before you rely on it.
 
 CI starts both examples in a throwaway kind cluster with the image of the change

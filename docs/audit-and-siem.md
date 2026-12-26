@@ -41,7 +41,7 @@ A request the policy refused, as `authz.denied`:
 
 The envelope has a [JSON schema](schemas/audit_event.v0.schema.json). For the fields inside `payload`, see [what each event contains](reference/audit-events.md).
 
-**Request IDs.** After 2.0.0-rc.3, the gateway makes a new ID for every request, whatever the caller sends. If the caller sent its own `X-Request-Id`, that value is on the request's `http.request_observed` event as `client_request_id`. Search for it in **Logs** with **Caller's request ID**. A caller can send any value, so it proves nothing about who called.
+**Request IDs.** The gateway makes a new ID for every request, whatever the caller sends. If the caller sent its own `X-Request-Id`, that value is on the request's `http.request_observed` event as `client_request_id`. Search for it in **Logs** with **Caller's request ID**. A caller can send any value, so it proves nothing about who called.
 
 > **On 2.0.0-rc.3 and earlier, a caller can choose the request ID.** The gateway keeps the `X-Request-Id` a caller sends, so two requests can share one. Use `event_id` to tell events apart. If a proxy of yours sits in front, have it replace the header.
 
@@ -57,7 +57,7 @@ The envelope has a [JSON schema](schemas/audit_event.v0.schema.json). For the fi
 
 Tool arguments are not recorded, with [one exception](mcp-for-agents.md#what-agents-can-and-cannot-see). There is no built-in syslog, webhook or OpenTelemetry output for audit events. Use the file or standard output with your collector.
 
-After 2.0.0-rc.3, **Logs** explains each event in a sentence above its JSON, and keeps the applied filters in the page address, so you can share a search as a link. It also counts the refusals in the events it has loaded, ranks the callers, addresses and paths refused most, and can show one row per request.
+**Logs** explains each event in a sentence above its JSON, and keeps the applied filters in the page address, so you can share a search as a link. It also counts the refusals in the events it has loaded, ranks the callers, addresses and paths refused most, and can show one row per request.
 
 ### With a collector
 
@@ -83,13 +83,23 @@ curl -H "Authorization: Bearer $TOKEN" \
   'https://gateway.example.com/v1/admin/audit?event_type=authz.denied&from=2026-12-25T00:00:00Z&limit=500'
 ```
 
-Filters are `from`, `to`, `event_type`, `actor`, `path`, `status`, `reason` and `request_id`. All match exactly. After 2.0.0-rc.3 there is also `method`, in capitals; a `path` ending in `*` matches everything under it, such as `/orders/*`; `client_request_id` finds a request by the ID its caller sent; `source_ip` takes one whole client address, not a range; and a parameter the gateway does not know gets `400`. In 2.0.0-rc.3 a misspelled filter is ignored, so check the names. Events come newest first. For the next page, send the `next_cursor` of the answer as `before_id`, with the same filters.
+| Filter | Matches |
+| --- | --- |
+| `from`, `to` | A time range |
+| `event_type`, `actor`, `status` | Exactly this value |
+| `method` | An HTTP method, in capitals |
+| `path` | This path, or everything under it when it ends in `*`, such as `/orders/*` |
+| `reason` | A reason code, such as `missing_permission`. It takes only lowercase letters, digits and `_`. The [reasons in words](reference/audit-events.md#sign-in) of a failed sign-in can't be searched here. Filter by `event_type=auth.failure` and read them in the events |
+| `request_id`, `client_request_id` | The gateway's ID of a request, or the ID its caller sent |
+| `source_ip` | One whole client address, not a range |
+
+A parameter the gateway does not know gets `400`. Version 2.0.0-rc.3 ignores it instead, so check the names there. Events come newest first. For the next page, send the `next_cursor` of the answer as `before_id`, with the same filters.
 
 The caller needs `admin:audit:read`, or `admin:audit:stream` for the stream. Give the collector a role of its own with nothing else.
 
 ## Event catalog
 
-These are the events most teams use. [What each event contains](reference/audit-events.md) lists their fields.
+These are the events most teams use. See also [every event](reference/audit-events.md#every-event) and [the fields of each](reference/audit-events.md).
 
 | Event | Recorded when |
 | --- | --- |
@@ -112,14 +122,16 @@ These are the events most teams use. [What each event contains](reference/audit-
 
 ## What to alert on
 
+On 2.0.0-rc.3, three of these never fire, because it does not write what they look for: a caller over its limit, access was widened, and the stored log was changed.
+
 | Alert | Rule |
 | --- | --- |
 | Token guessing | Many `auth.failure` events from one `source_ip` |
 | An agent out of bounds | Any `tool.invoke_rejected` for a production agent |
-| A caller over its limit | After 2.0.0-rc.3: many `http.request_observed` events with `policy_reason` `rate_limited` from one `source_ip` |
+| A caller over its limit | Many `http.request_observed` events with `policy_reason` `rate_limited` from one `source_ip` |
 | Probing | Many `authz.denied` events for one `actor` on different paths |
-| Access was widened | After 2.0.0-rc.3: `policy.changed` or `policy.file_reloaded` where `changes.access_changes` is not empty. [What the codes mean](reference/audit-events.md#what-a-policy-change-did) |
-| The stored log was changed | After 2.0.0-rc.3: any `audit.integrity_failed`. It is written only when someone runs the [check](#tamper-evident-audit-log) |
+| Access was widened | `policy.changed` or `policy.file_reloaded` where `changes.access_changes` is not empty. [What the codes mean](reference/audit-events.md#what-a-policy-change-did) |
+| The stored log was changed | Any `audit.integrity_failed`. It is written only when someone runs the [check](#tamper-evident-audit-log) |
 | Policy changed outside the admin UI | Any `policy.file_reloaded` |
 | Unexpected administration | `policy.changed`, `service_token.changed` or `connection.changed` outside your change window |
 | Lost events | The metric `audit_events_dropped_total` rises |
@@ -136,7 +148,7 @@ These are the events most teams use. [What each event contains](reference/audit-
 
 ## Tamper-evident audit log
 
-After 2.0.0-rc.3, a single gateway can show whether its stored log was changed. It is off by default. A cluster doesn't have it yet, and refuses the setting.
+A single gateway can show whether its stored log was changed. It is off by default, and needs a version after 2.0.0-rc.3: that one ignores the setting without a word. A cluster doesn't have it yet, and refuses the setting.
 
 It works by chaining: each stored event gets a code made with a secret key from the event and the code before it. Without the key, nobody can change, remove or insert an event and keep the codes right.
 
@@ -180,7 +192,29 @@ If the check fails, `first_failure` names the first place that doesn't match:
 | `link_broken` | Entries were changed or moved, or the key is not the one they were made with |
 | `anchor_invalid` | The record of where retention stopped was not made with this key |
 
-Before you rely on it:
+### If the check fails
+
+The gateway keeps serving and keeps recording, but a chain that is broken stays broken. Every later check fails at the same place. To get a clean log again without losing the evidence:
+
+1. **Save the answer of the check,** with the time. It names the event.
+2. **Rule out a mistake.** Was the key file replaced, or the setting off for a while? The table above tells these apart.
+3. **Compare with your copy.** Look up the `event_id` in the system you ship events to. The difference is what was changed.
+4. **Start a new log.** Stop the gateway, move the database aside and start it again. The same key can stay, unless someone else may have read it:
+
+   ```sh
+   docker compose stop gateway
+   sudo mkdir state/evidence
+   sudo mv state/audit.sqlite* state/evidence/
+   docker compose up -d gateway
+   ```
+
+5. **Check again.** It should say `"verified": true`. The old events are no longer in **Logs**, so keep the folder and its key as evidence.
+
+Then find out who could write to the file. Someone who can do that can also change the policy.
+
+If callers get `503` with `audit_unavailable`, the gateway can't write to its log at all. That is another problem: see [what to check](staging.md#a-503-with-audit-unavailable). After you copied or edited the file, check first that it still belongs to the gateway's user.
+
+### Before you rely on it
 
 - **Keep the key away from the log and its backups.** Someone with both can rewrite the log so that the check passes. Only a copy in another system covers that.
 - **Don't turn it off for a while.** Events stored without the key in between make the check fail with `event_outside_chain`.

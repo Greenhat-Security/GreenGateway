@@ -211,10 +211,10 @@ gateway's error text or anything from the document. Among them, all `409`:
   was stored; finish the rolling upgrade and register again.
 - `authentication_not_supported`: no managed OpenAPI tool sends this
   Connection's credential, as for every
-  [Google domain-wide delegation](per-caller-credentials.md#google-domain-wide-delegation)
+  [Google domain-wide delegation](google-delegation.md)
   Connection.
 - `caller_assertion_not_enforced`: the gateway cannot attest the caller on
-  this path. A [delegated issuer token](per-caller-credentials.md#delegated-issuer-tokens)
+  this path. A [delegated issuer token](delegated-tokens.md)
   Connection registers an uploaded document only, because a fetch from the
   upstream has no caller to exchange for.
 - `connection_disabled`: enable the Connection first.

@@ -341,10 +341,10 @@ every caller can never be that token, so they bind only to a Connection whose
 credential is obtained for each caller. In this release that is
 `delegated_issuer_token`: the gateway sends each caller's own token, obtained
 from the Connection's issuer as described under
-[Delegated issuer tokens](per-caller-credentials.md#delegated-issuer-tokens), and nobody else's. A
+[Delegated issuer tokens](delegated-tokens.md), and nobody else's. A
 `google_domain_wide_delegation` Connection is per caller too, but no managed
 OpenAPI tool sends its credential, so no catalog is registered on one; see
-[Google domain-wide delegation](per-caller-credentials.md#google-domain-wide-delegation).
+[Google domain-wide delegation](google-delegation.md).
 
 - The document's `authorizationUrl`, `tokenUrl`, `refreshUrl` and
   `openIdConnectUrl` are never contacted and never compared with the
@@ -373,7 +373,7 @@ fetches from a discovery `path`; a refresh of a catalog without one reads the
 stored specification. Its tools refuse a call that names nobody or a service
 token with `delegated_token_no_principal`, composite tools in the catalog are
 refused when they run, and an overlay's enum and label sources are refused;
-see [Which calls are served](per-caller-credentials.md#which-calls-are-served).
+see [Which calls are served](delegated-tokens.md#which-calls-are-served).
 
 ### Why an operation does not bind
 
@@ -708,7 +708,7 @@ path. Each real forward or compensation request still uses the Connection's
 credential and additional headers, passes the Connection egress policy, and is
 checked against HTTP deny rules on its rendered path. On a Connection with a
 `caller_assertion`, each also carries a signed assertion of its own; see
-[Composite tool leaves](per-caller-credentials.md#composite-tool-leaves).
+[Composite tool leaves](caller-assertions.md#composite-tool-leaves).
 
 Composite input properties can use
 `composites.<name>.parameters.<property>.enum_source` to share the same dynamic

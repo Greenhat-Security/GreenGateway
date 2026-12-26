@@ -48,7 +48,7 @@ The permissions of the other routes are in the reference.
 | `412`, `428` | The precondition is stale, or missing |
 | `413`, `415` | The body is too large, or of the wrong type |
 | `422` | Understood, and not valid |
-| `429` | Too many requests. Wait for the seconds in `Retry-After`, which is sent after 2.0.0-rc.3 |
+| `429` | Too many requests. Wait for the seconds in `Retry-After` |
 | `503` | Something the gateway needs is unavailable. For a configuration change nothing was recorded, unless the body says otherwise |
 
 A refusal is `{"error": "..."}`. Where one status has several causes, such as `409`, it also has a `reason`. Decide by the status and `reason`, which is stable. `error` is for people and can change.

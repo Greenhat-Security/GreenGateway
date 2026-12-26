@@ -1728,7 +1728,13 @@ mod tests {
             "../../../docs/deployment/upgrade-support-matrix.json"
         ))
         .expect("the published support matrix is JSON");
-        let guide = include_str!("../../../docs/deployment/postgres.md").replace("\r\n", "\n");
+        // The steps before the newest two live on a page of their own.
+        let guide = [
+            include_str!("../../../docs/deployment/postgres.md"),
+            include_str!("../../../docs/deployment/postgres-past-upgrades.md"),
+        ]
+        .join("\n")
+        .replace("\r\n", "\n");
         let published = &matrix["this_build"];
         let contract = &BINARY_SCHEMA_COMPATIBILITY;
         let stale = "docs/deployment/upgrade-support-matrix.json no longer describes this binary; \
