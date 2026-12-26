@@ -631,7 +631,7 @@ fn corpus() -> Vec<(String, Vec<u8>)> {
         .collect();
     for relative_path in [
         "docs/examples/policy.starter.json",
-        "dev/policy.json",
+        "gateway/src/rbac/testdata/dev-policy.v0.json",
         "fuzz/corpus/policy/allow.json",
         "fuzz/corpus/policy/deny.json",
         "fuzz/corpus/policy/duplicate.json",

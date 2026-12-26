@@ -997,9 +997,46 @@ fn a_v1_document_authorizes_exactly_as_the_v0_document_with_the_same_members() {
     assert_eq!(compared, 63);
 }
 
+/// The policies the development stack and the quick start run are policy
+/// v1, so that rule names, reasons and owners work in them from the start.
+#[test]
+fn the_development_and_quick_start_policies_are_valid_v1_documents() {
+    for relative_path in ["dev/policy.json", "dev/quickstart/policy.json"] {
+        let path = repo_root().join(relative_path);
+        let source = fs::read(&path).unwrap_or_else(|err| panic!("{relative_path}: {err}"));
+        let inspection = inspect_source(&source);
+        assert!(
+            inspection.is_valid(),
+            "{relative_path}: {:?}",
+            inspection.diagnostics()
+        );
+        let policy = Policy::from_file(&path)
+            .unwrap_or_else(|err| panic!("{relative_path} should parse: {err}"));
+        assert_eq!(policy.schema_version, POLICY_V1_SCHEMA_VERSION);
+    }
+    // The development policy carries a named rule, and lets an MCP client
+    // open its event stream as well as post its calls.
+    let policy = Policy::from_file(repo_root().join("dev/policy.json")).expect("parses");
+    let value = serde_json::to_value(&policy).expect("serialize");
+    assert_eq!(
+        value["rules"][0]["metadata"]["name"],
+        "Keep internal paths private"
+    );
+    let mcp = value["routes"]
+        .as_array()
+        .expect("routes")
+        .iter()
+        .find(|route| route["path_prefix"] == "/mcp")
+        .expect("a route for the MCP endpoint");
+    assert_eq!(mcp["methods"], serde_json::json!(["GET", "POST"]));
+}
+
 #[test]
 fn every_repository_v0_document_still_reads_unchanged() {
-    for relative_path in ["docs/examples/policy.starter.json", "dev/policy.json"] {
+    for relative_path in [
+        "docs/examples/policy.starter.json",
+        "gateway/src/rbac/testdata/dev-policy.v0.json",
+    ] {
         let path = repo_root().join(relative_path);
         let source = fs::read(&path).unwrap_or_else(|err| panic!("{relative_path}: {err}"));
         let inspection = inspect_source(&source);
