@@ -9,6 +9,7 @@ import {
   projectConnectionStatus,
   type ConnectionStatus,
 } from './connections';
+import { projectUnmappedParameters, type UnmappedParameter } from './unmappedParameters';
 
 /**
  * The gateway's limit on a managed OpenAPI document, in UTF-8 bytes
@@ -229,6 +230,7 @@ export type ConnectionCatalogPreview = {
   incompatibilities: CatalogIncompatibility[];
   operation_id_fallbacks: CatalogNameFallback[];
   skipped_operations: CatalogSkippedOperation[];
+  unmapped_parameters: UnmappedParameter[];
   overlay: CatalogOverlayReport;
   /** Present only when the document was Swagger 2.0 or Google Discovery. */
   conversion?: CatalogConversionReport;
@@ -587,6 +589,7 @@ function projectConnectionCatalogPreview(
       source.skipped_operations,
       'catalog skipped operations',
     ).map(projectSkippedOperation),
+    unmapped_parameters: projectUnmappedParameters(source.unmapped_parameters),
     overlay: projectOverlayReport(source.overlay),
     ...(source.conversion === undefined
       ? {}

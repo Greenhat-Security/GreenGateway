@@ -50,6 +50,9 @@ pub struct OpenApiToolGeneration {
     pub definitions: Vec<ToolDefinition>,
     pub operation_id_fallbacks: Vec<OpenApiToolNameFallback>,
     pub skipped_operations: Vec<OpenApiSkippedOperation>,
+    /// Parameters a generated tool's operation declares and the tool cannot
+    /// send, at most [`MAX_REPORTED_UNMAPPED_PARAMETERS`] of them.
+    pub unmapped_parameters: Vec<OpenApiUnmappedParameter>,
     pub api_key_header_auth_requirements: Vec<OpenApiApiKeyHeaderAuthRequirement>,
     pub security_requirements: Vec<OpenApiOperationSecurity>,
     /// OpenAPI-only structure that is intentionally not copied into a bare
@@ -61,6 +64,25 @@ pub struct OpenApiToolGeneration {
     /// converted to one before generation. OpenAPI 3.x input leaves it `None`.
     pub conversion: Option<OpenApiDocumentConversion>,
     document: Value,
+}
+
+/// How many unmapped parameters one generation reports. A document can
+/// declare far more than anyone reads, and the report must stay bounded.
+pub const MAX_REPORTED_UNMAPPED_PARAMETERS: usize = 256;
+
+/// A parameter an operation declares that its generated tool cannot send.
+/// Only path and query parameters become tool arguments; a `header` or
+/// `cookie` parameter is left out of the tool's input and of the request the
+/// gateway makes. `name` and `location` are the document's own, truncated to
+/// 256 characters.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OpenApiUnmappedParameter {
+    pub method: String,
+    pub path_template: String,
+    pub tool_name: String,
+    pub name: String,
+    pub location: String,
+    pub required: bool,
 }
 
 /// How a source document was converted to OpenAPI 3.x before generation,
@@ -1185,6 +1207,7 @@ fn generate_tools_from_document(
     let mut definitions = Vec::new();
     let mut operation_id_fallbacks = Vec::new();
     let mut skipped_operations = Vec::new();
+    let mut unmapped_parameters = Vec::new();
     let mut api_key_header_auth_requirements = Vec::new();
     let mut security_requirements = Vec::new();
     let mut transform_metadata = BTreeMap::new();
@@ -1204,7 +1227,13 @@ fn generate_tools_from_document(
             continue;
         }
         let operation_value = operation_value(&document, operation);
-        let parameters = operation_parameters(&document, operation, &mut schema_expansion_budget)?;
+        let mut unmapped = BTreeSet::new();
+        let parameters = operation_parameters(
+            &document,
+            operation,
+            &mut schema_expansion_budget,
+            &mut unmapped,
+        )?;
         let body_schema =
             json_request_body_schema(&document, operation_value, &mut schema_expansion_budget)?;
         let input_schema = match input_schema_for(operation, &parameters, body_schema.as_ref()) {
@@ -1274,6 +1303,21 @@ fn generate_tools_from_document(
                 maximum: MAX_CATALOG_ENTRIES,
             });
         }
+        // Reported only for an operation that becomes a tool: a skipped one
+        // has its own entry, and nothing calls it.
+        for (location, name, required) in unmapped {
+            if unmapped_parameters.len() >= MAX_REPORTED_UNMAPPED_PARAMETERS {
+                break;
+            }
+            unmapped_parameters.push(OpenApiUnmappedParameter {
+                method: operation.method.clone(),
+                path_template: operation.path_template.clone(),
+                tool_name: tool_name.clone(),
+                name,
+                location,
+                required,
+            });
+        }
         let definition = ToolDefinition {
             name: tool_name,
             title: None,
@@ -1317,6 +1361,7 @@ fn generate_tools_from_document(
         definitions,
         operation_id_fallbacks,
         skipped_operations,
+        unmapped_parameters,
         api_key_header_auth_requirements,
         security_requirements,
         transform_metadata,
@@ -1911,6 +1956,7 @@ fn operation_parameters(
     document: &Value,
     operation: &OpenApiOperation,
     expansion_budget: &mut OpenApiSchemaExpansionBudget,
+    unmapped: &mut BTreeSet<(String, String, bool)>,
 ) -> Result<Vec<GeneratedParameter>, OpenApiToolGenerationError> {
     let mut parameters =
         BTreeMap::<(GeneratedParameterLocation, String), GeneratedParameter>::new();
@@ -1920,12 +1966,14 @@ fn operation_parameters(
         path_item.and_then(|value| value.get("parameters")),
         &mut parameters,
         expansion_budget,
+        unmapped,
     )?;
     collect_parameters(
         document,
         operation_value(document, operation).and_then(|value| value.get("parameters")),
         &mut parameters,
         expansion_budget,
+        unmapped,
     )?;
 
     for path_parameter_name in path_parameter_names(&operation.path_template) {
@@ -1949,6 +1997,7 @@ fn collect_parameters(
     parameters_value: Option<&Value>,
     parameters: &mut BTreeMap<(GeneratedParameterLocation, String), GeneratedParameter>,
     expansion_budget: &mut OpenApiSchemaExpansionBudget,
+    unmapped: &mut BTreeSet<(String, String, bool)>,
 ) -> Result<(), OpenApiToolGenerationError> {
     let Some(parameters_value) = parameters_value else {
         return Ok(());
@@ -1966,12 +2015,43 @@ fn collect_parameters(
         )?;
         let Some(parameter) = generated_parameter(document, parameter_value, expansion_budget)?
         else {
+            if let Some(entry) = unmapped_parameter(parameter_value) {
+                // An operation-level parameter replaces the path item's one
+                // of the same name and place, whatever either requires.
+                unmapped.retain(|(location, name, _)| (location, name) != (&entry.0, &entry.1));
+                if unmapped.len() < MAX_REPORTED_UNMAPPED_PARAMETERS {
+                    unmapped.insert(entry);
+                }
+            }
             continue;
         };
         parameters.insert((parameter.location, parameter.name.clone()), parameter);
     }
 
     Ok(())
+}
+
+/// A named parameter in a place no tool argument is sent from: its place,
+/// its name and whether the document requires it.
+fn unmapped_parameter(parameter_value: &Value) -> Option<(String, String, bool)> {
+    let object = parameter_value.as_object()?;
+    let name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())?;
+    let location = object.get("in").and_then(Value::as_str).map(str::trim)?;
+    if location.is_empty() || GeneratedParameterLocation::from_str(location).is_some() {
+        return None;
+    }
+    Some((
+        truncate_tool_name(&location.to_ascii_lowercase(), 256),
+        truncate_tool_name(name, 256),
+        object
+            .get("required")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    ))
 }
 
 fn generated_parameter(
@@ -3783,6 +3863,100 @@ paths:
                 },
             }]
         );
+    }
+
+    #[test]
+    fn header_and_cookie_parameters_of_a_generated_tool_are_reported() {
+        let generation = generate_tools_from_openapi_str(
+            "crm.json",
+            &json!({
+                "openapi": "3.0.3",
+                "info": { "title": "CRM", "version": "1" },
+                "paths": {
+                    "/customers/{customer_id}/notes": {
+                        "parameters": [
+                            { "name": "X-Tenant", "in": "header", "schema": { "type": "string" } },
+                            { "name": "X-Trace", "in": "Header", "schema": { "type": "string" } }
+                        ],
+                        "post": {
+                            "operationId": "addNote",
+                            "parameters": [
+                                { "name": "customer_id", "in": "path", "required": true, "schema": { "type": "string" } },
+                                { "name": "X-Tenant", "in": "header", "required": true, "schema": { "type": "string" } },
+                                { "name": "session", "in": "cookie", "schema": { "type": "string" } },
+                                { "name": "expand", "in": "query", "schema": { "type": "string" } }
+                            ]
+                        },
+                        "trace": {
+                            "operationId": "traceNote",
+                            "parameters": [
+                                { "name": "X-Debug", "in": "header", "schema": { "type": "string" } }
+                            ]
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .expect("the document converts");
+
+        // The tool keeps only what it can send.
+        let tool = &generation.definitions[0];
+        let properties = tool.input_schema["properties"]
+            .as_object()
+            .expect("properties");
+        assert!(properties.contains_key("customer_id") && properties.contains_key("expand"));
+        assert!(!properties.contains_key("X-Tenant") && !properties.contains_key("session"));
+
+        // What it leaves out is listed once each, the operation's own entry
+        // winning over the path item's, and nothing for the skipped TRACE.
+        let reported: Vec<_> = generation
+            .unmapped_parameters
+            .iter()
+            .map(|parameter| {
+                assert_eq!(parameter.method.to_ascii_uppercase(), "POST");
+                assert_eq!(parameter.path_template, "/customers/{customer_id}/notes");
+                assert_eq!(parameter.tool_name, tool.name);
+                (
+                    parameter.location.as_str(),
+                    parameter.name.as_str(),
+                    parameter.required,
+                )
+            })
+            .collect();
+        assert_eq!(
+            reported,
+            [
+                ("cookie", "session", false),
+                ("header", "X-Tenant", true),
+                ("header", "X-Trace", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_document_with_only_path_and_query_parameters_reports_none() {
+        let generation = generate_tools_from_openapi_str(
+            "crm.json",
+            &json!({
+                "openapi": "3.0.3",
+                "info": { "title": "CRM", "version": "1" },
+                "paths": {
+                    "/customers/{customer_id}": {
+                        "get": {
+                            "operationId": "getCustomer",
+                            "parameters": [
+                                { "name": "customer_id", "in": "path", "required": true, "schema": { "type": "string" } },
+                                { "name": "expand", "in": "query", "schema": { "type": "string" } }
+                            ]
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .expect("the document converts");
+        assert!(generation.unmapped_parameters.is_empty());
     }
 
     #[test]

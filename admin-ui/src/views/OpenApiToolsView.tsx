@@ -13,6 +13,8 @@ import {
   previewOpenApiTools,
   registerOpenApiTools,
 } from '../lib/openapiTools';
+import { projectUnmappedParameters } from '../lib/unmappedParameters';
+import { UnmappedParameters } from './UnmappedParameters';
 
 type OpenApiToolsViewError = {
   kind:
@@ -266,6 +268,10 @@ export function OpenApiToolsView() {
               </table>
             </div>
 
+            <UnmappedParameters
+              parameters={projectUnmappedParameters(preview.unmapped_parameters)}
+              headingId="openapi-unmapped-heading"
+            />
             <SkippedOperationsList skipped={preview.skipped_operations} />
           </>
         ) : null}

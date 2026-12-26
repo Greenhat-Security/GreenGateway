@@ -1149,6 +1149,11 @@ pub(super) fn openapi_tools_preview_response(
             .into_iter()
             .map(openapi_skipped_operation_response)
             .collect(),
+        unmapped_parameters: generation
+            .unmapped_parameters
+            .into_iter()
+            .map(openapi_unmapped_parameter_response)
+            .collect(),
         api_key_header_auth_requirements: generation
             .api_key_header_auth_requirements
             .into_iter()
@@ -1202,6 +1207,12 @@ pub(super) fn managed_openapi_preview_response(
             .skipped_operations
             .into_iter()
             .map(openapi_skipped_operation_response)
+            .collect(),
+        unmapped_parameters: preview
+            .generation
+            .unmapped_parameters
+            .into_iter()
+            .map(openapi_unmapped_parameter_response)
             .collect(),
         overlay,
         conversion: preview
@@ -1367,6 +1378,19 @@ pub(super) fn openapi_tool_name_fallback_response(
                 "duplicate_tool_name"
             }
         },
+    }
+}
+
+pub(super) fn openapi_unmapped_parameter_response(
+    parameter: tools::openapi::OpenApiUnmappedParameter,
+) -> OpenApiUnmappedParameterResponse {
+    OpenApiUnmappedParameterResponse {
+        method: parameter.method,
+        path_template: parameter.path_template,
+        tool_name: parameter.tool_name,
+        name: parameter.name,
+        location: parameter.location,
+        required: parameter.required,
     }
 }
 

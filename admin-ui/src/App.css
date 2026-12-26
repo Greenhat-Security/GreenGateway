@@ -1352,6 +1352,10 @@ input[type="file"]::file-selector-button {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.unmapped-parameters li {
+  overflow-wrap: anywhere;
+}
+
 .rule-check-row.with-hint {
   align-items: flex-start;
   margin-top: 12px;
