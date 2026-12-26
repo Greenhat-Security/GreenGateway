@@ -11,7 +11,7 @@ use std::{
     time::{Duration as StdDuration, Instant},
 };
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::Value;
 use time::{format_description::well_known::Rfc3339, Duration as TimeDuration, OffsetDateTime};
 
@@ -826,10 +826,30 @@ fn write_rows(
     // batch, and the ON CONFLICT clause keeps storage exactly-once. This is
     // the single insert path for audit events, shared by the flusher thread
     // and the repository contract adapter.
-    let transaction = connection.transaction()?;
+    // A chained batch takes the write lock first and looks at the chain's
+    // head in the store under it. The head held in memory is not enough: a
+    // gateway still draining while its replacement starts writes the same
+    // file, and a head one link behind would collide on every later batch.
+    // Only a store that is ahead moves the head. One that is behind has lost
+    // its newest links, and chaining on from memory leaves the gap that
+    // `verify` reports.
+    let transaction = match chain {
+        Some(_) => connection.transaction_with_behavior(TransactionBehavior::Immediate)?,
+        None => connection.transaction()?,
+    };
     // The chain moves with the transaction: the caller's head changes only
     // once these rows are committed.
-    let mut next_head = chain.as_ref().map(|(_, head)| **head);
+    let mut next_head = match chain.as_ref() {
+        Some((key, head)) => {
+            let stored = chain::load_head(&transaction, key)?;
+            Some(if stored.seq > head.seq {
+                stored
+            } else {
+                **head
+            })
+        }
+        None => None,
+    };
 
     {
         let mut statement = transaction.prepare_cached(INSERT_EVENT_SQL)?;
@@ -1632,6 +1652,28 @@ mod tests {
             other.first_failure.expect("a failure").kind,
             chain::FailureKind::LinkBroken
         );
+    }
+
+    #[test]
+    fn two_gateways_writing_one_store_keep_one_unbroken_chain() {
+        // A restart overlaps: the old process drains its last events while
+        // the new one, which read the head at start, already stores its own.
+        let db = TempDb::new("chain-two-writers");
+        let old = chained_sink(&db.path, None, CHAIN_KEY);
+        let new = chained_sink(&db.path, None, CHAIN_KEY);
+        for round in 0..3 {
+            for (name, sink) in [("old", &old), ("new", &new)] {
+                sink.emit(&test_event(
+                    "audit.chained",
+                    json!({ "path": format!("/{name}/{round}"), "status": 200 }),
+                ));
+                sink.flush()
+                    .expect("a batch chains on from what the other sink stored");
+            }
+        }
+        let report = check_chain(&db, CHAIN_KEY);
+        assert!(report.verified, "{report:?}");
+        assert_eq!(report.events_checked, 6);
     }
 
     #[test]
