@@ -1,0 +1,318 @@
+{
+  "schema_version": "0.1.0",
+  "id": "dev-control-plane",
+  "default_action": "deny",
+  "roles": {
+    "admin": {
+      "permissions": ["*"]
+    },
+    "auditor": {
+      "permissions": [
+        "admin:audit:read",
+        "admin:audit:stream",
+        "admin:cluster:read",
+        "admin:config:read",
+        "admin:connections:read",
+        "admin:mcp:clients:read",
+        "admin:policy:analyze",
+        "admin:policy:read",
+        "admin:policy:simulate",
+        "admin:policy:evidence:read",
+        "admin:principals:read",
+        "admin:schema:read",
+        "admin:signals:read",
+        "admin:status:read",
+        "admin:suggestions:read",
+        "admin:tokens:read",
+        "admin:tools:read",
+        "admin:traffic:read"
+      ]
+    },
+    "approver": {
+      "permissions": [
+        "admin:audit:read",
+        "admin:audit:stream",
+        "admin:cluster:read",
+        "admin:config:read",
+        "admin:connections:read",
+        "admin:mcp:clients:read",
+        "admin:policy:analyze",
+        "admin:policy:read",
+        "admin:policy:simulate",
+        "admin:policy:evidence:read",
+        "admin:principals:read",
+        "admin:schema:read",
+        "admin:signals:read",
+        "admin:status:read",
+        "admin:suggestions:read",
+        "admin:tokens:read",
+        "admin:tools:read",
+        "admin:traffic:read",
+        "admin:policy:approve"
+      ]
+    },
+    "reader": {
+      "permissions": []
+    }
+  },
+  "routes": [
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/audit",
+      "permission": "admin:audit:read"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/events/stream",
+      "permission": "admin:audit:stream"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/status",
+      "permission": "admin:status:read"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/cluster",
+      "permission": "admin:cluster:read"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/config",
+      "permission": "admin:config:read"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/setup/status",
+      "permission": "admin:config:read"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/openapi.json",
+      "permission": "admin:config:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/config/revisions",
+      "permission": "admin:config:write"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/config/rollback",
+      "permission": "admin:config:write"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/config/exports",
+      "permission": "admin:config:export"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/config",
+      "permission": "admin:config:validate"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/diagnostics",
+      "permission": "admin:diagnostics:run"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/mcp",
+      "permission": "admin:mcp:clients:read"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/connections",
+      "permission": "admin:connections:read"
+    },
+    {
+      "methods": ["POST", "PUT", "DELETE"],
+      "path_prefix": "/v1/admin/connections",
+      "permission": "admin:connections:write"
+    },
+    {
+      "methods": ["GET", "POST", "PUT", "DELETE"],
+      "path_prefix": "/v1/admin/connection-secrets",
+      "permission": "admin:connections:secrets:write"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/policy",
+      "permission": "admin:policy:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/policy/validate",
+      "permission": "admin:policy:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/policy/rules/preview",
+      "permission": "admin:policy:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/policy/convert",
+      "permission": "admin:policy:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/policy/tests/runs",
+      "permission": "admin:policy:simulate"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/policy/simulations",
+      "permission": "admin:policy:simulate"
+    },
+    {
+      "methods": ["POST", "DELETE"],
+      "path_prefix": "/v1/admin/policy/replays",
+      "permission": "admin:policy:simulate"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/policy/evidence",
+      "permission": "admin:policy:evidence:read"
+    },
+    {
+      "methods": ["POST", "DELETE"],
+      "path_prefix": "/v1/admin/policy/analyses/suppressions",
+      "permission": "admin:policy:write"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/policy/analyses",
+      "permission": "admin:policy:analyze"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/policy/approvals",
+      "permission": "admin:policy:read"
+    },
+    {
+      "methods": ["PUT", "POST", "PATCH", "DELETE"],
+      "path_prefix": "/v1/admin/policy",
+      "permission": "admin:policy:write"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/signals",
+      "permission": "admin:signals:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/signals",
+      "permission": "admin:signals:write"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/traffic",
+      "permission": "admin:traffic:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/tools/openapi/preview",
+      "permission": "admin:tools:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/tools/openapi/register",
+      "permission": "admin:tools:write"
+    },
+    {
+      "methods": ["POST", "PUT"],
+      "path_prefix": "/v1/admin/tools/",
+      "permission": "admin:tools:execute"
+    },
+    {
+      "methods": ["GET", "POST"],
+      "path_prefix": "/v1/admin/mutation-approvals",
+      "permission": "admin:tools:approvals:review"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/tools",
+      "permission": "admin:tools:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/traffic/endpoints/review",
+      "permission": "admin:traffic:write"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/suggestions",
+      "permission": "admin:suggestions:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/suggestions",
+      "permission": "admin:suggestions:write"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/schema",
+      "permission": "admin:schema:read"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/principal",
+      "permission": "admin:principals:read"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/principals",
+      "permission": "admin:principals:read"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/principal/delegated-tokens/revoke",
+      "permission": "admin:principals:write"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/v1/admin/principals/sessions/end",
+      "permission": "admin:principals:write"
+    },
+    {
+      "methods": ["GET"],
+      "path_prefix": "/v1/admin/tokens",
+      "permission": "admin:tokens:read"
+    },
+    {
+      "methods": ["POST", "DELETE"],
+      "path_prefix": "/v1/admin/tokens",
+      "permission": "admin:tokens:write"
+    },
+    {
+      "methods": ["GET", "POST"],
+      "path_prefix": "/__dev-echo",
+      "permission": "dev:proxy:echo"
+    },
+    {
+      "methods": ["GET", "POST"],
+      "path_prefix": "/__dev-load",
+      "permission": "dev:proxy:load"
+    },
+    {
+      "methods": ["GET", "POST"],
+      "path_prefix": "/__dev-stream",
+      "permission": "dev:proxy:stream"
+    },
+    {
+      "methods": ["POST"],
+      "path_prefix": "/mcp",
+      "permission": "admin:mcp:use"
+    }
+  ],
+  "tools": {
+    "echo": {
+      "allowed_roles": ["admin"]
+    },
+    "get_widget": {
+      "allowed_roles": ["admin"]
+    }
+  }
+}

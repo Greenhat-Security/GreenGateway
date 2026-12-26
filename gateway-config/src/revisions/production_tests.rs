@@ -190,7 +190,7 @@ fn a_ledger_plan_diffs_as_the_gateway_diffs_the_same_bundles() {
     for candidate in [
         // Spelling out the validator's defaults moves only the pin.
         "{\"schema_version\": \"0.1.0\", \"default_action\": \"deny\", \"enforcement_mode\": \"enforce\", \"roles\": {}}\n".to_owned(),
-        repository_text("dev/policy.json"),
+        repository_text("gateway/src/rbac/testdata/dev-policy.v0.json"),
         format!(
             "{{\"schema_version\": \"0.1.0\", \"default_action\": \"deny\", \"roles\": {{\"{CANARY}\": {{\"permissions\": [\"admin:policy:read\"]}}}}}}\n"
         ),

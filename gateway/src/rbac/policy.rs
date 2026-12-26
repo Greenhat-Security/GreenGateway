@@ -1940,7 +1940,7 @@ mod tests {
                 DefaultAction::Allow,
             ),
             (
-                "dev/policy.json",
+                "gateway/src/rbac/testdata/dev-policy.v0.json",
                 Some("dev-control-plane"),
                 DefaultAction::Deny,
             ),
