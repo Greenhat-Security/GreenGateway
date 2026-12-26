@@ -1,8 +1,8 @@
-# What's new since 2.0.0-rc.3
+# What's new in 2.0.0-rc.4
 
-The published image is 2.0.0-rc.3. These docs describe the code on `main`, which has what is listed here and that image does not. A gateway you [build from `main`](../README.md#contributing) has all of it, although **Status** still says 2.0.0-rc.3.
+This is what 2.0.0-rc.4 adds to 2.0.0-rc.3. These docs describe the code on `main`, which can be ahead of the published image.
 
-To read the docs of the published version instead, open the repository at the tag [`v2.0.0-rc.3`](https://github.com/Greenhat-Security/GreenGateway/tree/v2.0.0-rc.3/docs).
+To read the docs of a published version instead, open the repository at its tag, such as [`v2.0.0-rc.4`](https://github.com/Greenhat-Security/GreenGateway/tree/v2.0.0-rc.4/docs).
 
 ## Before you upgrade
 

@@ -8,7 +8,7 @@ alongside the release they consume. CI rejects missing pins.
 
 Digest pinning fixes artifact identity; it does not certify the contents. The
 Kubernetes examples use the promoted image at revision
-`026c451dd2d9c83fcf86dc9c7782448cfd5e2579`. Its immutable digest,
+`f24fc52605c8ff33539fef4a4f3264eb2973f944`. Its immutable digest,
 published platform and evidence are recorded in
 [`deploy/kubernetes/README.md`](../../deploy/kubernetes/README.md).
 For each release, wait for successful CI and promotion, verify its revision and

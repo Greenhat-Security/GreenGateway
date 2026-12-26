@@ -187,7 +187,7 @@ The steps from schema 15 up to schema 37 are in [Older cluster upgrades](postgre
 
 This section is the supported upgrade matrix (issue #426): which builds may share one database, how a deployment moves from one to the next, where rolling back stops being possible, and what proves each row. It is written for Kubernetes first; the same steps apply to any orchestrator whose rollout waits on `/readyz`. Its machine-readable twin is [`upgrade-support-matrix.json`](upgrade-support-matrix.json). `storage::migrations`' `the_published_upgrade_matrix_describes_this_binary` fails when this build's contracts, capabilities, gated operations or schema steps drift from it, `storage::contraction`'s `the_published_matrix_lists_every_shipped_contraction` when its contracting migrations do, and the release gate checks the pinned pair against the evidence it records ([below](#release-evidence-and-target-environment-evidence)).
 
-Two things decide whether two builds can serve one database at the same time: the schema point each accepts (its read/write contract), and whether each can read and enforce what the other writes. `v2.0.0-rc.1` is the first release that can join a cluster and `v2.0.0-rc.3` the newest; the other rows name development builds by commit or by schema point.
+Two things decide whether two builds can serve one database at the same time: the schema point each accepts (its read/write contract), and whether each can read and enforce what the other writes. `v2.0.0-rc.1` is the first release that can join a cluster and `v2.0.0-rc.4` the newest; the other rows name development builds by commit or by schema point.
 
 ### The supported matrix
 
@@ -196,7 +196,7 @@ Most upgrades are one of these. The full table follows.
 | You run | You want | Do this |
 | --- | --- | --- |
 | `v2.0.0-rc.1` or `v2.0.0-rc.2` (schema 38) | `v2.0.0-rc.3` or later (schema 39) | [Planned full stop](upgrade-cluster.md) |
-| `v2.0.0-rc.3` (schema 39) | A later build that is still at schema 39 | One replica at a time works by design, but only rc.3 with the commit right after it was tested. Replace every replica in one step if you want to be sure |
+| `v2.0.0-rc.3` (schema 39) | `v2.0.0-rc.4`, or a later build that is still at schema 39 | One replica at a time works by design, but only rc.3 with the commit right after it was tested. Replace every replica in one step if you want to be sure |
 | Any version | The same version with changed shared settings | Replace every replica in one step |
 | Anything older than schema 38 | The newest | Planned full stop, with the notes on [older upgrades](postgres-past-upgrades.md) |
 

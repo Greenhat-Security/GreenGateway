@@ -9,7 +9,7 @@ Run `gateway cluster-members` on a running replica. Its `schema=` value is the d
 | From | To | Full stop? |
 | --- | --- | --- |
 | 2.0.0-rc.1 or rc.2 (schema 38) | 2.0.0-rc.3 or later (schema 39) | **Yes** |
-| 2.0.0-rc.3 (schema 39) | A build of `main` that is also at schema 39 | Not for the schema. Replace one replica at a time only if the [detailed matrix](postgres.md#the-supported-matrix) lists the pair |
+| 2.0.0-rc.3 (schema 39) | 2.0.0-rc.4, or a build of `main` that is also at schema 39 | Not for the schema. Replace one replica at a time only if the [detailed matrix](postgres.md#the-supported-matrix) lists the pair |
 | Any version | The same version, with a shared setting changed | **Yes**, without step 4 |
 | Any other pair with different schema numbers | | **Yes** |
 

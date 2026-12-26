@@ -14,7 +14,7 @@ Read this before you change the version of a gateway you care about. It covers o
 3. **Check your settings against the new version,** if you use [`ggctl`](ggctl.md): `ggctl validate --env gateway.env`.
 4. **Try it on a copy** first if you can.
 
-Moving on from 2.0.0-rc.3? [What is new since then](whats-new.md) starts with the two things that behave differently.
+Moving on from 2.0.0-rc.3? [What is new in 2.0.0-rc.4](whats-new.md) starts with the two things that behave differently.
 
 ## One gateway
 
@@ -60,7 +60,7 @@ The audit events recorded after the upgrade are in the folder that ends in `-fai
 
 ## Shadow rules after 2.0.0-rc.3
 
-In 2.0.0-rc.3 and earlier, a shadow rule let through every request it matched first, even one that a route, a later deny rule or the default would refuse. The next release only records, so those requests are refused.
+In 2.0.0-rc.3 and earlier, a shadow rule let through every request it matched first, even one that a route, a later deny rule or the default would refuse. From 2.0.0-rc.4 on, it only records, so those requests are refused.
 
 Before you upgrade, look at each shadow rule on the **Rules** page. If callers depend on the traffic it matches, make sure a route or an `allow` rule lets them in. In a cluster, replicas on the old and the new version answer such a request differently until all of them are upgraded.
 

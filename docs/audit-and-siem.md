@@ -148,7 +148,7 @@ On 2.0.0-rc.3, three of these never fire, because it does not write what they lo
 
 ## Tamper-evident audit log
 
-A single gateway can show whether its stored log was changed. It is off by default, and needs a version after 2.0.0-rc.3: that one ignores the setting without a word. A cluster doesn't have it yet, and refuses the setting.
+A single gateway can show whether its stored log was changed. It is off by default, and needs 2.0.0-rc.4 or later: 2.0.0-rc.3 ignores the setting without a word. A cluster doesn't have it yet, and refuses the setting.
 
 It works by chaining: each stored event gets a code made with a secret key from the event and the code before it. Without the key, nobody can change, remove or insert an event and keep the codes right.
 

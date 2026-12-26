@@ -52,7 +52,7 @@ services:
       - ./dev/echo-server.py:/srv/echo-server.py:ro
 
   gateway:
-    image: ${GREENGATEWAY_IMAGE:-ghcr.io/greenhat-security/greengateway:2.0.0-rc.3}
+    image: ${GREENGATEWAY_IMAGE:-ghcr.io/greenhat-security/greengateway:2.0.0-rc.4}
     # The image is published for this platform only; Docker emulates it on Arm.
     platform: linux/amd64
     depends_on:

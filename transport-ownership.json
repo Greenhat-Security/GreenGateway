@@ -1135,7 +1135,7 @@
         ]
       },
       {
-        "package": "gateway@2.0.0-rc.3|workspace",
+        "package": "gateway@2.0.0-rc.4|workspace",
         "checksum": null,
         "features": [
           "default",

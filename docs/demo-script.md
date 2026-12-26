@@ -2,8 +2,6 @@
 
 A script for showing the gateway to people who decide, such as a security lead or a manager. It runs on your laptop with sample data. It shows four things: an agent being stopped, a rule tested before it blocks anyone, a change that needs two people, and the record of it all.
 
-The quick start runs 2.0.0-rc.3. There the rule editor publishes without asking you to confirm, so skip **Confirm and publish** in the steps below. Newer versions ask.
-
 ## Before the meeting
 
 Start the [quick start](../README.md#quick-start) once, so that the images are downloaded:

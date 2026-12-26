@@ -129,7 +129,7 @@ The optional command-line tool, [`ggctl`](docs/ggctl.md), checks, compares and r
 
 GreenGateway 2.0 is a **release candidate**. The features on this page are built and tested, but there is no supported release line or SLA until 2.0.0 is final. A page that says "alpha" at the top describes a part whose format may still change.
 
-- **This page describes `main`,** which is a little ahead of the published 2.0.0-rc.3. See [what is new](docs/whats-new.md).
+- **This page describes `main`.** The newest published version is 2.0.0-rc.4. See [what is new in it](docs/whats-new.md).
 - **2.0.0 release candidates** are the versions to try. Read the [changelog](CHANGELOG.md) before you move between them, and follow the [upgrade guide](docs/upgrade.md).
 - **1.0.1** is the last release before 2.0.0. It gets no fixes. Security fixes go to `main`.
 - **For a pilot,** keep your existing controls in place, start in shadow mode, and test with your own traffic. The [security guide](docs/security-guide.md) has a checklist.

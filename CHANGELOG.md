@@ -7,7 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-For a short list, see [what's new since 2.0.0-rc.3](docs/whats-new.md). The database schema, 39, does not change. All of this is part of #44.
+## [2.0.0-rc.4] - 2026-12-26
+
+The fourth release candidate of 2.0.0, for testing and not for production. It makes the admin UI, the documentation and the first steps easier, and adds an optional tamper-evident audit log, deny rules that ignore letter case, and routes that accept encoded paths. For a short list, see [what's new in 2.0.0-rc.4](docs/whats-new.md). All of this is part of #44.
+
+**Upgrading from 2.0.0-rc.3.** The database schema, 39, does not change, and no setting has to change. In a cluster, replace every replica in one step: this release beside 2.0.0-rc.3 in one cluster was not tested. Read the two behaviour changes below first. A cluster on 2.0.0-rc.1 or 2.0.0-rc.2 needs the [planned full stop](docs/deployment/upgrade-cluster.md).
 
 ### Upgrading
 
