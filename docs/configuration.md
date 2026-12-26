@@ -15,7 +15,6 @@ AUDIT_SQLITE_PATH=/state/audit.sqlite
 DISCOVERY_SQLITE_PATH=/state/discovery.sqlite
 PRINCIPAL_SQLITE_PATH=/state/principals.sqlite
 SERVICE_TOKEN_SQLITE_PATH=/state/service-tokens.sqlite
-POLICY_HISTORY_SQLITE_PATH=/state/policy-history.sqlite
 ```
 
 | Setting | What it does |
@@ -27,7 +26,7 @@ POLICY_HISTORY_SQLITE_PATH=/state/policy-history.sqlite
 | [`POLICY_FILE`](#policy_file) | What each role may do |
 | [`ADMIN_LOGIN_PROVIDER`](#admin_login_provider) and [`ADMIN_SESSION_MODE`](#admin_session_mode) | Browser sign-in to the admin UI |
 | [`AUDIT_SQLITE_PATH`](#audit_sqlite_path) | Where the audit log is kept |
-| [`DISCOVERY_SQLITE_PATH`](#discovery_sqlite_path), [`PRINCIPAL_SQLITE_PATH`](#principal_sqlite_path), [`SERVICE_TOKEN_SQLITE_PATH`](#service_token_sqlite_path) and [`POLICY_HISTORY_SQLITE_PATH`](#policy_history_sqlite_path) | Turn on traffic discovery, the identity list, service tokens and policy history |
+| [`DISCOVERY_SQLITE_PATH`](#discovery_sqlite_path), [`PRINCIPAL_SQLITE_PATH`](#principal_sqlite_path) and [`SERVICE_TOKEN_SQLITE_PATH`](#service_token_sqlite_path) | Turn on traffic discovery, the identity list and service tokens. Policy history is on by itself, [beside the policy file](#policy_history_sqlite_path) |
 | [`TRUST_PROXY_HEADERS`](#trust_proxy_headers) and [`TRUSTED_PROXY_CIDRS`](#trusted_proxy_cidrs) | Real client addresses behind a load balancer |
 | [`STATE_BACKEND`](#state_backend) and [`DATABASE_URL_FILE`](#database_url_file) | PostgreSQL, for several replicas |
 
@@ -574,7 +573,7 @@ With `required`, the authentication and authorization stages act on a decision o
   The first refusal of an episode, and the first success after it, are logged once each.
 - Recovery needs no restart: the next record the store commits serves its request again.
 - A refusal does not withdraw the record. A record that commits after its request was already refused -- the bound passed first, or the store was blocked rather than failing -- stays in the store, and the request's own observation, when it lands, records the `503` with `audit_unavailable`.
-- In cluster mode, a member frozen or partitioned while its audit append holds the audit stream lock delays audited requests on every replica for up to about a second (plus any statement in progress; not bounded for a partition that cuts a statement's messages before its Sync, or for a replica of an older build without the bound; see [What the gate does not prove](deployment/postgres.md#what-the-gate-does-not-prove)), until PostgreSQL ends its session (see [`DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS`](#database_idle_in_transaction_timeout_ms)); those requests are refused only if that wait exceeds `AUDIT_DURABILITY_TIMEOUT_MS`.
+- In cluster mode, a member frozen or partitioned while its audit append holds the audit stream lock delays audited requests on every replica for up to about a second (plus any statement in progress; not bounded for a partition that cuts a statement's messages before its Sync, or for a replica of an older build without the bound; see [What the gate does not prove](deployment/cluster-evidence.md#what-the-gate-does-not-prove)), until PostgreSQL ends its session (see [`DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS`](#database_idle_in_transaction_timeout_ms)); those requests are refused only if that wait exceeds `AUDIT_DURABILITY_TIMEOUT_MS`.
 
 A required record does not wait for the sink's batch timer. The SQLite sink commits it on the audit writer thread, together with everything queued ahead of it and the records already queued behind it, which it gathers for at most about 2 ms; a lone record commits at once; the PostgreSQL sink wakes its flusher and group-commits.
 
@@ -1319,7 +1318,7 @@ Exempt paths are allowed through without credential extraction and do not emit a
 
 At startup, GreenGateway warns when an explicit exempt path is not gateway-owned because such a path can reach proxy fallback without authentication; this warning is non-fatal because exempting an upstream path may be intentional.
 
-Two gateway-owned public documents are exempt from authentication independently of this list, so no value of it can remove them, and neither ever reaches proxy fallback: the OAuth protected-resource metadata at `/.well-known/oauth-protected-resource` and its RFC 9728 children (see `GATEWAY_PUBLIC_URL`), and the caller-assertion JWKS at exactly `/.well-known/caller-assertion-jwks.json`. A verifier fetching either holds no gateway credential. The JWKS carries only the public half of each key an enabled Connection's `caller_assertion` signs with or publishes, and it is served, as `{"keys":[]}` when no Connection attests its caller, whether or not the feature is in use; see [Signed caller assertions](connections/per-caller-credentials.md#signed-caller-assertions) for its contents, caching and rotation.
+Two gateway-owned public documents are exempt from authentication independently of this list, so no value of it can remove them, and neither ever reaches proxy fallback: the OAuth protected-resource metadata at `/.well-known/oauth-protected-resource` and its RFC 9728 children (see `GATEWAY_PUBLIC_URL`), and the caller-assertion JWKS at exactly `/.well-known/caller-assertion-jwks.json`. A verifier fetching either holds no gateway credential. The JWKS carries only the public half of each key an enabled Connection's `caller_assertion` signs with or publishes, and it is served, as `{"keys":[]}` when no Connection attests its caller, whether or not the feature is in use; see [Signed caller assertions](connections/caller-assertions.md) for its contents, caching and rotation.
 
 ### AUTH_PROVIDERS
 
@@ -1547,7 +1546,7 @@ Default: empty, which disables proxying and leaves unmatched paths on axum's def
 
 Format and validation: unset, empty, or whitespace-only values become `None`. Non-empty values must be a valid `http` or `https` URL with a host. The proxy uses only the configured scheme, host, and port; each incoming request's path and query are forwarded unchanged. The upstream host is automatically trusted for gateway-originated egress, so operators do not need to duplicate it in `EGRESS_ALLOWED_HOSTS`. Non-global resolved IP ranges are still blocked by default unless `EGRESS_DENY_PRIVATE_IPS=false` is explicitly configured.
 
-The proxy fallback rejects raw request paths containing percent encoding, a backslash, an empty segment (`//`), a path parameter (`;`, as in `/public/..;/admin` or `/orders;jsessionid=1`) or literal `.` or `..` path segments with `404 Not Found` before upstream route selection. With a policy loaded, the authorization stage refuses them first, with `403` and the reason `unsafe_path`. This fail-closed boundary is always active, including when RBAC is not configured, so encoded or traversal-shaped variants cannot bypass gateway-owned admin, API, MCP, or probe namespaces. GreenGateway does not normalize and forward these ambiguous paths. After 2.0.0-rc.3, an `UPSTREAM_ROUTES` entry can accept [some encoded characters](reference/upstream-routes.md#paths-with-encoded-characters).
+The proxy fallback rejects raw request paths containing percent encoding, a backslash, an empty segment (`//`), a path parameter (`;`, as in `/public/..;/admin` or `/orders;jsessionid=1`) or literal `.` or `..` path segments with `404 Not Found` before upstream route selection. With a policy loaded, the authorization stage refuses them first, with `403` and the reason `unsafe_path`. This fail-closed boundary is always active, including when RBAC is not configured, so encoded or traversal-shaped variants cannot bypass gateway-owned admin, API, MCP, or probe namespaces. GreenGateway does not normalize and forward these ambiguous paths. An `UPSTREAM_ROUTES` entry can accept [some encoded characters](reference/upstream-routes.md#paths-with-encoded-characters).
 
 `UPSTREAM_URL` and `UPSTREAM_ROUTES` are mutually exclusive when `UPSTREAM_ROUTES` contains at least one entry. This keeps proxy startup deterministic and avoids an implicit precedence rule between the legacy catch-all upstream and the routing table.
 
@@ -1755,7 +1754,7 @@ Format and validation: an integer greater than 0.
 
 ### DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS
 
-Server-side `idle_in_transaction_session_timeout` applied to every pooled PostgreSQL session, in milliseconds. A session sitting in an open transaction without running a statement is exactly the lock-holding shape the bounded-operation rule exists to prevent. The audit append's own transaction uses the lower of this value and 1000, so a replica that stops sending while it holds the audit stream lock loses its session, and the lock, about a second after its last statement finished (plus any statement in progress; not bounded for a partition that cuts a statement's messages before its Sync, or for a replica of an older build without the bound; see [What the gate does not prove](deployment/postgres.md#what-the-gate-does-not-prove)); the setting itself is unchanged for every other transaction.
+Server-side `idle_in_transaction_session_timeout` applied to every pooled PostgreSQL session, in milliseconds. A session sitting in an open transaction without running a statement is exactly the lock-holding shape the bounded-operation rule exists to prevent. The audit append's own transaction uses the lower of this value and 1000, so a replica that stops sending while it holds the audit stream lock loses its session, and the lock, about a second after its last statement finished (plus any statement in progress; not bounded for a partition that cuts a statement's messages before its Sync, or for a replica of an older build without the bound; see [What the gate does not prove](deployment/cluster-evidence.md#what-the-gate-does-not-prove)); the setting itself is unchanged for every other transaction.
 
 Default: `30000`
 

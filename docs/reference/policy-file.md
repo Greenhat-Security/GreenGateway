@@ -186,7 +186,7 @@ Direct firewall `deny` rules still apply, but direct `allow` and `shadow` rules 
 
 Direct firewall rules in `rules` are also evaluated in document order with first-match-wins semantics. For a host-qualified proxy fallback, the binding guard prevents direct `allow` and `shadow` rules from authorizing the upstream, preserves the first matching shadow's audit signal, and applies the first matching `deny`; authorization must still come from a host-bound route rule.
 
-A `shadow` rule observes and never opens access (after 2.0.0-rc.3). When it is the first rule to match, the gateway also asks what the policy answers without its shadow rules. If that forwards the request, the request goes through and `authz.would_deny` names the shadow rule. If it refuses, the request gets `403`, and the log holds both the shadow rule's `authz.would_deny` and an `authz.denied` with the real reason. A `tool_name` rule works the same way: a deny below a shadow rule still refuses the call and hides the tool. Before, a shadow rule forwarded whatever it matched first.
+A `shadow` rule observes and never opens access. (In 2.0.0-rc.3 and earlier [it can](../upgrade.md#shadow-rules-after-200-rc3).) When it is the first rule to match, the gateway also asks what the policy answers without its shadow rules. If that forwards the request, the request goes through and `authz.would_deny` names the shadow rule. If it refuses, the request gets `403`, and the log holds both the shadow rule's `authz.would_deny` and an `authz.denied` with the real reason. A `tool_name` rule works the same way: a deny below a shadow rule still refuses the call and hides the tool. Before, a shadow rule forwarded whatever it matched first.
 
 Each rule may set `enabled` to `true` or `false`; omitted `enabled` values default to `true` so existing policy files remain active without edits.
 
@@ -194,7 +194,7 @@ A rule with `enabled:false` is skipped entirely during live request evaluation, 
 
 Paths are compared byte for byte, in routes and in direct rules: matching is case-sensitive, as HTTP paths are. A `deny` rule on `/payments/**` does not match `/Payments/1`, which is then judged by the next rule, the routes and `default_action`.
 
-A `deny` rule on a path may set `"case_insensitive": true` (after 2.0.0-rc.3). It then matches every spelling in upper and lower case:
+A `deny` rule on a path may set `"case_insensitive": true`. It then matches every spelling in upper and lower case:
 
 ```json
 { "id": "block-vault", "action": "deny", "methods": ["*"], "path": "/vault/**", "case_insensitive": true }
@@ -258,7 +258,7 @@ In policy v1, every `rules`, `routes`, `rate_limits` and `identity_mappings` ele
 }
 ```
 
-Metadata is part of the policy document: it is returned to everyone who can read the policy and kept in its history, so put no secrets or personal data in it. Policy Studio edits it under each element's **Name, owner and tags**. After 2.0.0-rc.3 the rule editor edits a rule's name, reason and owner under **About this rule**, and **Rules** shows them. A value outside its limits is refused as `element_metadata_invalid`, and a 0.x document that sets `metadata` as `member_requires_v1`. [`ggctl diff`](../semantic-diff.md) reports a change to it as `policy.element_metadata`, which is neutral. In cluster mode a document that carries it is committed only while every live replica advertises `policy_element_metadata`, as for role descriptions above.
+Metadata is part of the policy document: it is returned to everyone who can read the policy and kept in its history, so put no secrets or personal data in it. Policy Studio edits it under each element's **Name, owner and tags**. The rule editor edits a rule's name, reason and owner under **About this rule**, and **Rules** shows them. A value outside its limits is refused as `element_metadata_invalid`, and a 0.x document that sets `metadata` as `member_requires_v1`. [`ggctl diff`](../semantic-diff.md) reports a change to it as `policy.element_metadata`, which is neutral. In cluster mode a document that carries it is committed only while every live replica advertises `policy_element_metadata`, as for role descriptions above.
 
 ## Rate limits
 

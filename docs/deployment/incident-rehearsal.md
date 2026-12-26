@@ -108,7 +108,7 @@ If admitted work must not finish, drain the affected replicas and revoke upstrea
 
 ### 7. Replace a suspect replica with a known-good image
 
-1. **Verify the image before it runs**: its digest, provenance and SBOM, by [verifying image provenance](../RELEASING.md#verifying-image-provenance-and-retrieving-the-sbom). An unavailable verification result is not permission to skip it.
+1. **Verify the image before it runs**: its digest, provenance and SBOM, by [verifying image provenance](../verify-an-image.md). An unavailable verification result is not permission to skip it.
 2. **Confirm it is compatible**: it must accept the current schema ledger (`gateway migrate check` exits `0`) and carry the deployment's static configuration from version control, or it will be held at `schema_incompatible` or `config_fingerprint_mismatch` — correctly.
 3. **Drain the suspect replica** ([deliberate replica maintenance](failover.md#deliberate-replica-maintenance)) and start the replacement against **the same database**. Never against a restored copy: see the rule at the top of this page.
 4. **Verify on the replacement**: it is `ready` as a new member in `gateway cluster-members`; the withdrawn credentials are refused; the Connection is served at the rotated `ETag` with the old alias at `dependency_count` `0`; its compiled revision is at or above step 4's; and the authority's `last_revision` did not move when it joined. A replacement that needed a write of its own to come up is a replacement that could have rewound one.
@@ -131,9 +131,9 @@ Record the starting and final revisions, the decisions in step 5's order, and th
 
 What the rehearsal substitutes, and what it leaves to other gates:
 
-- **The known-good binary is the one the commit under test built.** The replacement is a fresh process of the same binary the survivor runs; there is no image in a test harness, so digest, provenance and SBOM verification are not exercised here. They belong to the release workflow's own verification jobs and to [the release runbook](../RELEASING.md#verifying-image-provenance-and-retrieving-the-sbom).
+- **The known-good binary is the one the commit under test built.** The replacement is a fresh process of the same binary the survivor runs; there is no image in a test harness, so digest, provenance and SBOM verification are not exercised here. They belong to the release workflow's own verification jobs and to [the release runbook](../verify-an-image.md).
 - **Revoking at the issuer is unmounting.** The rehearsal has no upstream credential issuer and no network path to withdraw, so retirement is removing the mounted file — which is what makes the replacement's readiness meaningful, since it can only come up if nothing it enforces still resolves the retired material.
-- **No admitted work is recalled, because nothing can be.** The harness pins `SHUTDOWN_DRAIN_DELAY_MS=0`, so the drain it exercises has no window in which to observe in-flight requests; see [what the gate does not prove](postgres.md#what-the-gate-does-not-prove).
+- **No admitted work is recalled, because nothing can be.** The harness pins `SHUTDOWN_DRAIN_DELAY_MS=0`, so the drain it exercises has no window in which to observe in-flight requests; see [what the gate does not prove](cluster-evidence.md#what-the-gate-does-not-prove).
 - **No alert is delivered.** Rule behaviour is tested by the operational-alerts job's synthetic fixtures; real delivery to a responder, and measured detection, acknowledgement and recovery times, remain [issue #389](https://github.com/Greenhat-Security/GreenGateway/issues/389). The durable authority-event alerts are tested by the same fixtures ([authority-event journal](operational-alerts.md#authority-event-journal)) and are not rehearsed here.
 
 The leg's evidence is its runner log, as [required CI test evidence](test-evidence.md) records for every HA suite; the rehearsal uploads no artifact of its own.

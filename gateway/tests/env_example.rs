@@ -896,3 +896,73 @@ fn ambiguously_declared_env_names_fail_instead_of_binding_to_one_declaration() {
         (PathBuf::from("read.rs"), reading.to_owned()),
     ]);
 }
+
+fn repository_file(relative: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(relative);
+    fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+}
+
+/// Every string literal in `source` that `keep` accepts.
+fn literals(source: &str, keep: impl Fn(&str) -> bool) -> BTreeSet<String> {
+    source
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .flat_map(|line| line.split('"').skip(1).step_by(2))
+        .filter(|literal| keep(literal))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The lists people look codes up in must hold every code the gateway uses:
+/// `docs/reference/audit-events.md` every audit event, and
+/// `docs/reference/permissions.md` every permission the admin API checks.
+fn assert_listed(page: &str, codes: &BTreeSet<String>) {
+    let text = repository_file(page);
+    let missing: Vec<_> = codes
+        .iter()
+        .filter(|code| !text.contains(&format!("`{code}`")))
+        .collect();
+    assert!(missing.is_empty(), "add these to {page}: {missing:?}");
+}
+
+#[test]
+fn every_audit_event_is_in_the_reference() {
+    let source = repository_file("gateway/src/audit/event.rs");
+    let names = source.split("#[cfg(test)]").next().unwrap_or_default();
+    let events = literals(names, |literal| {
+        literal.split_once('.').is_some_and(|(family, name)| {
+            [family, name].iter().all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+            })
+        })
+    });
+    assert!(events.len() > 80, "found only {} events", events.len());
+    assert_listed("docs/reference/audit-events.md", &events);
+}
+
+#[test]
+fn every_admin_permission_is_in_the_reference() {
+    let mut permissions = BTreeSet::new();
+    for source in [
+        "gateway/src/app_state.rs",
+        "gateway/src/connections/permissions.rs",
+        "gateway-config/src/revisions.rs",
+    ] {
+        permissions.extend(literals(&repository_file(source), |literal| {
+            literal.starts_with("admin:")
+        }));
+    }
+    // A permission only the gateway's own tests use.
+    permissions.remove("admin:mcp:use");
+    assert!(
+        permissions.len() >= 38,
+        "found only {} permissions",
+        permissions.len()
+    );
+    assert_listed("docs/reference/permissions.md", &permissions);
+}

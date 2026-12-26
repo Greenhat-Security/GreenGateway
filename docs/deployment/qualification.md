@@ -78,7 +78,7 @@ Copy `docs/deployment/qualification/evidence-template.json` beside the drill
 records, outside the repository if it will hold environment names. Fill in
 `environment`, `release` and `slo_source` (where the agreed SLOs, RTO and RPO
 are written down). Before anything else, verify the release itself as
-[the release guide](../RELEASING.md#verifying-image-provenance-and-retrieving-the-sbom)
+[the release guide](../verify-an-image.md)
 describes: resolve the approved tag to its OCI index digest, run
 `python scripts/image_evidence.py verify`, and record the verification output's
 file name as `release.provenance_record`. Every later drill takes that digest.

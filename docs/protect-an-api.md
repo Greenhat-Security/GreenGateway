@@ -42,6 +42,7 @@ AUDIT_SQLITE_PATH=/state/audit.sqlite
 DISCOVERY_SQLITE_PATH=/state/discovery.sqlite
 PRINCIPAL_SQLITE_PATH=/state/principals.sqlite
 SERVICE_TOKEN_SQLITE_PATH=/state/service-tokens.sqlite
+# Policy history needs no setting: it is kept beside the policy, in /state/policy.json.history.sqlite
 ```
 
 The file holds a client secret, so run `chmod 600 gateway.env` and keep it out of Git.
@@ -140,7 +141,7 @@ curl -H "Authorization: Bearer $TOKEN" https://gateway.example.com/orders
 | `403` with `forbidden` | The policy refused it. In shadow mode this happens only for admin routes and for unsafe paths (below) |
 | `503` with `audit unavailable` | The gateway could not store its audit record. Check the disk and the owner of `state` |
 
-> **Check your paths first.** Even in shadow mode, the gateway refuses a path that two servers could read differently: one with a percent-encoded character such as `%20`, a `;`, a backslash, or an empty or `..` segment. Encoded characters in the query string are fine. After 2.0.0-rc.3 a route can [accept spaces, accents and escaped `@`](reference/upstream-routes.md#paths-with-encoded-characters).
+> **Check your paths first.** Even in shadow mode, the gateway refuses a path that two servers could read differently: one with a percent-encoded character such as `%20`, a `;`, a backslash, or an empty or `..` segment. Encoded characters in the query string are fine. A route can [accept spaces, accents and escaped `@`](reference/upstream-routes.md#paths-with-encoded-characters).
 
 ### Defaults that surprise people
 
@@ -151,7 +152,7 @@ These apply from the first request, in shadow mode too. Change what does not fit
 | `415` on a form, file upload or XML | `POST`, `PUT` and `PATCH` may only send `application/json` | [`VALIDATION_ALLOWED_CONTENT_TYPES`](configuration.md#validation_allowed_content_types) |
 | `429` on a burst of writes | Each client address gets 10 writes a second, with bursts of 20. Reads get 50, with bursts of 100. Clients behind one shared address share it | [`RATE_LIMIT_WRITE_RPS`](configuration.md#rate_limit_write_rps) and the settings after it |
 | `413` on a large body | Bodies stop at 1 MiB | [`MAX_BODY_SIZE`](configuration.md#max_body_size) |
-| `403` with `unsafe_path` | The path has an encoded character, such as `%20`, or a double slash. In 2.0.0-rc.3 the answer says only `forbidden`, and the reason is under **Logs** | After 2.0.0-rc.3, [`allow_encoded_path`](reference/upstream-routes.md#paths-with-encoded-characters) on a route, for spaces, accents and `@ : + , =`. For anything else, put the value in the query string or the body |
+| `403` with `unsafe_path` | The path has an encoded character, such as `%20`, or a double slash. If the answer says only `forbidden`, the reason is under **Logs** | [`allow_encoded_path`](reference/upstream-routes.md#paths-with-encoded-characters) on a route, for spaces, accents and `@ : + , =`. For anything else, put the value in the query string or the body |
 | `503` with `audit unavailable` | A decision could not be recorded within 5 seconds, so the request was refused | Fix the storage first. [`AUDIT_DURABILITY`](configuration.md#audit_durability) can trade records for availability |
 | **Status** says an API is "Not checked" | Without a health check, the gateway can't tell that an API is down | [`health_check`](reference/upstream-routes.md) on the route's pool |
 | The API can't be reached at a `10.x` address | Private addresses are refused | [`EGRESS_DENY_PRIVATE_IPS`](configuration.md#egress_deny_private_ips) |

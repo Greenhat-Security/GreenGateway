@@ -360,7 +360,7 @@ the package reports the commit that made the version live. The
 section reports `recorded_at`, `operation` (`policy_replaced`,
 `policy_rolled_back`, `policy_draft_published`, `rule_created`,
 `rule_updated`, `rule_deleted`, `rules_reordered`, `imported_from_standalone`,
-`policy_approval_published` after 2.0.0-rc.3,
+`policy_approval_published`,
 or `unrecognized` and `not_recorded`), and what the operation was bound to:
 `draft` (the draft revision published and the base ETag it was pinned to),
 `shadow_review` (the transition, the reviewed policy ETag and the evidence

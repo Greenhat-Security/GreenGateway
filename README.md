@@ -59,10 +59,11 @@ Remove everything with `docker compose -f docker-compose.quickstart.yml down --v
 
 - **Control what AI agents can do.** Decide which role may [list and call each MCP tool](docs/mcp-for-agents.md), and turn an [OpenAPI document into tools](docs/connections/openapi-catalogs.md) without writing a server.
 - **Protect APIs you can't change.** Add sign-in through [your identity provider](docs/auth/README.md), roles and [access rules](docs/policy.md) in front of any HTTP or [gRPC](docs/deployment/grpc.md) service.
-- **Roll out rules without breaking anyone.** Preview a rule against past traffic, run it in shadow mode to record what it would have blocked, then enforce it.
-- **Answer "who did that?"** Every request, decision and policy change is [recorded](docs/audit-and-siem.md) with the caller's identity. Search it, export it or send it to your SIEM.
+- **Roll out rules without breaking anyone.** Preview a rule against past traffic, run it in shadow mode to record what it would have blocked, then enforce it. Each rule can carry [a name, a reason and an owner](docs/policy.md#examples).
+- **Answer "who did that?"** Every request, decision and policy change is [recorded](docs/audit-and-siem.md) with the caller's identity. Search it, export it or send it to your SIEM. A single gateway can also [show whether its log was changed](docs/audit-and-siem.md#tamper-evident-audit-log).
 - **Keep credentials away from callers.** The gateway [holds the upstream secrets](docs/connections/one-credential-per-api.md), adds them on the way out, and refuses destinations you have not allowed.
 - **Review policy like code.** Compare versions in plain words, roll back, [require a second approver](docs/configuration.md#policy_approval_required), or [keep it all in Git](docs/gitops.md).
+- **Prepare an access review.** See what each role may do and who used it, and [download both](docs/compliance.md#collect-evidence) for your auditor.
 
 See where traffic goes and which rules cover it:
 
@@ -75,14 +76,14 @@ Write a rule and see which past requests it would have matched, before you save 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/rule-editor-dark.png">
-  <img src="docs/images/readme/rule-editor-light.png" alt="The rule editor, with a preview of past requests the new rule matches" width="800">
+  <img src="docs/images/readme/rule-editor-light.png" alt="The rule editor: a name, reason and owner for the new rule, beside the past requests it matches" width="800">
 </picture>
 
 Find the tool call that was refused, and why:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/logs-dark.png">
-  <img src="docs/images/readme/logs-light.png" alt="The log explorer, showing a refused MCP tool call in full" width="800">
+  <img src="docs/images/readme/logs-light.png" alt="The log explorer: who was refused, how often, and the reason for one refused tool call" width="800">
 </picture>
 
 ## How it works
@@ -111,7 +112,7 @@ It is one Rust binary with the admin UI built in. By default, a request waits un
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Greenhat-Security/GreenGateway)
 
-Images are published for `linux/amd64` at `ghcr.io/greenhat-security/greengateway`. In production, pin the digest given with each [release](https://github.com/Greenhat-Security/GreenGateway/releases), not a tag.
+Images are published for `linux/amd64` at `ghcr.io/greenhat-security/greengateway`. In production, pin the digest given with each [release](https://github.com/Greenhat-Security/GreenGateway/releases), not a tag, and [verify the image](docs/verify-an-image.md).
 
 The optional command-line tool, [`ggctl`](docs/ggctl.md), checks, compares and rolls back configuration. It is in alpha.
 
@@ -128,6 +129,7 @@ The optional command-line tool, [`ggctl`](docs/ggctl.md), checks, compares and r
 
 GreenGateway 2.0 is a **release candidate**. The features on this page are built and tested, but there is no supported release line or SLA until 2.0.0 is final. A page that says "alpha" at the top describes a part whose format may still change.
 
+- **This page describes `main`,** which is a little ahead of the published 2.0.0-rc.3. See [what is new](docs/whats-new.md).
 - **2.0.0 release candidates** are the versions to try. Read the [changelog](CHANGELOG.md) before you move between them, and follow the [upgrade guide](docs/upgrade.md).
 - **1.0.1** is the last release before 2.0.0. It gets no fixes. Security fixes go to `main`.
 - **For a pilot,** keep your existing controls in place, start in shadow mode, and test with your own traffic. The [security guide](docs/security-guide.md) has a checklist.
@@ -141,7 +143,7 @@ cargo build --workspace   # needs the Rust and Node.js versions in build-tools.j
 AUDIT_SQLITE_PATH=target/dev-audit.sqlite cargo run -p gateway
 ```
 
-**Need help?** See [where to ask](SUPPORT.md).
+**Need help?** See [where to ask](SUPPORT.md), the [documentation](docs/README.md) or the [glossary](docs/glossary.md).
 
 **Found a vulnerability?** Please [report it privately](https://github.com/Greenhat-Security/GreenGateway/security/advisories/new), not in an issue. See the [security policy](SECURITY.md).
 
