@@ -8,9 +8,15 @@ import type { UnmappedParameter } from '../lib/unmappedParameters';
 export function UnmappedParameters({
   parameters,
   headingId,
+  viaConnection = false,
 }: {
   parameters: UnmappedParameter[];
   headingId: string;
+  /**
+   * A Connection adds its credential and its additional headers to every
+   * call, so a header listed here may still reach the API that way.
+   */
+  viaConnection?: boolean;
 }) {
   if (parameters.length === 0) {
     return null;
@@ -20,15 +26,18 @@ export function UnmappedParameters({
     <section className="alert warning unmapped-parameters" role="status" aria-labelledby={headingId}>
       <strong id={headingId}>
         {parameters.length === 1
-          ? 'One parameter in the document is not sent by its tool'
-          : `${parameters.length} parameters in the document are not sent by their tools`}
+          ? 'One parameter in the document gets no tool argument'
+          : `${parameters.length} parameters in the document get no tool argument`}
       </strong>
       <p>
         A tool sends path and query parameters only. A header or cookie parameter gets no
-        tool argument and is left out of the request to the API
+        tool argument, so a caller cannot set it
         {required > 0
-          ? `, and the document marks ${required === 1 ? 'one of these' : `${required} of these`} as required, so the API is likely to refuse ${required === 1 ? 'that call' : 'those calls'}.`
-          : '.'}
+          ? `, and the document marks ${required === 1 ? 'one of these' : `${required} of these`} as required.`
+          : '.'}{' '}
+        {viaConnection
+          ? 'A header reaches the API only when this Connection sends it, as its credential or as one of its additional headers. A call that lacks a required one is likely to be refused.'
+          : 'These tools leave it out of the request, so the API is likely to refuse a call that needs one. A Connection can send a fixed header with every call.'}
       </p>
       <ul>
         {parameters.map((parameter) => (

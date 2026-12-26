@@ -55,7 +55,7 @@ describe('OpenApiToolsView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
 
     expect(
-      await screen.findByText('One parameter in the document is not sent by its tool'),
+      await screen.findByText('One parameter in the document gets no tool argument'),
     ).toBeTruthy();
     expect(screen.getByText('X-Tenant')).toBeTruthy();
   });
@@ -77,7 +77,7 @@ describe('OpenApiToolsView', () => {
     expect(screen.getByText('GET /widgets/{widgetId}')).toBeTruthy();
     expect(screen.getByText('Requires upstream auth - not wired')).toBeTruthy();
     expect(screen.getByText('updateWidget')).toBeTruthy();
-    expect(screen.queryByText(/not sent by/)).toBeNull();
+    expect(screen.queryByText(/gets? no tool argument/)).toBeNull();
     expect(
       screen.getByText('body_property_parameter_name_collision: id'),
     ).toBeTruthy();

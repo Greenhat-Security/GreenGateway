@@ -26,10 +26,18 @@ describe('UnmappedParameters', () => {
       />,
     );
     const notice = screen.getByRole('status');
-    expect(notice.textContent).toContain('2 parameters in the document are not sent by their tools');
+    expect(notice.textContent).toContain('2 parameters in the document get no tool argument');
     expect(notice.textContent).toContain('marks one of these as required');
     expect(notice.textContent).toContain('addNote (POST /customers/{customer_id}/notes): header parameter X-Tenant, required');
     expect(notice.textContent).toContain('cookie parameter session, optional');
+  });
+
+  it('says a Connection may send the header itself', () => {
+    const { container } = render(
+      <UnmappedParameters parameters={[tenant]} headingId="unmapped-connection" viaConnection />,
+    );
+    expect(container.textContent).toContain('only when this Connection sends it');
+    expect(container.textContent).not.toContain('These tools leave it out');
   });
 
   it('reads the list from a preview and tolerates a gateway that sends none', () => {

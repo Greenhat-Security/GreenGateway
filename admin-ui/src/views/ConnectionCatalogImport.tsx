@@ -472,6 +472,7 @@ function CatalogImportWorkspace({
           <UnmappedParameters
             parameters={preview.value.unmapped_parameters}
             headingId="connection-catalog-unmapped-heading"
+            viaConnection
           />
           <CatalogSkippedOperations
             skipped={preview.value.skipped_operations}
