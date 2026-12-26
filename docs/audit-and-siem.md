@@ -83,7 +83,7 @@ curl -H "Authorization: Bearer $TOKEN" \
   'https://gateway.example.com/v1/admin/audit?event_type=authz.denied&from=2026-12-25T00:00:00Z&limit=500'
 ```
 
-Filters are `from`, `to`, `event_type`, `actor`, `path`, `status`, `reason` and `request_id`. All match exactly. After 2.0.0-rc.3 there is also `method`, in capitals; a `path` ending in `*` matches everything under it, such as `/orders/*`; `client_request_id` finds a request by the ID its caller sent; and a parameter the gateway does not know gets `400`. In 2.0.0-rc.3 a misspelled filter is ignored, so check the names. Events come newest first. For the next page, send the `next_cursor` of the answer as `before_id`, with the same filters.
+Filters are `from`, `to`, `event_type`, `actor`, `path`, `status`, `reason` and `request_id`. All match exactly. After 2.0.0-rc.3 there is also `method`, in capitals; a `path` ending in `*` matches everything under it, such as `/orders/*`; `client_request_id` finds a request by the ID its caller sent; `source_ip` takes one whole client address, not a range; and a parameter the gateway does not know gets `400`. In 2.0.0-rc.3 a misspelled filter is ignored, so check the names. Events come newest first. For the next page, send the `next_cursor` of the answer as `before_id`, with the same filters.
 
 The caller needs `admin:audit:read`, or `admin:audit:stream` for the stream. Give the collector a role of its own with nothing else.
 
@@ -119,6 +119,7 @@ These are the events most teams use. [What each event contains](reference/audit-
 | A caller over its limit | After 2.0.0-rc.3: many `http.request_observed` events with `policy_reason` `rate_limited` from one `source_ip` |
 | Probing | Many `authz.denied` events for one `actor` on different paths |
 | Access was widened | After 2.0.0-rc.3: `policy.changed` or `policy.file_reloaded` where `changes.access_changes` is not empty. [What the codes mean](reference/audit-events.md#what-a-policy-change-did) |
+| The stored log was changed | After 2.0.0-rc.3: any `audit.integrity_failed`. It is written only when someone runs the [check](#tamper-evident-audit-log) |
 | Policy changed outside the admin UI | Any `policy.file_reloaded` |
 | Unexpected administration | `policy.changed`, `service_token.changed` or `connection.changed` outside your change window |
 | Lost events | The metric `audit_events_dropped_total` rises |
@@ -129,36 +130,59 @@ These are the events most teams use. [What each event contains](reference/audit-
 
 - **Sign-in and policy decisions are stored before the request goes on.** If they can't be stored, the request is refused with `503`. This is [`AUDIT_DURABILITY=required`](configuration.md#audit_durability), the default.
 - **Other events are written just after.** That includes the final `http.request_observed` and the tool events. A crash can lose the newest ones.
-- **The log is not tamper-evident unless you turn that on.** Whoever controls the host can change it. Ship it to a system they don't control, and on a single gateway see [Tamper-evident audit log](#tamper-evident-audit-log).
+- **Whoever controls the host can change the log.** Ship it to a system they don't control. A single gateway can also [show that its log was changed](#tamper-evident-audit-log).
 - **Nothing is deleted by default.** Set [`AUDIT_SQLITE_RETENTION_DAYS`](configuration.md#audit_sqlite_retention_days), or [`AUDIT_POSTGRES_RETENTION_DAYS`](configuration.md#audit_postgres_retention_days) in a cluster.
 - **It holds personal data:** names, email addresses and IP addresses. It holds no tokens, passwords, request bodies or tool arguments.
 
 ## Tamper-evident audit log
 
-Off by default, and for a single gateway only (`STORAGE_MODE=standalone` with [`AUDIT_SQLITE_PATH`](configuration.md#audit_sqlite_path)). A cluster refuses the setting; ship a cluster's log to a system the database's administrators don't control.
+After 2.0.0-rc.3, a single gateway can show whether its stored log was changed. It is off by default. A cluster doesn't have it yet, and refuses the setting.
 
-Set [`AUDIT_CHAIN_KEY_FILE`](configuration.md#audit_chain_key_file) to a file of 32 to 4096 random bytes that only the gateway's account can read:
+It works by chaining: each stored event gets a code made with a secret key from the event and the code before it. Without the key, nobody can change, remove or insert an event and keep the codes right.
 
-```sh
-head -c 48 /dev/urandom > /etc/greengateway/audit-chain.key
-chmod 600 /etc/greengateway/audit-chain.key
-```
+1. **Make a key** that only the gateway's account can read. In the published image that account has the ID 10001:
 
-From the next start, every event the gateway writes gets an entry in a chain kept beside it. Each entry is a keyed hash (HMAC-SHA256) over the event and the entry before it. Changing or deleting an event, inserting one, or cutting entries out breaks the chain.
+   ```sh
+   head -c 48 /dev/urandom > audit-chain.key
+   chmod 600 audit-chain.key
+   sudo chown 10001 audit-chain.key
+   ```
 
-**Check it** with **Logs > Check the log for tampering**, or:
+2. **Set** [`AUDIT_CHAIN_KEY_FILE`](configuration.md#audit_chain_key_file) to its path, next to [`AUDIT_SQLITE_PATH`](configuration.md#audit_sqlite_path), and restart. Only events from then on are covered.
+3. **Check** with **Logs**, **Check the log for tampering**, or with the API. Both need `admin:audit:read`:
 
-```sh
-curl -sS -H "Authorization: Bearer $TOKEN" https://gateway.example.com/v1/admin/audit/integrity
-```
+   ```sh
+   curl -sS -H "Authorization: Bearer $TOKEN" https://gateway.example.com/v1/admin/audit/integrity
+   ```
 
-The answer says how many events were checked and, when the check fails, the first entry that does not match and why. It needs `admin:audit:read`. The metric `greengateway_audit_chain_verified` is `1` after a check that passed and `0` after one that failed.
+   ```json
+   {
+     "enabled": true, "verified": true, "events_checked": 1204, "events_before_chain": 0,
+     "pruned_through": 0, "head": { "sequence": 1204, "mac": "5f3c..." }
+   }
+   ```
 
-What it does and does not show:
+4. **Save the answer somewhere else** regularly, such as in your log system, and compare it with the one before. Someone who changes the file while the gateway is stopped can leave a log that passes the check but is shorter or no longer covered. Look into it if:
 
-- **It shows a change made without the key**, for example by someone who can write the database file but not read the key. Keep the key away from the database file and its backups.
-- **It does not stop someone who holds the key.** They can rewrite the log and the chain together. Only shipping events to another system covers that.
-- **Events written before you turned it on are not covered.** The check counts them separately.
-- **Retention still works.** The gateway removes whole old stretches of the chain and records, under the key, where the chain now starts.
-- **Losing or replacing the key** makes every earlier entry fail the check. Move the old database file aside and start a new one when you change the key.
+   - `head.sequence` is lower than last time, which means that the log was cut short or replaced by an older copy; or
+   - `events_before_chain` is higher than last time. Those events are not covered, and their number should only fall.
 
+The check reads every covered event, so it takes longer as the log grows. Nothing runs it for you, so call the API on a schedule. A failed check writes `audit.integrity_failed` to the audit log, and the metric `greengateway_audit_chain_verified` holds the last result, `1` or `0`.
+
+If the check fails, `first_failure` names the first place that doesn't match:
+
+| `kind` | What happened |
+|---|---|
+| `event_altered` | The event was changed after it was stored |
+| `event_missing` | The event was removed |
+| `event_outside_chain` | An event was stored without the key: inserted by someone, or written while the setting was off |
+| `sequence_gap` | Entries were cut out |
+| `link_broken` | Entries were changed or moved, or the key is not the one they were made with |
+| `anchor_invalid` | The record of where retention stopped was not made with this key |
+
+Before you rely on it:
+
+- **Keep the key away from the log and its backups.** Someone with both can rewrite the log so that the check passes. Only a copy in another system covers that.
+- **Don't turn it off for a while.** Events stored without the key in between make the check fail with `event_outside_chain`.
+- **Don't replace the key on an existing log.** Every earlier entry would fail. Stop the gateway, move the database file away together with its old key, and start with a new file.
+- **[Retention](configuration.md#audit_sqlite_retention_days) still works.** `pruned_through` is the last entry it removed.

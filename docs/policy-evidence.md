@@ -355,16 +355,20 @@ A draft's predecessor is always known: it is its `base`, the live policy, and
 the simulation, the replay check and the cross-resource checks compare the
 draft with it.
 
-**The approval as recorded.** GreenGateway has no approval workflow beyond the
-authorized commit itself, so `approval.basis` is `authorized_commit`. The
+**The approval as recorded.** `approval.basis` is always `authorized_commit`:
+the package reports the commit that made the version live. The
 section reports `recorded_at`, `operation` (`policy_replaced`,
 `policy_rolled_back`, `policy_draft_published`, `rule_created`,
 `rule_updated`, `rule_deleted`, `rules_reordered`, `imported_from_standalone`,
+`policy_approval_published` after 2.0.0-rc.3,
 or `unrecognized` and `not_recorded`), and what the operation was bound to:
 `draft` (the draft revision published and the base ETag it was pinned to),
 `shadow_review` (the transition, the reviewed policy ETag and the evidence
 digest of the review a promotion or disable was bound to),
-`rollback_target_version`, and `rule_id`. Only the members the gateway writes
+`rollback_target_version`, and `rule_id`. With a [second
+approver](configuration.md#policy_approval_required), the operation is
+`policy_approval_published` and `second_approval` holds the requested operation,
+when it was approved, and whether another person approved it. Only the members the gateway writes
 are read, each only in the shape it writes it in; anything else is left out,
 never repeated. `actor` is always `withheld`: an actor's subject is often an
 email address. An authorized reader finds it under the same version in the

@@ -50,8 +50,9 @@ POLICY_APPROVAL_REQUIRED=true docker compose -f docker-compose.quickstart.yml ru
 | Who changed it and when | **Logs**, event type `policy.changed` |
 | Who asked for a change and who approved it | The `approval` part of the same event |
 | Refused requests in a period | **Logs**, event type `authz.denied`, then **Export** |
-| What each version changed, and who approved it | **History**, after 2.0.0-rc.3 |
-| What each role may do, for an access review | **Roles**, then **Download as CSV**, after 2.0.0-rc.3 |
+| What each version changed, and who approved it | **History**, after 2.0.0-rc.3. It downloads as CSV |
+| Whether a second approver is required, how long events are kept and whether the log is tamper-evident | **Status**, under **Change control and audit**, after 2.0.0-rc.3 |
+| What each role may do, for an access review | **Roles**, then **Download as CSV**, after 2.0.0-rc.3. It includes MCP tools, and roles that only a rule or a tool names |
 | Who has used the gateway, and with which roles | **Identities**. After 2.0.0-rc.3, it shows the roles each one had on its latest logged request, and downloads as CSV |
 | Service tokens and their scopes | **Tokens**. After 2.0.0-rc.3, it downloads as CSV |
 | Changes made directly to the policy file | **History**, after 2.0.0-rc.3 |
@@ -62,7 +63,7 @@ An export stops at 20,000 events and says so when there are more. For more, narr
 ## What it does not cover
 
 - **Changes made on the host.** Someone who can edit the policy file or the settings needs no approval. The file change is recorded as `policy.file_reloaded`, without a name.
-- **Tamper evidence.** The audit log is not signed or chained. That is why you ship it elsewhere.
+- **Proof that the log is untouched, by default.** Ship the log elsewhere. After 2.0.0-rc.3, a single gateway can also [show that its log was changed](audit-and-siem.md#tamper-evident-audit-log), if you turn that on. A cluster can't.
 - **Who holds which role.** The gateway knows what a role may do, and your identity provider knows who has it. An access review needs both. **Identities** shows only the roles of people who have used the gateway.
 - **People with two accounts.** Someone with accounts at two of your identity providers counts as two people for approval.
 - **A service level or support contract.** Version 2.0 is a [release candidate](../README.md#project-status).

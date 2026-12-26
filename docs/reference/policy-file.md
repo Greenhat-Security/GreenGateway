@@ -258,7 +258,7 @@ In policy v1, every `rules`, `routes`, `rate_limits` and `identity_mappings` ele
 }
 ```
 
-Metadata is part of the policy document: it is returned to everyone who can read the policy and kept in its history, so put no secrets or personal data in it. Policy Studio edits it under each element's **Name, owner and tags**. A value outside its limits is refused as `element_metadata_invalid`, and a 0.x document that sets `metadata` as `member_requires_v1`. [`ggctl diff`](../semantic-diff.md) reports a change to it as `policy.element_metadata`, which is neutral. In cluster mode a document that carries it is committed only while every live replica advertises `policy_element_metadata`, as for role descriptions above.
+Metadata is part of the policy document: it is returned to everyone who can read the policy and kept in its history, so put no secrets or personal data in it. Policy Studio edits it under each element's **Name, owner and tags**. After 2.0.0-rc.3 the rule editor edits a rule's name, reason and owner under **About this rule**, and **Rules** shows them. A value outside its limits is refused as `element_metadata_invalid`, and a 0.x document that sets `metadata` as `member_requires_v1`. [`ggctl diff`](../semantic-diff.md) reports a change to it as `policy.element_metadata`, which is neutral. In cluster mode a document that carries it is committed only while every live replica advertises `policy_element_metadata`, as for role descriptions above.
 
 ## Rate limits
 
@@ -272,7 +272,7 @@ A second, principal-keyed check runs after authentication and applies ONLY when 
 
 A `rate_limits` override can therefore only add an additional constraint on top of the global lane for authenticated, matched requests; it can never loosen or replace the global lane, and it has no effect at all on unauthenticated requests or authenticated requests with no matching entry (those are governed by the global lane alone).
 
-When a policy is loaded, an authenticated request whose path the policy evaluator does not accept is refused at this second stage with `403 {"error":"forbidden"}`, an `authz.denied` audit record and no bucket charged, because no entry can be selected for it: a path containing a percent-encoding, an empty or dot segment, a backslash or a semicolon (reason `unsafe_path`), or an asterisk-form target such as `OPTIONS *` (reason `policy_evaluation_error`).
+When a policy is loaded, an authenticated request whose path the policy evaluator does not accept is refused at this second stage with `403 {"error":"forbidden"}`, an `authz.denied` audit record and no bucket charged, because no entry can be selected for it: a path containing a percent-encoding (unless its route [accepts it](upstream-routes.md#paths-with-encoded-characters)), an empty or dot segment, a backslash or a semicolon (reason `unsafe_path`), or an asterisk-form target such as `OPTIONS *` (reason `policy_evaluation_error`).
 
 Authorization refuses exactly these requests with the same answer and reason, so the response is unchanged; what changed is that such a request no longer spends a matching entry's burst, and so is never answered `429` instead. A selection the evaluator cannot complete is refused the same way, with `policy_evaluation_incomplete`; it never lets a request pass unmetered.
 

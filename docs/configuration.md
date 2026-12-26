@@ -555,7 +555,7 @@ Default: empty, which keeps no chain.
 
 Format and validation: unset, empty, or whitespace-only values become `None`. Otherwise a path to a file of at least 32 and at most 4096 bytes, used as the key as it is. On Unix the file must be a regular file that its group and others cannot read. Startup refuses the setting without [`AUDIT_SQLITE_PATH`](#audit_sqlite_path), and cluster mode refuses it: a cluster's audit store is PostgreSQL, which this release does not chain.
 
-Keep the key away from whoever can write the audit database: the chain proves nothing against someone who holds both. Changing the key starts a new chain, and events stored under the old key then report as unverifiable.
+Keep the key away from whoever can write the audit database: the chain proves nothing against someone who holds both. Don't change the key on an existing store, because every earlier entry then fails the check: move the database file aside first.
 
 ### AUDIT_DURABILITY
 
@@ -1547,7 +1547,7 @@ Default: empty, which disables proxying and leaves unmatched paths on axum's def
 
 Format and validation: unset, empty, or whitespace-only values become `None`. Non-empty values must be a valid `http` or `https` URL with a host. The proxy uses only the configured scheme, host, and port; each incoming request's path and query are forwarded unchanged. The upstream host is automatically trusted for gateway-originated egress, so operators do not need to duplicate it in `EGRESS_ALLOWED_HOSTS`. Non-global resolved IP ranges are still blocked by default unless `EGRESS_DENY_PRIVATE_IPS=false` is explicitly configured.
 
-The proxy fallback rejects raw request paths containing percent encoding, a backslash, an empty segment (`//`), a path parameter (`;`, as in `/public/..;/admin` or `/orders;jsessionid=1`) or literal `.` or `..` path segments with `404 Not Found` before upstream route selection. With a policy loaded, the authorization stage refuses them first, with `403` and the reason `unsafe_path`. This fail-closed boundary is always active, including when RBAC is not configured, so encoded or traversal-shaped variants cannot bypass gateway-owned admin, API, MCP, or probe namespaces. GreenGateway does not normalize and forward these ambiguous paths.
+The proxy fallback rejects raw request paths containing percent encoding, a backslash, an empty segment (`//`), a path parameter (`;`, as in `/public/..;/admin` or `/orders;jsessionid=1`) or literal `.` or `..` path segments with `404 Not Found` before upstream route selection. With a policy loaded, the authorization stage refuses them first, with `403` and the reason `unsafe_path`. This fail-closed boundary is always active, including when RBAC is not configured, so encoded or traversal-shaped variants cannot bypass gateway-owned admin, API, MCP, or probe namespaces. GreenGateway does not normalize and forward these ambiguous paths. After 2.0.0-rc.3, an `UPSTREAM_ROUTES` entry can accept [some encoded characters](reference/upstream-routes.md#paths-with-encoded-characters).
 
 `UPSTREAM_URL` and `UPSTREAM_ROUTES` are mutually exclusive when `UPSTREAM_ROUTES` contains at least one entry. This keeps proxy startup deterministic and avoids an implicit precedence rule between the legacy catch-all upstream and the routing table.
 

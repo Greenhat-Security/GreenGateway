@@ -119,6 +119,7 @@ No event holds a token or a secret's value. `token_prefix` is the start of a tok
 | --- | --- |
 | `gateway.startup` | `version`, `listen_addr`, `listen_scheme`, `grpc_listen_addr`, `tls_min_version` |
 | `gateway.shutdown_completed` | `duration_ms` |
+| `audit.integrity_failed` | `outcome`, `first_failure`, `events_checked`, `events_before_chain`, `pruned_through`. The actor ran the [check](../audit-and-siem.md#tamper-evident-audit-log). After 2.0.0-rc.3 |
 | `config.activated` | `source_mode`, `api_version`, `source_digest`, `semantic_digest`, `revision`. An edit adds `parent`, `changed_sections` and `risk_codes` |
 | `config.revision_staged`, `config.rolled_back` | `revision`, `parent`, `plan`, `api_version`, `changed_sections`, `risk_codes`, `restart_pending`. A rollback adds `rollback_of` |
 | `upstream.health_state_changed` | `pool_id`, `endpoint_id`, `state`, `reason`, `source` |
