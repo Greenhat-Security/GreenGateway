@@ -393,7 +393,7 @@ export function SignalsView() {
           ) : null}
 
           <div className="form-actions">
-            <button type="submit" className="primary-button" disabled={isLoading}>
+            <button type="submit" className="secondary-button" disabled={isLoading}>
               Apply filters
             </button>
             <button

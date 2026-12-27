@@ -58,13 +58,13 @@ const WINDOW_PRESETS: ReadonlyArray<{ value: string; label: string; ms: number }
 ];
 
 const STATE_TEXT: Record<PolicyReplayState, { label: string; badge: string }> = {
-  queued: { label: '… Queued', badge: 'neutral' },
+  queued: { label: 'Queued', badge: 'neutral' },
   running: { label: '▶ Running', badge: 'neutral' },
-  completed: { label: '✓ Completed', badge: 'success' },
+  completed: { label: 'Completed', badge: 'success' },
   completed_incomplete: { label: '◐ Completed, incomplete', badge: 'warning' },
-  failed: { label: '✕ Failed', badge: 'danger' },
+  failed: { label: 'Failed', badge: 'danger' },
   cancelled: { label: '■ Cancelled', badge: 'neutral' },
-  interrupted: { label: '✕ Interrupted', badge: 'danger' },
+  interrupted: { label: 'Interrupted', badge: 'danger' },
   expired: { label: '⌛ Expired', badge: 'neutral' },
 };
 
@@ -708,7 +708,7 @@ function ReplayResultView({
     <section className="workbench-replay-result" aria-label="Replay result">
       {result.complete ? (
         <p>
-          <span className="badge success">✓ Complete</span> Every record the cutoff selected was
+          <span className="badge success">Complete</span> Every record the cutoff selected was
           read and classified. Complete describes the scan, not the policy.
         </p>
       ) : (

@@ -1,15 +1,15 @@
 # Traffic overview
 
-The admin dashboard shows request methods flowing into observed upstream
-destinations. Ribbon widths represent request counts. Select a method,
-destination or endpoint search to narrow the view, or switch to Table for
-counts. Expand a destination to open its endpoints in the existing traffic
-detail view.
+The admin dashboard lists the observed upstream destinations in one table. Each
+row gives the request methods, the number of requests, and how many of them a
+current rule covers. Filter by method, destination or endpoint, and expand a
+destination to open its endpoints in the traffic detail view.
 
-Destination bars summarize current rule coverage. Endpoint-wide rules count
-as covered, an explicit `none` scope counts as no matching rule, and partial,
-mixed or unknown scopes remain in the unknown group. These are current rule
-matches applied to observed traffic, not historical authorization decisions.
+An endpoint-wide rule counts under **With a rule**. A request that no rule names
+counts under **Routes decide**: the policy's routes or its default action still
+decide it. Partial, mixed and unknown scopes stay under **Unknown**. These are
+current rule matches applied to observed traffic, not past authorization
+decisions.
 
 The overview requires `admin:traffic:read` and discovery storage. It starts
 with the 50 busiest endpoints; Load more adds pages up to 500. Counts cover
@@ -21,8 +21,7 @@ Incomplete routing history retains unknown coverage because the API has not
 evaluated its rule matches. Background permission checks conceal the overview
 and preserve filters and loaded pages when the same identity's grant returns;
 denials and identity changes discard the observations.
-The diagram groups destinations after the largest six into Other destinations;
-the breakdown retains each destination. Origins omit credentials, paths and
+Origins omit credentials, paths and
 query strings. Requests are not unique users, byte volumes or data categories.
 
 Development uses synthetic fixtures at

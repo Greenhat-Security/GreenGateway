@@ -69,7 +69,7 @@ See where traffic goes and which rules cover it:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/dashboard-dark.png">
-  <img src="docs/images/readme/dashboard-light.png" alt="The dashboard: requests flowing by method to each upstream" width="800">
+  <img src="docs/images/readme/dashboard-light.png" alt="The dashboard: requests by destination, with their methods and how many a rule covers" width="800">
 </picture>
 
 Write a rule and see which past requests it would have matched, before you save it:
@@ -83,7 +83,7 @@ Find the tool call that was refused, and why:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/logs-dark.png">
-  <img src="docs/images/readme/logs-light.png" alt="The log explorer: who was refused, how often, and the reason for one refused tool call" width="800">
+  <img src="docs/images/readme/logs-light.png" alt="The Logs page: who was refused, how often, and the reason for one refused tool call" width="800">
 </picture>
 
 ## How it works

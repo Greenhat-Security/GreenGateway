@@ -1,9 +1,9 @@
 import { NavLink } from 'react-router-dom';
 
 const RULE_WORKSPACE_LINKS = [
-  { label: 'Rulebase', to: '/rules' },
-  { label: 'Builder', to: '/policy/rules/editor' },
-  { label: 'Studio', to: '/policy/studio' },
+  { label: 'Rules', to: '/rules' },
+  { label: 'Rule editor', to: '/policy/rules/editor' },
+  { label: 'Policy Studio', to: '/policy/studio' },
   { label: 'Shadow review', to: '/policy/shadow-review' },
   { label: 'Approvals', to: '/policy/approvals' },
   { label: 'History', to: '/policy/history' },

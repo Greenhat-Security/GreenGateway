@@ -170,7 +170,7 @@ describe('Policy Studio suggestions', () => {
     const review = screen.getByRole('region', { name: 'GET /billing/{id}' });
     const position = within(review).getByText('Position in the saved draft').nextElementSibling;
     expect(position?.textContent).toContain('rule #2 (position 1), id rule-drafted');
-    expect(await within(review).findByText('✓ The suggested rule decides', undefined, WAIT)).toBeTruthy();
+    expect(await within(review).findByText('The suggested rule decides', undefined, WAIT)).toBeTruthy();
     expect(
       await within(review).findByText(/The analyzer reports nothing about the suggested rule/, undefined, WAIT),
     ).toBeTruthy();

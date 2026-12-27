@@ -42,7 +42,7 @@ for (const theme of ['light', 'dark']) {
   await page.locator('textarea, input[type=password]').first().fill(token);
   await page.getByLabel(/keep me signed in/i).check();
   await page.getByRole('button', { name: /^save/i }).click();
-  await page.getByText('Request movement').waitFor();
+  await page.getByRole('columnheader', { name: 'Routes decide' }).waitFor();
   await page.waitForTimeout(1_000);
   await page.screenshot({ path: file(`dashboard-${theme}`) });
 
@@ -50,7 +50,7 @@ for (const theme of ['light', 'dark']) {
   await page.getByLabel('DELETE').check();
   await page.getByLabel('Path pattern').fill('/orders/{id}');
   await page.getByText(/This rule would have matched/).waitFor();
-  await page.getByRole('heading', { name: 'Create policy rule' }).click();
+  await page.getByRole('heading', { name: 'New rule', level: 2 }).click();
   await page.screenshot({ path: file(`rule-editor-${theme}`) });
 
   await page.goto(`${base}/admin/logs`);

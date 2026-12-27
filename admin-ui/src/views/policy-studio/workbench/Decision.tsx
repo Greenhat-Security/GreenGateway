@@ -9,9 +9,9 @@ import { codeLabel } from './common';
 // Labels for the three answers a decision states. Each carries text and a
 // symbol besides its colour, and none reads a shadowed deny as an allow.
 export function logicalLabel(logical: string | null): { text: string; badge: string } {
-  if (logical === 'allow') return { text: '✓ Allow', badge: 'success' };
-  if (logical === 'deny') return { text: '✕ Deny', badge: 'danger' };
-  return { text: '? Undecided', badge: 'warning' };
+  if (logical === 'allow') return { text: 'Allow', badge: 'success' };
+  if (logical === 'deny') return { text: 'Deny', badge: 'danger' };
+  return { text: 'Undecided', badge: 'warning' };
 }
 
 export function enforcementLabel(decision: Pick<SimulationDecision, 'enforcement' | 'logical'>): string {
@@ -23,9 +23,9 @@ export function enforcementLabel(decision: Pick<SimulationDecision, 'enforcement
 }
 
 export function effectLabel(effectiveAction: string | null): { text: string; badge: string } {
-  if (effectiveAction === 'would_forward') return { text: '→ Would forward', badge: 'success' };
+  if (effectiveAction === 'would_forward') return { text: 'Would forward', badge: 'success' };
   if (effectiveAction === 'would_block') return { text: '■ Would block', badge: 'danger' };
-  return { text: '? Unknown: not a forward', badge: 'warning' };
+  return { text: 'Unknown: not a forward', badge: 'warning' };
 }
 
 export function projectionLabel(projection: SimulationProjection): string {
@@ -232,7 +232,7 @@ function RateSelection({ decision }: { decision: SimulationDecision }) {
           </>
         ) : (
           <>
-            <span className="badge warning">? Undecided</span>
+            <span className="badge warning">Undecided</span>
             {decision.limitation !== null ? (
               <>
                 {' '}

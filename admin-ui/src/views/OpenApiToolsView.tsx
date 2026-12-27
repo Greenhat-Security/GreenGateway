@@ -322,10 +322,10 @@ function OpenApiToolRow({
             className="badge warning"
             title={`${authRequirement.scheme_name} uses ${authRequirement.header_name}`}
           >
-            Requires upstream auth - not wired
+            Needs upstream sign-in, not set up
           </span>
         ) : (
-          <span className="badge success">No upstream auth flag</span>
+          <span className="badge success">No upstream sign-in</span>
         )}
       </td>
     </tr>

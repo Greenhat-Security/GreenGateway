@@ -154,9 +154,9 @@ test('captures available, stale, and legacy capability inventory states', async 
   await page.goto('/admin/tools');
   await disableAnimations(page);
   await expect(
-    page.getByRole('heading', { level: 2, name: 'Capability inventory' }),
+    page.getByRole('heading', { level: 2, name: 'Tool inventory' }),
   ).toBeVisible();
-  await expect(page.getByText('4 capabilities', { exact: true })).toBeVisible();
+  await expect(page.getByText('4 tools', { exact: true })).toBeVisible();
   await expect(page.getByText('Get billing invoice')).toBeVisible();
   await expect(page.getByText('Search customers')).toBeVisible();
   await expect(
@@ -168,7 +168,7 @@ test('captures available, stale, and legacy capability inventory states', async 
   await expect(page.getByText('Connection disabled')).toBeVisible();
   await expect(page.getByRole('table')).toHaveCount(1);
   await expect(
-    page.getByRole('columnheader', { name: 'Capability' }),
+    page.getByRole('columnheader', { name: 'Tool' }),
   ).toBeVisible();
   await assertThemeAndShellLayout(page, 'light');
   const lightPalette = await pagePalette(page);
@@ -236,7 +236,7 @@ test('captures capability inventory loading, empty, and unavailable states', asy
   await page.goto('/admin/tools');
   await disableAnimations(page);
   await expect(
-    page.getByText('Loading capability inventory', { exact: true }),
+    page.getByText('Loading tools', { exact: true }),
   ).toBeVisible();
   await expect(page.getByRole('table')).toHaveCount(0);
   await assertThemeAndShellLayout(page, 'light');
@@ -245,9 +245,9 @@ test('captures capability inventory loading, empty, and unavailable states', asy
   responseMode = 'empty';
   releaseInitialRequest?.();
   await expect(
-    page.getByText('No capabilities matched these filters.', { exact: true }),
+    page.getByText('No tools matched these filters.', { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText('0 capabilities', { exact: true })).toBeVisible();
+  await expect(page.getByText('0 tools', { exact: true })).toBeVisible();
   await expect(page.getByRole('table')).toHaveCount(0);
   await assertThemeAndShellLayout(page, 'light');
   await capture(page, 'capability-inventory-empty-light.png');
@@ -258,7 +258,7 @@ test('captures capability inventory loading, empty, and unavailable states', asy
   await expect(
     page.getByRole('heading', {
       level: 3,
-      name: 'Capability inventory unavailable',
+      name: 'Tools unavailable',
     }),
   ).toBeVisible();
   await expect(page.getByRole('alert')).toContainText(
@@ -461,7 +461,7 @@ test('captures capability detail loading, unavailable, and not-found states', as
   await page.goto(`/admin/tools/${capabilityId}`);
   await disableAnimations(page);
   await expect(
-    page.getByText('Loading capability detail', { exact: true }),
+    page.getByText('Loading tool', { exact: true }),
   ).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(page.getByRole('table')).toHaveCount(0);
@@ -471,14 +471,14 @@ test('captures capability detail loading, unavailable, and not-found states', as
   responseMode = 'error';
   releaseInitialRequest?.();
   const unavailableAlert = page.getByRole('alert', {
-    name: 'Capability inventory unavailable',
+    name: 'Tools unavailable',
   });
   await expect(unavailableAlert).toBeVisible();
   await expect(unavailableAlert).toBeFocused();
   await expect(unavailableAlert).toContainText(
     'Capability discovery storage is temporarily unavailable.',
   );
-  await expect(page.getByText('Loading capability detail')).toHaveCount(0);
+  await expect(page.getByText('Loading tool')).toHaveCount(0);
   await expect(page.getByRole('table')).toHaveCount(0);
   await assertThemeAndShellLayout(page, 'light');
   await capture(page, 'capability-detail-error-light.png');

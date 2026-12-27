@@ -32,7 +32,7 @@ Open **Logs** and click a refused call. It names the caller, what they tried and
 > "Now I want to stop agents from reading single orders. Will that break something?"
 
 1. Open **Rule editor**. Choose `GET`, enter the path `/orders/{id}`, and add the role `agent`.
-2. Point at **Historical matches**. It shows the past requests this rule would have matched.
+2. Point at **Past matches**. It shows the past requests this rule would have matched.
 3. Choose **Shadow**, then **Save rule** and **Confirm and publish**.
 4. Run the demo again. Nothing changed for the agent.
 5. Open **Shadow review**. It lists who would have been blocked, with sample requests.

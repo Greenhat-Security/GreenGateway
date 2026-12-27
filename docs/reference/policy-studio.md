@@ -4,7 +4,7 @@ Exactly what each Policy Studio control sends, checks and refuses. To learn the 
 
 ## Editing
 
-**Policy Studio.** The admin UI edits policy through drafts in the Policy Studio (`{ADMIN_PREFIX}/policy/studio`, also the Studio tab of the rules workspace). Listing and opening your drafts needs `admin:policy:read`; creating, saving, rebasing, publishing or deleting one needs `admin:policy:write`. The Studio offers each action from the permissions `GET /v1{ADMIN_PREFIX}/capabilities` reports, never from token contents, and the gateway still decides every request.
+**Policy Studio.** The admin UI edits policy through drafts in the Policy Studio (`{ADMIN_PREFIX}/policy/studio`, also a tab on the policy pages). Listing and opening your drafts needs `admin:policy:read`; creating, saving, rebasing, publishing or deleting one needs `admin:policy:write`. The Studio offers each action from the permissions `GET /v1{ADMIN_PREFIX}/capabilities` reports, never from token contents, and the gateway still decides every request.
 
 Overview, roles, v1 identity mappings, routes, HTTP and MCP rules, per-tool policy and rate-limit overrides have structured editors. Egress is shown read-only, because the policy API refuses an egress change. Source edits the whole document as JSON text, including the dispatch bindings the structured editors only describe.
 

@@ -5,11 +5,11 @@
     - button "Simple view" [pressed]
     - text: Every view, section and revision detail is shown.
     - navigation "Rules workspace":
-      - link "Rulebase":
+      - link "Rules":
         - /url: /admin/rules
-      - link "Builder":
+      - link "Rule editor":
         - /url: /admin/policy/rules/editor
-      - link "Studio":
+      - link "Policy Studio":
         - /url: /admin/policy/studio
       - link "Shadow review":
         - /url: /admin/policy/shadow-review
@@ -191,9 +191,9 @@
                   - heading "As authored" [level=5]
                   - paragraph: Live policy
                   - 'list "Live policy: decision"':
-                    - listitem: Policy decision ✓ Allow
+                    - listitem: Policy decision Allow
                     - listitem: "Enforcement Not applicable: nothing to enforce"
-                    - listitem: Effect at this stage → Would forward
+                    - listitem: Effect at this stage Would forward
                   - term: Reason
                   - definition:
                     - code: matched_rule
@@ -202,9 +202,9 @@
                   - group: Evaluation stages
                   - paragraph: Candidate
                   - 'list "Candidate: decision"':
-                    - listitem: Policy decision ✕ Deny
+                    - listitem: Policy decision Deny
                     - listitem: "Enforcement Shadow: a would-deny that is only observed"
-                    - listitem: Effect at this stage → Would forward
+                    - listitem: Effect at this stage Would forward
                   - paragraph: Forwarded only because enforcement is shadow. A shadowed deny is still a deny, never an allow.
                   - term: Reason
                   - definition:
@@ -215,9 +215,9 @@
                   - heading "Every shadow enforced" [level=5]
                   - paragraph: Live policy
                   - 'list "Live policy: decision"':
-                    - listitem: Policy decision ✓ Allow
+                    - listitem: Policy decision Allow
                     - listitem: "Enforcement Not applicable: nothing to enforce"
-                    - listitem: Effect at this stage → Would forward
+                    - listitem: Effect at this stage Would forward
                   - term: Reason
                   - definition:
                     - code: matched_rule
@@ -225,7 +225,7 @@
                   - definition: Not reported at this trace level
                   - paragraph: Candidate
                   - 'list "Candidate: decision"':
-                    - listitem: Policy decision ✕ Deny
+                    - listitem: Policy decision Deny
                     - listitem: "Enforcement Enforced: the denial blocks"
                     - listitem: Effect at this stage ■ Would block
                   - term: Reason

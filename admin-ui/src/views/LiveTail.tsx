@@ -223,10 +223,10 @@ export function LiveTail() {
       <section className="panel logs-panel" aria-labelledby="live-heading">
         <div className="section-heading logs-heading">
           <div>
-            <h2 id="live-heading">Live tail</h2>
+            <h2 id="live-heading">Live</h2>
           </div>
           <div className="live-summary">
-            <span className="result-count">{visible.length} events</span>
+            <span className="result-count">{visible.length} {visible.length === 1 ? 'event' : 'events'}</span>
             <span
               className={`stream-state badge ${connectionBadgeClass(visibleConnectionState)} ${visibleConnectionState}`}
             >

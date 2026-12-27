@@ -161,7 +161,7 @@ describe('ConnectionsView', () => {
     await screen.findByText('No connections matched these filters.');
     expect(
       screen.getByText(
-        'Connection inventory loaded. No connections matched these filters.',
+        'Connections loaded. None matched these filters.',
       ),
     ).toBeTruthy();
 
@@ -267,7 +267,7 @@ describe('ConnectionsView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
     expect(
       await screen.findByText(
-        'Connection inventory changed. The current first page was loaded.',
+        'Connections changed. The current first page was loaded.',
       ),
     ).toBeTruthy();
     expect(
@@ -367,7 +367,7 @@ describe('ConnectionsView', () => {
     },
     {
       status: 503,
-      heading: 'Connection inventory unavailable',
+      heading: 'Connections unavailable',
       body: { error: 'connection store unavailable' },
     },
   ])(

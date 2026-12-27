@@ -81,7 +81,7 @@ test('captures the policy version history timeline', async ({ page }) => {
 
   await page.goto('/admin/policy/history');
   await expect(
-    page.getByRole('heading', { level: 2, name: 'Policy version history' }),
+    page.getByRole('heading', { level: 2, name: 'History' }),
   ).toBeVisible();
   await expect(
     page.getByText('Rule support-read updated (path, action changed)'),

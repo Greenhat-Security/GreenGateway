@@ -222,11 +222,11 @@ gateway's error text or anything from the document. Among them, all `409`:
 If the page says the registration outcome is unknown, the catalog may have
 been published: reload the Connection before registering again.
 
-## Capability Inventory
+## Tool inventory
 
-![Capability inventory](../images/connections/capability-inventory-light.png)
+![Tool inventory](../images/connections/capability-inventory-light.png)
 
-**Inventory** merges manual tools, managed OpenAPI tools, managed MCP tools, and
+**Tool inventory** merges manual tools, managed OpenAPI tools, managed MCP tools, and
 legacy capabilities into one redacted view. Use filters for kind, source,
 Connection ID, availability, and policy eligibility.
 

@@ -189,7 +189,7 @@ export function IdentitiesView() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <h2 id="identities-heading">Identity directory</h2>
+            <h2 id="identities-heading">Identities</h2>
           </div>
           <span className="result-count">{resultCount}</span>
         </div>
@@ -238,7 +238,7 @@ export function IdentitiesView() {
           </div>
 
           <div className="form-actions">
-            <button type="submit" className="primary-button" disabled={isLoading}>
+            <button type="submit" className="secondary-button" disabled={isLoading}>
               Apply filters
             </button>
             <button
@@ -462,13 +462,13 @@ function authMethodBadge(authMethod: string): {
   className: 'success' | 'warning' | 'neutral';
 } {
   if (authMethod === 'service_token') {
-    return { label: 'Service token', className: 'warning' };
+    return { label: 'Service token', className: 'neutral' };
   }
   if (authMethod === 'bearer') {
-    return { label: 'Bearer', className: 'success' };
+    return { label: 'Bearer', className: 'neutral' };
   }
   if (authMethod === 'cookie') {
-    return { label: 'Cookie', className: 'success' };
+    return { label: 'Cookie', className: 'neutral' };
   }
 
   return { label: authMethod || 'Unknown', className: 'neutral' };

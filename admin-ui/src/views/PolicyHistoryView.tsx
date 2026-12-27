@@ -50,7 +50,7 @@ type RollbackReview = Readonly<{
 
 const HISTORY_PAGE_SIZE = 20;
 const POLICY_CHANGED_MESSAGE =
-  'Policy changed since this page loaded — refresh and retry.';
+  'Policy changed since this page loaded; refresh and retry.';
 
 /** Asks who is signed in only here, so the page's own loading stays as it was. */
 function PolicyFileEditsForReader() {
@@ -256,7 +256,7 @@ export function PolicyHistoryView() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <h2 id="policy-history-heading">Policy version history</h2>
+            <h2 id="policy-history-heading">History</h2>
           </div>
           <span className="result-count">{resultCount}</span>
         </div>

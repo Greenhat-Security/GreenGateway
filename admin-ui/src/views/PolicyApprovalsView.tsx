@@ -143,7 +143,7 @@ export function PolicyApprovalsView() {
       <section className="panel logs-panel" aria-labelledby="policy-approvals-heading">
         <div className="section-heading logs-heading">
           <div>
-            <h2 id="policy-approvals-heading">Changes needing a second person</h2>
+            <h2 id="policy-approvals-heading">Approvals</h2>
           </div>
           {list ? (
             <span className="result-count">

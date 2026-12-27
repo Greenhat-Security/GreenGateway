@@ -256,13 +256,7 @@ export function AdminShell() {
         ref={sidebarRef}
       >
         <div className="sidebar-head">
-          <div className="logo">
-            <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
-              <path d="M11 1.5 19.5 5v6c0 5-3.5 8-8.5 9.5C6 19 2.5 16 2.5 11V5Z" fill="currentColor" />
-              <path d="M6 11h9M11.5 7.5 15 11l-3.5 3.5" stroke="#0b2118" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <span>GreenGateway</span>
-          </div>
+          <p className="product-name">GreenGateway</p>
           <button
             type="button"
             className="icon-button nav-close"
@@ -286,6 +280,9 @@ export function AdminShell() {
             </div>
           ))}
         </nav>
+        <button type="button" className="theme-button" onClick={toggleTheme}>
+          Switch to {theme === 'dark' ? 'light' : 'dark'} theme
+        </button>
       </aside>
       <button
         type="button"
@@ -308,26 +305,11 @@ export function AdminShell() {
           >
             <Icon name="menu" size={20} />
           </button>
-          <div className="topbar-trail">
-            {page.group ? <p>{page.group}</p> : null}
-            <h1 tabIndex={-1} ref={titleRef}>{page.title}</h1>
-          </div>
-          {unauthenticated && location.pathname !== '/' ? (
-            <Link className="topbar-sign-in" to="/">
-              Go to sign-in
-            </Link>
-          ) : null}
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-            onClick={toggleTheme}
-          >
-            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} />
-          </button>
+          <p className="product-name">GreenGateway</p>
         </header>
 
         <div className="main-content" id="content" tabIndex={-1} ref={contentRef}>
+        <h1 className="sr-only" tabIndex={-1} ref={titleRef}>{page.title}</h1>
         <FiledApprovalNotice />
         {unauthenticated && location.pathname !== '/' ? <AdminSessionExpired /> : (
         <Routes key={location.pathname === '/' ? 'dashboard' : identityVersion}>
@@ -384,8 +366,7 @@ function SidebarLink({ item }: { item: NavItem }) {
       end={item.end}
       className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}
     >
-      <Icon name={item.icon} />
-      {item.label}
+      {item.title}
     </NavLink>
   );
 }
@@ -421,28 +402,6 @@ function Dashboard({
   return (
     <main className="content-grid page-content">
       {signedIn ? [traffic, token] : [token, traffic]}
-
-      <section aria-labelledby="views-heading">
-        <div className="section-heading">
-          <h2 id="views-heading">Admin views</h2>
-        </div>
-        <div className="view-directory">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.label}>
-              <h3>{group.label}</h3>
-              <div className="view-links">
-                {group.items.map((item) => (
-                  <Link to={item.to} key={item.to}>
-                    <Icon name={item.icon} />
-                    <span>{item.title}</span>
-                    <small>{item.description}</small>
-                  </Link>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
     </main>
   );
 }
@@ -736,7 +695,6 @@ function TokenPanel({
       ) : null}
 
       <div className="token-state" role="status" aria-live="polite">
-        <span className={hasToken ? 'state-dot saved' : 'state-dot'} />
         <span>
           {status ??
             (cookieMode && !sso
@@ -914,9 +872,9 @@ function NotFoundPage() {
     <main className="single-page page-content">
       <section className="panel narrow-panel" aria-labelledby="missing-heading">
         <div className="section-heading">
-          <h2 id="missing-heading">Admin route not found</h2>
+          <h2 id="missing-heading">Page not found</h2>
         </div>
-        <p className="body-copy">Choose an admin view from the menu, or start from the dashboard.</p>
+        <p className="body-copy">No page has this address. Choose one from the menu.</p>
         <Link className="secondary-button" to="/">Go to the dashboard</Link>
       </section>
     </main>

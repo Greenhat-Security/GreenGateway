@@ -5,11 +5,11 @@
     - button "Simple view" [pressed]
     - text: Every view, section and revision detail is shown.
     - navigation "Rules workspace":
-      - link "Rulebase":
+      - link "Rules":
         - /url: /admin/rules
-      - link "Builder":
+      - link "Rule editor":
         - /url: /admin/policy/rules/editor
-      - link "Studio":
+      - link "Policy Studio":
         - /url: /admin/policy/studio
       - link "Shadow review":
         - /url: /admin/policy/shadow-review
@@ -70,14 +70,14 @@
         - region "Replay jobs started here":
           - list:
             - listitem:
-              - button "rpl_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ✓ Completed":
+              - button "rpl_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee Completed":
                 - code: rpl_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-                - text: ✓ Completed
+                - text: Completed
         - article "Job rpl_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":
           - heading "Job rpl_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" [level=3]:
             - text: Job
             - code: rpl_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-          - status: ✓ Completed
+          - status: Completed
           - paragraph:
             - text: "Candidate: draft pd_dddddddddddddddddddddddddddddddd, revision 2. Pinned to live revision"
             - code: "\"sha256:workbench-live\""
@@ -93,7 +93,7 @@
           - term: Read so far
           - definition: 412 of 412
           - region "Replay result":
-            - paragraph: ✓ Complete Every record the cutoff selected was read and classified. Complete describes the scan, not the policy.
+            - paragraph: Complete Every record the cutoff selected was read and classified. Complete describes the scan, not the policy.
             - region "Pinned policy comparison":
               - heading "Pinned policy comparison" [level=4]
               - table "Changes from the pinned base to the candidate":
@@ -190,22 +190,22 @@
                     - columnheader "Reason"
                     - columnheader "Records"
                 - rowgroup:
-                  - row "✓ Allow not applicable → Would forward matched_rule 340":
-                    - cell "✓ Allow"
+                  - row "Allow not applicable Would forward matched_rule 340":
+                    - cell "Allow"
                     - cell "not applicable"
-                    - cell "→ Would forward"
+                    - cell "Would forward"
                     - cell "matched_rule":
                       - code: matched_rule
                     - cell "340"
-                  - row "✕ Deny shadowed → Would forward matched_rule 22":
-                    - cell "✕ Deny"
+                  - row "Deny shadowed Would forward matched_rule 22":
+                    - cell "Deny"
                     - cell "shadowed"
-                    - cell "→ Would forward"
+                    - cell "Would forward"
                     - cell "matched_rule":
                       - code: matched_rule
                     - cell "22"
-                  - row "✕ Deny enforced ■ Would block missing_principal 10":
-                    - cell "✕ Deny"
+                  - row "Deny enforced ■ Would block missing_principal 10":
+                    - cell "Deny"
                     - cell "enforced"
                     - cell "■ Would block"
                     - cell "missing_principal":
@@ -231,10 +231,10 @@
                     - columnheader "Reason"
                     - columnheader "Records"
                 - rowgroup:
-                  - row "✓ Allow not applicable → Would forward allowed 8":
-                    - cell "✓ Allow"
+                  - row "Allow not applicable Would forward allowed 8":
+                    - cell "Allow"
                     - cell "not applicable"
-                    - cell "→ Would forward"
+                    - cell "Would forward"
                     - cell "allowed":
                       - code: allowed
                     - cell "8"

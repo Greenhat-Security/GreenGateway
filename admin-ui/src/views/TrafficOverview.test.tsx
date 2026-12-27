@@ -18,9 +18,8 @@ const mount = () => render(<MemoryRouter><TrafficOverviewData /></MemoryRouter>)
 it('conceals data while checking permissions and preserves the view after renewal', async () => {
   vi.mocked(fetchTrafficEndpoints).mockResolvedValue({ endpoints: [observation()], next_cursor: null });
   const { rerender } = render(<MemoryRouter><TrafficOverview /></MemoryRouter>);
-  await screen.findByRole('img');
+  await screen.findByRole('table');
   fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'GET' } });
-  fireEvent.click(screen.getByRole('button', { name: /^Table$/ }));
   vi.mocked(useAdminCapabilities).mockReturnValue({ status: 'loading', permissions: [] });
   rerender(<MemoryRouter><TrafficOverview /></MemoryRouter>);
   expect(screen.queryByRole('table')).toBeNull();
@@ -37,21 +36,20 @@ it('drops retained observations when identity changes during a permission check'
   vi.mocked(fetchTrafficEndpoints).mockResolvedValueOnce({ endpoints: [observation()], next_cursor: null })
     .mockResolvedValueOnce({ endpoints: [], next_cursor: null });
   const { rerender } = render(<MemoryRouter><TrafficOverview /></MemoryRouter>);
-  await screen.findByRole('img');
+  await screen.findByRole('table');
   vi.mocked(useAdminCapabilities).mockReturnValue({ status: 'loading', permissions: [] });
   vi.mocked(useAdminIdentityVersion).mockReturnValue(2);
   rerender(<MemoryRouter><TrafficOverview /></MemoryRouter>);
-  expect(screen.queryByRole('img', { hidden: true })).toBeNull();
+  expect(screen.queryByRole('table', { hidden: true })).toBeNull();
   vi.mocked(useAdminCapabilities).mockReturnValue({ status: 'ready', permissions: ['admin:traffic:read'] });
   rerender(<MemoryRouter><TrafficOverview /></MemoryRouter>);
   await screen.findByText('No traffic observed yet');
   expect(fetchTrafficEndpoints).toHaveBeenCalledTimes(2);
 });
-it('filters flow and table counts and links to endpoint details', async () => {
+it('filters the counts and links to endpoint details', async () => {
   vi.mocked(fetchTrafficEndpoints).mockResolvedValue({ endpoints: [observation(), observation('POST', '/api/search', 40, 'https://search.example.test', false)], next_cursor: null });
-  mount(); await screen.findByRole('img', { name: 'Request flow by method and destination' });
+  mount(); await screen.findByRole('table', { name: 'Requests by destination' });
   fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'POST' } });
-  fireEvent.click(screen.getByRole('button', { name: /^Table$/ }));
   expect(screen.getByRole('table').textContent).toContain('40');
   expect(screen.getByRole('table').textContent).not.toContain('120');
   fireEvent.click(screen.getByRole('button', { name: /https:\/\/search.example.test/ }));
@@ -59,21 +57,21 @@ it('filters flow and table counts and links to endpoint details', async () => {
 });
 it('reports an empty deployment without fabricated sample traffic', async () => {
   vi.mocked(fetchTrafficEndpoints).mockResolvedValue({ endpoints: [], next_cursor: null }); mount();
-  await screen.findByText('No traffic observed yet'); expect(screen.queryByRole('img')).toBeNull();
+  await screen.findByText('No traffic observed yet'); expect(screen.queryByRole('table')).toBeNull();
 });
 it('deduplicates pages and removes old observations when access is denied', async () => {
   vi.mocked(fetchTrafficEndpoints).mockResolvedValueOnce({ endpoints: [observation()], next_cursor: 'next' })
     .mockResolvedValueOnce({ endpoints: [observation(), observation('POST', '/b', 20)], next_cursor: 'last' })
     .mockRejectedValueOnce(new AdminApiError(403, 'Forbidden'));
   mount(); fireEvent.click(await screen.findByRole('button', { name: 'Load more endpoints' }));
-  await screen.findByText(/Lifetime observations for 2 loaded/);
+  await screen.findByText(/for 2 loaded endpoints/);
   fireEvent.click(screen.getByRole('button', { name: 'Load more endpoints' }));
-  await screen.findByRole('alert'); expect(screen.queryByRole('img')).toBeNull();
+  await screen.findByRole('alert'); expect(screen.queryByRole('table')).toBeNull();
 });
 it('retries a failed request and clears filters with no matches', async () => {
   vi.mocked(fetchTrafficEndpoints).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ endpoints: [observation()], next_cursor: null });
   mount(); fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
-  await screen.findByRole('img'); fireEvent.change(screen.getByLabelText('Endpoint'), { target: { value: 'missing' } });
-  expect(screen.getByText('No matching observations')).toBeTruthy(); fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-  await waitFor(() => expect(screen.getByRole('img')).toBeTruthy());
+  await screen.findByRole('table'); fireEvent.change(screen.getByLabelText('Endpoint'), { target: { value: 'missing' } });
+  expect(screen.getByText('No matching traffic')).toBeTruthy(); fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+  await waitFor(() => expect(screen.getByRole('table')).toBeTruthy());
 });

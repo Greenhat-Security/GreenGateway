@@ -422,7 +422,7 @@ describe('AdminShell', () => {
     expect(isBearerSelected()).toBe(true);
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Use SSO session' })); });
-    await screen.findByText('Sign in with traffic read permission to view gateway observations.');
+    await screen.findByText('Sign in to see traffic. It needs the admin:traffic:read permission.');
     expect(screen.queryByLabelText('Endpoint')).toBeNull();
     expect(server.cookieGrants()).toBe(0);
   });
@@ -534,7 +534,7 @@ describe('AdminShell', () => {
     expect(screen.queryByRole('button', { name: 'Log out' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Log in with SSO' })).toBeNull();
     expect(document.activeElement?.textContent).toBe('Use SSO session');
-    await screen.findByText('Sign in with traffic read permission to view gateway observations.');
+    await screen.findByText('Sign in to see traffic. It needs the admin:traffic:read permission.');
     const bearerRequest = capabilityRequests()[before][1];
     expect(bearerRequest?.credentials).toBe('omit');
     expect(new Headers(bearerRequest?.headers).has('Authorization')).toBe(false);
@@ -971,7 +971,7 @@ describe('AdminShell', () => {
     expect(
       await screen.findByRole('heading', {
         level: 2,
-        name: 'Traffic inventory',
+        name: 'Traffic',
       }),
     ).toBeTruthy();
   });
@@ -1141,11 +1141,13 @@ describe('AdminShell', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('link', { name: 'Rules' })).toBeTruthy();
+    expect(
+      within(screen.getByRole('navigation', { name: 'Admin sections' })).getByRole('link', { name: 'Rules' }),
+    ).toBeTruthy();
     expect(
       await screen.findByRole('heading', {
         level: 2,
-        name: 'Rulebase',
+        name: 'Rules',
       }),
     ).toBeTruthy();
   });
@@ -1213,7 +1215,7 @@ describe('AdminShell', () => {
     ).toBeTruthy();
   });
 
-  it('registers the OpenAPI tools route, navigation entry, and dashboard link', async () => {
+  it('registers the OpenAPI tools route and navigation entry', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((input: RequestInfo | URL) => {
@@ -1264,20 +1266,9 @@ describe('AdminShell', () => {
         name: 'OpenAPI tools',
       }),
     ).toBeTruthy();
-
-    cleanup();
-    vi.stubGlobal('fetch', versionFetchMock(false));
-
-    render(
-      <MemoryRouter initialEntries={['/']}>
-        <AdminShell />
-      </MemoryRouter>,
-    );
-
-    expect(screen.getByText('Review OpenAPI tools before registration')).toBeTruthy();
   });
 
-  it('links to connections and tool inventory from navigation and the dashboard', () => {
+  it('links to connections and tool inventory from navigation', () => {
     vi.stubGlobal('fetch', versionFetchMock(false));
 
     render(
@@ -1297,12 +1288,6 @@ describe('AdminShell', () => {
         .getByRole('link', { name: 'Tool inventory' })
         .getAttribute('href'),
     ).toBe('/tools');
-    expect(
-      screen.getByText('Configure, test, and refresh upstream connections'),
-    ).toBeTruthy();
-    expect(
-      screen.getByText('Review registered tools and connection health'),
-    ).toBeTruthy();
   });
 
   it('registers connection and tool inventory routes with specific page titles', () => {
@@ -1397,7 +1382,7 @@ describe('AdminShell', () => {
     expect(
       await screen.findByRole('heading', {
         level: 2,
-        name: 'Identity directory',
+        name: 'Identities',
       }),
     ).toBeTruthy();
   });
@@ -1465,12 +1450,12 @@ describe('AdminShell', () => {
     expect(
       await screen.findByRole('heading', {
         level: 2,
-        name: 'Policy version history',
+        name: 'History',
       }),
     ).toBeTruthy();
   });
 
-  it('registers the shadow review route, title, navigation entry, and dashboard link', async () => {
+  it('registers the shadow review route, title and navigation entry', async () => {
     vi.stubGlobal('fetch', policyShadowReviewFetchMock());
 
     render(
@@ -1494,27 +1479,14 @@ describe('AdminShell', () => {
     expect(
       await screen.findByRole('heading', {
         level: 2,
-        name: 'Shadow review queue',
+        name: 'Shadow review',
       }),
-    ).toBeTruthy();
-
-    cleanup();
-    vi.stubGlobal('fetch', policyShadowReviewFetchMock());
-
-    render(
-      <MemoryRouter initialEntries={['/']}>
-        <AdminShell />
-      </MemoryRouter>,
-    );
-
-    expect(
-      screen.getByText('Review would-deny events from shadow rules'),
     ).toBeTruthy();
   });
 });
 
 describe('Policy Studio route', () => {
-  it('registers the Policy Studio route, title, navigation entries, and dashboard link', async () => {
+  it('registers the Policy Studio route, title and navigation entries', async () => {
     vi.stubGlobal('fetch', policyStudioFetchMock());
 
     render(
@@ -1532,7 +1504,7 @@ describe('Policy Studio route', () => {
     expect(
       within(screen.getByRole('navigation', { name: 'Rules workspace' })).getByRole(
         'link',
-        { name: 'Studio' },
+        { name: 'Policy Studio' },
       ),
     ).toBeTruthy();
     expect(screen.getByRole('heading', { level: 1, name: 'Policy Studio' })).toBeTruthy();
@@ -1541,17 +1513,6 @@ describe('Policy Studio route', () => {
         'You have no policy drafts. Create one from the live policy to start editing.',
       ),
     ).toBeTruthy();
-
-    cleanup();
-    vi.stubGlobal('fetch', policyStudioFetchMock());
-
-    render(
-      <MemoryRouter initialEntries={['/']}>
-        <AdminShell />
-      </MemoryRouter>,
-    );
-
-    expect(screen.getByText('Edit the whole policy in a validated draft')).toBeTruthy();
   });
 });
 

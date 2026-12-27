@@ -48,8 +48,8 @@ describe('TrafficInventory', () => {
     expect(screen.getByText('100')).toBeTruthy();
     expect(screen.getByText('20.0%')).toBeTruthy();
     expect(screen.getByText('3')).toBeTruthy();
-    expect(screen.getByText('NEW')).toBeTruthy();
-    expect(screen.getByText('NO DIRECT RULE')).toBeTruthy();
+    expect(screen.getByText('New')).toBeTruthy();
+    expect(screen.getByText('No direct rule')).toBeTruthy();
     expect(screen.getByText('2 open signals')).toBeTruthy();
     expect(screen.getByTitle('2026-07-04T10:00:00Z')).toBeTruthy();
     expect(
@@ -178,7 +178,7 @@ describe('TrafficInventory', () => {
 
     renderTrafficInventory({ token: jwtWithRoles(['writer']) });
 
-    expect(await screen.findByText('PRINCIPAL-SCOPED')).toBeTruthy();
+    expect(await screen.findByText('Some callers only')).toBeTruthy();
     expect(screen.getByText('api.example.test/api')).toBeTruthy();
     const createRuleButton = screen.getByRole('button', {
       name: 'Create rule for GET /api/{id}',
@@ -211,7 +211,7 @@ describe('TrafficInventory', () => {
 
     renderTrafficInventory({ token: jwtWithRoles(['writer']) });
 
-    expect(await screen.findByText('UNKNOWN CONTEXT')).toBeTruthy();
+    expect(await screen.findByText('Unknown context')).toBeTruthy();
     const createRuleButton = screen.getByRole('button', {
       name: 'Create rule for GET /legacy/{id}',
     }) as HTMLButtonElement;
@@ -497,7 +497,7 @@ describe('TrafficInventory', () => {
     {
       status: 403,
       body: { error: 'forbidden' },
-      text: 'Traffic inventory permission required',
+      text: 'Traffic permission required',
     },
     {
       status: 404,
@@ -505,7 +505,7 @@ describe('TrafficInventory', () => {
         error:
           'traffic endpoint inventory requires DISCOVERY_SQLITE_PATH to be configured',
       },
-      text: 'Traffic inventory unavailable',
+      text: 'Traffic unavailable',
     },
   ])('renders a distinct $status error state', async ({ status, body, text }) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(status, body)));

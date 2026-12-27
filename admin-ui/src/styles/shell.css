@@ -32,14 +32,9 @@
   flex-direction: column;
   overflow-y: auto;
   overscroll-behavior: contain;
-  color: var(--gh-comp-sidebar-fg);
-  background: var(--gh-comp-sidebar-bg);
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-  scrollbar-width: thin;
-}
-
-[data-theme="dark"] .sidebar {
   border-inline-end: 1px solid var(--gh-sys-border);
+  background: var(--gh-comp-sidebar-bg);
+  scrollbar-width: thin;
 }
 
 .sidebar-head {
@@ -49,83 +44,75 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px 4px 18px;
+  padding: 8px 8px 4px 16px;
 }
 
-.logo {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: #ffffff;
-  font-family: var(--gh-ref-font-display);
-  font-size: 16px;
-  font-weight: 650;
+.product-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
   white-space: nowrap;
 }
 
-.logo svg {
-  flex: none;
-  color: var(--gh-comp-sidebar-accent);
-}
-
 .nav-section {
-  padding: 6px 10px 20px;
+  flex: 1;
+  padding: 4px 0 16px;
 }
 
 .nav-group + .nav-group {
-  margin-top: 14px;
+  margin-top: 12px;
 }
 
 .nav-label {
   margin: 0;
-  padding: 0 10px 4px;
-  color: var(--gh-comp-sidebar-label);
-  font-size: 12px;
-  font-weight: 600;
+  padding: 0 16px 2px;
+  color: var(--gh-sys-fg-muted);
+  font-size: var(--gh-type-caption);
   line-height: var(--gh-lh-caption);
 }
 
 .nav-item {
   display: flex;
-  min-height: 33px;
+  min-height: 28px;
   align-items: center;
-  gap: 10px;
-  border-radius: var(--gh-ref-radius-sm);
-  padding: 0 10px;
-  color: var(--gh-comp-sidebar-fg);
+  padding: 0 16px;
+  color: var(--gh-sys-fg);
   font-size: 14px;
-  font-weight: 500;
   line-height: 1.3;
   text-decoration: none;
-  transition:
-    background var(--gh-ref-duration-fast) var(--gh-ref-ease-standard),
-    color var(--gh-ref-duration-fast) var(--gh-ref-ease-standard);
-}
-
-.nav-item svg {
-  flex: none;
-  opacity: 0.8;
 }
 
 .nav-item:hover {
-  color: #ffffff;
-  background: var(--gh-comp-sidebar-hover);
+  text-decoration: underline;
 }
 
 .nav-item.active {
-  color: #ffffff;
-  background: var(--gh-comp-sidebar-active);
+  background: var(--gh-sys-border);
   font-weight: 600;
-}
-
-.nav-item.active svg {
-  color: var(--gh-comp-sidebar-accent);
-  opacity: 1;
 }
 
 .nav-item:focus-visible,
 .sidebar .icon-button:focus-visible {
-  outline: 2px solid var(--gh-comp-sidebar-accent);
+  outline-offset: -2px;
+}
+
+.theme-button {
+  flex: none;
+  border: 0;
+  border-top: 1px solid var(--gh-sys-border);
+  padding: 10px 16px;
+  color: var(--gh-sys-fg-muted);
+  background: transparent;
+  font-size: 13px;
+  text-align: start;
+}
+
+.theme-button:hover {
+  color: var(--gh-sys-fg);
+  text-decoration: underline;
+}
+
+.theme-button:focus-visible {
   outline-offset: -2px;
 }
 
@@ -154,10 +141,6 @@
   background: var(--gh-sys-bg-hover);
 }
 
-.sidebar .icon-button:hover {
-  background: var(--gh-comp-sidebar-hover);
-}
-
 .nav-open,
 .nav-close,
 .nav-scrim {
@@ -178,71 +161,34 @@
   outline: none;
 }
 
+/* The menu button of a small screen. A wide one shows the sidebar instead. */
 .topbar {
   position: sticky;
   inset-block-start: 0;
   z-index: 30;
-  display: flex;
+  display: none;
   min-height: var(--gh-comp-topbar-h);
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   border-bottom: 1px solid var(--gh-sys-border);
-  padding: 4px 24px 4px 32px;
-  color: var(--gh-sys-fg-muted);
+  padding: 4px 8px;
+  padding-inline-start: max(8px, env(safe-area-inset-left));
   background: var(--gh-sys-bg-surface);
 }
 
-.topbar-trail {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--gh-type-body-sm);
-}
-
-.topbar-trail p {
-  flex: none;
-  margin: 0;
-}
-
-.topbar-trail p::after {
-  margin-inline-start: 8px;
-  color: var(--gh-sys-fg-subtle);
-  content: "/" / "";
-}
-
-.topbar h1 {
-  overflow: hidden;
-  font-size: inherit;
-  font-weight: 600;
-  line-height: 1.5;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.topbar-sign-in {
-  color: var(--gh-sys-primary-text);
-  font-size: var(--gh-type-body-sm);
-  font-weight: 600;
-}
-
-/* Every view: one centred column. The outermost panel is the page itself,
-   not a box, so tables and forms sit straight on the page. */
+/* Every view: one column from the sidebar. The outermost panel is the page
+   itself, so tables and forms sit straight on it. */
 .page-content,
 .logs-page,
 .single-page {
   width: min(1440px, 100%);
-  margin: 0 auto;
-  padding: 28px 32px 64px;
+  padding: 24px 32px 64px;
 }
 
-.logs-page > .panel:first-child {
+.logs-page > .panel:first-child,
+.page-content > .panel:first-child {
   border: 0;
-  border-radius: 0;
   padding: 0;
-  background: transparent;
-  box-shadow: none;
 }
 
 .logs-page > .panel + .panel {
@@ -258,7 +204,6 @@
 @media (max-width: 959px) {
   .sidebar {
     width: min(300px, calc(100vw - 56px));
-    box-shadow: var(--gh-sys-shadow-4);
     transform: translateX(-100%);
     visibility: hidden;
     transition:
@@ -305,17 +250,7 @@
   }
 
   .topbar {
-    padding: 4px 8px;
-    padding-inline-start: max(8px, env(safe-area-inset-left));
-  }
-
-  .topbar-trail p {
-    display: none;
-  }
-
-  .topbar h1 {
-    color: var(--gh-sys-fg);
-    font-size: 16px;
+    display: flex;
   }
 
   .page-content,

@@ -312,11 +312,9 @@ export function ConnectionDetail() {
           <>
             {detail.read_only ? (
               <div className="alert info" role="status">
-                <h3>Legacy connection - read only</h3>
+                <h3>Read-only legacy connection</h3>
                 <p>
-                  This connection is projected from legacy configuration. Move
-                  it to the managed connection store before editing, testing,
-                  refreshing, or deleting it.
+                  This connection comes from the gateway&apos;s older settings. Move it to a managed connection to edit, test, refresh or delete it.
                 </p>
               </div>
             ) : null}
@@ -328,7 +326,7 @@ export function ConnectionDetail() {
                   This connection cannot receive production traffic.{' '}
                   {detail.authentication === 'delegated_issuer_token'
                     ? 'A delegated issuer token connection can be tested only once it is enabled: the issuer verifies its subject token against published keys, which include only enabled connections.'
-                    : 'You can safely test the saved settings before enabling it.'}
+                    : 'You can test it first.'}
                 </p>
               </div>
             ) : null}
@@ -484,7 +482,7 @@ function ConnectionConfiguration({
 
       {configuration === undefined ? (
         <div className="empty-state">
-          Legacy topology and secret settings are intentionally not exposed.
+          The settings of a legacy connection are not shown here.
         </div>
       ) : (
         <>
@@ -1042,7 +1040,7 @@ function ConnectionRefreshPanel({
       <div className="section-heading">
         <div>
           <h3 id="connection-refresh-result-heading">
-            Capability inventory refreshed
+            Tools refreshed
           </h3>
         </div>
         <span className="result-count">

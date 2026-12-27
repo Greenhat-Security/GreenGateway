@@ -120,7 +120,7 @@ test('captures rule editor empty, filled, and preview states', async ({
   });
 
   await page.goto('/admin/policy/rules/editor');
-  await expect(page.getByRole('heading', { name: 'Create policy rule' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'New rule' })).toBeVisible();
   await expect(page.getByText('Rule summary')).toBeVisible();
   await expect(
     page.getByText('Enter a matcher to preview matched traffic.'),

@@ -57,7 +57,9 @@ The envelope has a [JSON schema](schemas/audit_event.v0.schema.json). For the fi
 
 Tool arguments are not recorded, with [one exception](mcp-for-agents.md#what-agents-can-and-cannot-see). There is no built-in syslog, webhook or OpenTelemetry output for audit events. Use the file or standard output with your collector.
 
-**Logs** explains each event in a sentence above its JSON, and keeps the applied filters in the page address, so you can share a search as a link. It also counts the refusals in the events it has loaded, ranks the callers, addresses and paths refused most, and can show one row per request.
+**Logs** explains each event in a sentence above its JSON, and keeps the applied filters in the page address, so you can share a search as a link. It can also show one row per request.
+
+Above the events, **Logs** counts the refusals and ranks the callers, addresses and paths refused most. It starts with the events on the page. **Count every matching record** reads up to 20,000 events that match your filters, and the heading always says which of the two you see.
 
 ### With a collector
 

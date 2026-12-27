@@ -142,7 +142,7 @@ describe('ConnectionDetail', () => {
     );
 
     expect(
-      await screen.findByText('Capability inventory refreshed'),
+      await screen.findByText('Tools refreshed'),
     ).toBeTruthy();
     expect(screen.getByText('20 total')).toBeTruthy();
     expect(specValue('Added')).toBe('4');
@@ -206,7 +206,7 @@ describe('ConnectionDetail', () => {
     await waitFor(() => expect(refresh.disabled).toBe(false));
     fireEvent.click(refresh);
 
-    expect(await screen.findByText('Capability inventory refreshed')).toBeTruthy();
+    expect(await screen.findByText('Tools refreshed')).toBeTruthy();
     expect(refreshKeys).toHaveLength(2);
     expect(refreshKeys[0]).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
@@ -245,11 +245,11 @@ describe('ConnectionDetail', () => {
     renderDetail('/connections/legacy-default-http');
 
     expect(
-      await screen.findByText('Legacy connection - read only'),
+      await screen.findByText('Read-only legacy connection'),
     ).toBeTruthy();
     expect(
       screen.getByText(
-        'Legacy topology and secret settings are intentionally not exposed.',
+        'The settings of a legacy connection are not shown here.',
       ),
     ).toBeTruthy();
     for (const [buttonName, description] of [
@@ -1196,7 +1196,7 @@ describe('ConnectionDetail', () => {
       screen.getByRole('button', { name: 'Refresh inventory' }),
     );
     expect(
-      await screen.findByText('Capability inventory refreshed'),
+      await screen.findByText('Tools refreshed'),
     ).toBeTruthy();
     expect(screen.queryByText('Connection test passed')).toBeNull();
   });

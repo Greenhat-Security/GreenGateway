@@ -13,11 +13,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- The admin UI is plainer. Lines replace the boxed cards, words replace the colored pills, and the sidebar is light and has no icons. Each page has one name, the same in the sidebar and as its title: Rulebase is now **Rules**, Builder is **Rule editor**, Log explorer is **Logs**, Live tail is **Live**, Traffic inventory is **Traffic**, Policy history is **History** and Identity directory is **Identities**. Addresses, permissions and the admin API do not change.
+- Notices in the admin UI are plain text on the page instead of tinted boxes. The heading of a warning or an error keeps its color. JSON, evidence and the action choices of the rule editor lose their boxes too, and an expanded event shows all of its JSON.
+- The dashboard shows requests by destination in one table, with the methods and the rule coverage of each destination. The flow diagram, the totals above it and the list of pages below it are gone.
 - `ggctl validate --env` reports a key that is not a setting but is within two edits of one as `env.likely_misspelling`: a warning, so `--warnings-as-errors` exits `3`, and an error under `--strict`. Before, a misspelt setting such as `POLICY_FLIE` passed both, with only a hint in the human output. A file that held such a key and passed `--strict` or `--warnings-as-errors` in CI now fails there until the key is corrected or renamed.
 - The gateway names itself in a `User-Agent` header (`GreenGateway/<version>`) on the requests it makes of its own accord: Connection tests, tool and MCP upstream calls, catalog imports, key, token and secret fetches, and health checks. A Connection's additional header or a tool's own header named `User-Agent` still wins. Forwarded traffic is unchanged: a proxied request carries the caller's `User-Agent`, or none.
 
 ### Fixed
 
+- A button that becomes available is readable at once. Its background faded from gray to green under text that was already white.
 - A Connection test or a tool call to an API that refuses requests without a `User-Agent`, such as GitHub's, no longer fails for that reason.
 - History and Shadow review show a rule by the name it was given, with its ID beside it. A rule that the live policy no longer holds, or that has no name, still shows its ID.
 - The refusal summary in Logs can count every record that matches the filters (up to the export's 20,000), with "Count every matching record", and says which of the two it shows. Before, it counted only the rows loaded on the page.

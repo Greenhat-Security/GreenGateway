@@ -93,7 +93,7 @@ test('captures the Policy Studio simulator, replay and findings views', async ({
   await page.getByRole('tab', { name: 'Impact' }).click();
   const impact = page.getByRole('tabpanel', { name: 'Impact' });
   await impact.getByRole('button', { name: 'Start replay' }).click();
-  await expect(impact.getByText('✓ Completed').first()).toBeVisible({ timeout: 10_000 });
+  await expect(impact.getByText('Completed').first()).toBeVisible({ timeout: 10_000 });
   await page.screenshot({ path: path.join(screenshotDir, 'policy-workbench-impact-light.png'), fullPage: true });
 
   await page.getByRole('tab', { name: 'Optimize' }).click();
