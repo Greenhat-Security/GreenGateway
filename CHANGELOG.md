@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Upgrading
+
+- **Behaviour change:** a deny or shadow ("log-only") rule on a path now covers that path with or without its final slash. A deny rule for `/orders` refuses `/orders/` too, and one for `/orders/` refuses `/orders`. Before, the other spelling walked past the rule and got whatever the rest of the policy said, which on an upstream that serves both as one resource was a way around the rule. Existing deny rules can only refuse more than they did; allow rules and routes match exactly as before. A rule that must tell the two apart needs an allow rule for the one to let through, placed before the deny rule. The HTTP evaluator's semantics version is `gg-http-alias-v3`, so a replay may report `evaluator_changed` for a record written under `gg-http-alias-v2`.
+
 ### Changed
 
 - The admin UI is plainer. Lines replace the boxed cards, words replace the colored pills, and the sidebar is light and has no icons. Each page has one name, the same in the sidebar and as its title: Rulebase is now **Rules**, Builder is **Rule editor**, Log explorer is **Logs**, Live tail is **Live**, Traffic inventory is **Traffic**, Policy history is **History** and Identity directory is **Identities**. Addresses, permissions and the admin API do not change.

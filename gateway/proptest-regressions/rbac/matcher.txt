@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f27b50dcd8669a25e88566554db16716f6a8e19429b19bd4b0cd6d4474a1041a # a deny pattern with an empty segment, /*/*/**//**, and the path /api/api/

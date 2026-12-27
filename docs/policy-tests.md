@@ -500,7 +500,7 @@ Diagnostic codes: `invalid_type`, `missing_field`, `unknown_field`,
   "suite": { "schema_version": "policy-tests.v1", "digest": "sha256:..." },
   "policy": { "source": "active", "etag": "\"sha256:...\"" },
   "evaluator": {
-    "http_semantics_version": "gg-http-alias-v2",
+    "http_semantics_version": "gg-http-alias-v3",
     "http_context_version": 3,
     "tool_semantics_version": "gg-tool-policy-v3",
     "tool_context_version": 1,

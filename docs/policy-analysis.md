@@ -151,7 +151,7 @@ not refused.
   "request_digest": "sha256:...",
   "analyzer": {
     "version": "gg-policy-analyzer-v1",
-    "http_semantics_version": "gg-http-alias-v2",
+    "http_semantics_version": "gg-http-alias-v3",
     "http_context_version": 3,
     "tool_semantics_version": "gg-tool-policy-v3",
     "tool_context_version": 1,
