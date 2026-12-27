@@ -737,10 +737,6 @@ input[type="radio"] {
 
 .connection-enable-confirmation {
   align-items: flex-start;
-  border: 1px solid var(--gh-sys-warning);
-  border-radius: var(--gh-ref-radius-md);
-  padding: var(--gh-ref-space-3);
-  background: var(--gh-sys-warning-subtle);
 }
 
 .connection-enable-confirmation input {
@@ -1524,41 +1520,37 @@ input[type="file"]::file-selector-button {
 .loading-state,
 .empty-state,
 .alert {
-  border-radius: var(--gh-ref-radius-sm);
-  padding: 12px 14px;
   font-size: var(--gh-type-body-sm);
   line-height: var(--gh-lh-body-sm);
 }
 
 .loading-state,
 .empty-state {
-  padding-inline: 0;
+  padding-block: 12px;
   color: var(--gh-sys-fg-muted);
 }
 
+/* A notice is text on the page, never a box. Its heading carries the color of
+   its kind; one without a heading carries the color itself. */
 .alert {
-  border: 1px solid var(--gh-sys-border-control);
   color: var(--gh-sys-fg);
 }
 
-.alert.info {
-  border-color: var(--gh-sys-border);
-  background: var(--gh-sys-bg-raised);
-}
-
 .alert.warning {
-  border-color: var(--gh-sys-warning);
-  background: var(--gh-sys-warning-subtle);
+  --alert-color: var(--gh-sys-warning-text);
 }
 
 .alert.success {
-  border-color: var(--gh-sys-success);
-  background: var(--gh-sys-success-subtle);
+  --alert-color: var(--gh-sys-success-text);
 }
 
 .alert.error {
-  border-color: var(--gh-sys-danger);
-  background: var(--gh-sys-danger-subtle);
+  --alert-color: var(--gh-sys-danger-text);
+}
+
+.alert:is(.warning, .success, .error):not(:has(h2, h3, h4, strong)),
+.alert:is(.warning, .success, .error) > :is(h2, h3, h4, strong) {
+  color: var(--alert-color);
 }
 
 .error-panel h3,
@@ -1646,8 +1638,8 @@ input[type="file"]::file-selector-button {
 .rule-default-banner {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--gh-ref-space-3);
+  align-items: baseline;
+  gap: 0 var(--gh-ref-space-2);
   margin-bottom: 0;
 }
 
@@ -2435,10 +2427,6 @@ input[type="file"]::file-selector-button {
 .policy-studio-confirmation {
   display: grid;
   gap: var(--gh-ref-space-3);
-  border: 1px solid var(--gh-sys-warning);
-  border-radius: var(--gh-ref-radius-md);
-  padding: var(--gh-ref-space-3) var(--gh-ref-space-4);
-  background: var(--gh-sys-warning-subtle);
 }
 
 .policy-studio-confirmation h3,

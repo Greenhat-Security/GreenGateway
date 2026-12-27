@@ -28,9 +28,7 @@
 
   /* Tier 1: support hues */
   --gh-ref-blue-600: #2563eb;
-  --gh-ref-blue-50: #edf3fe;
   --gh-ref-amber-600: #d97706;
-  --gh-ref-amber-50: #fef6e7;
   --gh-ref-red-600: #dc2626;
   --gh-ref-red-50: #fef2f2;
 
@@ -97,12 +95,7 @@
   --gh-sys-primary-subtle: var(--gh-ref-neutral-100);
   --gh-sys-success: var(--gh-ref-green-600);
   --gh-sys-success-text: var(--gh-ref-green-800);
-  --gh-sys-success-subtle: #e3f4e7;
-  --gh-sys-info: var(--gh-ref-blue-600);
-  --gh-sys-info-subtle: var(--gh-ref-blue-50);
-  --gh-sys-warning: var(--gh-ref-amber-600);
   --gh-sys-warning-text: #92400e;
-  --gh-sys-warning-subtle: var(--gh-ref-amber-50);
   --gh-sys-danger: var(--gh-ref-red-600);
   --gh-sys-danger-text: #b91c1c;
   --gh-sys-danger-subtle: var(--gh-ref-red-50);
@@ -148,12 +141,7 @@
   --gh-sys-primary-subtle: #242828;
   --gh-sys-success: var(--gh-ref-green-500);
   --gh-sys-success-text: #7fdc9d;
-  --gh-sys-success-subtle: rgba(53, 181, 102, 0.16);
-  --gh-sys-info: #60a5fa;
-  --gh-sys-info-subtle: rgba(96, 165, 250, 0.12);
-  --gh-sys-warning: #f59e0b;
   --gh-sys-warning-text: #fbbf24;
-  --gh-sys-warning-subtle: rgba(245, 158, 11, 0.13);
   --gh-sys-danger: #f87171;
   --gh-sys-danger-text: #fca5a5;
   --gh-sys-danger-subtle: rgba(248, 113, 113, 0.13);
