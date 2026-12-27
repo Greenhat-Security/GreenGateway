@@ -800,6 +800,13 @@ export function RuleEditor() {
                         <code>{'{name}'}</code> for a named segment.
                       </p>
                     )}
+                    {form.action === 'deny' || form.action === 'shadow' ? (
+                      <p className="rule-hint" id="rule-final-slash-hint">
+                        A {form.action === 'deny' ? 'deny' : 'shadow'} rule covers its path with
+                        or without a final slash: <code>/orders</code> also matches{' '}
+                        <code>/orders/</code>. An allow rule matches only what is written.
+                      </p>
+                    ) : null}
                     <label className="rule-check-row with-hint" htmlFor="rule-case-insensitive">
                       <input
                         id="rule-case-insensitive"

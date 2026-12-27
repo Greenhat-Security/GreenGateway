@@ -175,7 +175,10 @@ pub(crate) const CONTEXT_VERSION: u16 = 3;
 /// refuses. Under v1 a first-matching shadow decided the request and let it
 /// through, so an outcome may differ from a v1 record's without a policy
 /// change.
-pub(crate) const HTTP_SEMANTICS_VERSION: &str = "gg-http-alias-v2";
+/// v3: a deny or shadow rule on a path covers that path with or without its
+/// final slash, so a request a v2 record let past such a rule may be refused
+/// by it.
+pub(crate) const HTTP_SEMANTICS_VERSION: &str = "gg-http-alias-v3";
 pub(crate) const HTTP_DOMAIN: &str = "http_alias_v1";
 #[cfg_attr(
     not(test),

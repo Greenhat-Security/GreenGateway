@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Upgrading
+
+- **Behaviour change:** a deny or shadow ("log-only") rule on a path now covers that path with or without its final slash. A deny rule for `/orders` refuses `/orders/` too, and one for `/orders/` refuses `/orders`. Before, the other spelling walked past the rule and got whatever the rest of the policy said, which on an upstream that serves both as one resource was a way around the rule. Existing deny rules can only refuse more than they did; allow rules and routes match exactly as before. A rule that must tell the two apart needs an allow rule for the one to let through, placed before the deny rule. The HTTP evaluator's semantics version is `gg-http-alias-v3`, so a replay may report `evaluator_changed` for a record written under `gg-http-alias-v2`.
+
 ### Changed
 
 - `ggctl validate --env` reports a key that is not a setting but is within two edits of one as `env.likely_misspelling`: a warning, so `--warnings-as-errors` exits `3`, and an error under `--strict`. Before, a misspelt setting such as `POLICY_FLIE` passed both, with only a hint in the human output. A file that held such a key and passed `--strict` or `--warnings-as-errors` in CI now fails there until the key is corrected or renamed.

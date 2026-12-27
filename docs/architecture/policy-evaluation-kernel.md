@@ -116,6 +116,8 @@ That change is what `gg-tool-policy-v2` marks: a replay reports a different
 outcome for a `gg-tool-policy-v1` record as `evaluator_changed`.
 `gg-http-alias-v2` and `gg-tool-policy-v3` mark a later change: a shadow rule
 only observes, and never opens what the rest of the policy refuses.
+`gg-http-alias-v3` marks that a deny or shadow rule on a path covers that path
+with or without its final slash.
 Inventory uses its full authenticated principal. Tests pin that both see the
 same certificate caller.
 

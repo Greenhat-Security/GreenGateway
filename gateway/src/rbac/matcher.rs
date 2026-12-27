@@ -550,6 +550,20 @@ enum RuleTarget {
         /// in `PathPattern`, which the pure-path microbenchmark compiles
         /// alone and pins.
         fold_ascii_case: bool,
+        /// Set for a rule that refuses or would refuse (`deny`, `shadow`):
+        /// `path` was compiled from the pattern without one final slash, and
+        /// a request path loses one final slash before it is matched, so the
+        /// rule covers `/orders` and `/orders/` alike whichever of the two
+        /// its pattern spells. Upstreams commonly serve both as one
+        /// resource, and a refusal that the other spelling walks past
+        /// protects nothing. An allow rule matches as written: it must not
+        /// reach a path nobody named.
+        ///
+        /// Everything the pattern matched as written it still matches: a
+        /// final empty segment of a path can only be matched by a final
+        /// empty segment of the pattern or by a deep wildcard, and both
+        /// still match once that segment is gone from each side.
+        either_final_slash: bool,
     },
     Tool {
         tool_name: String,
@@ -617,16 +631,25 @@ impl CompiledRule {
             Some(tool_name) => RuleTarget::Tool {
                 tool_name: tool_name.clone(),
             },
-            None if rule.case_insensitive => RuleTarget::Http {
-                methods: MethodMatcher::new(&rule.methods),
-                path: PathPattern::new(&rule.path.to_ascii_lowercase()),
-                fold_ascii_case: true,
-            },
-            None => RuleTarget::Http {
-                methods: MethodMatcher::new(&rule.methods),
-                path: PathPattern::new(&rule.path),
-                fold_ascii_case: false,
-            },
+            None => {
+                let either_final_slash =
+                    matches!(rule.action, RuleAction::Deny | RuleAction::Shadow);
+                let pattern = if either_final_slash {
+                    without_final_slash(&rule.path)
+                } else {
+                    rule.path.as_str()
+                };
+                RuleTarget::Http {
+                    methods: MethodMatcher::new(&rule.methods),
+                    path: if rule.case_insensitive {
+                        PathPattern::new(&pattern.to_ascii_lowercase())
+                    } else {
+                        PathPattern::new(pattern)
+                    },
+                    fold_ascii_case: rule.case_insensitive,
+                    either_final_slash,
+                }
+            }
         };
 
         Self {
@@ -655,12 +678,18 @@ impl CompiledRule {
             methods,
             path: rule_path,
             fold_ascii_case,
+            either_final_slash,
         } = &self.target
         else {
             return Truth::False;
         };
 
         let path_matches = || {
+            let path = if *either_final_slash {
+                without_final_slash(path)
+            } else {
+                path
+            };
             if *fold_ascii_case {
                 rule_path.matches(&path.to_ascii_lowercase())
             } else {
@@ -785,6 +814,15 @@ impl MethodMatcher {
                 .iter()
                 .any(|configured| configured.eq_ignore_ascii_case(method)),
         }
+    }
+}
+
+/// `path` without one final slash. The root path is left as it is, and so
+/// is a second final slash: `/orders//` is not a spelling of `/orders`.
+fn without_final_slash(path: &str) -> &str {
+    match path.strip_suffix('/') {
+        Some(rest) if !rest.is_empty() && !rest.ends_with('/') => rest,
+        _ => path,
     }
 }
 
@@ -1196,6 +1234,62 @@ mod tests {
                 action: RuleAction::Deny,
             })
         );
+    }
+
+    #[test]
+    fn a_rule_that_refuses_covers_a_path_with_or_without_its_final_slash() {
+        let decision = |action: RuleAction, pattern: &str, path: &str| {
+            RuleMatcher::new(&[rule(&["GET"], pattern, action)])
+                .evaluate("GET", path, None)
+                .is_some()
+        };
+
+        for action in [RuleAction::Deny, RuleAction::Shadow] {
+            for (pattern, path) in [
+                ("/orders", "/orders/"),
+                ("/orders/", "/orders"),
+                ("/orders/", "/orders/"),
+                ("/orders", "/orders"),
+                ("/orders/{id}", "/orders/7/"),
+                ("/orders/*/", "/orders/7"),
+                ("/orders/**", "/orders/"),
+                ("/orders/**", "/orders/7/"),
+                ("/", "/"),
+            ] {
+                assert!(
+                    decision(action.clone(), pattern, path),
+                    "{action:?} {pattern} {path}"
+                );
+            }
+            // One slash, and only a final one: nothing else is a spelling
+            // of the same resource.
+            for (pattern, path) in [
+                ("/orders", "/orders//"),
+                ("/orders", "/orders/7"),
+                ("/orders", "/orders-old/"),
+                ("/orders/*", "/orders/"),
+                ("/orders/", "/"),
+                ("/", "/orders/"),
+            ] {
+                assert!(
+                    !decision(action.clone(), pattern, path),
+                    "{action:?} {pattern} {path}"
+                );
+            }
+        }
+
+        // An allow rule matches as written, so it never reaches a path
+        // nobody named.
+        assert!(decision(RuleAction::Allow, "/orders", "/orders"));
+        assert!(!decision(RuleAction::Allow, "/orders", "/orders/"));
+        assert!(!decision(RuleAction::Allow, "/orders/", "/orders"));
+
+        // With letter case ignored as well.
+        let mut folded = rule(&["GET"], "/Orders", RuleAction::Deny);
+        folded.case_insensitive = true;
+        assert!(RuleMatcher::new(&[folded])
+            .evaluate("GET", "/ORDERS/", None)
+            .is_some());
     }
 
     #[test]
