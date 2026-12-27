@@ -32,4 +32,11 @@ The database doesn't change, so a cluster needs no migration.
 | **Health checks** | An API with a [health check](reference/upstream-routes.md#health-checks) takes traffic after its first good check, not about ten seconds after a start |
 | **Callers** | `Retry-After` on a `429`, the reason on a path refused with `unsafe_path`, and the needed scope on a `401` from `/mcp` |
 
+## On `main`, not yet released
+
+- **`ggctl validate --env` can fail on a misspelt setting.** It is a warning, and an error with [`--strict`](ggctl.md#validate). A check in your CI can go red until you fix the line.
+- **The gateway sends a `User-Agent`** on [its own requests](connections/operator-guide.md#tests-and-catalog-refreshes), so APIs that insist on one, such as GitHub's, accept them.
+- **Logs** can count [every refusal that matches](audit-and-siem.md#get-events-out), not only those on the page.
+- **History** and **Shadow review** show a rule's name beside its ID.
+
 The [changelog](../CHANGELOG.md) has every change, with the details.

@@ -408,6 +408,14 @@ A delegated issuer token Connection is tested as the administrator who runs
 the test, with their own exchanged token; see
 [Testing a delegated Connection](delegated-tokens.md#testing-a-delegated-connection).
 
+The gateway names itself on its own requests, so you can tell them apart in the
+API's log. Tests, tool calls, catalog imports, token and key fetches and health
+checks send `User-Agent: GreenGateway/<version>`. If the API wants another value
+from this Connection, store it as a secret and add an
+[additional header](#additional-secret-headers-and-identity-aware-proxies) named
+`User-Agent`. A request that the gateway forwards for a caller keeps the
+caller's `User-Agent`, or has none if the caller sent none.
+
 Run Test after:
 
 - changing endpoint, authentication, TLS, timeout, or test-profile settings;
