@@ -5,9 +5,8 @@
 <h1 align="center">GreenGateway</h1>
 
 <p align="center">
-  <a href="https://github.com/Greenhat-Security/GreenGateway/releases"><img src="https://img.shields.io/github/v/release/Greenhat-Security/GreenGateway?include_prereleases&filter=v*&label=release" alt="Latest release"></a>
+  <a href="https://github.com/Greenhat-Security/GreenGateway/releases"><img src="https://img.shields.io/github/v/release/Greenhat-Security/GreenGateway?filter=v*&label=release" alt="Latest release"></a>
   <a href="https://github.com/Greenhat-Security/GreenGateway/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/Greenhat-Security/GreenGateway/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="#project-status"><img src="https://img.shields.io/badge/status-release%20candidate-orange" alt="Status: release candidate"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license"></a>
 </p>
 
@@ -23,8 +22,6 @@
   <a href="https://greenhatsec.com/green-gateway/wiki">Wiki</a> ·
   <a href="https://github.com/Greenhat-Security/GreenGateway/issues">Issues</a>
 </p>
-
-> **2.0.0 is a release candidate.** Try it, pilot it, and tell us what breaks. It is not ready to be the only thing protecting something critical. See [project status](#project-status).
 
 GreenGateway decides **who may call what**. It is not a web application firewall: it does not look for attacks such as SQL injection inside requests. Keep yours in front of it.
 
@@ -127,12 +124,13 @@ The optional command-line tool, [`ggctl`](docs/ggctl.md), checks, compares and r
 
 ## Project status
 
-GreenGateway 2.0 is a **release candidate**. The features on this page are built and tested, but there is no supported release line or SLA until 2.0.0 is final. A page that says "alpha" at the top describes a part whose format may still change.
+**2.0.0 is the newest release, and the only one that gets fixes.** The [support policy](SUPPORT.md) says what is supported, and the [security policy](SECURITY.md#how-fast-we-fix) how fast we aim to fix a vulnerability. There is no paid support or SLA.
 
-- **This page describes `main`.** The newest published version is 2.0.0-rc.5. See [what is new in it](docs/whats-new.md).
-- **2.0.0 release candidates** are the versions to try. Read the [changelog](CHANGELOG.md) before you move between them, and follow the [upgrade guide](docs/upgrade.md).
-- **1.0.1** is the last release before 2.0.0. It gets no fixes. Security fixes go to `main`.
-- **For a pilot,** keep your existing controls in place, start in shadow mode, and test with your own traffic. The [security guide](docs/security-guide.md) has a checklist.
+- **This page describes `main`,** which can be ahead of the release. See [what is new in 2.0.0](docs/whats-new.md).
+- **Coming from 1.0.1 or a release candidate?** Follow the [upgrade guide](docs/upgrade.md). Those versions get no fixes.
+- **Start beside your existing controls.** Use shadow mode and your own traffic before you rely on the gateway. The [security guide](docs/security-guide.md) has a checklist.
+- **No outside review yet.** The project reviewed the code against OWASP ASVS, but no independent security firm has tested it.
+- A page that says "alpha" at the top describes a part whose format may still change.
 
 ## Contributing
 
