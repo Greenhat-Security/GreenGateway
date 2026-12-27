@@ -64,6 +64,12 @@ In 2.0.0-rc.3 and earlier, a shadow rule let through every request it matched fi
 
 Before you upgrade, look at each shadow rule on the **Rules** page. If callers depend on the traffic it matches, make sure a route or an `allow` rule lets them in. In a cluster, replicas on the old and the new version answer such a request differently until all of them are upgraded.
 
+## Deny rules and final slashes after 2.0.0-rc.4
+
+In 2.0.0-rc.4 and earlier, a deny rule for `/orders` did not cover `/orders/`. The next release covers both, whichever of the two the rule names. Shadow rules do the same, so **Shadow review** can list more requests. Allow rules and routes don't change.
+
+Before you upgrade, look for a deny rule on a path whose other spelling your callers need. Put an allow rule for that spelling before it. In a cluster, replicas on the old and the new version answer such a request differently until all of them are upgraded.
+
 ## A cluster
 
 What you can do depends on whether the release changes the database. The changelog says so.

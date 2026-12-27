@@ -34,6 +34,7 @@ The database doesn't change, so a cluster needs no migration.
 
 ## On `main`, not yet released
 
+- **A deny rule covers its path with or without a final slash.** One for `/orders` now refuses `/orders/` too. If callers need the other spelling, add an allow rule [before you upgrade](upgrade.md#deny-rules-and-final-slashes-after-200-rc4).
 - **`ggctl validate --env` can fail on a misspelt setting.** It is a warning, and an error with [`--strict`](ggctl.md#validate). A check in your CI can go red until you fix the line.
 - **The gateway sends a `User-Agent`** on [its own requests](connections/operator-guide.md#tests-and-catalog-refreshes), so APIs that insist on one, such as GitHub's, accept them.
 - **Logs** can count [every refusal that matches](audit-and-siem.md#get-events-out), not only those on the page.
