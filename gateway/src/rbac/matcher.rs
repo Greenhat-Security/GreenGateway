@@ -1572,8 +1572,22 @@ mod tests {
         rule.tool_name.is_none()
             && reference_method_matches(&rule.methods, method)
             && rule.enabled
-            && reference_pattern_matches(&rule.path, path)
+            && reference_rule_path_matches(rule, path)
             && rule.principal.matches(principal)
+    }
+
+    /// A rule that refuses matches as written or with one final slash gone
+    /// from its pattern and from the path; an allow rule only as written.
+    fn reference_rule_path_matches(rule: &Rule, path: &str) -> bool {
+        fn trimmed(text: &str) -> &str {
+            match text.strip_suffix('/') {
+                Some(rest) if !rest.is_empty() && !rest.ends_with('/') => rest,
+                _ => text,
+            }
+        }
+        reference_pattern_matches(&rule.path, path)
+            || (matches!(rule.action, RuleAction::Deny | RuleAction::Shadow)
+                && reference_pattern_matches(trimmed(&rule.path), trimmed(path)))
     }
 
     #[test]
