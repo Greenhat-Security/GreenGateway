@@ -56,7 +56,7 @@ spec:
       containers:
         - name: gateway
           # Revision and digest from its promotion run: README.md, "Verified image".
-          image: ghcr.io/greenhat-security/greengateway:f24fc52605c8ff33539fef4a4f3264eb2973f944@sha256:f9733b855a625d9d327010c57edcbc7db529c13bcd158b1b3860ddaaf9c7e02d
+          image: ghcr.io/greenhat-security/greengateway:39285b74743cc8b6f3a46963de9b3b1a9974d45d@sha256:a6e2eaa12c779bd861ec4df82df133e530fb58b73d9460e6a2d93b171b3f17b3
           imagePullPolicy: IfNotPresent
           env:
             - name: ADMIN_LISTEN_ADDR

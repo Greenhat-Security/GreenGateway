@@ -44,7 +44,7 @@ POLICY_APPROVAL_REQUIRED=true docker compose -f docker-compose.quickstart.yml ru
 
 ## Collect evidence
 
-If you don't see one of these, your version may be older. See [what is new in 2.0.0-rc.4](whats-new.md).
+If you don't see one of these, your version may be older. See [what is new in 2.0.0-rc.5](whats-new.md).
 
 | Evidence | Where |
 | --- | --- |

@@ -14,7 +14,7 @@ Read this before you change the version of a gateway you care about. It covers o
 3. **Check your settings against the new version,** if you use [`ggctl`](ggctl.md): `ggctl validate --env gateway.env`.
 4. **Try it on a copy** first if you can.
 
-Moving on from 2.0.0-rc.3? [What is new in 2.0.0-rc.4](whats-new.md) starts with the two things that behave differently.
+Moving on from 2.0.0-rc.4 or rc.3? [What is new in 2.0.0-rc.5](whats-new.md) lists what behaves differently since each of them.
 
 ## One gateway
 
@@ -66,7 +66,7 @@ Before you upgrade, look at each shadow rule on the **Rules** page. If callers d
 
 ## Deny rules and final slashes after 2.0.0-rc.4
 
-In 2.0.0-rc.4 and earlier, a deny rule for `/orders` did not cover `/orders/`. The next release covers both, whichever of the two the rule names. Shadow rules do the same, so **Shadow review** can list more requests. Allow rules and routes don't change.
+In 2.0.0-rc.4 and earlier, a deny rule for `/orders` did not cover `/orders/`. From 2.0.0-rc.5 on, it covers both, whichever of the two the rule names. Shadow rules do the same, so **Shadow review** can list more requests. Allow rules and routes don't change.
 
 Before you upgrade, look for a deny rule on a path whose other spelling your callers need. Put an allow rule for that spelling before it. In a cluster, replicas on the old and the new version answer such a request differently until all of them are upgraded.
 
