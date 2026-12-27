@@ -38,5 +38,6 @@ The database doesn't change, so a cluster needs no migration.
 - **The gateway sends a `User-Agent`** on [its own requests](connections/operator-guide.md#tests-and-catalog-refreshes), so APIs that insist on one, such as GitHub's, accept them.
 - **Logs** can count [every refusal that matches](audit-and-siem.md#get-events-out), not only those on the page.
 - **History** and **Shadow review** show a rule's name beside its ID.
+- **The admin UI looks plainer, and some pages have new names.** Rulebase is now **Rules**, Builder is **Rule editor**, Log explorer is **Logs**, Live tail is **Live**, Traffic inventory is **Traffic**, Policy history is **History** and Identity directory is **Identities**. Their addresses are the same.
 
 The [changelog](../CHANGELOG.md) has every change, with the details.
