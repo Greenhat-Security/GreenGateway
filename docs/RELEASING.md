@@ -85,6 +85,8 @@ request after the release, and merge it with a merge commit.
    `docs/README.md`, `docs/whats-new.md`, `docs/compliance.md`, `docs/upgrade.md`,
    `docs/deployment/postgres.md` and `docs/deployment/upgrade-cluster.md`. Notes on
    what an older release does differently stay.
+   In `docs/whats-new.md`, the list under "On `main`, not yet released" becomes the
+   new release's own list.
 4. Create and push the release tag from the release commit:
 
    ```sh
