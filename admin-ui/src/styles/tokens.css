@@ -110,7 +110,6 @@
   --gh-comp-input-radius: var(--gh-ref-radius-sm);
   --gh-comp-control-h: 34px;
   --gh-comp-table-row-hover: var(--gh-ref-neutral-50);
-  --gh-comp-event-json-bg: var(--gh-ref-neutral-50);
 
   --gh-comp-sidebar-w: 200px;
   --gh-comp-sidebar-bg: var(--gh-ref-neutral-100);
@@ -152,7 +151,6 @@
   --gh-sys-scrim: rgba(0, 0, 0, 0.6);
 
   --gh-comp-table-row-hover: #1f2222;
-  --gh-comp-event-json-bg: #1f2222;
   --gh-comp-sidebar-bg: #1f2222;
 }
 
