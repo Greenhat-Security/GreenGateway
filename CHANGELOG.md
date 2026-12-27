@@ -7,6 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- `ggctl validate --env` reports a key that is not a setting but is within two edits of one as `env.likely_misspelling`: a warning, so `--warnings-as-errors` exits `3`, and an error under `--strict`. Before, a misspelt setting such as `POLICY_FLIE` passed both, with only a hint in the human output. A file that held such a key and passed `--strict` or `--warnings-as-errors` in CI now fails there until the key is corrected or renamed.
+- The gateway names itself in a `User-Agent` header (`GreenGateway/<version>`) on the requests it makes of its own accord: Connection tests, tool and MCP upstream calls, catalog imports, key, token and secret fetches, and health checks. A Connection's additional header or a tool's own header named `User-Agent` still wins. Forwarded traffic is unchanged: a proxied request carries the caller's `User-Agent`, or none.
+
+### Fixed
+
+- A Connection test or a tool call to an API that refuses requests without a `User-Agent`, such as GitHub's, no longer fails for that reason.
+- History and Shadow review show a rule by the name it was given, with its ID beside it. A rule that the live policy no longer holds, or that has no name, still shows its ID.
+- The refusal summary in Logs can count every record that matches the filters (up to the export's 20,000), with "Count every matching record", and says which of the two it shows. Before, it counted only the rows loaded on the page.
+
 ## [2.0.0-rc.4] - 2026-12-26
 
 The fourth release candidate of 2.0.0, for testing and not for production. It makes the admin UI, the documentation and the first steps easier, and adds an optional tamper-evident audit log, deny rules that ignore letter case, and routes that accept encoded paths. For a short list, see [what's new in 2.0.0-rc.4](docs/whats-new.md). All of this is part of #44.

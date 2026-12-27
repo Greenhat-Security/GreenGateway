@@ -632,6 +632,7 @@ impl ConnectionTestService {
             }
         }
 
+        crate::egress::set_default_user_agent(&mut headers);
         let response = match prepared
             .client()
             .stream_request_with_body_at_checked_destination(

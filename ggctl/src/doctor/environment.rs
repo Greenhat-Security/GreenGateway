@@ -114,7 +114,11 @@ fn first(read: &EnvRead, matches: impl Fn(&ReportDiagnostic) -> bool) -> Option<
 pub(crate) fn checks(read: &EnvRead, took: Duration) -> Vec<CheckRecord> {
     let mut checks = Vec::with_capacity(CHECKS.len());
     let file_problem = first(read, |diagnostic| {
-        diagnostic.code() != "env.duplicate_key" && diagnostic.code().starts_with("env.")
+        // Findings about a key, not about the file: the file itself reads.
+        !matches!(
+            diagnostic.code(),
+            "env.duplicate_key" | "env.likely_misspelling"
+        ) && diagnostic.code().starts_with("env.")
     });
     checks.push(match file_problem {
         Some(diagnostic) => {

@@ -345,7 +345,17 @@ export function LogExplorer() {
 
         {events.length > 0 ? (
           <>
-            <RefusalSummary events={visible} />
+            <RefusalSummary
+              events={visible}
+              more={
+                nextCursor === null
+                  ? undefined
+                  : {
+                      filters: appliedFilters,
+                      withRoutineGatewayEvents: showGateway || !unfiltered,
+                    }
+              }
+            />
             <label className="gateway-traffic-toggle">
               <input
                 type="checkbox"

@@ -159,7 +159,7 @@ With `--env FILE` instead of `BUNDLE`, `validate` reads an [environment file](#e
 - The human result says `valid` or `invalid` with counts, then how many gateway settings the file sets and how many other keys it sets, which are never named.
 - `--format json` writes one `GgctlReport` whose `result` holds `valid` and, once the file was parsed, `environment`: `settings` (the gateway settings it assigns, in the order the compiler reads them), `otherVariables` and `duplicateKeys` (counts). Diagnostics carry `location.argument` (the position of `--env`) and, for a line, `location.line`, and `field` (the setting) and `rule` (the [compiler rule](#configuration-rules)) where there are any.
 - `--format sarif` covers the same findings: the file is listed in `run.artifacts` by the position of `--env`, never by its path, and each finding on a line refers to it by index with the line as its region and the setting as a logical location.
-- `--strict` makes a key assigned twice an error instead of a warning (`env.duplicate_key`). `--warnings-as-errors` exits `3` on any warning.
+- `--strict` makes a key assigned twice (`env.duplicate_key`) and a key that looks like a misspelt setting (`env.likely_misspelling`) errors instead of warnings. `--warnings-as-errors` exits `3` on any warning.
 
 Exit codes: `0` valid, `3` invalid (or any warning with `--warnings-as-errors`), `1` when the bundle or file could not be read at all (`bundle.root_unavailable`, `bundle.read_failed`, `bundle.changed_during_read`, `env.unreadable`).
 
@@ -920,6 +920,7 @@ Each code below is stable. The exit column is the exit code the diagnostic produ
 | `env.not_utf8` | 3 | The environment file is not valid UTF-8. |
 | `env.malformed_line` | 3 | A line is neither blank, a comment nor a `KEY=VALUE` assignment with a key; located by its line, never its text. |
 | `env.duplicate_key` | 3 | A key is assigned again: located at the repeating line, and named only when it is a gateway setting. An error under `--strict`; otherwise a warning that exits `0`. |
+| `env.likely_misspelling` | 3 | A key is not a gateway setting and is within two edits of one, which `field` names as the inventory spells it; the key itself is never echoed. The gateway ignores such a line, so the setting keeps its default. An error under `--strict`; otherwise a warning that exits `0`. |
 
 ### Config diagnostics
 

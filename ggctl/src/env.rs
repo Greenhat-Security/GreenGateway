@@ -42,6 +42,8 @@ use crate::{
 };
 
 const HINT_DUPLICATE: &str = "keep one assignment of each key";
+const HINT_MISSPELLING: &str =
+    "spell the key as the setting named, or rename it if it belongs to something else";
 const HINT_ONE_SOURCE: &str = "give a bundle directory or an environment file, not both";
 const HINT_SOURCE: &str = "give a bundle directory, or an environment file with --env";
 const HINT_BASE: &str =
@@ -126,8 +128,9 @@ impl EnvRead {
 }
 
 /// Reads, parses and compiles the environment file at `path`, which the
-/// option at position `argument` names. Under `strict` a repeated key is an
-/// error; otherwise it is a warning.
+/// option at position `argument` names. Under `strict` a repeated key and a
+/// key that looks like a misspelt setting are errors; otherwise they are
+/// warnings.
 pub(crate) fn read(argument: usize, path: &OsStr, strict: bool) -> EnvRead {
     let mut diagnostics: Vec<ReportDiagnostic> = Vec::new();
     let bytes = match credential::read_regular_file(
@@ -170,6 +173,20 @@ pub(crate) fn read(argument: usize, path: &OsStr, strict: bool) -> EnvRead {
                 warning: !strict,
                 hint: Some(HINT_DUPLICATE),
                 ..EnvDiagnostic::new(Code::EnvDuplicateKey, argument, Some(duplicate.line))
+            }
+            .into(),
+        );
+    }
+    // A misspelt setting is not a setting, so the compiler never sees it
+    // and the file compiles: without a finding of its own, the check passes
+    // a file whose author believes the setting is set.
+    for (line, setting) in file.likely_misspellings() {
+        diagnostics.push(
+            EnvDiagnostic {
+                field: Some(setting),
+                warning: !strict,
+                hint: Some(HINT_MISSPELLING),
+                ..EnvDiagnostic::new(Code::EnvLikelyMisspelling, argument, Some(line))
             }
             .into(),
         );

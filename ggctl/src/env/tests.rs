@@ -109,6 +109,56 @@ fn a_key_close_to_a_setting_is_pointed_at_by_line_and_never_echoed() {
         captured.stdout()
     );
     assert!(!captured.stdout().contains("POLICY_FLIE"));
+    assert!(
+        captured
+            .stderr()
+            .contains("ggctl: warning: env.likely_misspelling: "),
+        "{}",
+        captured.stderr()
+    );
+    assert_no_canary(&captured);
+
+    // The file compiles, so nothing but this finding can fail the check.
+    let (exit, captured) = run(&["validate", "--env", file.path(), "--format", "json"]);
+    assert_eq!(exit, Exit::Success);
+    let found = report(&captured);
+    assert_eq!(found["result"]["valid"], true);
+    assert_eq!(
+        findings(&found),
+        [finding(
+            "env.likely_misspelling",
+            "warning",
+            Some(9),
+            Some("POLICY_FILE"),
+            None
+        )]
+    );
+
+    let (exit, captured) = run(&["validate", "--env", file.path(), "--warnings-as-errors"]);
+    assert_eq!(exit, Exit::Invalid, "{}", captured.stderr());
+    assert_no_canary(&captured);
+
+    let (exit, captured) = run(&[
+        "validate",
+        "--env",
+        file.path(),
+        "--strict",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(exit, Exit::Invalid);
+    let found = report(&captured);
+    assert_eq!(found["result"]["valid"], false);
+    assert_eq!(
+        findings(&found),
+        [finding(
+            "env.likely_misspelling",
+            "error",
+            Some(9),
+            Some("POLICY_FILE"),
+            None
+        )]
+    );
     assert_no_canary(&captured);
 }
 

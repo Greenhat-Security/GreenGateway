@@ -7,7 +7,7 @@ import { AdminApiError } from '../lib/api';
 import { saveFile } from '../lib/auditExport';
 import { toCsv, withExportTime } from '../lib/csv';
 import { utcTime } from './EventTime';
-import { fetchPolicy, type PolicyDocument } from '../lib/policy';
+import { fetchPolicy, policyRuleNames, type PolicyDocument } from '../lib/policy';
 import { POLICY_APPROVAL_REQUIRED_REASON } from '../lib/policyApprovals';
 import {
   fetchPolicyBaseline,
@@ -72,6 +72,8 @@ export function PolicyHistoryView() {
   const [rollbackNotice, setRollbackNotice] = useState<string | null>(null);
   const [rollbackWarning, setRollbackWarning] = useState<string | null>(null);
   const [canWritePolicy, setCanWritePolicy] = useState(false);
+  // Names from the live policy: a version records a rule by its id alone.
+  const [ruleNames, setRuleNames] = useState<RuleNames>(NO_RULE_NAMES);
   // The version being compared or rolled back to right now.
   const [rollingBackVersion, setRollingBackVersion] = useState<number | null>(
     null,
@@ -99,6 +101,7 @@ export function PolicyHistoryView() {
         }
 
         setCanWritePolicy(policyResult.canWrite);
+        setRuleNames(policyRuleNames(policyResult.policy));
         setVersions(historyPage.versions);
         setNextCursor(historyPage.next_cursor);
         setBaseline(historyPage.baseline ?? null);
@@ -216,6 +219,7 @@ export function PolicyHistoryView() {
       setCanWritePolicy(false);
       const refreshedPolicy = await fetchPolicy().catch(() => null);
       setCanWritePolicy(refreshedPolicy?.canWrite ?? false);
+      if (refreshedPolicy) setRuleNames(policyRuleNames(refreshedPolicy.policy));
       setRollbackNotice(
         version === STARTING_POLICY ? 'Starting policy restored.' : 'Rollback applied.',
       );
@@ -320,6 +324,7 @@ export function PolicyHistoryView() {
                 isRollingBack={rollingBackVersion === version.version}
                 isRollbackBusy={rollingBackVersion !== null}
                 key={version.version}
+                ruleNames={ruleNames}
                 version={version}
                 review={review?.version === version.version ? review : null}
                 onReview={() => {
@@ -373,6 +378,7 @@ export function PolicyHistoryView() {
 
 function PolicyHistoryEntry({
   version,
+  ruleNames,
   canWritePolicy,
   isCurrentVersion,
   isRollingBack,
@@ -383,6 +389,7 @@ function PolicyHistoryEntry({
   onCancel,
 }: {
   version: PolicyVersion;
+  ruleNames: RuleNames;
   canWritePolicy: boolean;
   isCurrentVersion: boolean;
   isRollingBack: boolean;
@@ -402,7 +409,12 @@ function PolicyHistoryEntry({
         <div className="policy-history-entry-heading">
           <div>
             <span className="badge neutral">Version {version.version}</span>
-            <h3>{diffSummarySentence(version.diff_summary)}</h3>
+            <h3>{diffSummarySentence(version.diff_summary, ruleNames)}</h3>
+            {namedRuleId(version.diff_summary, ruleNames) !== null ? (
+              <span className="rule-hint">
+                Rule ID <code>{namedRuleId(version.diff_summary, ruleNames)}</code>
+              </span>
+            ) : null}
           </div>
           <span className={`badge ${diffActionBadgeClass(version.diff_summary.action)}`}>
             {diffActionLabel(version.diff_summary.action)}
@@ -666,7 +678,31 @@ export function policyHistoryCsv(versions: PolicyVersion[], exportedAt?: Date): 
   return toCsv(exportedAt ? withExportTime(rows, exportedAt) : rows);
 }
 
-function diffSummarySentence(summary: PolicyDiffSummary): string {
+type RuleNames = ReadonlyMap<string, string>;
+const NO_RULE_NAMES: RuleNames = new Map();
+
+/** The id of the rule a version changed, when the sentence shows its name instead. */
+function namedRuleId(summary: PolicyDiffSummary, ruleNames: RuleNames): string | null {
+  switch (summary.action) {
+    case 'rule_created':
+    case 'rule_updated':
+    case 'rule_deleted':
+      return ruleNames.has(summary.rule_id) ? summary.rule_id : null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * How a sentence names a rule: by the name it has in the live policy, in
+ * quotes, or by its id when it has none there (or is no longer there).
+ */
+function ruleLabel(ruleId: string, ruleNames: RuleNames): string {
+  const name = ruleNames.get(ruleId);
+  return name === undefined ? ruleId : `\u201c${name}\u201d`;
+}
+
+function diffSummarySentence(summary: PolicyDiffSummary, ruleNames: RuleNames = NO_RULE_NAMES): string {
   switch (summary.action) {
 
     case 'policy_replaced':
@@ -678,11 +714,11 @@ function diffSummarySentence(summary: PolicyDiffSummary): string {
     case 'policy_rolled_back':
       return `Rolled back to version ${summary.target_version}`;
     case 'rule_created':
-      return `Rule ${summary.rule_id} created at position ${summary.position}`;
+      return `Rule ${ruleLabel(summary.rule_id, ruleNames)} created at position ${summary.position}`;
     case 'rule_updated':
-      return ruleUpdatedSentence(summary.rule_id, summary.changed_fields);
+      return ruleUpdatedSentence(ruleLabel(summary.rule_id, ruleNames), summary.changed_fields);
     case 'rule_deleted':
-      return `Rule ${summary.rule_id} deleted from position ${summary.position}`;
+      return `Rule ${ruleLabel(summary.rule_id, ruleNames)} deleted from position ${summary.position}`;
     case 'rules_reordered':
       return 'Rules reordered';
   }

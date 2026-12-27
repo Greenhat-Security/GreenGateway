@@ -3271,6 +3271,7 @@ impl ToolExecutor {
                 .map_err(refused)?;
             *issued_assertion = Some(issued);
         }
+        crate::egress::set_default_user_agent(&mut request.headers);
 
         let response = run_before_deadline(deadline, async {
             if approved {
