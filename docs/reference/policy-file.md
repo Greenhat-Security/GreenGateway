@@ -192,7 +192,7 @@ Each rule may set `enabled` to `true` or `false`; omitted `enabled` values defau
 
 A rule with `enabled:false` is skipped entirely during live request evaluation, as if it were not present in the rulebase, so the request falls through to the next rule and then to the policy default action if no enabled rule matches.
 
-Paths are compared byte for byte, in routes and in direct rules: matching is case-sensitive, as HTTP paths are. A `deny` rule on `/payments/**` does not match `/Payments/1`, which is then judged by the next rule, the routes and `default_action`.
+Paths are compared byte for byte, in routes and in direct rules, with one exception for a [final slash](#final-slash). Matching is case-sensitive, as HTTP paths are. A `deny` rule on `/payments/**` does not match `/Payments/1`, which is then judged by the next rule, the routes and `default_action`.
 
 A `deny` rule on a path may set `"case_insensitive": true`. It then matches every spelling in upper and lower case:
 
@@ -203,6 +203,16 @@ A `deny` rule on a path may set `"case_insensitive": true`. It then matches ever
 This also refuses `/Vault/keys` and `/VAULT/keys`. Only the letters A to Z are folded, so `/É` and `/é` stay different. `*`, `**` and `{name}` match as before. The default is `false`. On an `allow` or `shadow` rule, or on a rule for a tool, the policy is refused with `invalid_value`. In a cluster the policy is refused with `409 capability_not_advertised` until every replica runs a version that knows the setting.
 
 When the upstream behind a route treats paths case-insensitively, a `deny` rule without that setting does not close every spelling. Keep `default_action` at `deny` and grant the route's permission only to the callers who may reach it, so that the allow side is what has to match.
+
+<a id="final-slash"></a>**Final slash.** A `deny` or `shadow` rule on a path covers it with or without one final slash:
+
+| Rule path | Also matches | Does not match |
+| --- | --- | --- |
+| `/orders` | `/orders/` | `/orders//`, `/orders/7` |
+| `/orders/` | `/orders` | `/orders/7` |
+| `/orders/{id}` | `/orders/7/` | `/orders/` |
+
+An `allow` rule and a route match only the path as written. To refuse one of the two and let the other through, put an `allow` rule for that path before the `deny` rule. In 2.0.0-rc.4 and earlier, a `deny` or `shadow` rule also matched only the path as written.
 
 A tool observation `MCP /mcp/tools/<name>` in the audit log and in Traffic is a label for a tool call, not a request: no HTTP path rule sees a tool call, so a rule that should block a tool is a `tool_name` rule.
 

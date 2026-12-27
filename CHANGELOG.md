@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [2.0.0-rc.5] - 2026-12-27
+
+The fifth release candidate of 2.0.0, for testing and not for production. It makes the admin UI plainer, closes a way around deny rules through a final slash, and fixes calls to APIs that insist on a `User-Agent`, such as GitHub's. For a short list, see [what's new in 2.0.0-rc.5](docs/whats-new.md). All of this is part of #44.
+
+**Upgrading from 2.0.0-rc.4.** The database schema, 39, does not change, and no setting has to change. In a cluster, replace every replica in one step: this release beside 2.0.0-rc.4 in one cluster was not tested, and the two answer a path with a final slash differently. Read the behaviour change below first. A cluster on 2.0.0-rc.1 or 2.0.0-rc.2 needs the [planned full stop](docs/deployment/upgrade-cluster.md).
+
 ### Upgrading
 
 - **Behaviour change:** a deny or shadow ("log-only") rule on a path now covers that path with or without its final slash. A deny rule for `/orders` refuses `/orders/` too, and one for `/orders/` refuses `/orders`. Before, the other spelling walked past the rule and got whatever the rest of the policy said, which on an upstream that serves both as one resource was a way around the rule. Existing deny rules can only refuse more than they did; allow rules and routes match exactly as before. A rule that must tell the two apart needs an allow rule for the one to let through, placed before the deny rule. The HTTP evaluator's semantics version is `gg-http-alias-v3`, so a replay may report `evaluator_changed` for a record written under `gg-http-alias-v2`.
