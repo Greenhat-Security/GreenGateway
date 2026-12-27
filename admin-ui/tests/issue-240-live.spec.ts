@@ -197,7 +197,7 @@ test.describe.serial('Issue #240 live admin acceptance', () => {
     await expect(
       page.getByRole('heading', {
         level: 3,
-        name: 'Legacy connection - read only',
+        name: 'Read-only legacy connection',
       }),
     ).toBeVisible();
     for (const action of [
