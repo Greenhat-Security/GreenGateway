@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Questions and help
+    url: https://github.com/Greenhat-Security/GreenGateway/discussions
+    about: Ask how to set something up or use it.
   - name: Security reports
     url: https://github.com/Greenhat-Security/GreenGateway/blob/main/SECURITY.md
     about: Report vulnerabilities through SECURITY.md instead of public issues.
