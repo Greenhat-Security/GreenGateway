@@ -14,7 +14,7 @@ Read this before you change the version of a gateway you care about. It covers o
 3. **Check your settings against the new version,** if you use [`ggctl`](ggctl.md): `ggctl validate --env gateway.env`.
 4. **Try it on a copy** first if you can.
 
-Moving on from 2.0.0-rc.4 or rc.3? [What is new in 2.0.0-rc.5](whats-new.md) lists what behaves differently since each of them.
+Coming from 1.0.1? Do [these preparations](#coming-from-101) first. Coming from a release candidate? [What is new in 2.0.0](whats-new.md#if-you-come-from-a-release-candidate) lists what behaves differently since each of them.
 
 ## One gateway
 
@@ -57,6 +57,33 @@ Restore the copy even if the old version seems to start without it. An older ver
 - changes to Connections
 
 The audit events recorded after the upgrade are in the folder that ends in `-failed`. Keep that folder.
+
+## Coming from 1.0.1
+
+2.0.0 reads the files of 1.0.1: the policy and its history, the audit log, service tokens and identities. Two things stop it from starting until you prepare them, and others change what callers get.
+
+**Before the first start:**
+
+1. **Give the files to user 10001.** The image of 1.0.1 ran as another user, so 2.0.0 can't open them: `unable to open database file`. Do this after you make the backup and before `docker compose up`:
+
+   ```sh
+   sudo chown -R 10001:10001 state
+   ```
+
+2. **Name the audience of your tokens.** Set `JWT_AUDIENCE` if you set `JWT_JWKS_URL`. If you use `AUTH_PROVIDERS`, give each `jwt` entry an `audience`. Use the audience your sign-in provider puts in its tokens. Tokens made out to another audience are refused.
+3. **Set [`AUDIT_SQLITE_PATH`](configuration.md)** to a file on storage that lasts. 2.0.0 refuses a request when it can't store the audit record. To keep serving without the record, set `AUDIT_DURABILITY=best_effort` instead.
+
+**Check these too:**
+
+- **Shadow rules.** In 1.0.1 a shadow rule let a request through. Now it only records. See [the next section](#shadow-rules-after-200-rc3).
+- **Deny rules** cover a path [with and without its final slash](#deny-rules-and-final-slashes-after-200-rc4).
+- **Your admin roles.** Many admin pages are new, and a policy that denies by default refuses them until a route allows them. [`dev/policy.json`](../dev/policy.json) lists the routes.
+- **The development signing key** that came with 1.0.1 is refused. If you copied it, every request gets `503` until you use a provider with a key of its own.
+- **The container has no shell.** Replace health checks that run `sh` or `curl` inside it. The image has its own.
+
+To go back, restore the copy you made and run 1.0.1 again. Its user must own the files, so restore with `cp -a`, which keeps the owner.
+
+A gateway older than 1.0.1 was not tested.
 
 ## Shadow rules after 2.0.0-rc.3
 

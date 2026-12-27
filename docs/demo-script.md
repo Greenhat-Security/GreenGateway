@@ -71,7 +71,7 @@ POLICY_APPROVAL_REQUIRED=true docker compose -f docker-compose.quickstart.yml ru
 
 | Question | Answer |
 | --- | --- |
-| Is it ready for production? | It is a [release candidate](../README.md#project-status). Pilot it. Don't make it the only protection for something critical |
+| Is it ready for production? | 2.0.0 is the first supported release of this version, with [targets for security fixes](../SECURITY.md#how-fast-we-fix) and no paid support. It has had no independent security review. Start in shadow mode, and keep your existing controls until your own tests pass |
 | Is it a web application firewall? | No. It decides who may call what. It does not look for attacks inside requests |
 | Can someone change the log? | Whoever controls the host can. [Send it to a system they don't control](audit-and-siem.md#how-complete-is-it) |
 | Does it work with our sign-in? | With an identity provider that issues JWTs, such as [Okta, Entra ID, Auth0 or Keycloak](auth/README.md) |

@@ -15,17 +15,30 @@ Leave out real credentials, tokens, private keys, customer data and copies of pr
 
 ## What happens next
 
-The maintainers aim to acknowledge a report within a few business days. Please don't publish the problem before they have had a reasonable chance to assess it and prepare a fix. Once a fix is available, they prefer to disclose it together with you.
+We aim to acknowledge a report within 3 business days and to assess it within 10. Please keep the details private until a fix ships, or for 90 days, whichever comes first. A fix is published with a GitHub security advisory that names the affected and fixed versions, and credits you unless you ask us not to.
+
+## How fast we fix
+
+| Severity | CVSS score | Target for a fixed release |
+| --- | --- | --- |
+| Critical | 9.0 to 10 | 14 days |
+| High | 7.0 to 8.9 | 30 days |
+| Medium | 4.0 to 6.9 | 90 days |
+| Low | Below 4.0 | The next planned release |
+
+These are calendar days from when we confirm the problem. They are targets of a small project, not a guarantee. If a fix takes longer, we tell you, and share a workaround when a safe one exists. For a flaw in a dependency, the days count from when its own maintainers publish a fix.
 
 ## Supported versions
 
 | Version | Security fixes |
 | --- | --- |
-| Newest 2.0 release candidate | Fixes go to `main` and reach you in the next release candidate |
-| Older release candidates | None. Move to the newest one |
-| 1.0.1 and older, forks, and images built from them | None |
+| Newest release | Yes, in the next release |
+| Every earlier release, including 1.0.1, and release candidates | None. Move to the newest release |
+| Forks, builds of `main`, and images built from them | None |
 
-There is no supported release line until 2.0.0 is final. Follow the [changelog](CHANGELOG.md).
+The [support policy](SUPPORT.md#which-versions-get-fixes) has the details.
+
+GreenGateway has had no independent security review or penetration test. The maintainers reviewed 2.0.0 against OWASP ASVS 5.0.0, levels 1 and 2, with an AI assistant doing the review, and fixed what it found.
 
 ## What is in scope
 

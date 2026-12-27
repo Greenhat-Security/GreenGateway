@@ -44,7 +44,7 @@ POLICY_APPROVAL_REQUIRED=true docker compose -f docker-compose.quickstart.yml ru
 
 ## Collect evidence
 
-If you don't see one of these, your version may be older. See [what is new in 2.0.0-rc.5](whats-new.md).
+If you don't see one of these, your version may be older. See [what is new in 2.0.0](whats-new.md).
 
 | Evidence | Where |
 | --- | --- |
@@ -68,4 +68,4 @@ An export stops at 20,000 events and says so when there are more. For more, narr
 - **Proof that the log is untouched, by default.** Ship the log elsewhere. A single gateway can also [show that its log was changed](audit-and-siem.md#tamper-evident-audit-log), if you turn that on. A cluster can't.
 - **Who holds which role.** The gateway knows what a role may do, and your identity provider knows who has it. An access review needs both. **Identities** shows only the roles of people who have used the gateway.
 - **People with two accounts.** Someone with accounts at two of your identity providers counts as two people for approval.
-- **A service level or support contract.** Version 2.0 is a [release candidate](../README.md#project-status).
+- **A service level or support contract.** Help is [best effort](../SUPPORT.md).
