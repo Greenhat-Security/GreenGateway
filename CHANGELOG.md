@@ -13,7 +13,7 @@ The first stable release of the 2.0 line. It is the code of 2.0.0-rc.5: only the
 
 From this release on, the [support policy](SUPPORT.md) applies: the newest release gets fixes, and 1.0.1 and earlier get none. GreenGateway has had no independent security review or penetration test. The [security policy](SECURITY.md) says what was reviewed instead.
 
-**Upgrading from 1.0.1.** Follow [Coming from 1.0.1](docs/upgrade.md#coming-from-101). The gateway's files carry over, but it does not start until user 10001 owns them, `JWT_AUDIENCE` is set beside `JWT_JWKS_URL`, and `AUDIT_SQLITE_PATH` names an audit store (or `AUDIT_DURABILITY=best_effort` is set). Shadow rules no longer let a request through, and deny rules cover a path with and without its final slash.
+**Upgrading from 1.0.1.** Follow [Coming from 1.0.1](docs/upgrade.md#coming-from-101). The gateway's files carry over, but it does not start until user 10001 owns them, every JWT provider names an audience (`JWT_AUDIENCE` beside `JWT_JWKS_URL`, or `audience` in each `jwt` entry of `AUTH_PROVIDERS`), and `AUDIT_SQLITE_PATH` names an audit store (or `AUDIT_DURABILITY=best_effort` is set). Shadow rules no longer let a request through, and deny rules cover a path with and without its final slash.
 
 **Upgrading from 2.0.0-rc.5.** Nothing to prepare. The database schema stays at 39, and a cluster can replace its replicas one at a time. From 2.0.0-rc.3 or 2.0.0-rc.4, replace every replica in one step. A cluster on 2.0.0-rc.1 or 2.0.0-rc.2 needs the [planned full stop](docs/deployment/upgrade-cluster.md).
 

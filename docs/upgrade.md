@@ -70,7 +70,7 @@ The audit events recorded after the upgrade are in the folder that ends in `-fai
    sudo chown -R 10001:10001 state
    ```
 
-2. **Set `JWT_AUDIENCE`** if you set `JWT_JWKS_URL`. Use the audience your sign-in provider puts in its tokens. Tokens made out to another audience are refused.
+2. **Name the audience of your tokens.** Set `JWT_AUDIENCE` if you set `JWT_JWKS_URL`. If you use `AUTH_PROVIDERS`, give each `jwt` entry an `audience`. Use the audience your sign-in provider puts in its tokens. Tokens made out to another audience are refused.
 3. **Set [`AUDIT_SQLITE_PATH`](configuration.md)** to a file on storage that lasts. 2.0.0 refuses a request when it can't store the audit record. To keep serving without the record, set `AUDIT_DURABILITY=best_effort` instead.
 
 **Check these too:**
