@@ -16,6 +16,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- A button that becomes available is readable at once. Its background faded from gray to green under text that was already white.
 - A Connection test or a tool call to an API that refuses requests without a `User-Agent`, such as GitHub's, no longer fails for that reason.
 - History and Shadow review show a rule by the name it was given, with its ID beside it. A rule that the live policy no longer holds, or that has no name, still shows its ID.
 - The refusal summary in Logs can count every record that matches the filters (up to the export's 20,000), with "Count every matching record", and says which of the two it shows. Before, it counted only the rows loaded on the page.

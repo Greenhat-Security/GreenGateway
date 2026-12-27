@@ -281,9 +281,8 @@ input[type="radio"] {
   line-height: 1.3;
   text-align: center;
   text-decoration: none;
-  transition:
-    background var(--gh-ref-duration-base) var(--gh-ref-ease-standard),
-    border-color var(--gh-ref-duration-base) var(--gh-ref-ease-standard);
+  /* The background changes at once: the text does too, and a fade between them is hard to read. */
+  transition: border-color var(--gh-ref-duration-base) var(--gh-ref-ease-standard);
 }
 
 .primary-button {
