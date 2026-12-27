@@ -76,7 +76,7 @@ trusted.
 
 ## Requesting a package
 
-In **Policy Studio → Evidence**, choose a version number from Policy history
+In **Policy Studio → Evidence**, choose a version number from **History**
 or open a saved draft in the Edit tab. Save or rebase outstanding draft
 changes before generating its package. Choose which evidence to include.
 The Test and Simulate options use the cases on those tabs. Historical impact
