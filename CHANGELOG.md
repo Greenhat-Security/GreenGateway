@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- A shadow rule that reads a tool's arguments no longer hides the tool from `tools/list`, nor makes it ineligible in the tool inventory. Clients that call only the tools they are shown could not use such a tool, though a shadow rule is meant only to record. A `deny` or `allow` rule over arguments still leaves the tool out.
+
 ## [2.0.0-rc.5] - 2026-12-27
 
 The fifth release candidate of 2.0.0, for testing and not for production. It makes the admin UI plainer, closes a way around deny rules through a final slash, and fixes calls to APIs that insist on a `User-Agent`, such as GitHub's. For a short list, see [what's new in 2.0.0-rc.5](docs/whats-new.md). All of this is part of #44.
