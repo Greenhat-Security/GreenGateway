@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- The admin UI is plainer. Lines replace the boxed cards, words replace the colored pills, and the sidebar is light and has no icons. Each page has one name, the same in the sidebar and as its title: Rulebase is now **Rules**, Builder is **Rule editor**, Log explorer is **Logs**, Live tail is **Live**, Traffic inventory is **Traffic**, Policy history is **History** and Identity directory is **Identities**. Addresses, permissions and the admin API do not change.
+- The dashboard shows requests by destination in one table, with the methods and the rule coverage of each destination. The flow diagram, the totals above it and the list of pages below it are gone.
+
 ## [2.0.0-rc.4] - 2026-12-26
 
 The fourth release candidate of 2.0.0, for testing and not for production. It makes the admin UI, the documentation and the first steps easier, and adds an optional tamper-evident audit log, deny rules that ignore letter case, and routes that accept encoded paths. For a short list, see [what's new in 2.0.0-rc.4](docs/whats-new.md). All of this is part of #44.

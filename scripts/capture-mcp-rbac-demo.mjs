@@ -59,7 +59,7 @@ async function main() {
     };
 
     await page.goto(`${adminUrl}/traffic`);
-    await page.waitForSelector('text=Traffic inventory');
+    await page.waitForSelector('h1:text-is("Traffic")');
     const trafficTable = page.locator('.traffic-table');
     await capture({
       name: 'mcp-traffic-learning',
@@ -86,7 +86,7 @@ async function main() {
     });
 
     await page.goto(`${adminUrl}/traffic`);
-    await page.waitForSelector('text=Traffic inventory');
+    await page.waitForSelector('h1:text-is("Traffic")');
     const createRuleButton = page.getByRole('button', {
       name: 'Create rule for tool repo.delete_file',
     });
@@ -99,7 +99,7 @@ async function main() {
 
     await createRuleButton.click();
     await page.waitForURL(/\/admin\/policy\/rules\/editor/);
-    await page.waitForSelector('text=Create policy rule');
+    await page.waitForSelector('text=New rule');
     await capture({
       name: 'editor-prefilled-tool',
       caption:
@@ -159,7 +159,7 @@ async function main() {
     await capture({
       name: 'rulebase-enforcing',
       caption:
-        'The Rulebase now allows normal MCP usage but blocks github-actions[bot] from repo.delete_file.',
+        'The policy now allows normal MCP usage but blocks github-actions[bot] from repo.delete_file.',
       locator: page.locator('[data-testid="rule-row-block-github-repo-delete"]'),
       cursorAt: 'none',
     });

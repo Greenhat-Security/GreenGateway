@@ -75,7 +75,7 @@ describe('OpenApiToolsView', () => {
     expect(screen.getByText('POST /widgets')).toBeTruthy();
     expect(screen.getByText('getWidget')).toBeTruthy();
     expect(screen.getByText('GET /widgets/{widgetId}')).toBeTruthy();
-    expect(screen.getByText('Requires upstream auth - not wired')).toBeTruthy();
+    expect(screen.getByText('Needs upstream sign-in, not set up')).toBeTruthy();
     expect(screen.getByText('updateWidget')).toBeTruthy();
     expect(screen.queryByText(/gets? no tool argument/)).toBeNull();
     expect(

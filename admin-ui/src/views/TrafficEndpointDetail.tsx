@@ -261,14 +261,13 @@ function EndpointSummary({
         <div className="alert info">
           <h3>Rule coverage</h3>
           <p>
-            Current active-policy scope:{' '}
+            Under the live policy:{' '}
             <strong>{coverageScopeLabel(coverageScope)}</strong>.
           </p>
           {/* The backend detail API exposes current coverage only. It does not
               return historical per-endpoint matched-rule records. */}
           <p>
-            Historical matched-rule data is not available from this endpoint
-            API, so this page does not render matched-rule history.
+            This page does not show which rules matched in the past.
           </p>
         </div>
       </div>
@@ -322,7 +321,7 @@ function RoutingContexts({ contexts }: { contexts: TrafficRoutingContext[] }) {
                 <td data-label="Principals">{formatCount(context.distinct_principal_count)}</td>
                 <td data-label="Coverage">
                   {context.coverage_scope === 'endpoint' ? (
-                    <span className="badge success">ENDPOINT</span>
+                    <span className="badge success">Endpoint</span>
                   ) : (
                     <CoverageBadge scope={context.coverage_scope} />
                   )}
@@ -561,15 +560,15 @@ function AuditActivity({ audit }: { audit: TrafficEndpointAuditEnrichment }) {
       </div>
 
       <div className="alert info">
-        <h3>Audit match strategy</h3>
+        <h3>How calls were matched</h3>
         <p>{audit.match_strategy}</p>
         <p>{audit.match_limitations}</p>
       </div>
 
       {!audit.available ? (
         <div className="alert warning">
-          <h3>Audit enrichment unavailable</h3>
-          <p>{audit.omitted_reason ?? 'Audit enrichment was omitted.'}</p>
+          <h3>Recent calls unavailable</h3>
+          <p>{audit.omitted_reason ?? 'The gateway left them out.'}</p>
         </div>
       ) : (
         <div className="traffic-audit-grid">
@@ -595,7 +594,7 @@ function AuditTruncationFlags({
     <div className="traffic-warning-list">
       {audit.time_series_truncated ? (
         <div className="alert warning" role="status">
-          Time-series scan hit the safety cap; counts may be partial.
+          Too many events to read them all, so these counts may be low.
         </div>
       ) : null}
       {audit.recent_events_scan_truncated ? (
@@ -667,7 +666,7 @@ function RecentEventsTable({ events }: { events: TrafficEndpointRecentEvent[] })
     >
       <div className="traffic-chart-heading">
         <h4 id="recent-events-heading">Recent raw events</h4>
-        <span className="badge neutral">{events.length} events</span>
+        <span className="badge neutral">{events.length} {events.length === 1 ? 'event' : 'events'}</span>
       </div>
       {events.length === 0 ? (
         <div className="empty-state">No recent audit events matched.</div>

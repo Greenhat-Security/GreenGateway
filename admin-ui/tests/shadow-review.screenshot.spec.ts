@@ -130,7 +130,7 @@ test('captures the shadow review queue', async ({ page }) => {
 
   await page.goto('/admin/policy/shadow-review');
   await expect(
-    page.getByRole('heading', { level: 2, name: 'Shadow review queue' }),
+    page.getByRole('heading', { level: 2, name: 'Shadow review' }),
   ).toBeVisible();
   await expect(page.getByText('shadow-report-deletes')).toBeVisible();
   await expect(page.getByText('28 would-deny events')).toBeVisible();

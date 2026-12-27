@@ -75,7 +75,7 @@ export function AccessReviewView() {
     <main className="logs-page">
     <section className="panel access-review" aria-labelledby="access-review-heading">
       <div className="section-heading">
-        <h2 id="access-review-heading">Who can do what</h2>
+        <h2 id="access-review-heading">Roles</h2>
         <span className="result-count">
           {access.length} {access.length === 1 ? 'role' : 'roles'}
         </span>
@@ -120,8 +120,8 @@ function RoleCard({ entry, showGateway }: { entry: RoleAccess; showGateway: bool
     <section className="access-role" aria-labelledby={headingId}>
       <h3 id={headingId}>
         <code>{entry.role}</code>{' '}
-        {entry.everything ? <span className="badge warning">EVERY PERMISSION</span> : null}
-        {entry.undeclared ? <span className="badge warning">NOT UNDER ROLES</span> : null}
+        {entry.everything ? <span className="badge warning">Every permission</span> : null}
+        {entry.undeclared ? <span className="badge warning">Not under roles</span> : null}
       </h3>
       {entry.undeclared ? (
         <p className="rule-hint">

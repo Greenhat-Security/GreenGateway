@@ -198,7 +198,7 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
     const impact = page.getByRole('tabpanel', { name: 'Impact' });
     const replay = impact.getByRole('button', { name: 'Start replay' });
     await replay.click();
-    await expect(impact.getByText('✓ Completed').first()).toBeVisible({ timeout: 10_000 });
+    await expect(impact.getByText('Completed').first()).toBeVisible({ timeout: 10_000 });
     await expect(replay).toBeEnabled();
     await expectStudioAccessible(page, 'impact-replay');
 
@@ -312,7 +312,7 @@ test.describe('Policy Studio accessibility gates (#243 item 22)', () => {
       const replay = impact.getByRole('button', { name: 'Start replay' });
       await primaryActionInViewport(replay);
       await replay.click();
-      await expect(impact.getByText('✓ Completed').first()).toBeVisible({ timeout: 10_000 });
+      await expect(impact.getByText('Completed').first()).toBeVisible({ timeout: 10_000 });
       await expect(replay).toBeEnabled();
       await expectNoPageHorizontalScroll(page, 'zoom-impact-replay');
       await expectNoClippedContent(page, 'zoom-impact-replay');

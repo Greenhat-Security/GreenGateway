@@ -310,7 +310,7 @@ describe('RuleEditor', () => {
     );
 
     expect(await screen.findByDisplayValue('reports.export')).toBeTruthy();
-    expect(screen.getByText('Historical preview unavailable')).toBeTruthy();
+    expect(screen.getByText('Preview unavailable')).toBeTruthy();
     vi.useFakeTimers();
     await advanceTimersByTime(RULE_PREVIEW_DEBOUNCE_MS);
     expect(previewRequests(fetchMock)).toHaveLength(0);
@@ -601,7 +601,7 @@ describe('RuleEditor', () => {
     expect(await screen.findByText('2')).toBeTruthy();
     // A shadow rule changes no answer, and the form says so before it is saved.
     expect(screen.getByText('A shadow rule only records.')).toBeTruthy();
-    expect(screen.queryByText(/under Historical matches w(as|ere) refused/)).toBeNull();
+    expect(screen.queryByText(/under Past matches w(as|ere) refused/)).toBeNull();
     expect(
       screen.getByText((_, node) =>
         Boolean(
@@ -832,7 +832,7 @@ describe('RuleEditor', () => {
     fireEvent.change(screen.getByLabelText('Path pattern'), {target: {value: '/orders/{id}'}});
     clickSave();
     expect(await screen.findByText('Rule saved.')).toBeTruthy();
-    expect(await screen.findByRole('heading', {name: 'Edit policy rule'})).toBeTruthy();
+    expect(await screen.findByRole('heading', {name: 'Edit rule'})).toBeTruthy();
     const creates = fetcher.mock.calls.filter(([input, init]) => String(input).endsWith('/policy/rules') && init?.method === 'POST');
     const patches = fetcher.mock.calls.filter(([, init]) => init?.method === 'PATCH');
     expect(creates).toHaveLength(1);
@@ -924,7 +924,7 @@ describe('RuleEditor', () => {
     expect(screen.getByLabelText('Deprecated policy expression').textContent).toContain('Review the complete rule');
     expect(screen.getByRole('link', { name: /Review this condition/ }).getAttribute('href'))
       .toBe('/policy/studio?rule_id=support-read');
-    expect(screen.getByText('Historical preview unavailable')).toBeTruthy();
+    expect(screen.getByText('Preview unavailable')).toBeTruthy();
     vi.useFakeTimers();
     fireEvent.click(screen.getByRole('radio', { name: /Shadow/ }));
     await advanceTimersByTime(RULE_PREVIEW_DEBOUNCE_MS);

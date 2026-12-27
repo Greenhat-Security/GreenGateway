@@ -5,11 +5,11 @@
     - button "Simple view" [pressed]
     - text: Every view, section and revision detail is shown.
     - navigation "Rules workspace":
-      - link "Rulebase":
+      - link "Rules":
         - /url: /admin/rules
-      - link "Builder":
+      - link "Rule editor":
         - /url: /admin/policy/rules/editor
-      - link "Studio":
+      - link "Policy Studio":
         - /url: /admin/policy/studio
       - link "Shadow review":
         - /url: /admin/policy/shadow-review

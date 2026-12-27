@@ -84,8 +84,8 @@ describe('RuleTable', () => {
     renderRuleTable();
 
     expect(await screen.findByText('Default action: Deny')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Rulebase' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Builder' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Rules' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Rule editor' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Shadow review' })).toBeTruthy();
     const workspaceNav = screen.getByRole('navigation', { name: 'Rules workspace' });
     expect(within(workspaceNav).queryByText('Optimize')).toBeNull();

@@ -71,10 +71,10 @@ test.describe.serial('Policy Studio against a two-replica cluster gateway (#243 
       expect(simulated.status()).toBe(200);
       const authored = panel.getByRole('region', { name: 'As authored, case case-1' });
       const decision = authored.getByRole('list', { name: 'Live policy: decision' });
-      await expect(decision.getByText('✕ Deny')).toBeVisible();
+      await expect(decision.getByText('Deny')).toBeVisible();
       await expect(decision.getByText('Shadow: a would-deny that is only observed')).toBeVisible();
-      await expect(decision.getByText('→ Would forward')).toBeVisible();
-      await expect(decision.getByText('✓ Allow')).toHaveCount(0);
+      await expect(decision.getByText('Would forward')).toBeVisible();
+      await expect(decision.getByText('Allow')).toHaveCount(0);
       await expect(authored.getByText(/id upstream-watched, action shadow/)).toBeVisible();
       const enforced = panel.getByRole('region', { name: 'Every shadow enforced, case case-1' });
       await expect(enforced.getByText('■ Would block')).toBeVisible();
@@ -228,7 +228,7 @@ test.describe.serial('Policy Studio against a two-replica cluster gateway (#243 
       // The last hour holds the requests sent through both replicas above.
       await impact.getByLabel('Records from').selectOption('1h');
       const trafficJob = await startReplay(page);
-      await expect(impact.getByText('✓ Completed').first()).toBeVisible({ timeout: 30_000 });
+      await expect(impact.getByText('Completed').first()).toBeVisible({ timeout: 30_000 });
       await expect(impact.getByRole('region', { name: 'HTTP decisions' })).toBeVisible();
       await expect(impact.getByText(/No decisions: nothing in this window could be replayed/)).toHaveCount(0);
       await expect.poll(async () => (await readJob(request, B, trafficJob)).state, CONVERGENCE).toBe('completed');

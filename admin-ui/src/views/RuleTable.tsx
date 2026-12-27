@@ -349,7 +349,7 @@ export function RuleTable() {
       <section className="panel logs-panel rule-panel" aria-labelledby="rule-heading">
         <div className="section-heading logs-heading">
           <div>
-            <h2 id="rule-heading">Rulebase</h2>
+            <h2 id="rule-heading">Rules</h2>
           </div>
           <span className="result-count">
             {countLabel(rows.length, 'rule')}

@@ -102,7 +102,7 @@ test('captures the rule table in light and dark themes', async ({ page }) => {
     content: '*, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }',
   });
   await expect(
-    page.getByRole('heading', { level: 2, name: 'Rulebase' }),
+    page.getByRole('heading', { level: 2, name: 'Rules' }),
   ).toBeVisible();
   await expect(page.getByText('Default action: Deny')).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Operations' })).toBeInViewport();

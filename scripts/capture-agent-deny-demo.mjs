@@ -59,7 +59,7 @@ async function main() {
     };
 
     await page.goto(`${adminUrl}/traffic`);
-    await page.waitForSelector('text=Traffic inventory');
+    await page.waitForSelector('h1:text-is("Traffic")');
     await capture({
       name: 'agent-traffic',
       caption:
@@ -79,12 +79,12 @@ async function main() {
     });
 
     await page.goto(`${adminUrl}/live`);
-    await page.waitForSelector('text=Live tail');
+    await page.waitForSelector('h1:text-is("Live")');
     await page.waitForSelector('text=req-denied-agent-admin');
     await capture({
       name: 'live-deny',
       caption:
-        'When the agent tries POST /admin/users/{id}/roles, the live tail shows a 403 deny in real time.',
+        'When the agent tries POST /admin/users/{id}/roles, the Live page shows a 403 deny in real time.',
       locator: page.locator('.logs-table'),
       cursorAt: 'none',
     });
@@ -99,7 +99,7 @@ async function main() {
     });
 
     await page.goto(`${adminUrl}/logs`);
-    await page.waitForSelector('text=Log explorer');
+    await page.waitForSelector('h1:text-is("Logs")');
     await capture({
       name: 'audit-unfiltered',
       caption:
@@ -112,7 +112,7 @@ async function main() {
     await page.getByLabel('Path').fill('/admin');
     await page.getByLabel('Status').fill('403');
     await page.getByRole('button', { name: 'Apply filters' }).click();
-    await page.waitForSelector('text=1 events');
+    await page.waitForSelector('text=1 event');
     await capture({
       name: 'audit-filtered',
       caption:
@@ -132,7 +132,7 @@ async function main() {
     });
 
     await page.goto(`${adminUrl}/traffic`);
-    await page.waitForSelector('text=Traffic inventory');
+    await page.waitForSelector('h1:text-is("Traffic")');
     await capture({
       name: 'normal-traffic-continues',
       caption:

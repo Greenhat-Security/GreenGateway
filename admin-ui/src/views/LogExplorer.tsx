@@ -170,9 +170,9 @@ export function LogExplorer() {
       <section className="panel logs-panel" aria-labelledby="logs-heading">
         <div className="section-heading logs-heading">
           <div>
-            <h2 id="logs-heading">Log explorer</h2>
+            <h2 id="logs-heading">Logs</h2>
           </div>
-          <span className="result-count">{visible.length} events</span>
+          <span className="result-count">{visible.length} {visible.length === 1 ? 'event' : 'events'}</span>
         </div>
 
         <FilterBar applied={appliedFilters} onSubmit={applyFilters}>
@@ -306,7 +306,7 @@ export function LogExplorer() {
           <div className="form-actions">
             <button
               type="submit"
-              className="primary-button"
+              className="secondary-button"
               disabled={isLoading}
             >
               Apply filters

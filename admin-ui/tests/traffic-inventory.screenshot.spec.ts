@@ -85,7 +85,7 @@ test('captures the traffic inventory as mobile cards', async ({ page }) => {
 
   await page.goto('/admin/traffic');
   await expect(
-    page.getByRole('heading', { level: 2, name: 'Traffic inventory' }),
+    page.getByRole('heading', { level: 2, name: 'Traffic' }),
   ).toBeVisible();
   await expect(page.getByText('/api/orders/{order_id}')).toBeVisible();
   const mobileTableBox = await page.locator('.traffic-table').boundingBox();

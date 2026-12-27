@@ -322,7 +322,7 @@ export function RuleEditor() {
   const previewLimitation = candidateRule.conditions != null
     ? 'Retained observations lack the facts needed to evaluate this rule’s policy condition.'
     : form.matcherType === 'tool'
-      ? 'Historical preview supports HTTP path rules. Use Policy Studio to simulate an MCP tool call.'
+      ? 'The preview covers HTTP path rules only. Use Policy Studio to simulate an MCP tool call.'
       : null;
 
   // Invalidate stale preview promises before passive effect cleanup runs.
@@ -576,7 +576,7 @@ export function RuleEditor() {
           setSaveState({
             kind: 'error',
             title: 'Rule created without an ID',
-            message: 'Open the saved rule from the rulebase before saving again.',
+            message: 'Open the saved rule from Rules before saving again.',
             tone: 'warning',
           });
           return;
@@ -595,7 +595,7 @@ export function RuleEditor() {
   }
 
   const isEditing = requestedRuleId !== null;
-  const heading = isEditing ? 'Edit policy rule' : 'Create policy rule';
+  const heading = isEditing ? 'Edit rule' : 'New rule';
   const canRenderForm = loadState.kind === 'ready';
 
   return (
@@ -608,9 +608,7 @@ export function RuleEditor() {
           <div>
             <h2 id="rule-editor-heading">{heading}</h2>
           </div>
-          <span className="result-count">
-            {isEditing ? requestedRuleId : 'New rule'}
-          </span>
+          {isEditing ? <span className="result-count">{requestedRuleId}</span> : null}
         </div>
 
         <RuleWorkspaceNav />
@@ -715,7 +713,7 @@ export function RuleEditor() {
                 aria-labelledby="rule-match-heading"
               >
                 <div className="section-heading">
-                  <h3 id="rule-match-heading">Request shape</h3>
+                  <h3 id="rule-match-heading">Request</h3>
                 </div>
 
                 <fieldset className="rule-fieldset">
@@ -851,7 +849,7 @@ export function RuleEditor() {
                 aria-labelledby="rule-principal-heading"
               >
                 <div className="section-heading">
-                  <h3 id="rule-principal-heading">Caller constraints</h3>
+                  <h3 id="rule-principal-heading">Caller</h3>
                 </div>
 
                 <TokenListField
@@ -1084,14 +1082,14 @@ export function RuleEditor() {
                   {saveState.kind === 'saving' ? 'Saving rule' : 'Save rule'}
                 </button>
                 <Link className="secondary-button" to="/traffic">
-                  View traffic inventory
+                  View traffic
                 </Link>
               </div>
             </form>
 
             <RulePreviewPanel
               state={previewLimitation === null ? previewState : {
-                kind: 'unsupported', title: 'Historical preview unavailable',
+                kind: 'unsupported', title: 'Preview unavailable',
                 message: previewLimitation, tone: 'warning',
               }}
               windowHours={previewWindowHours}
@@ -1203,7 +1201,7 @@ function RulePreviewPanel({
     <aside className="rule-preview-panel" aria-labelledby="rule-preview-heading">
       <div className="section-heading logs-heading">
         <div>
-          <h3 id="rule-preview-heading">Historical matches</h3>
+          <h3 id="rule-preview-heading">Past matches</h3>
         </div>
         <label className="rule-preview-window">
           Window
@@ -1661,8 +1659,8 @@ function ShadowOnlyRecordsNote({ refused, inline = false }: { refused: number; i
           {' '}
           <strong>
             {refused === 1
-              ? '1 past request shown under Historical matches was refused'
-              : `${refused} past requests shown under Historical matches were refused`}
+              ? '1 past request shown under Past matches was refused'
+              : `${refused} past requests shown under Past matches were refused`}
           </strong>{' '}
           and would stay refused.
         </>

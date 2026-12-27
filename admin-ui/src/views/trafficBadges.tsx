@@ -52,7 +52,7 @@ export function EndpointLifecycleBadges({
 
   return (
     <div className="endpoint-badges" role="group" aria-label="Endpoint lifecycle">
-      {endpoint.is_new ? <span className="badge success">NEW</span> : null}
+      {endpoint.is_new ? <span className="badge success">New</span> : null}
       <CoverageBadge scope={coverageScope} />
     </div>
   );
@@ -67,13 +67,13 @@ export function CoverageBadge({
     return null;
   }
   if (scope === 'principal') {
-    return <span className="badge warning">PRINCIPAL-SCOPED</span>;
+    return <span className="badge warning">Some callers only</span>;
   }
   if (scope === 'mixed') {
-    return <span className="badge warning">MIXED COVERAGE</span>;
+    return <span className="badge warning">Mixed coverage</span>;
   }
   if (scope === 'unknown') {
-    return <span className="badge warning">UNKNOWN CONTEXT</span>;
+    return <span className="badge warning">Unknown context</span>;
   }
   // No rule names this endpoint. It is still decided, by the policy's routes
   // or its default, so the badge must not read as "unprotected".
@@ -82,7 +82,7 @@ export function CoverageBadge({
       className="badge neutral"
       title="No rule names this endpoint. The policy's routes, or its default, decide its requests."
     >
-      NO DIRECT RULE
+      No direct rule
     </span>
   );
 }

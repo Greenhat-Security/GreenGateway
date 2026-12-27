@@ -342,7 +342,7 @@ test('captures the Policy Studio suggestions workspace and a suggestion under re
   await row.getByRole('button', { name: 'Review in draft' }).click();
   await expect(page.getByText('Suggestion opened in a draft')).toBeVisible();
   const review = page.getByRole('region', { name: 'GET /billing/{id}' });
-  await expect(review.getByText('✓ The suggested rule decides')).toBeVisible();
+  await expect(review.getByText('The suggested rule decides')).toBeVisible();
   await expect(review.getByText(/The analyzer reports nothing about the suggested rule/)).toBeVisible();
   // Publish draft stays disabled until the gateway has validated the saved
   // draft, and axe skips disabled buttons, so wait for it before scanning.

@@ -58,7 +58,7 @@ describe('ShadowReviewView', () => {
 
     renderShadowReviewView();
 
-    expect(await screen.findByText('Shadow review queue')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Shadow review' })).toBeTruthy();
     expect(screen.getByText('shadow-reports')).toBeTruthy();
     expect(screen.getByText('/reports/**')).toBeTruthy();
     expect(screen.getByText('2 would-deny events')).toBeTruthy();

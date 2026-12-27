@@ -11,10 +11,9 @@ for (const theme of ['light', 'dark']) {
     });
     await page.goto('/admin/');
     const overview = page.getByRole('region', { name: 'Traffic overview', exact: true });
-    await expect(overview.getByRole('img')).toBeVisible();
+    await expect(overview.getByRole('table')).toBeVisible();
     await overview.screenshot({ path: `.screenshots/traffic-overview-${theme}.png` });
     await overview.getByRole('combobox', { name: 'Method', exact: true }).selectOption('MCP');
-    await overview.getByRole('button', { name: 'Table', exact: true }).click();
     await expect(overview.getByRole('table')).toContainText('5,400');
     await expect(overview.getByRole('table')).not.toContainText('GET');
     await overview.getByRole('combobox', { name: 'Method', exact: true }).selectOption('');

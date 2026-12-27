@@ -263,7 +263,7 @@ test('captures connection inventory loading, empty, and unavailable states', asy
   await expect(
     page.getByRole('heading', {
       level: 3,
-      name: 'Connection inventory unavailable',
+      name: 'Connections unavailable',
     }),
   ).toBeVisible();
   await expect(page.getByRole('alert')).toContainText(
@@ -404,12 +404,12 @@ test('captures managed and read-only connection detail states', async ({
   await expect(
     page.getByRole('heading', {
       level: 3,
-      name: 'Legacy connection - read only',
+      name: 'Read-only legacy connection',
     }),
   ).toBeVisible();
   await expect(
     page.getByText(
-      'Legacy topology and secret settings are intentionally not exposed.',
+      'The settings of a legacy connection are not shown here.',
     ),
   ).toBeVisible();
   for (const buttonName of [

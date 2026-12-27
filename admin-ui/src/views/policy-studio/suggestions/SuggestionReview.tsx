@@ -359,8 +359,7 @@ function SimulationCheck({
         </div>
       ))}
       <p className="rule-hint">
-        One synthetic request from a hypothetical caller the rule’s principal constraints admit;
-        not evaluated: {result.not_evaluated.map(codeLabel).join(', ') || 'nothing'}.
+        One made-up request from a caller the rule covers. Not evaluated: {result.not_evaluated.map(codeLabel).join(', ') || 'nothing'}.
       </p>
     </>
   );
@@ -374,14 +373,14 @@ function Verdict({ decision, position }: { decision: SimulationDecision; positio
   if (matched !== null && matched.kind === 'rule' && matched.position === position) {
     return (
       <p className="workbench-stale">
-        <span className="badge success">✓ The suggested rule decides</span> As authored, the
+        <span className="badge success">The suggested rule decides</span> As authored, the
         rule at position {position} decides this request.
       </p>
     );
   }
   return (
     <p className="workbench-stale">
-      <span className="badge warning">! Another element decides</span>{' '}
+      <span className="badge warning">Another element decides</span>{' '}
       {matched === null
         ? 'No rule or route decides this request; the default or a fact does.'
         : `${elementText(matched)} decides this request first.`}{' '}

@@ -132,7 +132,7 @@ export function CapabilityInventoryView() {
 
   const resultCount = useMemo(
     () =>
-      `${totalCount} ${totalCount === 1 ? 'capability' : 'capabilities'}`,
+      `${totalCount} ${totalCount === 1 ? 'tool' : 'tools'}`,
     [totalCount],
   );
 
@@ -182,8 +182,8 @@ export function CapabilityInventoryView() {
       setAnnouncement(
         `Loaded ${response.value.capabilities.length} more ${
           response.value.capabilities.length === 1
-            ? 'capability'
-            : 'capabilities'
+            ? 'tool'
+            : 'tools'
         }.`,
       );
     } catch (error) {
@@ -215,7 +215,7 @@ export function CapabilityInventoryView() {
       setNextCursor(response.value.next_cursor ?? null);
       setTotalCount(response.value.total_count);
       setAnnouncement(
-        'The capability inventory changed. The list was refreshed from the first page.',
+        'The tools changed. The list was refreshed from the first page.',
       );
     } catch (error) {
       if (signal.aborted) {
@@ -236,15 +236,10 @@ export function CapabilityInventoryView() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <h2 id="capability-inventory-heading">Capability inventory</h2>
+            <h2 id="capability-inventory-heading">Tool inventory</h2>
           </div>
           <span className="result-count">{resultCount}</span>
         </div>
-
-        <p className="section-description">
-          Review registered tools and discovered MCP resources using the
-          gateway&apos;s current connection, availability, and policy state.
-        </p>
 
         <FilterBar applied={appliedFilters} onSubmit={applyFilters}>
           <div className="filter-grid">
@@ -342,7 +337,7 @@ export function CapabilityInventoryView() {
           </div>
 
           <div className="form-actions">
-            <button type="submit" className="primary-button" disabled={isLoading}>
+            <button type="submit" className="secondary-button" disabled={isLoading}>
               Apply filters
             </button>
             <button
@@ -375,13 +370,13 @@ export function CapabilityInventoryView() {
 
         {isLoading ? (
           <div className="loading-state" role="status" aria-live="polite">
-            Loading capability inventory
+            Loading tools
           </div>
         ) : null}
 
         {!isLoading && capabilities.length === 0 && loadError === null ? (
           <div className="empty-state">
-            No capabilities matched these filters.
+            No tools matched these filters.
           </div>
         ) : null}
 
@@ -391,7 +386,7 @@ export function CapabilityInventoryView() {
               <table className="logs-table capability-table stack-table">
                 <thead>
                   <tr>
-                    <th>Capability</th>
+                    <th>Tool</th>
                     <th>Kind</th>
                     <th>Source</th>
                     <th>Connection</th>
@@ -424,7 +419,7 @@ export function CapabilityInventoryView() {
                   {isLoadingMore ? 'Loading more' : 'Load more'}
                 </button>
               ) : (
-                <span>No more capabilities</span>
+                <span>No more tools</span>
               )}
             </div>
           </>
@@ -445,7 +440,7 @@ function CapabilityRow({
 
   return (
     <tr className={`event-row ${rowIndex % 2 === 1 ? 'is-even' : ''}`}>
-      <td data-label="Capability">
+      <td data-label="Tool">
         <div className="traffic-endpoint-cell capability-primary-cell">
           <Link
             className="endpoint-template endpoint-detail-link capability-detail-link"
@@ -582,7 +577,7 @@ export function CapabilityDetail() {
         setDetail(null);
         setLoadError({
           kind: 'bad-request',
-          message: 'Capability detail requires an opaque capability ID.',
+          message: 'This address names no tool.',
         });
         setIsLoading(false);
         return;
@@ -664,7 +659,7 @@ export function CapabilityDetail() {
 
         {isLoading ? (
           <div className="loading-state" role="status" aria-live="polite">
-            Loading capability detail
+            Loading tool
           </div>
         ) : null}
 
@@ -1083,7 +1078,7 @@ function InventoryErrorMessage({
       >
         <h3 id={headingId}>Bearer token required</h3>
         <p id={descriptionId}>
-          Paste a bearer token before viewing capabilities. Open the{' '}
+          Paste a bearer token before viewing tools. Open the{' '}
           <Link to="/">token panel</Link>.
         </p>
       </div>
@@ -1100,7 +1095,7 @@ function InventoryErrorMessage({
         aria-labelledby={headingId}
         aria-describedby={descriptionId}
       >
-        <h3 id={headingId}>Capability inventory permission required</h3>
+        <h3 id={headingId}>Tool permission required</h3>
         <p id={descriptionId}>
           This token is valid but does not include admin:tools:read.
         </p>
@@ -1134,7 +1129,7 @@ function InventoryErrorMessage({
         aria-labelledby={headingId}
         aria-describedby={descriptionId}
       >
-        <h3 id={headingId}>Capability inventory unavailable</h3>
+        <h3 id={headingId}>Tools unavailable</h3>
         <p id={descriptionId}>{error.message}</p>
       </div>
     );
@@ -1163,11 +1158,11 @@ function InventoryErrorMessage({
 
 function inventoryResultAnnouncement(totalCount: number): string {
   if (totalCount === 0) {
-    return 'Capability inventory loaded. No capabilities matched these filters.';
+    return 'Tools loaded. None matched these filters.';
   }
 
   return `${totalCount} ${
-    totalCount === 1 ? 'capability' : 'capabilities'
+    totalCount === 1 ? 'tool' : 'tools'
   } matched these filters.`;
 }
 

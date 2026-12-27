@@ -132,7 +132,7 @@ describe('ToolPlayground', () => {
     expect(panel.textContent).toContain('Invoice lookup');
     expect(panel.textContent).toContain('Read-only hintTrue');
     expect(panel.textContent).toContain('Destructive hintFalse');
-    expect(panel.textContent).toContain('authorization and policy checks remain authoritative');
+    expect(panel.textContent).toContain('does not rely on them to allow or refuse a call');
   });
 
   it('renders a bounded composite body and step summary', async () => {

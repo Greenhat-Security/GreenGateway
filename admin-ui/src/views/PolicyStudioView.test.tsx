@@ -1073,12 +1073,12 @@ describe('PolicyStudioView', () => {
     await openDraft();
     fireEvent.change(screen.getByLabelText('Policy id'), { target: { value: 'unsaved' } });
 
-    fireEvent.click(screen.getByRole('link', { name: 'Rulebase' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Rules' }));
     expect(confirm).toHaveBeenCalledOnce();
     expect(screen.getByRole('heading', { name: 'Policy Studio' })).toBeTruthy();
 
     confirm.mockReturnValue(true);
-    fireEvent.click(screen.getByRole('link', { name: 'Rulebase' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Rules' }));
     expect(await screen.findByText('Rulebase page')).toBeTruthy();
     expect(setItem).not.toHaveBeenCalled();
     for (const request of gateway.log) {

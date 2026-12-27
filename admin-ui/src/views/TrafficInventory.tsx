@@ -228,7 +228,7 @@ export function TrafficInventory() {
       <section className="panel logs-panel traffic-panel" aria-labelledby="traffic-heading">
         <div className="section-heading logs-heading">
           <div>
-            <h2 id="traffic-heading">Traffic inventory</h2>
+            <h2 id="traffic-heading">Traffic</h2>
           </div>
           <span className="result-count">{visible.length} endpoints</span>
         </div>
@@ -298,7 +298,7 @@ export function TrafficInventory() {
           </div>
 
           <div className="form-actions">
-            <button type="submit" className="primary-button" disabled={isLoading}>
+            <button type="submit" className="secondary-button" disabled={isLoading}>
               Apply filters
             </button>
             <button
@@ -320,7 +320,7 @@ export function TrafficInventory() {
 
         {isLoading ? (
           <div className="loading-state" role="status">
-            Loading traffic inventory
+            Loading traffic
           </div>
         ) : null}
 
@@ -627,7 +627,7 @@ function TrafficErrorMessage({ error }: { error: TrafficLoadError }) {
       <div className="error-panel alert warning" role="alert">
         <h3>Bearer token required</h3>
         <p>
-          Paste a bearer token before viewing traffic inventory. Open the{' '}
+          Paste a bearer token before viewing traffic. Open the{' '}
           <Link to="/">token panel</Link>.
         </p>
       </div>
@@ -637,7 +637,7 @@ function TrafficErrorMessage({ error }: { error: TrafficLoadError }) {
   if (error.kind === 'forbidden') {
     return (
       <div className="error-panel alert error" role="alert">
-        <h3>Traffic inventory permission required</h3>
+        <h3>Traffic permission required</h3>
         <p>This token is valid but does not include admin:traffic:read.</p>
       </div>
     );
@@ -646,7 +646,7 @@ function TrafficErrorMessage({ error }: { error: TrafficLoadError }) {
   if (error.kind === 'unavailable') {
     return (
       <div className="error-panel alert error" role="alert">
-        <h3>Traffic inventory unavailable</h3>
+        <h3>Traffic unavailable</h3>
         <p>{error.message}</p>
       </div>
     );
@@ -668,7 +668,7 @@ function ReviewErrorMessage({ error }: { error: TrafficLoadError }) {
     return (
       <div className="error-panel alert warning" role="alert">
         <h3>Review permission required</h3>
-        <p>This token can read traffic inventory but does not include admin:traffic:write.</p>
+        <p>This token can read traffic but does not include admin:traffic:write.</p>
       </div>
     );
   }

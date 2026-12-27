@@ -3239,7 +3239,7 @@ function ConfirmationPanel({
               />
               Accept suggestion {binding.suggestion.id} ({targetText(binding.suggestion.proposed_rule)},
               revision {binding.suggestion.revision})
-              {stale !== null ? ` — stale: ${stale}` : ''}
+              {stale !== null ? `, out of date: ${stale}` : ''}
             </label>
           ))}
           <label className="policy-studio-suggestion-choice">

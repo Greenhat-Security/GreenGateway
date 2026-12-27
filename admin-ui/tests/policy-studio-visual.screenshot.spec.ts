@@ -123,7 +123,7 @@ test.describe('Policy Studio baselines (#243 item 22)', () => {
     const impact = await openView(page, 'Impact');
     const start = impact.getByRole('button', { name: 'Start replay' });
     await start.click();
-    await expect(impact.getByText('✓ Completed').first()).toBeVisible({ timeout: 10_000 });
+    await expect(impact.getByText('Completed').first()).toBeVisible({ timeout: 10_000 });
     await expect(start).toBeEnabled();
     await expectLooksLikeBaseline(page, 'impact-replay');
     await expectReadsLikeBaseline(page, 'impact-replay');

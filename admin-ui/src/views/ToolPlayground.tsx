@@ -309,9 +309,7 @@ export function ToolPlayground() {
         </div>
 
         <p className="body-copy">
-          This page can invoke only this registered inventory tool through the
-          gateway&apos;s normal authorization, policy, executor, and egress
-          path. It cannot override URLs, methods, headers, TLS, or timeouts.
+          Runs this tool as you, with the same policy and network checks as any other call. The address, method, headers and timeouts cannot be changed here.
         </p>
 
         {isLoading ? (
@@ -363,9 +361,7 @@ export function ToolPlayground() {
                   />
                 </label>
                 <p id="tool-playground-arguments-help" className="body-copy">
-                  Enter one JSON object. The gateway remains authoritative for
-                  the registered input schema and policy decision. Submitted
-                  text is cleared when a run begins.
+                  Enter one JSON object. The gateway checks it against the tool&apos;s schema. The text is cleared when a run begins.
                 </p>
                 <div className="form-actions">
                   <button
@@ -477,8 +473,7 @@ function ToolAnnotationsPanel({
         ))}
       </dl>
       <p className="body-copy">
-        Annotations are advisory client metadata. Gateway authorization and
-        policy checks remain authoritative.
+        The tool&apos;s server supplies these hints. The gateway does not rely on them to allow or refuse a call.
       </p>
     </section>
   );

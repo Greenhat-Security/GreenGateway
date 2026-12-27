@@ -298,10 +298,10 @@ export function TestsPanel({
 }
 
 const STATUS_TEXT: Record<PolicyTestRunStatus, { label: string; badge: string }> = {
-  passed: { label: '✓ Passed', badge: 'success' },
-  failed: { label: '✕ Failed', badge: 'danger' },
-  incomplete: { label: '? Incomplete', badge: 'warning' },
-  error: { label: '! Error', badge: 'danger' },
+  passed: { label: 'Passed', badge: 'success' },
+  failed: { label: 'Failed', badge: 'danger' },
+  incomplete: { label: 'Incomplete', badge: 'warning' },
+  error: { label: 'Error', badge: 'danger' },
 };
 
 function statusSentence(report: PolicyTestReport): string {

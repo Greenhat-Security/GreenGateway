@@ -224,7 +224,7 @@ export function ClusterView() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <h2 id="cluster-heading">Cluster status</h2>
+            <h2 id="cluster-heading">Cluster</h2>
           </div>
           {visibleStatus ? <ClusterModeBadge status={visibleStatus} /> : null}
         </div>

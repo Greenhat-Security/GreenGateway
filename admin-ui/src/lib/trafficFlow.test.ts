@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { observation } from '../../tests/fixtures/traffic-overview';
-import { destinationLabel, flowDiagram, summarizeDestinations, trafficFlows, UNKNOWN_DESTINATION, NO_PROXY_DISPATCH } from './trafficFlow';
+import { destinationLabel, summarizeDestinations, trafficFlows, UNKNOWN_DESTINATION, NO_PROXY_DISPATCH } from './trafficFlow';
 
 describe('traffic flow accounting', () => {
   it('preserves unrecorded historical calls and distinguishes mixed coverage', () => {
@@ -9,7 +9,7 @@ describe('traffic flow accounting', () => {
     const flows = trafficFlows([endpoint]);
     expect(flows.map(f => [f.count, f.coverage])).toEqual([[80, 'unknown'], [40, 'unknown']]);
     expect(flows[1].destination).toBe(UNKNOWN_DESTINATION);
-    expect(flowDiagram(flows).ribbons.reduce((sum, r) => sum + r.count, 0)).toBe(120);
+    expect(summarizeDestinations(flows).reduce((sum, g) => sum + g.total, 0)).toBe(120);
   });
   it('does not double count endpoint identities across routing contexts', () => {
     const endpoint = observation(); endpoint.routing_contexts[0].call_count = 60;
@@ -43,20 +43,14 @@ describe('traffic flow accounting', () => {
     const endpoint = observation(); endpoint.routing_contexts[0].call_count = 999;
     expect(trafficFlows([endpoint]).reduce((sum, f) => sum + f.count, 0)).toBe(120);
   });
-  it('groups smaller destinations without losing their counts', () => {
-    const flows = trafficFlows(Array.from({ length: 12 }, (_, i) => observation('GET', `/a/${i}`, i + 1, `https://app${i}.example.test`)));
-    const diagram = flowDiagram(flows);
-    expect(diagram.targets).toHaveLength(7);
-    expect(diagram.targets.find(t => t.name === 'Other destinations')?.value).toBe(21);
-    expect(diagram.ribbons.reduce((sum, r) => sum + r.count, 0)).toBe(78);
-    expect(diagram.ribbons.every(r => !/NaN|Infinity/.test(r.path))).toBe(true);
-  });
-  it('leaves room for the labels of methods with hardly any requests', () => {
-    const flows = trafficFlows(['GET', 'POST', 'PUT', 'DELETE', 'PATCH'].map((method, i) => observation(method, '/a', i ? 1 : 5000)));
-    const { sources, height } = flowDiagram(flows);
-    const centers = sources.map(n => n.y + n.height / 2);
-    centers.slice(1).forEach((center, i) => expect(center - centers[i]).toBeGreaterThanOrEqual(36));
-    expect(centers[centers.length - 1] + 20).toBeLessThanOrEqual(height);
+  it('counts each destination by method, the busiest destination first', () => {
+    const groups = summarizeDestinations(trafficFlows([
+      observation('GET', '/a', 5, 'https://a.example.test'), observation('GET', '/b', 7, 'https://b.example.test'),
+      observation('POST', '/b', 2, 'https://b.example.test'), observation('GET', '/c', 1, 'https://b.example.test'),
+    ]));
+    expect(groups.map(g => [g.name, g.total, [...g.methods]])).toEqual([
+      ['https://b.example.test', 10, [['GET', 8], ['POST', 2]]], ['https://a.example.test', 5, [['GET', 5]]],
+    ]);
   });
   it('uses origins and never exposes credentials, query strings, or URL paths', () => {
     expect(destinationLabel('https://fixture:placeholder@example.test/private?key=synthetic')).toBe('https://example.test');

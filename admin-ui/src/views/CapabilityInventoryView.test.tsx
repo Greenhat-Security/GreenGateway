@@ -35,13 +35,13 @@ describe('CapabilityInventoryView', () => {
         }),
       ],
       totalCount: 1,
-      announcement: '1 capability matched these filters.',
+      announcement: '1 tool matched these filters.',
     },
     {
       capabilities: [],
       totalCount: 0,
       announcement:
-        'Capability inventory loaded. No capabilities matched these filters.',
+        'Tools loaded. None matched these filters.',
     },
   ])(
     'announces the first-page result count when total_count is $totalCount',
@@ -130,7 +130,7 @@ describe('CapabilityInventoryView', () => {
         .getByText('Look up invoice')
         .closest('td')
         ?.getAttribute('data-label'),
-    ).toBe('Capability');
+    ).toBe('Tool');
     expect(
       rowQueries
         .getByText('Tool')
@@ -150,7 +150,7 @@ describe('CapabilityInventoryView', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     renderInventory();
-    await screen.findByText('No capabilities matched these filters.');
+    await screen.findByText('No tools matched these filters.');
 
     fireEvent.change(screen.getByLabelText('Search'), {
       target: { value: 'invoice' },
@@ -210,7 +210,7 @@ describe('CapabilityInventoryView', () => {
     expect(requestUrls(fetchMock)[1].searchParams.get('cursor')).toBe(
       'opaque cursor',
     );
-    expect(screen.getByText('No more capabilities')).toBeTruthy();
+    expect(screen.getByText('No more tools')).toBeTruthy();
   });
 
   it('discards a stale cursor and refreshes page one after a 412', async () => {
@@ -250,7 +250,7 @@ describe('CapabilityInventoryView', () => {
     expect(screen.queryByText('original.tool')).toBeNull();
     expect(
       screen.getByText(
-        'The capability inventory changed. The list was refreshed from the first page.',
+        'The tools changed. The list was refreshed from the first page.',
       ),
     ).toBeTruthy();
     expect(requestUrls(fetchMock)[1].searchParams.get('cursor')).toBe(
@@ -267,12 +267,12 @@ describe('CapabilityInventoryView', () => {
     },
     {
       status: 403,
-      heading: 'Capability inventory permission required',
+      heading: 'Tool permission required',
       body: { error: 'forbidden' },
     },
     {
       status: 503,
-      heading: 'Capability inventory unavailable',
+      heading: 'Tools unavailable',
       body: { error: 'capability inventory is unavailable' },
     },
   ])(
@@ -308,7 +308,7 @@ describe('CapabilityInventoryView', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     renderInventory();
-    await screen.findByText('No capabilities matched these filters.');
+    await screen.findByText('No tools matched these filters.');
     fireEvent.change(screen.getByLabelText('Search'), {
       target: { value: 'invoice' },
     });
@@ -427,7 +427,7 @@ describe('CapabilityDetail', () => {
     },
     {
       status: 403,
-      heading: 'Capability inventory permission required',
+      heading: 'Tool permission required',
       body: { error: 'forbidden' },
     },
     {
