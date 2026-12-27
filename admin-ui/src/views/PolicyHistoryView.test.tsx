@@ -39,6 +39,40 @@ describe('policyHistoryCsv', () => {
 });
 
 describe('PolicyHistoryView', () => {
+  it('names a rule by the name it has in the live policy, and keeps its id beside it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      policyHistoryFetchMock({
+        policy: policyDocument({
+          rules: [
+            {
+              id: 'rule-b9dba8d6',
+              action: 'deny',
+              path: '/internal/**',
+              metadata: { name: 'Keep internal paths private' },
+            },
+          ],
+        }),
+        pages: [
+          {
+            versions: [
+              historyVersion(3, { action: 'rule_updated', rule_id: 'rule-b9dba8d6', changed_fields: ['path'] }),
+              historyVersion(2, { action: 'rule_deleted', rule_id: 'rule-gone', position: 1 }),
+            ],
+            next_cursor: null,
+          },
+        ],
+      }).fetch,
+    );
+
+    renderPolicyHistoryView();
+
+    const named = await screen.findByText('Rule \u201cKeep internal paths private\u201d updated (path changed)');
+    expect(named.parentElement?.textContent).toContain('Rule ID rule-b9dba8d6');
+    // A rule the live policy no longer holds has only its id.
+    expect(screen.getByText('Rule rule-gone deleted from position 1')).toBeTruthy();
+  });
+
   it('renders a timeline sentence for every policy history action variant', async () => {
     vi.stubGlobal(
       'fetch',

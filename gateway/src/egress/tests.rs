@@ -3033,6 +3033,120 @@ async fn read_one_request(stream: &TcpStream) {
     }
 }
 
+/// Serves one request on a loopback port and returns the head it received,
+/// in lower case.
+async fn serve_once_and_capture_head() -> (u16, tokio::task::JoinHandle<String>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("test listener should bind");
+    let port = listener
+        .local_addr()
+        .expect("listener local address should be available")
+        .port();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener
+            .accept()
+            .await
+            .expect("test server should accept one connection");
+        let mut head = Vec::new();
+        let mut buffer = [0; 1024];
+        while !head.windows(4).any(|window| window == b"\r\n\r\n") {
+            stream
+                .readable()
+                .await
+                .expect("test stream should become readable");
+            match stream.try_read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => head.extend_from_slice(&buffer[..read]),
+                Err(err) if err.kind() == ErrorKind::WouldBlock => continue,
+                Err(err) => panic!("failed to read test request: {err}"),
+            }
+        }
+        write_all(
+            &stream,
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        String::from_utf8_lossy(&head).to_ascii_lowercase()
+    });
+    (port, server)
+}
+
+fn loopback_client() -> EgressClient {
+    EgressClient::new(EgressConfig {
+        allowed_hosts: HashSet::from(["127.0.0.1".to_owned()]),
+        deny_private_ips: false,
+        ..EgressConfig::default()
+    })
+    .expect("client should build")
+}
+
+/// GitHub's API answers 403 to a request that names no client, which made a
+/// Connection test of it fail for a reason no setting could change.
+#[tokio::test]
+async fn the_gateways_own_requests_name_it_and_forwarded_ones_are_left_alone() {
+    let named = format!(
+        "user-agent: {}\r\n",
+        GATEWAY_USER_AGENT.to_ascii_lowercase()
+    );
+
+    let (port, server) = serve_once_and_capture_head().await;
+    loopback_client()
+        .request(Method::GET, &format!("http://127.0.0.1:{port}/own"))
+        .await
+        .expect("the request should be answered");
+    let head = server.await.expect("the server should finish");
+    assert!(head.contains(&named), "{head}");
+
+    // A header the caller of the egress client set is kept, and is the only one.
+    let (port, server) = serve_once_and_capture_head().await;
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        reqwest::header::USER_AGENT,
+        reqwest::header::HeaderValue::from_static("operator-chosen/1"),
+    );
+    loopback_client()
+        .request_with_headers(
+            Method::GET,
+            &format!("http://127.0.0.1:{port}/own"),
+            headers,
+            None,
+        )
+        .await
+        .expect("the request should be answered");
+    let head = server.await.expect("the server should finish");
+    assert!(head.contains("user-agent: operator-chosen/1\r\n"), "{head}");
+    assert_eq!(head.matches("user-agent:").count(), 1, "{head}");
+
+    // The streaming path carries forwarded traffic: a caller that sent no
+    // User-Agent reaches the upstream without one.
+    let (port, server) = serve_once_and_capture_head().await;
+    loopback_client()
+        .stream_request_with_headers(
+            Method::GET,
+            &format!("http://127.0.0.1:{port}/forwarded"),
+            HeaderMap::new(),
+            None,
+        )
+        .await
+        .expect("the request should be answered");
+    let head = server.await.expect("the server should finish");
+    assert!(!head.contains("user-agent:"), "{head}");
+}
+
+#[test]
+fn the_default_user_agent_is_a_product_token_with_the_version() {
+    assert!(GATEWAY_USER_AGENT.starts_with("GreenGateway/"));
+    assert!(reqwest::header::HeaderValue::from_str(GATEWAY_USER_AGENT).is_ok());
+    let mut headers = HeaderMap::new();
+    set_default_user_agent(&mut headers);
+    set_default_user_agent(&mut headers);
+    assert_eq!(
+        headers.get_all(reqwest::header::USER_AGENT).iter().count(),
+        1
+    );
+}
+
 /// A burst as wide as the pool keeps ready must not leave the next burst to
 /// open its connections again.
 #[tokio::test]

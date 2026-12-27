@@ -3049,6 +3049,13 @@ fn apply_mcp_custom_headers(
     credential_header_names: &[HeaderName],
     managed_connection: bool,
 ) -> Result<rmcp_http::RequestBuilder, StreamableHttpError<LimitedMcpHttpError>> {
+    // An MCP server is called by the gateway itself, so the request names
+    // it, unless the tool's own headers or the Connection already name a
+    // client.
+    let user_agent = reqwest::header::USER_AGENT;
+    if !custom_headers.contains_key(&user_agent) && !credential_header_names.contains(&user_agent) {
+        builder = builder.header(user_agent, crate::egress::GATEWAY_USER_AGENT);
+    }
     for (name, value) in custom_headers {
         validate_mcp_custom_header(&name, credential_header_names, managed_connection)
             .map_err(StreamableHttpError::ReservedHeaderConflict)?;

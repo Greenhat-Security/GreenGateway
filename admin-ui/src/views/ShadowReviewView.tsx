@@ -19,6 +19,7 @@ import {
   fetchPolicyRuleShadowReview,
   isPolicyRuleEnabled,
   policyRuleId,
+  policyRuleName,
   shadowReviewBinding,
 } from '../lib/policy';
 import { formatPrincipal, ruleTarget } from './RuleTable';
@@ -432,7 +433,12 @@ function ShadowReviewEntry({
         <div className="policy-history-entry-heading shadow-review-entry-heading">
           <div>
             <span className="badge warning">Shadow</span>
-            <h3>{item.ruleId}</h3>
+            <h3>{policyRuleName(item.rule) ?? item.ruleId}</h3>
+            {policyRuleName(item.rule) !== null ? (
+              <span className="rule-hint">
+                Rule ID <code>{item.ruleId}</code>
+              </span>
+            ) : null}
           </div>
           <span className="badge neutral">
             {formatWouldDenyEvidence(summary, evidence)}

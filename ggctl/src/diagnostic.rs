@@ -261,6 +261,7 @@ pub(crate) enum Code {
     EnvNotUtf8,
     EnvMalformedLine,
     EnvDuplicateKey,
+    EnvLikelyMisspelling,
     // What the configuration compiler refused in an environment file, one
     // code per `gateway_config::compiler::diagnostic::ConfigDiagnosticCode`.
     ConfigUnset,
@@ -542,6 +543,7 @@ impl Code {
         Self::EnvNotUtf8,
         Self::EnvMalformedLine,
         Self::EnvDuplicateKey,
+        Self::EnvLikelyMisspelling,
         Self::ConfigUnset,
         Self::ConfigEmpty,
         Self::ConfigNotUnicode,
@@ -1197,6 +1199,11 @@ impl Code {
             Self::EnvDuplicateKey => (
                 "env.duplicate_key",
                 "a key is assigned again: every reader applies the last assignment, and a reviewer may read the first",
+                Invalid,
+            ),
+            Self::EnvLikelyMisspelling => (
+                "env.likely_misspelling",
+                "a key is not a gateway setting and is within two edits of the one named: the gateway ignores the line, so that setting keeps its default",
                 Invalid,
             ),
             Self::ConfigUnset => (

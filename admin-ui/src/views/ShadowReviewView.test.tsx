@@ -76,6 +76,27 @@ describe('ShadowReviewView', () => {
     expect(screen.getByText('Jul 4, 2026, 4:10 PM UTC')).toBeTruthy();
   });
 
+  it('heads an entry with the name of its rule, and keeps the id beside it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      shadowReviewFetchMock({
+        review: shadowReviewResponse({
+          rules: [
+            shadowSummary({
+              rule_id: 'rule-b9dba8d6',
+              rule: rule({ id: 'rule-b9dba8d6', metadata: { name: 'Watch report exports' } }),
+            }),
+          ],
+        }),
+      }).fetch,
+    );
+
+    renderShadowReviewView();
+
+    const heading = await screen.findByRole('heading', { name: 'Watch report exports' });
+    expect(heading.parentElement?.textContent).toContain('Rule ID rule-b9dba8d6');
+  });
+
   it('requires confirming before promoting a shadow rule, sent with the reviewed binding', async () => {
     const summary = shadowSummary({
       rule_id: 'shadow-reports',
