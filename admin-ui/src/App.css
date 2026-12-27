@@ -737,10 +737,6 @@ input[type="radio"] {
 
 .connection-enable-confirmation {
   align-items: flex-start;
-  border: 1px solid var(--gh-sys-warning);
-  border-radius: var(--gh-ref-radius-md);
-  padding: var(--gh-ref-space-3);
-  background: var(--gh-sys-warning-subtle);
 }
 
 .connection-enable-confirmation input {
@@ -768,11 +764,7 @@ input[type="radio"] {
   max-height: 520px;
   margin: 0;
   overflow: auto;
-  border: 1px solid var(--gh-sys-border);
-  border-radius: var(--gh-ref-radius-md);
-  padding: var(--gh-ref-space-4);
   color: var(--gh-sys-fg);
-  background: var(--gh-sys-bg-surface);
   line-height: 1.55;
   white-space: pre-wrap;
 }
@@ -806,19 +798,15 @@ input[type="radio"] {
   max-height: 560px;
   margin: 0;
   overflow: auto;
-  border: 1px solid var(--gh-sys-border);
-  border-radius: var(--gh-ref-radius-md);
-  padding: var(--gh-ref-space-4);
   color: var(--gh-sys-fg);
-  background: var(--gh-sys-bg-surface);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
+/* Takes focus when a run ends, so a screen reader reads it; it is not a control. */
 .tool-playground-result:focus {
-  outline: 2px solid var(--gh-sys-primary);
-  outline-offset: var(--gh-ref-space-1);
+  outline: none;
 }
 
 .live-summary {
@@ -905,11 +893,7 @@ input[type="radio"] {
 }
 
 .signal-target-filter {
-  border: 1px solid var(--gh-sys-border);
-  border-radius: var(--gh-ref-radius-md);
-  padding: var(--gh-ref-space-3) var(--gh-ref-space-4);
   color: var(--gh-sys-fg-muted);
-  background: var(--gh-sys-bg-surface);
   font-size: var(--gh-type-body-sm);
 }
 
@@ -991,11 +975,7 @@ input[type="file"]::file-selector-button {
   max-height: 150px;
   margin: 0;
   overflow: auto;
-  border: 1px solid var(--gh-sys-border);
-  border-radius: var(--gh-ref-radius-sm);
-  padding: var(--gh-ref-space-2);
   color: var(--gh-sys-fg);
-  background: var(--gh-sys-bg-raised);
   font-family: var(--gh-ref-font-mono);
   font-size: var(--gh-type-caption);
   line-height: var(--gh-lh-caption);
@@ -1176,10 +1156,7 @@ input[type="file"]::file-selector-button {
 .rule-expression-box pre {
   margin: 0;
   overflow-x: auto;
-  border-radius: var(--gh-ref-radius-sm);
-  padding: var(--gh-ref-space-3);
   color: var(--gh-sys-fg);
-  background: var(--gh-comp-event-json-bg);
   font-family: var(--gh-ref-font-mono);
   font-size: var(--gh-type-caption);
   line-height: 1.55;
@@ -1323,29 +1300,18 @@ input[type="file"]::file-selector-button {
 
 .action-choice-card {
   display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
   align-content: start;
-  gap: var(--gh-ref-space-2);
+  gap: 2px var(--gh-ref-space-2);
   min-width: 0;
-  border: 1px solid var(--gh-sys-border);
-  border-radius: var(--gh-ref-radius-md);
-  padding: var(--gh-ref-space-3);
   color: var(--gh-sys-fg-muted);
-  background: var(--gh-sys-bg-canvas);
   font-size: var(--gh-type-body-sm);
   line-height: var(--gh-lh-body-sm);
-  transition:
-    border-color var(--gh-ref-duration-base) var(--gh-ref-ease-standard),
-    background var(--gh-ref-duration-base) var(--gh-ref-ease-standard),
-    box-shadow var(--gh-ref-duration-base) var(--gh-ref-ease-standard);
 }
 
-.action-choice-card:hover {
-  border-color: var(--gh-sys-border-hover);
-}
-
-.action-choice-card.is-selected {
-
-  border-color: var(--gh-sys-fg);
+.action-choice-card > :last-child {
+  grid-column: 2;
 }
 
 .rule-preview-window {
@@ -1524,41 +1490,37 @@ input[type="file"]::file-selector-button {
 .loading-state,
 .empty-state,
 .alert {
-  border-radius: var(--gh-ref-radius-sm);
-  padding: 12px 14px;
   font-size: var(--gh-type-body-sm);
   line-height: var(--gh-lh-body-sm);
 }
 
 .loading-state,
 .empty-state {
-  padding-inline: 0;
+  padding-block: 12px;
   color: var(--gh-sys-fg-muted);
 }
 
+/* A notice is text on the page, never a box. Its heading carries the color of
+   its kind; one without a heading carries the color itself. */
 .alert {
-  border: 1px solid var(--gh-sys-border-control);
   color: var(--gh-sys-fg);
 }
 
-.alert.info {
-  border-color: var(--gh-sys-border);
-  background: var(--gh-sys-bg-raised);
-}
-
 .alert.warning {
-  border-color: var(--gh-sys-warning);
-  background: var(--gh-sys-warning-subtle);
+  --alert-color: var(--gh-sys-warning-text);
 }
 
 .alert.success {
-  border-color: var(--gh-sys-success);
-  background: var(--gh-sys-success-subtle);
+  --alert-color: var(--gh-sys-success-text);
 }
 
 .alert.error {
-  border-color: var(--gh-sys-danger);
-  background: var(--gh-sys-danger-subtle);
+  --alert-color: var(--gh-sys-danger-text);
+}
+
+.alert:is(.warning, .success, .error):not(:has(h2, h3, h4, strong)),
+.alert:is(.warning, .success, .error) > :is(h2, h3, h4, strong) {
+  color: var(--alert-color);
 }
 
 .error-panel h3,
@@ -1646,8 +1608,8 @@ input[type="file"]::file-selector-button {
 .rule-default-banner {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--gh-ref-space-3);
+  align-items: baseline;
+  gap: 0 var(--gh-ref-space-2);
   margin-bottom: 0;
 }
 
@@ -2259,13 +2221,11 @@ input[type="file"]::file-selector-button {
 
 .event-json-row td {
   padding: 0;
-  background: var(--gh-comp-event-json-bg);
 }
 
 .event-json-row pre {
-  max-height: 420px;
   margin: 0;
-  overflow: auto;
+  overflow-x: auto;
   padding: 18px;
   color: var(--gh-sys-fg);
   font-family: var(--gh-ref-font-mono);
@@ -2435,10 +2395,6 @@ input[type="file"]::file-selector-button {
 .policy-studio-confirmation {
   display: grid;
   gap: var(--gh-ref-space-3);
-  border: 1px solid var(--gh-sys-warning);
-  border-radius: var(--gh-ref-radius-md);
-  padding: var(--gh-ref-space-3) var(--gh-ref-space-4);
-  background: var(--gh-sys-warning-subtle);
 }
 
 .policy-studio-confirmation h3,
@@ -2676,14 +2632,14 @@ input[type="file"]::file-selector-button {
   align-items: center;
   gap: var(--gh-ref-space-2);
   width: 100%;
-  border: 1px solid var(--gh-sys-border);
   border-radius: var(--gh-ref-radius-sm);
   padding: var(--gh-ref-space-2) var(--gh-ref-space-3);
   color: var(--gh-sys-fg);
-  background: var(--gh-sys-bg-canvas);
   font: inherit;
   text-align: start;
   cursor: pointer;
+  border: 0;
+  background: transparent;
 }
 
 .workbench-case-button:hover {
@@ -2691,7 +2647,6 @@ input[type="file"]::file-selector-button {
 }
 
 .workbench-case-button.is-selected {
-  border-color: var(--gh-sys-fg);
   background: var(--gh-sys-primary-subtle);
 }
 
@@ -2701,8 +2656,11 @@ input[type="file"]::file-selector-button {
   outline-offset: 2px;
 }
 
-.workbench-case-name {
+.is-selected > .workbench-case-name {
   font-weight: 600;
+}
+
+.workbench-case-name {
   overflow-wrap: anywhere;
 }
 
@@ -2940,10 +2898,6 @@ input[type="file"]::file-selector-button {
   max-height: 320px;
   margin: var(--gh-ref-space-2) 0 0;
   overflow: auto;
-  border: 1px solid var(--gh-sys-border);
-  border-radius: var(--gh-ref-radius-sm);
-  padding: var(--gh-ref-space-2);
-  background: var(--gh-sys-bg-canvas);
   font-family: var(--gh-ref-font-mono);
   font-size: var(--gh-type-caption);
   white-space: pre-wrap;
