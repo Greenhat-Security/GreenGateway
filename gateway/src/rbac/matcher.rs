@@ -559,11 +559,14 @@ enum RuleTarget {
         /// protects nothing. An allow rule matches as written: it must not
         /// reach a path nobody named.
         ///
-        /// Everything the pattern matched as written it still matches: a
-        /// final empty segment of a path can only be matched by a final
-        /// empty segment of the pattern or by a deep wildcard, and both
-        /// still match once that segment is gone from each side.
         either_final_slash: bool,
+        /// The rule's pattern exactly as written, kept when `path` holds it
+        /// without its final slash. Everything the pattern matched as
+        /// written it still matches: the slash-free look is added to the
+        /// look as written and never replaces it. A pattern with an empty
+        /// segment inside it, such as `/orders/**//**`, matches
+        /// `/orders/7/` only with that final slash in place.
+        path_as_written: Option<PathPattern>,
     },
     Tool {
         tool_name: String,
@@ -652,15 +655,20 @@ impl CompiledRule {
                 } else {
                     rule.path.as_str()
                 };
-                RuleTarget::Http {
-                    methods: MethodMatcher::new(&rule.methods),
-                    path: if rule.case_insensitive {
+                let compile = |pattern: &str| {
+                    if rule.case_insensitive {
                         PathPattern::new(&pattern.to_ascii_lowercase())
                     } else {
                         PathPattern::new(pattern)
-                    },
+                    }
+                };
+                RuleTarget::Http {
+                    methods: MethodMatcher::new(&rule.methods),
+                    path: compile(pattern),
                     fold_ascii_case: rule.case_insensitive,
                     either_final_slash,
+                    path_as_written: (pattern.len() != rule.path.len())
+                        .then(|| compile(&rule.path)),
                 }
             }
         };
@@ -692,21 +700,35 @@ impl CompiledRule {
             path: rule_path,
             fold_ascii_case,
             either_final_slash,
+            path_as_written,
         } = &self.target
         else {
             return Truth::False;
         };
 
+        // A rule that refuses looks twice: at the path and the pattern with
+        // one final slash gone from each, and at both exactly as written.
+        // The second look runs only where it differs from the first, so a
+        // path and a pattern that both end without a slash are matched
+        // once, as for an allow rule.
+        let matches_either_spelling = |path: &str| {
+            if !*either_final_slash {
+                return rule_path.matches(path);
+            }
+            let trimmed = without_final_slash(path);
+            if rule_path.matches(trimmed) {
+                return true;
+            }
+            match path_as_written {
+                Some(as_written) => as_written.matches(path),
+                None => trimmed.len() != path.len() && rule_path.matches(path),
+            }
+        };
         let path_matches = || {
-            let path = if *either_final_slash {
-                without_final_slash(path)
-            } else {
-                path
-            };
             if *fold_ascii_case {
-                rule_path.matches(&path.to_ascii_lowercase())
+                matches_either_spelling(&path.to_ascii_lowercase())
             } else {
-                rule_path.matches(path)
+                matches_either_spelling(path)
             }
         };
         let predicates_hold = self.enabled
@@ -1258,6 +1280,10 @@ mod tests {
                 ("/orders/*/", "/orders/7"),
                 ("/orders/**", "/orders/"),
                 ("/orders/**", "/orders/7/"),
+                // An empty segment inside a pattern needs the path's final
+                // slash to match at all, so the look as written must stay.
+                ("/orders/**//**", "/orders/7/"),
+                ("/orders//", "/orders//"),
                 ("/", "/"),
             ] {
                 assert!(
