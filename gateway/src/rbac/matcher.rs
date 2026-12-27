@@ -625,6 +625,19 @@ impl CompiledDispatchMatcher {
     }
 }
 
+/// `path` without one final slash. The root path is left as it is, and so
+/// is a second final slash: `/orders//` is not a spelling of `/orders`.
+///
+/// It stands above `MethodMatcher` on purpose: the path microbenchmark
+/// compiles everything from there down as a crate of its own, with warnings
+/// denied, and nothing there calls this.
+fn without_final_slash(path: &str) -> &str {
+    match path.strip_suffix('/') {
+        Some(rest) if !rest.is_empty() && !rest.ends_with('/') => rest,
+        _ => path,
+    }
+}
+
 impl CompiledRule {
     fn new(rule_index: usize, rule: &Rule) -> Self {
         let target = match rule.tool_name.as_ref() {
@@ -814,15 +827,6 @@ impl MethodMatcher {
                 .iter()
                 .any(|configured| configured.eq_ignore_ascii_case(method)),
         }
-    }
-}
-
-/// `path` without one final slash. The root path is left as it is, and so
-/// is a second final slash: `/orders//` is not a spelling of `/orders`.
-fn without_final_slash(path: &str) -> &str {
-    match path.strip_suffix('/') {
-        Some(rest) if !rest.is_empty() && !rest.ends_with('/') => rest,
-        _ => path,
     }
 }
 
