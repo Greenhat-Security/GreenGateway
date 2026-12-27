@@ -67,6 +67,29 @@ mod tls;
 #[cfg(test)]
 mod tls_tests;
 
+/// What the gateway calls itself on a request it makes of its own accord: a
+/// Connection test, a tool call, a token or key fetch, a health check.
+///
+/// Some APIs refuse a request that names no client at all (GitHub's answers
+/// 403), and an operator reading an upstream's log needs to tell the
+/// gateway's own calls from the traffic it forwards.
+pub(crate) const GATEWAY_USER_AGENT: &str = concat!("GreenGateway/", env!("CARGO_PKG_VERSION"));
+
+/// Names the gateway on a request it originates, unless the request already
+/// names a client (a Connection's additional header may set one).
+///
+/// Never called for forwarded traffic: a proxied request reaches the
+/// upstream with the caller's `User-Agent`, or with none when the caller
+/// sent none.
+pub(crate) fn set_default_user_agent(headers: &mut HeaderMap) {
+    if !headers.contains_key(reqwest::header::USER_AGENT) {
+        headers.insert(
+            reqwest::header::USER_AGENT,
+            reqwest::header::HeaderValue::from_static(GATEWAY_USER_AGENT),
+        );
+    }
+}
+
 /// Builds the legacy MCP adapter's concrete client from a checked destination.
 /// Destination selection stays in egress preflight; the adapter retains its URL,
 /// session, response-budget and deadline checks. Managed connection MCP continues
@@ -1765,9 +1788,12 @@ impl EgressClient {
         client: reqwest::Client,
         method: Method,
         url: Url,
-        headers: HeaderMap,
+        mut headers: HeaderMap,
         body: Option<Vec<u8>>,
     ) -> Result<EgressResponse, EgressError> {
+        // Only the gateway's own requests are sent this way; forwarded
+        // traffic streams through `send_stream_with_client`.
+        set_default_user_agent(&mut headers);
         let mut request = client.request(method, url).headers(headers);
 
         if let Some(body) = body {
@@ -1806,9 +1832,10 @@ impl EgressClient {
         client: reqwest::Client,
         method: Method,
         url: Url,
-        headers: HeaderMap,
+        mut headers: HeaderMap,
         body: Option<Vec<u8>>,
     ) -> Result<SensitiveEgressResponse, EgressError> {
+        set_default_user_agent(&mut headers);
         let mut request = client.request(method, url).headers(headers);
 
         if let Some(body) = body {

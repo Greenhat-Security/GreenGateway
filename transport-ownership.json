@@ -10778,7 +10778,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::egress::impl  EgressClient::send_with_client#1",
-      "sha256": "45429bcdc893f1e3cdddf04e1fc0071d33a7018ba87edc16658bd1ee9b0558ab",
+      "sha256": "5e7ab1f66b15034c0a6c957b69096ea5d05bfa25df2df28a1f75a390089c6269",
       "owner": "GreenGateway maintainers",
       "purpose": "Checked egress transport, DNS, TLS or protocol implementation; retain destination pinning and fail-closed transport behavior."
     },
@@ -10788,7 +10788,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::egress::impl  EgressClient::send_sensitive_with_client#1",
-      "sha256": "f36c79996689fa07b9a2aca193a189875db475503add19df25441d732c174177",
+      "sha256": "f533e2fee8a9c1fbc17bf75729552407004ba9e22302a78aa6b9b6a6d8a35b2c",
       "owner": "GreenGateway maintainers",
       "purpose": "Checked egress transport, DNS, TLS or protocol implementation; retain destination pinning and fail-closed transport behavior."
     },
@@ -10831,6 +10831,16 @@
       "sha256": "440f1d52b6f1e9258bc557767a07cfef5b9df2c25e6d509c171c39c8e27c67a0",
       "owner": "GreenGateway maintainers",
       "purpose": "Reviewed exact import/reexport or alias for this module; constructor bodies require separate scope review."
+    },
+    {
+      "file": "gateway/src/egress.rs",
+      "reasons": [
+        "network-or-process-reference"
+      ],
+      "scope": "gateway::egress::set_default_user_agent#1",
+      "sha256": "e82d981e0750ba9820d4dde14280216b449e86aeb71d2d7117b7afa3663b5b34",
+      "owner": "GreenGateway maintainers",
+      "purpose": "Adds the gateway's own User-Agent to a header map of a request the gateway originates, when the map names no client; never used for forwarded traffic."
     },
     {
       "file": "gateway/src/ha_status.rs",
@@ -16202,7 +16212,7 @@
         "network-or-process-reference"
       ],
       "scope": "gateway::tools::mcp_upstream::apply_mcp_custom_headers#1",
-      "sha256": "6480a80ade6dbfadeb2057102429f540a45696f6a5c3653e343b6bd82eb49a0c",
+      "sha256": "37db0af80c040a0415fcfcfdb8b5897acb47539692966aa87a8ce39e83448dbf",
       "owner": "GreenGateway maintainers",
       "purpose": "MCP protocol adaptation over checked destinations; preserve session, URL, body and deadline checks."
     },

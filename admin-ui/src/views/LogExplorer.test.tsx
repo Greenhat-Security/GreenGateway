@@ -123,6 +123,39 @@ describe('LogExplorer', () => {
     expect((screen.getByLabelText(/request ID$/, { selector: 'input[placeholder^="X-Request-Id"]' }) as HTMLInputElement).value).toBe('run-7');
   });
 
+  it('counts every matching record on request when the page holds only some', async () => {
+    const denied = (id: string) =>
+      auditEvent({ event_id: id, request_id: id, event_type: 'authz.denied', payload: { path: '/admin', reason: 'missing_permission', method: 'GET' } });
+    const fetchMock = vi.fn().mockImplementation((input: unknown) => {
+      const sent = new URL(String(input), 'http://localhost').searchParams;
+      if (sent.get('limit') === null || sent.get('limit') === '100') {
+        // The page: one refusal, and more to come.
+        return Promise.resolve(jsonResponse(200, { events: [denied('e1')], next_cursor: 7 }));
+      }
+      // The full read, in two parts.
+      return Promise.resolve(
+        sent.has('before_id')
+          ? jsonResponse(200, { events: [denied('e3')], next_cursor: null })
+          : jsonResponse(200, { events: [denied('e1'), denied('e2')], next_cursor: 9 }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderLogExplorer('/logs?status=403');
+
+    expect(await screen.findByText('1 refusal in the 1 events loaded')).toBeTruthy();
+    expect(screen.getByText(/More records match these filters/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Count every matching record' }));
+
+    expect(await screen.findByText('3 refusals in all 3 matching events')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Count every matching record' })).toBeNull();
+    const full = fetchMock.mock.calls
+      .map(([input]) => new URL(String(input), 'http://localhost').searchParams)
+      .filter((sent) => sent.get('limit') !== null && sent.get('limit') !== '100');
+    expect(full).toHaveLength(2);
+    expect(full.every((sent) => sent.get('status') === '403')).toBe(true);
+  });
+
   it('sums up the refusals on the page and folds a request into one row on request', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(200, {
       events: [
@@ -135,7 +168,8 @@ describe('LogExplorer', () => {
 
     renderLogExplorer();
 
-    expect(await screen.findByText('1 refusal in the 3 events loaded')).toBeTruthy();
+    expect(await screen.findByText('1 refusal in all 3 matching events')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Count every matching record' })).toBeNull();
     expect(screen.getByText(/Refused by policy: no role of the caller holds the permission/)).toBeTruthy();
     expect(screen.getAllByRole('button', { name: /^Expand event/ })).toHaveLength(3);
 

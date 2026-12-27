@@ -449,6 +449,28 @@ export function policyRuleId(rule: PolicyRule, index: number): string {
   return rule.id ?? String(index);
 }
 
+/** The name a person gave the rule (policy v1 metadata), or null. */
+export function policyRuleName(rule: PolicyRule): string | null {
+  const metadata = rule.metadata;
+  if (typeof metadata !== 'object' || metadata === null) return null;
+  const name = (metadata as Record<string, unknown>).name;
+  return typeof name === 'string' && name.trim() !== '' ? name.trim() : null;
+}
+
+/**
+ * The names of a policy's rules by rule id. A rule without an id of its own
+ * is left out: it is addressed by position, which names another rule as soon
+ * as one is moved or deleted.
+ */
+export function policyRuleNames(policy: PolicyDocument): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const rule of policy.rules) {
+    const name = policyRuleName(rule);
+    if (name !== null && rule.id !== undefined && rule.id !== null) names.set(rule.id, name);
+  }
+  return names;
+}
+
 // A rule without an explicit id is addressed, and attributed in audit
 // history, by its array position, so that id names a different rule as
 // soon as a delete or reorder moves it.

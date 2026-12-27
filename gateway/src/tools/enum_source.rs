@@ -1068,6 +1068,7 @@ impl EnumSourceRuntime {
                     .inject(&mut headers)
                     .map_err(connection_failure)?;
             }
+            crate::egress::set_default_user_agent(&mut headers);
             let response = prepared
                 .client()
                 .stream_request_with_body_at_checked_destination(

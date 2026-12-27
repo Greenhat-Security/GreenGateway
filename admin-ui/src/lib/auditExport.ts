@@ -41,6 +41,29 @@ export async function exportAuditEvents(
   return { text: lines.map((text) => text + end).join(''), count, truncated: cursor !== null };
 }
 
+export type AuditCollection = {
+  events: AuditEvent[];
+  /** More events matched than one collection holds; these are the newest. */
+  truncated: boolean;
+};
+
+/** Every event that matches the filters, newest first, up to the export's limit. */
+export async function collectAuditEvents(
+  filters: AuditFilters,
+  options: { signal: AbortSignal; onProgress: (count: number) => void },
+): Promise<AuditCollection> {
+  const events: AuditEvent[] = [];
+  let cursor: number | null = null;
+  do {
+    const page = await fetchAuditEvents(filters, cursor, { limit: PAGE_SIZE, signal: options.signal });
+    options.signal.throwIfAborted();
+    events.push(...page.events);
+    cursor = page.next_cursor;
+    options.onProgress(events.length);
+  } while (cursor !== null && events.length < MAX_EXPORTED_EVENTS);
+  return { events, truncated: cursor !== null };
+}
+
 const CSV_COLUMNS: ReadonlyArray<[string, (event: AuditEvent) => unknown]> = [
   ['timestamp', (event) => event.timestamp],
   ['event_type', (event) => event.event_type],
