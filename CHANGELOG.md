@@ -9,13 +9,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [2.0.0] - 2026-12-27
 
-The first stable release of the 2.0 line. It is the code of 2.0.0-rc.5: only the version and the documentation changed. The sections of the five release candidates below list every change since 1.0.1, and [what's new in 2.0.0](docs/whats-new.md) has the short version. All of this is part of #44.
+The first stable release of the 2.0 line. Since 2.0.0-rc.5 it adds one fix, below, the version number and documentation. The sections of the five release candidates below list every change since 1.0.1, and [what's new in 2.0.0](docs/whats-new.md) has the short version. All of this is part of #44.
 
 From this release on, the [support policy](SUPPORT.md) applies: the newest release gets fixes, and 1.0.1 and earlier get none. GreenGateway has had no independent security review or penetration test. The [security policy](SECURITY.md) says what was reviewed instead.
 
 **Upgrading from 1.0.1.** Follow [Coming from 1.0.1](docs/upgrade.md#coming-from-101). The gateway's files carry over, but it does not start until user 10001 owns them, every JWT provider names an audience (`JWT_AUDIENCE` beside `JWT_JWKS_URL`, or `audience` in each `jwt` entry of `AUTH_PROVIDERS`), and `AUDIT_SQLITE_PATH` names an audit store (or `AUDIT_DURABILITY=best_effort` is set). Shadow rules no longer let a request through, and deny rules cover a path with and without its final slash.
 
-**Upgrading from 2.0.0-rc.5.** Nothing to prepare. The database schema stays at 39, and a cluster can replace its replicas one at a time. From 2.0.0-rc.3 or 2.0.0-rc.4, replace every replica in one step. A cluster on 2.0.0-rc.1 or 2.0.0-rc.2 needs the [planned full stop](docs/deployment/upgrade-cluster.md).
+**Upgrading from 2.0.0-rc.5.** Nothing to prepare. The database schema stays at 39, and a cluster can replace its replicas one at a time: until the last one is replaced, `tools/list` can differ between them, as the fix below describes, while both answer calls the same way. The two were not run together in a test. From 2.0.0-rc.3 or 2.0.0-rc.4, replace every replica in one step. A cluster on 2.0.0-rc.1 or 2.0.0-rc.2 needs the [planned full stop](docs/deployment/upgrade-cluster.md).
+
+### Fixed
+
+- A shadow rule that reads a tool's arguments no longer hides the tool from `tools/list`, nor makes it ineligible in the tool inventory. Clients that call only the tools they are shown could not use such a tool, though a shadow rule is meant only to record. A `deny` or `allow` rule over arguments still leaves the tool out.
 
 ## [2.0.0-rc.5] - 2026-12-27
 

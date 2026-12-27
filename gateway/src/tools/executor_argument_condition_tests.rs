@@ -592,3 +592,46 @@ async fn a_call_decided_before_any_argument_rule_never_has_its_arguments_read() 
         .all(|event| event.payload["reason"] != "invalid_params"));
     assert_eq!(lane.leases.acquired.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn a_shadow_rule_over_an_argument_never_hides_its_tool() {
+    let rule = |id: &str, action: &str| {
+        json!({
+            "id": id,
+            "tool_name": TOOL,
+            "action": action,
+            "conditions": { "tool_argument": { "pointer": "/region", "in": ["eu"] } }
+        })
+    };
+    let closed = json!({ "id": "exports-closed", "tool_name": TOOL, "action": "deny" });
+    let open = json!({ "id": "exports-open", "tool_name": TOOL, "action": "allow" });
+    let shadow = || rule("watch-eu-exports", "shadow");
+
+    for (rules, listed) in [
+        (json!([shadow()]), true),
+        (json!([shadow(), open.clone()]), true),
+        // The rules that do decide still hide the tool, or leave its
+        // visibility undecided, whatever the shadow rule above them says.
+        (json!([shadow(), closed]), false),
+        (json!([shadow(), rule("no-eu-exports", "deny")]), false),
+    ] {
+        let lane = lane(rules.clone()).await;
+        let tools = lane
+            .executor
+            .list_visible_tools(&call_context("listing"))
+            .await;
+        assert_eq!(!tools.is_empty(), listed, "{rules}");
+    }
+
+    // The call itself goes through and is recorded, as before.
+    let lane = lane(json!([shadow()])).await;
+    assert_eq!(
+        call(&lane, "watched", json!({ "region": "eu" })).await,
+        Outcome::Admitted
+    );
+    assert!(settled_events(&lane.capture, "watched")
+        .await
+        .iter()
+        .any(|event| event.event_type == "authz.would_deny"
+            && event.payload["matched_rule_id"] == "watch-eu-exports"));
+}

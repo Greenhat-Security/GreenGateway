@@ -196,7 +196,7 @@ Most upgrades are one of these. The full table follows.
 | You run | You want | Do this |
 | --- | --- | --- |
 | `v2.0.0-rc.1` or `v2.0.0-rc.2` (schema 38) | `v2.0.0-rc.3` or later (schema 39) | [Planned full stop](upgrade-cluster.md) |
-| `v2.0.0-rc.5` (schema 39) | `v2.0.0` | One replica at a time. The two are the same code apart from the version number |
+| `v2.0.0-rc.5` (schema 39) | `v2.0.0` | One replica at a time works by design: the only change to the gateway is which tools `tools/list` shows. The two were not run together |
 | `v2.0.0-rc.3` or `v2.0.0-rc.4` (schema 39) | `v2.0.0-rc.5` or `v2.0.0` | One replica at a time works by design, but each of the two was tested only with the commit right after it. Replace every replica in one step if you want to be sure |
 | Any version | The same version with changed shared settings | Replace every replica in one step |
 | Anything older than schema 38 | The newest | Planned full stop, with the notes on [older upgrades](postgres-past-upgrades.md) |

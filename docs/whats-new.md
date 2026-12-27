@@ -35,16 +35,16 @@ To read the docs of a published version instead, open the repository at its tag,
 
 ## If you come from a release candidate
 
-**From 2.0.0-rc.5:** 2.0.0 is the same code. Only the version and the documentation changed.
+**From 2.0.0-rc.5:** one fix. A shadow rule that reads a tool's arguments no longer hides that tool from `tools/list`.
 
-**From 2.0.0-rc.4,** two things behave differently:
+**From 2.0.0-rc.4,** two more things behave differently:
 
 - **A deny rule covers its path with or without a final slash.** One for `/orders` now refuses `/orders/` too. If callers need the other spelling, add an allow rule [before you upgrade](upgrade.md#deny-rules-and-final-slashes-after-200-rc4).
 - **`ggctl validate --env` can fail on a misspelt setting.** It is a warning, and an error with [`--strict`](ggctl.md#validate). A check in your CI can go red until you fix the line.
 
 Some admin pages also have new names: Rulebase is now **Rules**, Builder is **Rule editor**, Log explorer is **Logs**, Live tail is **Live**, Traffic inventory is **Traffic**, Policy history is **History** and Identity directory is **Identities**. Their addresses are the same.
 
-**From 2.0.0-rc.3,** two more:
+**From 2.0.0-rc.3,** these too:
 
 - **A shadow rule no longer lets a request through.** Check each one [before you upgrade](upgrade.md#shadow-rules-after-200-rc3).
 - **The gateway makes every request ID itself.** A client that sent its own `X-Request-Id` and looked for it later must read the ID from the response, or search by [`client_request_id`](audit-and-siem.md#one-event).

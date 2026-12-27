@@ -537,7 +537,15 @@ impl CompiledPolicy {
             if preview {
                 result.reason = ToolReason::Eligible;
             }
-            self.matcher.scan_tool(name, principal, facts)
+            match self.matcher.scan_tool(name, principal, facts) {
+                // A preview has no call, so a rule may read a fact it lacks,
+                // such as an argument. When only a shadow rule does, the rest
+                // of the rules still decide: a shadow rule never hides a tool.
+                RuleScan::Undetermined { .. } if preview => {
+                    self.matcher.scan_enforced_tool(name, principal, facts)
+                }
+                scan => scan,
+            }
         };
         let decision = match decision {
             RuleScan::Matched(decision) => Some(decision),
