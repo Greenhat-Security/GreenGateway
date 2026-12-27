@@ -56,10 +56,10 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
       expect(simulated.status()).toBe(200);
       const authored = panel.getByRole('region', { name: 'As authored, case case-1' });
       const decision = authored.getByRole('list', { name: 'Live policy: decision' });
-      await expect(decision.getByText('✕ Deny')).toBeVisible();
+      await expect(decision.getByText('Deny', { exact: true })).toBeVisible();
       await expect(decision.getByText('Shadow: a would-deny that is only observed')).toBeVisible();
-      await expect(decision.getByText('→ Would forward')).toBeVisible();
-      await expect(decision.getByText('✓ Allow')).toHaveCount(0);
+      await expect(decision.getByText('Would forward')).toBeVisible();
+      await expect(decision.getByText('Allow', { exact: true })).toHaveCount(0);
       await expect(authored.getByText(/id upstream-watched, action shadow/)).toBeVisible();
       const enforced = panel.getByRole('region', { name: 'Every shadow enforced, case case-1' });
       await expect(enforced.getByText('■ Would block')).toBeVisible();
@@ -149,7 +149,7 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
       await page.keyboard.press('Enter');
       const tests = viewPanel(page, 'Test');
       await expect(tests.getByText(`Ran the stored suite, version ${stored.version}.`, { exact: false })).toBeVisible();
-      await expect(tests.getByText('✕ Failed').first()).toBeVisible();
+      await expect(tests.getByText('Failed').first()).toBeVisible();
       await expect(tests.locator('table').getByText('secret-blocked', { exact: true })).toBeVisible();
     } finally {
       await close();
@@ -190,7 +190,7 @@ test.describe.serial('Policy Studio workbench against a real gateway (#243 item 
       // The last hour holds the requests sent above.
       await impact.getByLabel('Records from').selectOption('1h');
       await impact.getByRole('button', { name: 'Start replay' }).click();
-      await expect(impact.getByText('✓ Completed').first()).toBeVisible({ timeout: 30_000 });
+      await expect(impact.getByText('Completed').first()).toBeVisible({ timeout: 30_000 });
       await expect(impact.getByRole('region', { name: 'HTTP decisions' })).toBeVisible();
       await expect(impact.getByText(/No decisions: nothing in this window could be replayed/)).toHaveCount(0);
       await discardJob(page);

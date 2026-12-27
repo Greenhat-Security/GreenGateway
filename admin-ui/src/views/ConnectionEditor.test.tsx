@@ -67,7 +67,7 @@ describe('ConnectionEditor', () => {
     renderEditor('/connections/new');
     const displayName = await screen.findByLabelText('Display name');
     expect(
-      screen.getByText(/production DNS, egress, TLS, credential, and policy checks/),
+      screen.getByText(/a host it may not reach stays blocked/),
     ).toBeTruthy();
     expect(
       (screen.getByLabelText('Authentication type') as HTMLSelectElement)

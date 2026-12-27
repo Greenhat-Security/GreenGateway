@@ -730,13 +730,13 @@ describe('Policy Studio workbench', () => {
 
     const authored = within(panel).getByRole('region', { name: 'As authored, case case-1' });
     const candidate = within(authored).getByRole('list', { name: 'Candidate: decision' });
-    expect(within(candidate).getByText('✕ Deny')).toBeTruthy();
+    expect(within(candidate).getByText('Deny')).toBeTruthy();
     expect(within(candidate).getByText('Shadow: a would-deny that is only observed')).toBeTruthy();
-    expect(within(candidate).getByText('→ Would forward')).toBeTruthy();
+    expect(within(candidate).getByText('Would forward')).toBeTruthy();
     expect(within(authored).getByText(/A shadowed deny is still a deny, never an allow/)).toBeTruthy();
     expect(within(authored).getByText(/rule #1 \(position 0\), id watch-billing, action shadow/)).toBeTruthy();
     const live = within(authored).getByRole('list', { name: 'Live policy: decision' });
-    expect(within(live).getByText('✓ Allow')).toBeTruthy();
+    expect(within(live).getByText('Allow')).toBeTruthy();
     expect(within(panel).getByText('Δ Changed from live')).toBeTruthy();
     const enforced = within(panel).getByRole('region', { name: 'Every shadow enforced, case case-1' });
     expect(within(enforced).getByText('■ Would block')).toBeTruthy();
@@ -770,7 +770,7 @@ describe('Policy Studio workbench', () => {
         ],
       },
     });
-    expect(within(tests).getAllByText('✓ Passed').length).toBeGreaterThan(0);
+    expect(within(tests).getAllByText('Passed').length).toBeGreaterThan(0);
     // Nothing the workbench did is a write.
     expect(gateway.log.filter((entry) => entry.method === 'PATCH' || entry.method === 'PUT')).toEqual([]);
     expect(gateway.live.policy).toEqual(draftPolicy());
@@ -877,9 +877,9 @@ describe('Policy Studio workbench', () => {
     const [request] = gateway.requests('POST', '/v1/admin/policy/tests/runs');
     expect(request.headers.get('If-Match')).toBe(LIVE_ETAG);
     expect(JSON.parse(request.body ?? '{}')).not.toHaveProperty('policy');
-    expect(within(tests).getAllByText('? Incomplete').length).toBeGreaterThan(0);
+    expect(within(tests).getAllByText('Incomplete').length).toBeGreaterThan(0);
     expect(within(tests).getByText(/could not be decided\. An undecided case never passes/)).toBeTruthy();
-    expect(within(tests).queryByText('✓ Passed')).toBeNull();
+    expect(within(tests).queryByText('Passed', { selector: '.badge' })).toBeNull();
     expect(within(tests).getByText('missing_host_fact')).toBeTruthy();
   });
 
@@ -893,7 +893,7 @@ describe('Policy Studio workbench', () => {
     fireEvent.change(within(impact).getByLabelText('Record bound'), { target: { value: '500' } });
     fireEvent.click(within(impact).getByRole('button', { name: 'Start replay' }));
 
-    expect((await within(impact).findAllByText('… Queued', undefined, WAIT)).length).toBeGreaterThan(0);
+    expect((await within(impact).findAllByText('Queued', undefined, WAIT)).length).toBeGreaterThan(0);
     const [start] = gateway.requests('POST', '/v1/admin/policy/replays');
     const body = JSON.parse(start.body ?? '{}') as Record<string, unknown>;
     expect(body).toMatchObject({
@@ -939,7 +939,7 @@ describe('Policy Studio workbench', () => {
     expect((within(impact).getByRole('button', { name: 'Start replay' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(impact).getByRole('button', { name: 'Check the unconfirmed replay' }));
 
-    expect((await within(impact).findAllByText('… Queued', undefined, WAIT)).length).toBeGreaterThan(0);
+    expect((await within(impact).findAllByText('Queued', undefined, WAIT)).length).toBeGreaterThan(0);
     const starts = gateway.requests('POST', '/v1/admin/policy/replays');
     expect(starts).toHaveLength(2);
     expect(starts[1].body).toBe(starts[0].body);
@@ -1009,7 +1009,7 @@ describe('Policy Studio workbench', () => {
     fireEvent.click(within(panel).getByRole('button', { name: 'Run simulation' }));
     await within(panel).findByText('Simulation result', undefined, WAIT);
 
-    fireEvent.click(screen.getByRole('link', { name: 'Rulebase' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Rules' }));
     expect(confirm).toHaveBeenCalledWith(
       'Your simulation and test cases are kept only in this page. Leave the Policy Studio and discard them?',
     );
@@ -1071,7 +1071,7 @@ describe('Policy Studio workbench', () => {
     fireEvent.click(submit);
 
     expect(
-      await within(optimize).findByText('◌ Suppressed: reviewed, still reported', undefined, WAIT),
+      await within(optimize).findByText('Suppressed: reviewed, still reported', undefined, WAIT),
     ).toBeTruthy();
     expect(within(optimize).getByText(/kept on purpose for the alias lane/)).toBeTruthy();
     const [created] = gateway.requests('POST', '/v1/admin/policy/analyses/suppressions');

@@ -5,11 +5,11 @@
     - button "Show all tools"
     - text: "Showing what most edits need: Edit and Simulate, and roles, routes, rules and tools. Testing, impact, evidence, identity mappings, rate limits, egress and the JSON source are under “Show all tools”."
     - navigation "Rules workspace":
-      - link "Rulebase":
+      - link "Rules":
         - /url: /admin/rules
-      - link "Builder":
+      - link "Rule editor":
         - /url: /admin/policy/rules/editor
-      - link "Studio":
+      - link "Policy Studio":
         - /url: /admin/policy/studio
       - link "Shadow review":
         - /url: /admin/policy/shadow-review

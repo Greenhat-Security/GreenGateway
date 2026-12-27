@@ -117,7 +117,7 @@ test('captures traffic inventory create-rule prefill journey', async ({
 
   await page.goto('/admin/traffic');
   await expect(
-    page.getByRole('heading', { level: 2, name: 'Traffic inventory' }),
+    page.getByRole('heading', { level: 2, name: 'Traffic' }),
   ).toBeVisible();
   await expect(page.getByText('/api/orders/{order_id}')).toBeVisible();
 
@@ -130,7 +130,7 @@ test('captures traffic inventory create-rule prefill journey', async ({
   await expect(page).toHaveURL(
     /\/admin\/policy\/rules\/editor\?prefill_method=GET&prefill_path=%2Fapi%2Forders%2F%7Border_id%7D/,
   );
-  await expect(page.getByRole('heading', { name: 'Create policy rule' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'New rule' })).toBeVisible();
   await expect(page.getByLabel('Path pattern')).toHaveValue(
     '/api/orders/{order_id}',
   );

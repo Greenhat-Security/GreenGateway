@@ -87,7 +87,7 @@ export function ConnectionsView() {
         );
         setAnnouncement(
           resource.value.connections.length === 0
-            ? 'Connection inventory loaded. No connections matched these filters.'
+            ? 'Connections loaded. None matched these filters.'
             : `Connection inventory loaded. ${resource.value.connections.length} ${
                 resource.value.connections.length === 1
                   ? 'connection'
@@ -197,7 +197,7 @@ export function ConnectionsView() {
       }
       if (error instanceof AdminApiError && error.status === 412) {
         setInventoryNotice(
-          'Connection inventory changed. The current first page was loaded.',
+          'Connections changed. The current first page was loaded.',
         );
         setReloadVersion((current) => current + 1);
       } else {
@@ -256,9 +256,7 @@ export function ConnectionsView() {
         </div>
 
         <p>
-          Manage saved HTTP API and MCP upstreams. New connections start as
-          disabled drafts so you can test them before production traffic uses
-          them.
+          The APIs and MCP servers behind the gateway. A new one stays off until you turn it on.
         </p>
 
         <FilterBar applied={appliedFilters} onSubmit={applyFilters}>
@@ -323,7 +321,7 @@ export function ConnectionsView() {
           <div className="form-actions">
             <button
               type="submit"
-              className="primary-button"
+              className="secondary-button"
               disabled={isLoading}
             >
               Apply filters
@@ -573,7 +571,7 @@ function ConnectionsErrorMessage({
   if (error.kind === 'conflict') {
     return (
       <div className="error-panel alert warning" role="alert">
-        <h3>Connection inventory changed</h3>
+        <h3>Connections changed</h3>
         <p>
           The list changed while this page was open. Reload it before
           continuing.
@@ -588,7 +586,7 @@ function ConnectionsErrorMessage({
   if (error.kind === 'unavailable') {
     return (
       <div className="error-panel alert error" role="alert">
-        <h3>Connection inventory unavailable</h3>
+        <h3>Connections unavailable</h3>
         <p>{error.message}</p>
       </div>
     );

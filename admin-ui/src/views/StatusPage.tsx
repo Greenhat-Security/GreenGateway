@@ -60,9 +60,6 @@ export function StatusPage() {
           <div>
             <h2 id="status-heading">Status</h2>
           </div>
-          {status ? (
-            <span className="result-count">v{status.version}</span>
-          ) : null}
         </div>
 
         {error ? <StatusErrorMessage error={error} /> : null}
@@ -82,13 +79,13 @@ export function StatusPage() {
 function StatusSummary({ status }: { status: GatewayStatus }) {
   return (
     <div className="status-summary">
-      <div className="status-stat-grid" role="group" aria-label="Runtime summary">
-        <StatCard label="Version" value={status.version} />
-        <StatCard label="Uptime" value={formatUptime(status.uptime_seconds)} />
-        <StatCard label="Listen address" value={status.listen_addr} />
-      </div>
-
       <div className="status-card-grid">
+        <StatusSection title="Gateway">
+          <StatusItem label="Version" value={status.version} />
+          <StatusItem label="Uptime" value={formatUptime(status.uptime_seconds)} />
+          <StatusItem label="Listen address" value={status.listen_addr} />
+        </StatusSection>
+
         {(status.upstream?.pools ?? []).map((pool) => (
           <UpstreamPool key={pool.pool_id} pool={pool} />
         ))}
@@ -259,15 +256,6 @@ function UpstreamPool({ pool }: { pool: UpstreamPoolStatus }) {
 
 function capitalize(value: string): string {
   return value.length === 0 ? value : value[0].toUpperCase() + value.slice(1);
-}
-
-function StatCard({ label, value }: { label: string; value: string }) {
-  return (
-    <article className="panel stat-card">
-      <span className="stat-label">{label}</span>
-      <span className="stat-value">{value}</span>
-    </article>
-  );
 }
 
 function StatusSection({

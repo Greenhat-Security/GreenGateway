@@ -257,7 +257,7 @@ describe('LiveTail', () => {
     await flushStreamWork();
 
     expect(screen.queryByText('audit.during_pause')).toBeNull();
-    expect(screen.getByText('1 events')).toBeTruthy();
+    expect(screen.getByText('1 event')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
 
@@ -370,7 +370,7 @@ describe('LiveTail', () => {
     await flushStreamWork();
 
     expect(screen.queryByText('stream.closed')).toBeNull();
-    expect(screen.getByText('1 events')).toBeTruthy();
+    expect(screen.getByText('1 event')).toBeTruthy();
     expect(screen.getByText('Reconnecting')).toBeTruthy();
 
     await act(async () => {

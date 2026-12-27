@@ -83,7 +83,7 @@ Find the tool call that was refused, and why:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/logs-dark.png">
-  <img src="docs/images/readme/logs-light.png" alt="The log explorer: who was refused, how often, and the reason for one refused tool call" width="800">
+  <img src="docs/images/readme/logs-light.png" alt="The Logs page: who was refused, how often, and the reason for one refused tool call" width="800">
 </picture>
 
 ## How it works

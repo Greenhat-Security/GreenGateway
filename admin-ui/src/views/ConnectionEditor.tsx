@@ -619,19 +619,16 @@ export function ConnectionEditor() {
 
         {secretsOnlyMode ? (
           <p>
-            Create, rotate, or delete local secret aliases. Plaintext is sent
+            Create, rotate or delete the secrets connections use. A secret&apos;s value is sent
             only for the requested operation and is never displayed again.
           </p>
         ) : (
           <>
             <p>
-              Configure a saved upstream. New connections stay disabled unless
-              you explicitly confirm activation.
+              A new connection stays off until you turn it on below.
             </p>
             <div className="alert info" role="status">
-              Saved targets always use the gateway&apos;s production DNS,
-              egress, TLS, credential, and policy checks. This editor cannot
-              create a network exception.
+              The gateway&apos;s network rules still apply: a host it may not reach stays blocked, whatever you save here.
             </div>
           </>
         )}
@@ -665,8 +662,7 @@ export function ConnectionEditor() {
           <div className="error-panel alert info" role="status">
             <h3>Read-only legacy connection</h3>
             <p>
-              This item is projected from legacy gateway configuration. Migrate
-              it to a managed connection before editing it.
+              This connection comes from the gateway&apos;s older settings. Move it to a managed connection to edit it.
             </p>
           </div>
         ) : null}

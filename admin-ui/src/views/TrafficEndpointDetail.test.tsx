@@ -86,7 +86,7 @@ describe('TrafficEndpointDetail', () => {
     expect(screen.getByText('api.example.test')).toBeTruthy();
     expect(screen.getByText('https://api.internal')).toBeTruthy();
     expect(screen.getByText('No proxy dispatch')).toBeTruthy();
-    expect(screen.getAllByText('PRINCIPAL-SCOPED').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Some callers only').length).toBeGreaterThan(0);
     const principalsStat = screen
       .getAllByText('Principals')
       .find((element) => element.classList.contains('stat-label'));
@@ -96,7 +96,7 @@ describe('TrafficEndpointDetail', () => {
     expect(screen.getAllByText('12 ms').length).toBeGreaterThan(0);
     expect(screen.getAllByText('45 ms').length).toBeGreaterThan(0);
     expect(screen.getAllByText('90 ms').length).toBeGreaterThan(0);
-    expect(screen.getByText('NEW')).toBeTruthy();
+    expect(screen.getByText('New')).toBeTruthy();
     expect(screen.getByText('3 open signals')).toBeTruthy();
     expect(screen.getByText('Reviewed')).toBeTruthy();
     expect(screen.getAllByText('200').length).toBeGreaterThan(0);
@@ -112,7 +112,7 @@ describe('TrafficEndpointDetail', () => {
       screen.getByText(/statefully learned slug templates/i),
     ).toBeTruthy();
     expect(
-      screen.getByText(/Historical matched-rule data is not available/i),
+      screen.getByText(/does not show which rules matched in the past/i),
     ).toBeTruthy();
     expect(
       screen
@@ -211,7 +211,7 @@ describe('TrafficEndpointDetail', () => {
 
     renderEndpointDetail();
 
-    expect(await screen.findByText('Audit enrichment unavailable')).toBeTruthy();
+    expect(await screen.findByText('Recent calls unavailable')).toBeTruthy();
     expect(screen.getByText('AUDIT_SQLITE_PATH not configured')).toBeTruthy();
     expect(
       screen.getByText(/statefully learned slug templates/i),
@@ -239,7 +239,7 @@ describe('TrafficEndpointDetail', () => {
 
     expect(
       await screen.findByText(
-        'Time-series scan hit the safety cap; counts may be partial.',
+        'Too many events to read them all, so these counts may be low.',
       ),
     ).toBeTruthy();
     expect(

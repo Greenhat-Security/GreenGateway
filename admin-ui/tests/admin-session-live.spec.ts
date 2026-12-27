@@ -25,7 +25,7 @@ import {
 const PROVIDER_ORIGIN = 'http://127.0.0.1:43211';
 const SESSION_COOKIE_PREFIX = '__Host-ggw-admin-session-';
 const SIGNED_IN = 'Signed in with SSO. The session cookie lasts until logout or session expiry.';
-const SIGNED_OUT = 'Sign in with traffic read permission to view gateway observations.';
+const SIGNED_OUT = 'Sign in to see traffic. It needs the admin:traffic:read permission.';
 const CSRF_REJECTED = { error: 'csrf token missing or invalid' };
 const FOREIGN_ORIGIN = 'https://admin-session-attacker.example.test';
 // A role the operator holds, so it may delegate it to a service token.

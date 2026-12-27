@@ -59,7 +59,7 @@ async function main() {
     };
 
     await page.goto(`${adminUrl}/traffic`);
-    await page.waitForSelector('text=Traffic inventory');
+    await page.waitForSelector('h1:text-is("Traffic")');
     const trafficTable = page.locator('.traffic-table');
     await capture({
       name: 'traffic-learning',
@@ -81,7 +81,7 @@ async function main() {
 
     await createRuleButton.click();
     await page.waitForURL(/\/admin\/policy\/rules\/editor/);
-    await page.waitForSelector('text=Create policy rule');
+    await page.waitForSelector('text=New rule');
     await capture({
       name: 'editor-prefilled',
       caption:
@@ -121,7 +121,7 @@ async function main() {
     });
 
     await page.goto(`${adminUrl}/policy/shadow-review`);
-    await page.waitForSelector('text=Shadow review queue');
+    await page.waitForSelector('h1:text-is("Shadow review")');
     await capture({
       name: 'shadow-review',
       caption:

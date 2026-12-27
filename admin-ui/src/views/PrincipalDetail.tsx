@@ -211,7 +211,7 @@ function EndpointsTouched({
     >
       <div className="section-heading logs-heading">
         <div>
-          <h3 id="principal-endpoints-heading">Endpoints touched</h3>
+          <h3 id="principal-endpoints-heading">Endpoints</h3>
         </div>
         <span className="result-count">
           {endpoints.length} {endpoints.length === 1 ? 'endpoint' : 'endpoints'}

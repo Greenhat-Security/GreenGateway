@@ -132,7 +132,7 @@ function stateText(finding: AnalysisFinding): string | null {
   }
   switch (suppression.state) {
     case 'suppressed':
-      return '◌ Suppressed: reviewed, still reported';
+      return 'Suppressed: reviewed, still reported';
     case 'suppression_expired':
       return '↺ Suppression ended: the finding is open again';
     case 'suppression_mismatched':
@@ -161,7 +161,7 @@ function ReplayObservations({ replay }: { replay: ObservedReplay }) {
       ) : (
         <ul>{replay.findings.map((finding) => (
           <li key={`${finding.projection}-${finding.lane}-${finding.code}`}>
-            {projectionName(finding.projection)}, {finding.lane === 'http' ? 'HTTP' : 'tool'} — {finding.count}{' '}
+            {projectionName(finding.projection)}, {finding.lane === 'http' ? 'HTTP' : 'tool'}: {finding.count}{' '}
             {finding.code === 'newly_allowed' ? 'changed from logical deny to allow' : 'changed from blocked to forwarded'}.
           </li>
         ))}</ul>

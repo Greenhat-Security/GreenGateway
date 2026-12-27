@@ -46,7 +46,7 @@ describe('PrincipalDetail', () => {
     expect(screen.getByText('alice@example.test')).toBeTruthy();
     expect(screen.getByText('org-a')).toBeTruthy();
     expect(screen.getByText('42 requests')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Endpoints touched' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Endpoints' })).toBeTruthy();
     expect(screen.getByText('/v1/widgets')).toBeTruthy();
     expect(screen.getByText('4 requests')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Rules hit' })).toBeTruthy();

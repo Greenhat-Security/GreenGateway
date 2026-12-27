@@ -120,7 +120,7 @@ export function McpClientsView() {
       <section className="panel logs-panel mcp-clients-panel" aria-labelledby="mcp-clients-heading">
         <div className="section-heading logs-heading">
           <div>
-            <h2 id="mcp-clients-heading">MCP client configuration</h2>
+            <h2 id="mcp-clients-heading">MCP clients</h2>
           </div>
         </div>
 
@@ -160,7 +160,7 @@ export function McpClientsView() {
 
             <fieldset className="rule-fieldset">
               <legend>Client</legend>
-              <div className="rule-check-grid">
+              <div className="rule-check-grid two-column">
                 {MCP_CLIENTS.map((candidate) => (
                   <label className="rule-check-row" key={candidate}>
                     <input

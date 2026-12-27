@@ -297,7 +297,7 @@ export function ShadowReviewView() {
       >
         <div className="section-heading logs-heading">
           <div>
-            <h2 id="shadow-review-heading">Shadow review queue</h2>
+            <h2 id="shadow-review-heading">Shadow review</h2>
           </div>
           <span className="result-count">{resultCount}</span>
         </div>

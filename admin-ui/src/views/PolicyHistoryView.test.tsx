@@ -389,7 +389,7 @@ describe('PolicyHistoryView', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm rollback' }));
 
     expect(
-      await screen.findByText('Policy changed since this page loaded — refresh and retry.'),
+      await screen.findByText('Policy changed since this page loaded; refresh and retry.'),
     ).toBeTruthy();
   });
 
