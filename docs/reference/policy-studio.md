@@ -24,9 +24,9 @@ Use **Change condition structure** to wrap a matcher in `all`, `any` or `not`. A
 
 The rule builder's **Rule logic** section shows a plain-language summary and the rule's **Rule JSON**: its matcher, principal, action, dispatch binding and condition as policy JSON, with members sorted by name and any condition tree in full. It does not show the rule's ID or enabled state. The **Deprecated policy expression** beneath it (`request.method in [...]`, `principal.roles contains ...`) is pseudo-syntax the browser generates for display only.
 
-The gateway never parses or accepts it, and nothing should be built on it. The deprecated label is advance notice. [ADR-0004](../adr/0004-policy-studio-authority-and-evidence.md) rollout step 8 reads: "Deprecate the legacy per-rule preview and browser-generated pseudo-expression only after compatible server-backed replacements ship and a documented migration window passes." Issue #243 accepts canonical structured JSON as a replacement, but the Rule JSON is not server-backed: the browser builds it from the editor's form and sorts its members itself. So the ADR condition is not met yet, the migration window has not started, and the expression stays.
+The gateway never parses or accepts it, and nothing should be built on it. The deprecated label is advance notice. [ADR-0004](../adr/0004-policy-studio-authority-and-evidence.md) rollout step 8 reads: "Deprecate the legacy per-rule preview and browser-generated pseudo-expression only after compatible server-backed replacements ship and a documented migration window passes." Canonical structured JSON is accepted as a replacement, but the Rule JSON is not server-backed: the browser builds it from the editor's form and sorts its members itself. So the ADR condition is not met yet, the migration window has not started, and the expression stays.
 
-The window's start, length and removal release are still open under issue #243 and will be announced in the changelog before any removal.
+The window's start, length and removal release are still open and will be announced in the changelog before any removal.
 
 ## Publishing
 
@@ -88,7 +88,7 @@ For an analysis of the live policy, while the live revision on screen is the one
 
 The analysis is then stale: an applied edit changes the draft text it analyzed, and a started draft becomes the candidate the workbench judges, and the draft is validated, simulated, tested and published through the ordinary review. Cases, results and jobs stay in page memory, never in browser storage or URLs, and leaving the Studio with cases asks for confirmation. Simulations, test runs and replay jobs do not make the UI re-read admin permissions.
 
-What the Studio keeps, shows and leaves out is in [Policy Studio privacy](../policy-studio-privacy.md), moving to policy v1 or mapped roles and back is in the [policy migration guide](../policy-migration.md), what is enforced against each threat in ADR-0004 is in the [threat summary](../policy-studio-threats.md), and which tests check each of issue #243's required verifications is in the [verification ledger](../testing/issue-243-verification.md).
+What the Studio keeps, shows and leaves out is in [Policy Studio privacy](../policy-studio-privacy.md), moving to policy v1 or mapped roles and back is in the [policy migration guide](../policy-migration.md), what is enforced against each threat in ADR-0004 is in the [threat summary](../policy-studio-threats.md), and which tests check each required verification is in the [verification ledger](../testing/issue-243-verification.md).
 
 ## Suggestions
 

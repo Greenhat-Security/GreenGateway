@@ -47,10 +47,9 @@ its image.
 ## Verified image
 
 Both examples pin the promoted image from revision
-`39285b74743cc8b6f3a46963de9b3b1a9974d45d`, the code of 2.0.0-rc.5 up to
-#1064, with OCI index digest
-`sha256:a6e2eaa12c779bd861ec4df82df133e530fb58b73d9460e6a2d93b171b3f17b3`.
-Its [CI and promotion](https://github.com/Greenhat-Security/GreenGateway/actions/runs/52129930971)
+`0fad74f51bad42811efc587ee6e2971f1427d046`, the release 2.0.0, with OCI index digest
+`sha256:e721c6099a42af3ee059447e216f02e988f71d4979ccd7149e5b6030371c9995`.
+Its [CI and promotion](https://github.com/Greenhat-Security/GreenGateway/actions/runs/52152827691)
 passed before this pin was advanced, and that run's promotion records the digest.
 The published runtime platform is `linux/amd64`; node selectors keep these
 workloads on compatible nodes. A release cannot pin its own image, so check for a

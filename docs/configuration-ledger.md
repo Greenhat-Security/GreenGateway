@@ -178,8 +178,8 @@ reordering any revision changes every later hash.
   source digest; the target must be an earlier revision, not the head.
 - **Activate** records that a gateway compiled the desired revision, and only
   that one.
-- **Bounds.** At most 1,024 revisions (`ledger.full` beyond that; pruning is a
-  later slice and will never remove the desired or active revision) and pages
+- **Bounds.** At most 1,024 revisions (`ledger.full` beyond that; there is no
+  pruning yet) and pages
   of at most 100 revisions, newest first.
 
 ## Verification

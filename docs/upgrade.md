@@ -75,8 +75,8 @@ The audit events recorded after the upgrade are in the folder that ends in `-fai
 
 **Check these too:**
 
-- **Shadow rules.** In 1.0.1 a shadow rule let a request through. Now it only records. See [the next section](#shadow-rules-after-200-rc3).
-- **Deny rules** cover a path [with and without its final slash](#deny-rules-and-final-slashes-after-200-rc4).
+- **Shadow rules.** In 1.0.1 a shadow rule let a request through. Now it only records. See [the next section](#shadow-rules-only-record).
+- **Deny rules** cover a path [with and without its final slash](#deny-rules-and-final-slashes).
 - **Your admin roles.** Many admin pages are new, and a policy that denies by default refuses them until a route allows them. [`dev/policy.json`](../dev/policy.json) lists the routes.
 - **The development signing key** that came with 1.0.1 is refused. If you copied it, every request gets `503` until you use a provider with a key of its own.
 - **The container has no shell.** Replace health checks that run `sh` or `curl` inside it. The image has its own.
@@ -85,15 +85,19 @@ To go back, restore the copy you made and run 1.0.1 again. Its user must own the
 
 A gateway older than 1.0.1 was not tested.
 
-## Shadow rules after 2.0.0-rc.3
+<a id="shadow-rules-after-200-rc3"></a>
 
-In 2.0.0-rc.3 and earlier, a shadow rule let through every request it matched first, even one that a route, a later deny rule or the default would refuse. From 2.0.0-rc.4 on, it only records, so those requests are refused.
+## Shadow rules only record
+
+Before 2.0.0, a shadow rule let through every request it matched first, even one that a route, a later deny rule or the default would refuse. Now it only records, so those requests are refused. (This changed in 2.0.0-rc.4.)
 
 Before you upgrade, look at each shadow rule on the **Rules** page. If callers depend on the traffic it matches, make sure a route or an `allow` rule lets them in. In a cluster, replicas on the old and the new version answer such a request differently until all of them are upgraded.
 
-## Deny rules and final slashes after 2.0.0-rc.4
+<a id="deny-rules-and-final-slashes-after-200-rc4"></a>
 
-In 2.0.0-rc.4 and earlier, a deny rule for `/orders` did not cover `/orders/`. From 2.0.0-rc.5 on, it covers both, whichever of the two the rule names. Shadow rules do the same, so **Shadow review** can list more requests. Allow rules and routes don't change.
+## Deny rules and final slashes
+
+Before 2.0.0, a deny rule for `/orders` did not cover `/orders/`. Now it covers both, whichever of the two the rule names. (This changed in 2.0.0-rc.5.) Shadow rules do the same, so **Shadow review** can list more requests. Allow rules and routes don't change.
 
 Before you upgrade, look for a deny rule on a path whose other spelling your callers need. Put an allow rule for that spelling before it. In a cluster, replicas on the old and the new version answer such a request differently until all of them are upgraded.
 

@@ -315,7 +315,7 @@ If-Match: "sha256:..."            (replacing the stored one)
 | `404` | -- | No policy is configured. |
 | `404` | `policy_tests_not_found` | No suite is stored (`GET`). |
 | `408` | `policy_tests_request_timeout` | The body did not arrive within five seconds. |
-| `409` | `authority_evidence_unsupported` | `AUTHORITY_EVIDENCE_DURABILITY=required` in standalone mode, which records no evidence of the write beyond the version row ([authority evidence](authority-evidence.md)). Nothing was written. Until #242 evidences configuration activation, a gateway in that mode refuses to start, so it answers nothing. |
+| `409` | `authority_evidence_unsupported` | `AUTHORITY_EVIDENCE_DURABILITY=required` in standalone mode, which records no evidence of the write beyond the version row ([authority evidence](authority-evidence.md)). Nothing was written. Until configuration activation has evidence of its own, a gateway in that mode refuses to start, so it answers nothing. |
 | `412` | `policy_tests_etag_mismatch` | `If-Match` does not name the stored suite (or none is stored). |
 | `412` | `policy_tests_exist` | `If-None-Match: *`, and a suite is already stored. |
 | `413` | -- | The body exceeds `MAX_BODY_SIZE` or 2 MiB, whichever is lower. |
@@ -717,7 +717,7 @@ Not part of this slice, and not to be inferred from it:
   to this endpoint and reports the gateway's run, as JSON or the gateway's
   own JUnit report; it does not run cases itself.
 
-The admin UI's Policy Studio has a Test view over this API (#243 item 18).
+The admin UI's Policy Studio has a Test view over this API.
 It edits the cases in page memory, runs them against the live policy under
 `If-Match` or against the open draft's text as a candidate, and never shows an
 incomplete or refused case as a pass. It reads the stored suite, loads it
