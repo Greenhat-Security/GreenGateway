@@ -11,10 +11,10 @@ A Cloudflare Worker deployment keeps no durable local state, so there is
 nothing to back up or restore there: redeploy from the bundle or environment
 in version control.
 
-**Status: alpha.** `ggctl backup create`, `verify` and `restore` work today on
-a state directory. No gateway starts from a state directory yet: the bundle and
-ledger startup modes (`GATEWAY_CONFIG_SOURCE`) are later #242 slices, and step 7
-below applies once they land.
+**Status: alpha.** `ggctl backup create`, `verify` and `restore` work on the
+state directory of a gateway that starts from a
+[bundle](../configuration-bundles.md#starting-from-a-bundle) or a
+[ledger](../configuration-ledger.md#starting-from-the-ledger).
 
 **The rule: a standalone deployment is its state directory, its bundle, its
 Connections key files and its bootstrap secrets. A backup holds only the first.**
@@ -144,8 +144,8 @@ present beside the stores; leave it there.
 
 ### 7. Start the gateway and confirm the restore was recorded
 
-Once a gateway starts from a state directory (bundle or ledger mode), its first
-start records the restore as the audit event `config.restore_detected`, with the
+Start the gateway in the mode it had before, bundle or ledger. Its first start
+records the restore as the audit event `config.restore_detected`, with the
 restore ID, the backup's creation time and the restored stores, and then removes
 `restore-marker.json`. Query the audit log for the event and check its
 `restore_id` against step 4. A start that cannot record the event durably, or

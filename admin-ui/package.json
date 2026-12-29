@@ -16,7 +16,7 @@
   "dependencies": {
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.7"
+    "react-router-dom": "^7.18.8"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
@@ -27,8 +27,8 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "jsdom": "^31.3.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
   "engines": {

@@ -16,11 +16,14 @@
 </p>
 
 <p align="center">
+  <b>GreenGateway 2.0 is here.</b> <a href="docs/whats-new.md">See what is new</a> or <a href="docs/upgrade.md">upgrade from 1.0.1</a>.
+</p>
+
+<p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/protect-an-api.md">Protect your API</a> ·
   <a href="docs/README.md">Documentation</a> ·
-  <a href="https://greenhatsec.com/green-gateway/wiki">Wiki</a> ·
-  <a href="https://github.com/Greenhat-Security/GreenGateway/issues">Issues</a>
+  <a href="https://github.com/Greenhat-Security/GreenGateway/discussions">Discussions</a>
 </p>
 
 GreenGateway decides **who may call what**. It is not a web application firewall: it does not look for attacks such as SQL injection inside requests. Keep yours in front of it.
@@ -124,12 +127,13 @@ The optional command-line tool, [`ggctl`](docs/ggctl.md), checks, compares and r
 
 ## Project status
 
-**2.0.0 is the newest release, and the only one that gets fixes.** The [support policy](SUPPORT.md) says what is supported, and the [security policy](SECURITY.md#how-fast-we-fix) how fast we aim to fix a vulnerability. There is no paid support or SLA.
+**GreenGateway 2.0.0 is generally available.** Only the newest release gets fixes. The [support policy](SUPPORT.md) says what is supported, and the [security policy](SECURITY.md#how-fast-we-fix) how fast we aim to fix a vulnerability. There is no paid support or SLA.
 
-- **This page describes `main`,** which can be ahead of the release. See [what is new in 2.0.0](docs/whats-new.md).
-- **Coming from 1.0.1 or a release candidate?** Follow the [upgrade guide](docs/upgrade.md). Those versions get no fixes.
+- **Coming from an older version?** Follow the [upgrade guide](docs/upgrade.md).
+- **This page describes `main`,** which can be ahead of the newest [release](https://github.com/Greenhat-Security/GreenGateway/releases).
 - **Start beside your existing controls.** Use shadow mode and your own traffic before you rely on the gateway. The [security guide](docs/security-guide.md) has a checklist.
 - **No outside review yet.** The project reviewed the code against OWASP ASVS, but no independent security firm has tested it.
+- **What comes next** is in the [roadmap](https://github.com/Greenhat-Security/GreenGateway/issues/1084).
 - A page that says "alpha" at the top describes a part whose format may still change.
 
 ## Contributing

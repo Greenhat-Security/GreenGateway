@@ -24,8 +24,8 @@ body:
   - type: input
     id: parent
     attributes:
-      label: Parent issue or phase
-      description: Which parent issue, roadmap phase, or larger effort does this belong to?
-      placeholder: "Example: Part of #1, Phase 0"
+      label: Parent issue
+      description: Which issue or roadmap item (#1084) does this belong to?
+      placeholder: "Example: Part of #1084"
     validations:
       required: true

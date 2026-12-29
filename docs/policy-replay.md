@@ -886,7 +886,7 @@ that ran on any replica.
 
 ### In the admin UI
 
-The Policy Studio's Impact view (#243 slice 18) starts jobs over the live
+The Policy Studio's Impact view starts jobs over the live
 policy or the open draft's text, polls them, cancels or discards them, and
 shows the records by classification and the decisions per lane. The comparison
 table shows how HTTP and tool decisions change between the job's pinned base

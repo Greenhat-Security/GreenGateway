@@ -59,8 +59,8 @@ The gateway keeps the whole path, so `/orders/42` reaches `https://orders.intern
 | `retry` | [Try again](#retries) on another server. Only for `GET`, `HEAD` and `OPTIONS` | Yes |
 | `circuit_breaker` | [Pause a failing server](#circuit-breaker) | Yes |
 | `websocket`, `grpc` | [WebSocket](#websocket) and [gRPC](#grpc) | Yes |
-| `forward_cookie_session` | [Pass the browser session on](../deployment/greenpm-session-transition.md) to one trusted application | |
-| `body_limit_profile` | Larger limits built for [one application](../deployment/greenpm-research-evidence.md#the-body-limit-profile). Leave it unset | |
+| `forward_cookie_session` | [Pass the browser session on](#passing-the-browser-session-on) to one trusted application | |
+| `body_limit_profile` | Larger limits built into the gateway for one application. Leave it unset | |
 
 The rest of this page gives the exact rules, limits and defaults.
 
@@ -94,7 +94,7 @@ When both active work and queue capacity are exhausted, or a queued request time
 
 ## Health checks
 
-`health_check` enables endpoint-specific active and passive health tracking for a route. Endpoints begin in `unknown` and are used from their first successful active check. (In 2.0.0-rc.3 and earlier they need `healthy_threshold` successes first, so with the defaults a route answers `503` for about ten seconds after a start.) An endpoint remains eligible until it reaches `unhealthy_threshold`. If no endpoint is eligible, the route returns the sanitized `503 Service Unavailable` response without attempting a different logical route. The active-check fields and bounds are:
+`health_check` enables endpoint-specific active and passive health tracking for a route. Endpoints begin in `unknown` and are used from their first successful active check. An endpoint remains eligible until it reaches `unhealthy_threshold`. If no endpoint is eligible, the route returns the sanitized `503 Service Unavailable` response without attempting a different logical route. The active-check fields and bounds are:
 
 - `method`: `GET` (default) or `HEAD`.
 - `path`: safe absolute path without a query or fragment, default `/`, maximum 1024 bytes.
@@ -232,10 +232,32 @@ Route entries may also set these optional per-upstream fields:
 - `connect_timeout_ms`: TCP/TLS connection timeout for this route, in milliseconds. When unset, the route inherits `UPSTREAM_CONNECT_TIMEOUT_MS` if configured, otherwise `EGRESS_CONNECT_TIMEOUT_MS`.
 - `add_request_headers`: object mapping header names to values added to requests sent to this route's upstream after the gateway strips hop-by-hop headers, removes `x-request-id`, and sets gateway-controlled client-IP forwarding headers.
 - `strip_request_headers`: array of request header names removed before sending to this route's upstream after the gateway strips hop-by-hop headers, removes `x-request-id`, and sets gateway-controlled client-IP forwarding headers.
-- `forward_cookie_session`: defaults to `false`. An explicit browser-session transition for a trusted, single HTTPS `upstream_url`; see [the session-delegation contract](../deployment/greenpm-session-transition.md). Requires an explicit route ID, non-root path prefix, enforced authentication and CSRF. Pools, Connections, streaming, health checks, retries and credential/identity header overrides are rejected. This is not bearer-token or agent delegation.
+- `forward_cookie_session`: defaults to `false`. An explicit browser-session transition for a trusted, single HTTPS `upstream_url`; see [Passing the browser session on](#passing-the-browser-session-on). Requires an explicit route ID, non-root path prefix, enforced authentication and CSRF. Pools, Connections, streaming, health checks, retries and credential/identity header overrides are rejected. This is not bearer-token or agent delegation.
 - `tls_ca_bundle_path`: filesystem path to a PEM CA bundle whose certificates are added to this route's TLS trust store.
 - `client_identity_pem_path`: pooled-endpoint-only filesystem path to a mounted PEM file containing the client certificate chain and exactly one matching private key.
 - `openapi_spec_path`: filesystem path to a local OpenAPI 3.x JSON or YAML document for this upstream route's schema coverage.
+
+## Passing the browser session on
+
+By default the gateway removes a caller's cookies before it calls your API. `"forward_cookie_session": true` lets one trusted API receive the browser session that the gateway has just checked, so that the API can check it again itself:
+
+```json
+{ "id": "projects", "path_prefix": "/api/projects", "upstream_url": "https://projects.example.com", "forward_cookie_session": true }
+```
+
+**What the API receives.** The one session cookie that an [authentication provider](auth-providers.md) of type `cookie_session` accepted, and at most one CSRF cookie. Every other cookie is dropped. A request that mixes a session cookie with an `Authorization` header, sends a cookie twice or uses a bearer or service token does not qualify. Neither does a session of the admin UI.
+
+**What the gateway needs, or it does not start:**
+
+- [`AUTH_ENABLED`](../configuration.md#auth_enabled) on, with [`AUTH_MODE`](../configuration.md#auth_mode) set to `required`
+- [`CSRF_ENABLED`](../configuration.md#csrf_enabled) on, with a CSRF cookie name that differs from the session cookie's
+- a route with an `id`, a `path_prefix` other than `/`, and one `https` `upstream_url`. Connections, pools, streaming, WebSocket, gRPC, retries and health checks can't be combined with it
+
+`POST`, `PUT`, `PATCH` and `DELETE` need a CSRF header that matches the CSRF cookie. The gateway does not follow redirects on such a route and refuses an answer that is one. If your API uses another name for the CSRF cookie, set `upstream_csrf_cookie_name`.
+
+Each decision is recorded as `upstream.cookie_session_delegation`, never with the session or the CSRF token.
+
+**Your API must still check** the session, the CSRF token and what the user may do. The gateway passes the session on; it does not vouch for access to a record.
 
 ## Paths with encoded characters
 

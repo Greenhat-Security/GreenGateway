@@ -1,10 +1,10 @@
 # Keeping a configuration bundle in Git
 
-**Status: alpha.** This page describes how to keep a [configuration bundle](configuration-bundles.md) in a Git repository and check every change to it offline in CI with [`ggctl`](ggctl.md), using only the commands `ggctl` has today. It is part of issue #242 and follows [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md). It covers authoring, review and drift checks; it does not cover [planning and applying](ggctl.md#plan-apply-and-rollback) a change to a running gateway or [rendering deployment files](ggctl.md#deploy-render).
+**Status: alpha.** This page describes how to keep a [configuration bundle](configuration-bundles.md) in a Git repository and check every change to it offline in CI with [`ggctl`](ggctl.md), using only the commands `ggctl` has today. It follows [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md). It covers authoring, review and drift checks; it does not cover [planning and applying](ggctl.md#plan-apply-and-rollback) a change to a running gateway or [rendering deployment files](ggctl.md#deploy-render).
 
 ## What the gateway does and does not do
 
-The gateway never pulls from Git. It has no Git client, no repository polling and no webhook receiver, and `ggctl` runs no Git command. These are [non-goals of ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md#non-goals), and #242 describes GitOps for this project as deterministic local validation, diff and exit codes that CI can act on.
+The gateway never pulls from Git. It has no Git client, no repository polling and no webhook receiver, and `ggctl` runs no Git command. These are [non-goals of ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md#non-goals), and GitOps here means deterministic local validation, diff and exit codes that CI can act on.
 
 Git, review and delivery belong to your own tools: your repository host, your CI system and whatever delivers files to the host that runs the gateway. `ggctl` checks what they hold, offline, and reports through its exit code and a [JSON or SARIF report](ggctl.md#output-contract).
 

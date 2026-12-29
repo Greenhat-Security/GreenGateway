@@ -16,7 +16,7 @@ integrity and read without extracting or executing their contents.
 | Package | Projects | Published lifecycle behavior | Decision |
 | --- | --- | --- | --- |
 | esbuild 0.28.2 | root | `postinstall: node install.js`; selects a platform binary, may rewrite its launcher, validates the version, and can invoke npm or fetch a fallback binary | Deny; use the locked platform optional dependency |
-| workerd 1.20261216.1 | root | `postinstall: node install.js`; selects and validates the native binary, optimizes its launcher, and can fetch a fallback binary | Deny; use the locked platform optional dependency |
+| workerd 1.20261217.1 | root | `postinstall: node install.js`; selects and validates the native binary, optimizes its launcher, and can fetch a fallback binary | Deny; use the locked platform optional dependency |
 | fsevents 2.3.3 | root, admin-ui | Lockfile flags install scripts, but the published archive has no install hook or `binding.gyp`; explicit build/prepublish scripts compile the Darwin addon | Deny conservatively; optional Darwin-only watcher |
 
 Esbuild is locked only by the root package since Vite 8 replaced it with
@@ -116,7 +116,7 @@ and Vite `8.3.4` or later, past the dev-server fixes for
 [GHSA-9jrq-w75r-8gcw](https://github.com/advisories/GHSA-9jrq-w75r-8gcw).
 These updates do not require dependency install hooks.
 
-The root package overrides `miniflare@5.20261216.0`'s ws dependency to
+The root package overrides `miniflare@5.20261217.1`'s ws dependency to
 `8.23.1`, past `8.23.0`, the first patched 8.x release for
 [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
 (unbounded automatic pong responses). The Miniflare of every Wrangler release
@@ -130,9 +130,9 @@ Miniflare drops it, and `npm audit` reports the advisory again if that
 Miniflare pins an affected ws. Remove it once the Miniflare that Wrangler
 brings depends on ws `8.23.0` or later itself and clean installs, audits and
 the local runtime smoke check (`wrangler dev` starts and serves requests) pass.
-Miniflare `5.20261216.0` (Wrangler 4.176.0) also depends on ws `8.23.1` itself,
+Miniflare `5.20261217.1` (Wrangler 4.177.0) also depends on ws `8.23.1` itself,
 so it meets the first condition; the override stays until the smoke check has
-passed with it. With containers disabled, `wrangler dev` 4.176.0 starts and runs
+passed with it. With containers disabled, `wrangler dev` 4.177.0 starts and runs
 the Worker, but the Worker answers from its container, so the check needs a
 Docker daemon. ws `8.23.1` has no install hooks.
 

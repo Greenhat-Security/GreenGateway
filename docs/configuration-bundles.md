@@ -15,7 +15,7 @@ shows how to keep a bundle in a repository and check each change offline in CI.
 
 The design this follows is
 [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md) (setup, operator
-CLI, and configuration bundles), which is still **Proposed**: where this page
+CLI, and configuration bundles). Where this page
 and the ADR differ, this page describes what the reader does today.
 
 ## Starting from a bundle
@@ -1000,7 +1000,7 @@ values, so they are not repeated.
 The production validators are the validating parses the gateway's policy and
 tools loaders run in environment mode, and they live in the shared
 `gateway-config` library with the reader (`gateway_config::rbac` and
-`gateway_config::tools`; issue #242). The reader takes them from its caller as
+`gateway_config::tools`). The reader takes them from its caller as
 `ResourceValidators`, and the gateway and every `ggctl` command pass the same
 `ProductionValidators`, so a bundle `ggctl validate` accepts is one the gateway's
 loaders accept.

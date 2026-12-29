@@ -4,7 +4,7 @@ The admin routes that create, test and refresh [managed Connections](../connecti
 
 ## What each change records
 
-Every committed Connection create, replace, and delete, and every committed encrypted-local-secret create, rotate, delete, and non-empty re-encryption batch, also writes one append-only change-evidence row in the same SQLite transaction (issue #425, connection-schema migration 12): `connection_change_evidence` or `connection_local_secret_change_evidence`.
+Every committed Connection create, replace, and delete, and every committed encrypted-local-secret create, rotate, delete, and non-empty re-encryption batch, also writes one append-only change-evidence row in the same SQLite transaction (connection-schema migration 12): `connection_change_evidence` or `connection_local_secret_change_evidence`.
 
 A row holds the acting principal -- its subject, actor kind (`principal` or `service_token`), auth mode and, when it has one, canonical issuer; the maintenance command records `operator:connection-secrets-reencrypt` as a `system` actor with no issuer -- the action (`connection.create`, `connection.replace`, `credential.binding_change`, `connection.delete`, `secret.create`, `secret.rotate`, `secret.delete`, or `secret.reencrypt`), generated event and operation IDs, the Connection ID or local-secret ID, the revision before and after on the action's axis, and the change's commit time; a replacement that changes credential authority adds a `credential.binding_change` row under the same operation ID, and a re-encryption batch records only how many envelopes it rewrote.
 
