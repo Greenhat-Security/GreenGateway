@@ -21,7 +21,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   to one trusted API (`forward_cookie_session`).
 - The README and contributor pages point to the roadmap after 2.0 (#1084).
 - Removed two pages about one private application, four old planning files and a
-  set of old preview images. The traffic overview page is now a section of
+  set of old preview images and demo recordings. The traffic overview page is now a section of
   `docs/reference/traffic-api.md`.
 
 ## [2.0.0] - 2026-12-27

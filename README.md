@@ -23,7 +23,6 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/protect-an-api.md">Protect your API</a> ·
   <a href="docs/README.md">Documentation</a> ·
-  <a href="https://greenhatsec.com/green-gateway/wiki">Wiki</a> ·
   <a href="https://github.com/Greenhat-Security/GreenGateway/discussions">Discussions</a>
 </p>
 
