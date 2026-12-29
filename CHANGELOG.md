@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- Take the open Dependabot updates, each with the policy record it needs: `jsonschema` 0.67.0 (#1073), `libc` 0.2.192 (#1078), `tokio-postgres` 0.7.19 (#1075), `tracing` 0.1.45 (#1079) and `uuid` 1.30.0 (#1077) in the workspace, `typescript` 7.1.2 (#1074, #1083), `vite` 8.4.6 (#1082) and `react-router-dom` 7.18.8 (#1081) for the admin UI and the Worker, Wrangler 4.177.0 (#1080) and `@cloudflare/workers-types` (#1076) for the Worker, a rebuilt Rust 1.100.1 image (#1071) and `taiki-e/install-action` 2.91.8 in CI (#1072).
+
 ## [2.0.0] - 2026-12-27
 
 The first stable release of the 2.0 line. Since 2.0.0-rc.5 it adds one fix, below, the version number and documentation. The sections of the five release candidates below list every change since 1.0.1, and [what's new in 2.0.0](docs/whats-new.md) has the short version. All of this is part of #44.

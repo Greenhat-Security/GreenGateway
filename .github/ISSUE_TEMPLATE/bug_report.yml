@@ -54,7 +54,7 @@ body:
     id: greengateway-version
     attributes:
       label: GreenGateway version or commit
-      placeholder: "Example: v0.1.0, main@abc1234, or commit abc1234"
+      placeholder: "Example: v2.0.0, main@abc1234, or commit abc1234"
     validations:
       required: true
   - type: textarea
