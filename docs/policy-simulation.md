@@ -651,10 +651,9 @@ Not part of this slice, and not to be inferred from it:
 - Refusing a stale result: `resource_freshness` is reported, never refused.
   This endpoint does not read `X-GreenGateway-Resource-Snapshot`; only policy
   writes do.
-- A draft's own resource snapshot pin, which is #243 item 9.
+- A draft's own resource snapshot pin.
 
-The admin UI's Policy Studio has a Simulate view over this API (#243 slice
-18): it simulates the open draft's text, unsaved edits included, or the live
+The admin UI's Policy Studio has a Simulate view over this API: it simulates the open draft's text, unsaved edits included, or the live
 policy, and shows each answer's logical decision, enforcement and effective
 action as separate steps. See the
 [Policy Studio workbench](reference/policy-studio.md#workbench).

@@ -15,13 +15,13 @@ duplicate it — it holds only what AGENTS.md does not cover.
 
 GreenGateway is an open-source (**Apache-2.0**), self-hosted security gateway for APIs, MCP
 servers, and AI-agent traffic, written in Rust (axum). Version **2.0.0** is generally available, and `SUPPORT.md` says what is supported.
-Much of the roadmap has landed: `gateway/src/middleware/`
+The roadmap to 2.0 has landed: `gateway/src/middleware/`
 already ships `auth.rs`, `bearer.rs`, `rbac.rs`, `decision.rs`, `observation.rs`, `csrf.rs`,
 `headers.rs`, `rate_limit.rs` and `validate.rs`, and `gateway/src/` carries the full `admin_*`
-control-plane surface. Check the tree before assuming a capability is still roadmap.
+control-plane surface. Check the tree before assuming a capability is missing.
 
-Work is tracked in GitHub issues; the pinned roadmap is **issue #44**. One checklist item per
-PR, and the description says `Part of #N`.
+Work is tracked in GitHub issues; the roadmap after 2.0 is **issue #1084**, and #44, now closed,
+covers the phases before it. One checklist item per PR, and the description says `Part of #N`.
 
 ## Workspace shape
 
@@ -36,7 +36,7 @@ Design decisions live in `docs/adr/` — twelve ADRs, not two. `0001` (HTTP upst
 `0002` (single-tenant per deployment) still bound the scope; `0003`–`0007` cover the admin-UI
 stack, Policy Studio authority and evidence, the production proxy data plane, first-class
 connections and credentials, and shared state / HA modes with the PostgreSQL trust boundary.
-`0008` covers setup, `ggctl` and configuration bundles (issue #242); the guides, not the ADR,
+`0008` covers setup, `ggctl` and configuration bundles; the guides, not the ADR,
 say what has shipped. `0009` covers shared admin sessions in cluster mode, `0010` secret files
 from the environment, `0011` the optional tamper-evident audit log of a single gateway, and `0012` percent-encoded request paths as an option per route. Read them before proposing a design; new scope of that shape needs a new ADR.
 

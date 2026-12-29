@@ -55,4 +55,4 @@ Find the page for what you are doing. If you are new, start with [Protect your A
 
 ## For contributors and reviewers
 
-[Cluster test evidence](cluster-evidence.md) · [required test evidence in CI](test-evidence.md) · [dependency controls](dependency-controls.md) · [Rust dependency policy](cargo-dependency-policy.md) · [npm lifecycle scripts](npm-lifecycle-policy.md) · [GreenPM evidence](greenpm-research-evidence.md) · [GreenPM sessions](greenpm-session-transition.md)
+[Cluster test evidence](cluster-evidence.md) · [required test evidence in CI](test-evidence.md) · [dependency controls](dependency-controls.md) · [Rust dependency policy](cargo-dependency-policy.md) · [npm lifecycle scripts](npm-lifecycle-policy.md)

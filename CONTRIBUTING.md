@@ -55,11 +55,9 @@ locator file.
 
 Project work is tracked in GitHub issues. Each feature area has an issue, and each checklist item in that issue is intended to be sized as one pull request.
 
-Start with the pinned roadmap:
+Start with the [roadmap after 2.0](https://github.com/Greenhat-Security/GreenGateway/issues/1084). For an idea that has no issue yet, ask in [Discussions](https://github.com/Greenhat-Security/GreenGateway/discussions) first. The [first roadmap](https://github.com/Greenhat-Security/GreenGateway/issues/44) is finished.
 
-https://github.com/Greenhat-Security/GreenGateway/issues/44
-
-When picking up work, choose a checklist item from the relevant issue and keep the pull request focused on that item.
+When an issue has a checklist, choose one item and keep the pull request focused on that item.
 
 ## Pull Request Conventions
 

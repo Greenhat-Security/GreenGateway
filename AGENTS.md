@@ -14,7 +14,7 @@ GreenGateway is an open-source, self-hosted universal MCP and API gateway writte
 
 Version 2.0 is released, and code lands incrementally according to the project roadmap.
 
-The Cargo workspace has three packages: `gateway`, the gateway binary; `ggctl`, the operator CLI binary; and `gateway-config`, the library of configuration contracts the two share (issue #242, ADR-0008). Beside them, `admin-ui/` is the React front end that `gateway` builds and embeds. The gateway's concerns, such as middleware and hardening, authentication, RBAC and policy enforcement, egress firewalling, audit, Connections, tools and MCP, are modules of the one `gateway` crate rather than separate library crates. [docs/architecture.md](docs/architecture.md) describes the request lifecycle and which module owns each concern, and [docs/architecture/application-modules.md](docs/architecture/application-modules.md) maps the application modules `gateway/src/main.rs` declares and where their tests live.
+The Cargo workspace has three packages: `gateway`, the gateway binary; `ggctl`, the operator CLI binary; and `gateway-config`, the library of configuration contracts the two share (ADR-0008). Beside them, `admin-ui/` is the React front end that `gateway` builds and embeds. The gateway's concerns, such as middleware and hardening, authentication, RBAC and policy enforcement, egress firewalling, audit, Connections, tools and MCP, are modules of the one `gateway` crate rather than separate library crates. [docs/architecture.md](docs/architecture.md) describes the request lifecycle and which module owns each concern, and [docs/architecture/application-modules.md](docs/architecture/application-modules.md) maps the application modules `gateway/src/main.rs` declares and where their tests live.
 
 Prefer `git log`, open issues, and open pull requests over this document for structural details. `AGENTS.md` is orientation, not a source of truth, and it may lag reality until it is updated alongside each landing change.
 
@@ -63,7 +63,7 @@ These are standing rules for future Rust code in this repository:
 
 Work is tracked as GitHub issues, one per feature area. Each checklist item within an issue is intended to be sized as one pull request.
 
-Use the pinned roadmap in issue #44 for the full 7-phase plan. Pull request descriptions should include `Part of #N`, where `#N` is the issue being advanced.
+What comes next is in the [roadmap after 2.0](https://github.com/Greenhat-Security/GreenGateway/issues/1084). Suggest something new in [Discussions](https://github.com/Greenhat-Security/GreenGateway/discussions). Pull request descriptions should include `Part of #N`, where `#N` is the issue being advanced.
 
 ## Guardrails For AI Agents
 
@@ -74,5 +74,5 @@ Use the pinned roadmap in issue #44 for the full 7-phase plan. Pull request desc
 ## Where To Look Next
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) for contribution process and pull request expectations.
-- Issue #44 for the pinned roadmap and full project scope.
+- [Issue 1084](https://github.com/Greenhat-Security/GreenGateway/issues/1084) for the roadmap after 2.0. The closed issue #44 covers the seven phases before it.
 - [docs/architecture.md](docs/architecture.md) for the request lifecycle and module ownership, and [docs/architecture/application-modules.md](docs/architecture/application-modules.md) for the application module map.

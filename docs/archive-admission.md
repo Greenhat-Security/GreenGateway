@@ -1,7 +1,7 @@
 # Archive entry admission
 
 This page is the reference for the entry admission rules in `gateway-config`
-(`gateway-config/src/archive.rs`, issue #242). They are what
+(`gateway-config/src/archive.rs`). They are what
 [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md) requires of every
 archive GreenGateway reads. The only archive the ADR defines is the
 [standalone backup](standalone-backup.md) archive, which `ggctl backup verify`

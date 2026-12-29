@@ -8,6 +8,18 @@ Signal engine: discovery signals are stored in the same SQLite file because they
 
 Additional signal detectors also run only inside the discovery aggregator on the audit writer thread. Request middleware emits the same `http.request_observed` audit event as before; detector window maintenance, signal construction, and SQLite `INSERT OR IGNORE` persistence are not performed inline in request handling. All signal detectors write through the generic `discovery_signals` table, whose `(signal_type, target_kind, target_key)` uniqueness prevents duplicate lifecycle rows for the same logical target.
 
+## The traffic overview in the admin UI
+
+The dashboard lists the upstream destinations it has seen, with their methods, their number of requests, and how many of those a current rule covers:
+
+- **With a rule:** a rule covers the whole endpoint.
+- **Routes decide:** no rule names the request, so the policy's routes or its default action decide it.
+- **Unknown:** the match is partial or mixed, or the history of where requests went is incomplete.
+
+These compare today's rules with observed traffic. They are not a record of what was decided at the time. Counts cover everything seen since discovery began, for the endpoints that are loaded: the 50 busiest first, and up to 500 with **Load more**. A request counts once, whoever made it.
+
+A destination shows as **Destination not recorded** when the gateway has no routing record for it, and as **No proxy dispatch** when the request was never sent to an upstream.
+
 ## Endpoint inventory
 
 Traffic inventory admin API: when `DISCOVERY_SQLITE_PATH` is set, `GET /v1{ADMIN_PREFIX}/traffic/endpoints` lists discovered endpoint aggregates, and `GET /v1{ADMIN_PREFIX}/traffic/endpoint` returns one endpoint detail. These read routes require a principal with the dedicated `admin:traffic:read` permission. `POST /v1{ADMIN_PREFIX}/traffic/endpoints/review` marks or clears an endpoint review flag and requires `admin:traffic:write`.
@@ -168,7 +180,7 @@ After the policy precondition and validation pass, and before anything is writte
 
 Regeneration rebinds a stale suggestion, and **Review in draft** (`.../draft`) re-checks any of them against the live policy. The answers therefore come in this order: `401`/`403`; `400` for a bad id or revision header; `503` when pending acceptances cannot be reconciled; `404`; `409 suggestion_not_open`; `409 suggestion_revision_mismatch`; the identity and routing `409`s; `428`/`412` for `If-Match`; `400` when the candidate does not validate; the generation-binding `409`; then the commit, whose own refusals (required authority evidence, the cross-resource checks and, with `POLICY_TESTS_REQUIRED`, the stored suite) write nothing either.
 
-A rule proposed from a discovery signal with `action:"deny"` is installed as `action:"shadow"`, as a review draft takes it. Accept honours no `Idempotency-Key` yet (a key is refused with `400 idempotency_key_unsupported`); a caller-key retry that returns the original result arrives with issue #425. Without one, a repeat of an acceptance that committed is answered from the suggestion's state, whatever `If-Match`, revision header or binding it carries: `409 suggestion_not_open` with the accepted row, writing nothing.
+A rule proposed from a discovery signal with `action:"deny"` is installed as `action:"shadow"`, as a review draft takes it. Accept honours no `Idempotency-Key` yet (a key is refused with `400 idempotency_key_unsupported`). Without one, a repeat of an acceptance that committed is answered from the suggestion's state, whatever `If-Match`, revision header or binding it carries: `409 suggestion_not_open` with the accepted row, writing nothing.
 
 A successful accept emits the normal `policy.changed` audit event with `diff_summary.action="rule_created"` and also emits `suggestion.lifecycle_changed` for the `accepted` transition. In cluster mode the rule, its version and history row, the security-revision advance, and the suggestion's transition are one PostgreSQL transaction, and the two audit events are emitted after it commits; see [the PostgreSQL deployment guide](../deployment/postgres.md), "Discovery lifecycle workflows".
 

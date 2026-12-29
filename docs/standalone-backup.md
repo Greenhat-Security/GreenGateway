@@ -1,8 +1,8 @@
 # Standalone backups
 
 **Status: alpha.** `ggctl backup create`, `ggctl backup verify` and `ggctl
-backup restore` (issue #242,
-[ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md)) back up, check and
+backup restore`
+([ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md)) back up, check and
 restore the stores beneath a standalone [state directory](configuration-bundles.md#the-state-directory).
 A gateway [started from a configuration bundle](configuration-bundles.md#starting-from-a-bundle)
 keeps its stores there, and records the `config.restore_detected` event on its
@@ -11,7 +11,7 @@ first start from a restored directory. A gateway in
 directory. The
 [standalone disaster-recovery runbook](deployment/standalone-disaster-recovery.md)
 puts the commands in order. PostgreSQL and cluster state is never backed up
-or restored this way: that is #241's
+or restored this way: use
 [PostgreSQL backup and point-in-time recovery](deployment/backup-and-recovery.md),
 and `ggctl` refuses a PostgreSQL dump (`backup.postgres_unsupported`). A
 Cloudflare Worker deployment has no durable local state, so durable backup and
@@ -43,7 +43,7 @@ It never holds:
 - **Plaintext tokens.** The service token store keeps each token's hash and
   prefix, never the token.
 - **Secret values or master keys.** The Connections store keeps local secrets
-  only as #240 ciphertext. The key files that decrypt them stay under
+  only encrypted. The key files that decrypt them stay under
   `CONNECTION_SECRETS_ROOT`, outside the state directory, and a backup never
   reads them. **They are a separate recovery artifact**: back them up
   separately, under their own protection, or the restored Connections store's
@@ -259,8 +259,7 @@ for the next one. A marker that is a link, not a regular file, writable by
 group or other, larger than 16 KiB or not exactly that document fails the start
 too (`restore.marker_unsafe`, `restore.marker_invalid`): something other than a
 restore changed the state directory, and nothing is served from it until an
-operator looks. Bundle mode does this today; ledger mode is a later
-#242 slice.
+operator looks. Bundle mode and ledger mode both do this.
 
 ## The manifest
 

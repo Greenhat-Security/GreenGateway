@@ -22,7 +22,7 @@ definitions remain supported during the current major release. Literal
 credential values in `UPSTREAM_ROUTES[].add_request_headers` are deprecated as
 a secret-delivery mechanism, but they are not silently removed or transformed.
 
-No removal version is assigned by issue #240. Any removal requires a future
+No removal version is set. Any removal requires a future
 major release, advance release-note notice, a supported migration path, and
 published rollback guidance. A deprecation warning is therefore a planning
 signal, not permission to delete a working legacy setting during this

@@ -1,7 +1,7 @@
 # Semantic configuration diff and risk codes
 
-**Status: alpha.** This page describes the semantic diff of issue #242 (PR 9)
-and [ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md) ("Change
+**Status: alpha.** This page describes the semantic diff of
+[ADR-0008](adr/0008-setup-cli-and-configuration-bundles.md) ("Change
 classes" and "Plan, risk acknowledgment, and conditional apply"): what it
 compares, how it classifies each change, the stable risk codes, and what it
 never shows. [`ggctl diff`](ggctl.md#diff) reports it for two bundles or two
@@ -69,7 +69,7 @@ Each field that differs is one change with:
 - `class`, how it can take effect (ADR-0008, Change classes). Every
   environment setting is read at startup, so its changes are `restart`,
   except `STATE_BACKEND` and `DEPLOYMENT_ID`, which are `cluster_operation`
-  (#241's `gateway import-standalone` and its procedure). Bundle policy and
+  (`gateway import-standalone` and its procedure). Bundle policy and
   tools content is `live`, except the policy's `egress` member, which the
   gateway applies only at startup (`restart`); the manifest and deployment
   document are `restart`, except the deployment document's state backend
@@ -215,7 +215,7 @@ a live member's is never admitted to readiness
 fingerprinted setting cannot roll through the fleet one replica at a time.
 When both configurations are in cluster mode (`STATE_BACKEND=postgres`, or
 `spec.state.backend: postgres`), such a change is `coordinated_cutover`,
-whatever it does to security. A change of mode is #241's import and keeps its
+whatever it does to security. A change of mode is an import and keeps its
 own class, `cluster_operation`, as a change of `DEPLOYMENT_ID` does; the
 other changes beside a change of mode stay `restart`, because the import
 starts a new fleet.
@@ -267,7 +267,7 @@ record of them, and anything no detector can classify, are `high`.
 | `risk.credential_binding_changed` | high | a secret reference, key, secret provider or credential binding was added or changed | TLS keys, `DATABASE_URL_FILE`, Connections settings and keyrings, pseudonym key aliases, route Connections |
 | `risk.data_exposure_increased` | medium | more request data is captured, or more deployment topology is disclosed | payload capture, `CLUSTER_STATUS_EXPOSE_HOSTNAMES`, session-cookie forwarding |
 | `risk.egress_broadened` | high | more outbound destinations or ports are allowed | `EGRESS_ALLOWED_HOSTS`, `policy.egress.hosts`, `policy.egress.ports` |
-| `risk.evidence_not_required` | high | requests or authority changes may proceed without a durable record of them | `AUDIT_DURABILITY` and `AUTHORITY_EVIDENCE_DURABILITY` moving from `required` to `best_effort` (unset `AUTHORITY_EVIDENCE_DURABILITY` is `best_effort`); returning to `required` tightens and carries no code, although a gateway under `AUTHORITY_EVIDENCE_DURABILITY=required` then refuses to start until #242 evidences configuration activation ([required-durability mode](authority-evidence.md#required-durability-mode)) |
+| `risk.evidence_not_required` | high | requests or authority changes may proceed without a durable record of them | `AUDIT_DURABILITY` and `AUTHORITY_EVIDENCE_DURABILITY` moving from `required` to `best_effort` (unset `AUTHORITY_EVIDENCE_DURABILITY` is `best_effort`); returning to `required` tightens and carries no code, although a gateway under `AUTHORITY_EVIDENCE_DURABILITY=required` then refuses to start until configuration activation has evidence of its own ([required-durability mode](authority-evidence.md#required-durability-mode)) |
 | `risk.exemptions_broadened` | high | more paths are exempt from authentication, authorization or CSRF checks | `AUTH_EXEMPT_PATHS`, `RBAC_EXEMPT_PATHS`, `CSRF_EXEMPT_PATHS` |
 | `risk.limits_loosened` | low | a size, rate, time, concurrency or validation bound was raised, removed or relaxed | request, egress, TLS, tool runtime, rate-limit and database bounds; policy rate overrides and tool timeouts |
 | `risk.listener_exposed` | high | a listener is reachable beyond loopback, or another listener was opened | `LISTEN_ADDR`, `ADMIN_LISTEN_ADDR`, `GRPC_LISTEN_ADDR` |

@@ -202,8 +202,7 @@ it, as on the replay routes. The admin capabilities endpoint lists
 `admin:policy:evidence:read` when it is held. The route-level RBAC rule for
 `POST /v1/admin/policy/evidence` should grant `admin:policy:evidence:read`
 ahead of the catch-all `admin:policy:write` rule for unsafe policy methods:
-the request that stores a run stays under `admin:policy:evidence:read`, as
-the owner ruled for #243 item 20; see `dev/policy.json`.
+the request that stores a run stays under `admin:policy:evidence:read`; see `dev/policy.json`.
 
 Fetching a stored run (`GET /v1/admin/policy/evidence/{id}`) needs the same
 two permissions, and then the permissions of each section the stored package

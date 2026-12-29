@@ -43,8 +43,6 @@ The envelope has a [JSON schema](schemas/audit_event.v0.schema.json). For the fi
 
 **Request IDs.** The gateway makes a new ID for every request, whatever the caller sends. If the caller sent its own `X-Request-Id`, that value is on the request's `http.request_observed` event as `client_request_id`. Search for it in **Logs** with **Caller's request ID**. A caller can send any value, so it proves nothing about who called.
 
-> **On 2.0.0-rc.3 and earlier, a caller can choose the request ID.** The gateway keeps the `X-Request-Id` a caller sends, so two requests can share one. Use `event_id` to tell events apart. If a proxy of yours sits in front, have it replace the header.
-
 ## Get events out
 
 | Way | Good for | How |
@@ -95,7 +93,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 | `request_id`, `client_request_id` | The gateway's ID of a request, or the ID its caller sent |
 | `source_ip` | One whole client address, not a range |
 
-A parameter the gateway does not know gets `400`. Version 2.0.0-rc.3 ignores it instead, so check the names there. Events come newest first. For the next page, send the `next_cursor` of the answer as `before_id`, with the same filters.
+A parameter the gateway does not know gets `400`. Events come newest first. For the next page, send the `next_cursor` of the answer as `before_id`, with the same filters.
 
 The caller needs `admin:audit:read`, or `admin:audit:stream` for the stream. Give the collector a role of its own with nothing else.
 
@@ -124,8 +122,6 @@ These are the events most teams use. See also [every event](reference/audit-even
 
 ## What to alert on
 
-On 2.0.0-rc.3, three of these never fire, because it does not write what they look for: a caller over its limit, access was widened, and the stored log was changed.
-
 | Alert | Rule |
 | --- | --- |
 | Token guessing | Many `auth.failure` events from one `source_ip` |
@@ -150,7 +146,7 @@ On 2.0.0-rc.3, three of these never fire, because it does not write what they lo
 
 ## Tamper-evident audit log
 
-A single gateway can show whether its stored log was changed. It is off by default, and needs 2.0.0-rc.4 or later: 2.0.0-rc.3 ignores the setting without a word. A cluster doesn't have it yet, and refuses the setting.
+A single gateway can show whether its stored log was changed. It is off by default. A cluster doesn't have it yet, and refuses the setting.
 
 It works by chaining: each stored event gets a code made with a secret key from the event and the code before it. Without the key, nobody can change, remove or insert an event and keep the codes right.
 

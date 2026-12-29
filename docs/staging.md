@@ -28,8 +28,6 @@ The [sample rules](deployment/alerts/greengateway.rules.yml) have 30 alerts. Sen
 | `GreenGatewayAuditDurabilityRefusals` | Requests get `503` because they can't be recorded | [See below](#a-503-with-audit-unavailable) |
 | `GreenGatewayAuditLoss` | Audit events were lost | Note the time, then fix the storage. [What to do](deployment/operational-alerts.md#audit-delivery) |
 
-On 2.0.0-rc.3, `GreenGatewayNotReady` and `GreenGatewayServerErrors` never fire, because it lacks their metrics. Check `/readyz` from outside there.
-
 To set them up:
 
 1. Copy three files into your Prometheus configuration folder: [the rules](deployment/alerts/greengateway.rules.yml), [the list of gateways you expect](deployment/alerts/targets.example.rules.yml) and [the scrape example](deployment/alerts/prometheus.example.yml).
