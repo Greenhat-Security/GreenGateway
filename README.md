@@ -30,12 +30,10 @@ GreenGateway decides **who may call what**. It is not a web application firewall
 
 ## Quick start
 
-You need [Docker](https://docs.docker.com/get-started/get-docker/) and Git.
+You need [Docker](https://docs.docker.com/get-started/get-docker/) and Node.js 20 or newer.
 
 ```sh
-git clone https://github.com/Greenhat-Security/GreenGateway.git
-cd GreenGateway
-docker compose -f docker-compose.quickstart.yml run --rm demo
+npx ai-gg
 ```
 
 This starts the gateway in front of a sample orders API and calls it the way an AI agent would. The agent may read orders. It may not delete or refund them:
@@ -53,7 +51,20 @@ The last lines are a sign-in token. Open **http://localhost:8080/admin**, paste 
 
 > **Next: [put it in front of your own API](docs/protect-an-api.md)**, or [connect an AI agent](docs/mcp-for-agents.md).
 
+Remove everything with `npx ai-gg remove`.
+
+<details>
+<summary>Without Node.js, from a copy of the repository</summary>
+
+```sh
+git clone https://github.com/Greenhat-Security/GreenGateway.git
+cd GreenGateway
+docker compose -f docker-compose.quickstart.yml run --rm demo
+```
+
 Remove everything with `docker compose -f docker-compose.quickstart.yml down --volumes`.
+
+</details>
 
 ## What can you do with GreenGateway?
 
