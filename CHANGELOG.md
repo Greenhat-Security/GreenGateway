@@ -17,6 +17,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Take the open Dependabot updates, each with the policy record it needs: `jsonschema` 0.67.0 (#1073), `libc` 0.2.192 (#1078), `tokio-postgres` 0.7.19 (#1075), `tracing` 0.1.45 (#1079) and `uuid` 1.30.0 (#1077) in the workspace, `typescript` 7.1.2 (#1074, #1083), `vite` 8.4.6 (#1082) and `react-router-dom` 7.18.8 (#1081) for the admin UI and the Worker, Wrangler 4.177.0 (#1080) and `@cloudflare/workers-types` (#1076) for the Worker, a rebuilt Rust 1.100.1 image (#1071) and `taiki-e/install-action` 2.91.8 in CI (#1072).
 - The Kubernetes examples run the 2.0.0 image.
 
+### Security
+
+- Override the Worker tooling's `ws` to 8.23.4 for [GHSA-w7p6-25gg-jppr](https://github.com/advisories/GHSA-w7p6-25gg-jppr), a crash when parsing WebSocket frames, which fails the root `npm audit` gate on every pull request. ws is part of the local Worker runtime only, not of the deployed Worker, the gateway image or the admin UI.
+
 ### Documentation
 
 - The README and guides present 2.0.0 as the current release. Notes that only
