@@ -117,24 +117,20 @@ and Vite `8.3.4` or later, past the dev-server fixes for
 These updates do not require dependency install hooks.
 
 The root package overrides `miniflare@5.20261217.1`'s ws dependency to
-`8.23.1`, past `8.23.0`, the first patched 8.x release for
+`8.23.4`. Miniflare pins ws `8.23.1` exactly, which is affected by
+[GHSA-w7p6-25gg-jppr](https://github.com/advisories/GHSA-w7p6-25gg-jppr), a
+crash through an uncaught error when parsing WebSocket frames. The override
+also stays past `8.23.0`, the first patched 8.x release for
 [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
-(unbounded automatic pong responses). The Miniflare of every Wrangler release
-up to 4.170.0 pins ws `8.21.0` exactly. Miniflare `5.20261201.0-beta`
-(Wrangler 4.171.0) depends on ws `8.23.1` itself, so the override no longer
-changes the lockfile. ws reaches the root project only through Wrangler's
-Miniflare, the local Worker runtime; it is not part of the deployed Worker, the
-gateway image or the admin UI, whose lockfile has no ws. The override is
-limited to that reviewed Miniflare version, so a Wrangler update that moves
-Miniflare drops it, and `npm audit` reports the advisory again if that
-Miniflare pins an affected ws. Remove it once the Miniflare that Wrangler
-brings depends on ws `8.23.0` or later itself and clean installs, audits and
-the local runtime smoke check (`wrangler dev` starts and serves requests) pass.
-Miniflare `5.20261217.1` (Wrangler 4.177.0) also depends on ws `8.23.1` itself,
-so it meets the first condition; the override stays until the smoke check has
-passed with it. With containers disabled, `wrangler dev` 4.177.0 starts and runs
-the Worker, but the Worker answers from its container, so the check needs a
-Docker daemon. ws `8.23.1` has no install hooks.
+(unbounded automatic pong responses). ws reaches the root project only through
+Wrangler's Miniflare, the local Worker runtime; it is not part of the deployed
+Worker, the gateway image or the admin UI, whose lockfile has no ws. The
+override is limited to that reviewed Miniflare version, so a Wrangler update
+that moves Miniflare drops it, and `npm audit` reports the advisory again if
+that Miniflare pins an affected ws. Remove it once the Miniflare that Wrangler
+brings depends on a patched ws itself and clean installs, audits and the local
+runtime smoke check (`wrangler dev` starts and serves requests, which needs a
+Docker daemon) pass. ws `8.23.4` has no install hooks.
 
 1. Use the pinned tools and produce a proposed lockfile without running hooks:
    `npm install --package-lock-only --ignore-scripts <package>@<version>` in the

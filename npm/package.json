@@ -1,0 +1,36 @@
+{
+  "name": "ai-gg",
+  "version": "2.0.0",
+  "description": "Try GreenGateway, the open-source security gateway for APIs, MCP servers and AI agents, with one command.",
+  "keywords": [
+    "ai-agents",
+    "api-gateway",
+    "authorization",
+    "docker",
+    "greengateway",
+    "mcp",
+    "security"
+  ],
+  "homepage": "https://github.com/Greenhat-Security/GreenGateway#readme",
+  "bugs": "https://github.com/Greenhat-Security/GreenGateway/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Greenhat-Security/GreenGateway.git",
+    "directory": "npm"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "ai-gg": "bin/ai-gg.mjs"
+  },
+  "files": [
+    "bin",
+    "quickstart"
+  ],
+  "scripts": {
+    "prepack": "node prepack.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
