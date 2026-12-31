@@ -43,3 +43,8 @@ Thumbs.db
 
 # Generated local signing material is never shipped.
 dev/jwks/generated/
+
+# Copied into the npm package by npm/prepack.mjs
+/npm/quickstart/
+/npm/LICENSE
+/npm/*.tgz

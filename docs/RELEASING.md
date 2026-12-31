@@ -80,6 +80,7 @@ request after the release, and merge it with a merge commit.
    changelog update and land it on `main`.
    Set the image version in `docker-compose.quickstart.yml` too. The README's
    quick start cannot pull it until the release's image is published.
+   Set the same version in `npm/package.json`; packing fails when the two differ.
    Name the release in the pages that say which one is newest: `README.md`,
    `docs/README.md`, `docs/whats-new.md`, `docs/compliance.md`, `docs/upgrade.md`,
    `docs/deployment/postgres.md` and `docs/deployment/upgrade-cluster.md`. Notes on
@@ -106,6 +107,18 @@ request after the release, and merge it with a merge commit.
    Mark a release candidate as a pre-release, so it does not become the latest
    release. Review the generated notes and align the final release description with
    `CHANGELOG.md`.
+
+7. After the image is published, publish the npm package `ai-gg` from the release
+   commit, signed in to npm as an owner of the package:
+
+   ```sh
+   cd npm
+   npm publish
+   ```
+
+   It is the quick start behind `npx ai-gg`. Add `--tag next` for a release
+   candidate, so that `npx ai-gg` keeps running the stable release. npm never
+   accepts the same version twice.
 
 
 ## Inspecting the final-image scan

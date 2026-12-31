@@ -1337,6 +1337,25 @@ jobs:
             exit 1
           }
 
+      # The same quick start from the npm package, unpacked outside the
+      # repository so that a file missing from the package fails here.
+      - name: Run the npm package
+        shell: bash
+        env:
+          GREENGATEWAY_IMAGE: greengateway-dev-gateway
+        run: |
+          set -eu
+          package_dir="$(mktemp -d)"
+          (cd npm && npm pack --pack-destination "$package_dir")
+          tar -xzf "$package_dir"/ai-gg-*.tgz -C "$package_dir"
+          ai_gg=(node "$package_dir/package/bin/ai-gg.mjs")
+          trap '"${ai_gg[@]}" remove || true' EXIT
+          "${ai_gg[@]}" > /dev/null
+          "${ai_gg[@]}" stop
+          "${ai_gg[@]}" > /dev/null
+          "${ai_gg[@]}" remove
+          test -z "$(docker volume ls --quiet --filter name=greengateway-quickstart)"
+
       - name: Validate stream evidence
         if: ${{ always() && steps.dev-smoke.outcome == 'success' }}
         run: python scripts/check-test-evidence.py stream artifacts/proxy-load/ci-stream.json artifacts/proxy-load/ci-stream-summary.json
