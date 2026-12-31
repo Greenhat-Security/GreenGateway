@@ -27,7 +27,7 @@ The last lines are a sign-in token. Open **http://localhost:8080/admin** and pas
 | `npx ai-gg stop` | Stops it and keeps its data |
 | `npx ai-gg remove` | Stops it and deletes its data |
 
-To keep the command on your machine, run `npm install -g ai-gg` and leave out `npx`.
+To keep the command on your machine, run `npm install -g ai-gg` and leave out `npx`. `npx greengateway` does the same as `npx ai-gg`.
 
 ## Good to know
 

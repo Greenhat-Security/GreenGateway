@@ -1337,9 +1337,10 @@ jobs:
             exit 1
           }
 
-      # The same quick start from the npm package, unpacked outside the
-      # repository so that a file missing from the package fails here.
-      - name: Run the npm package
+      # The same quick start from the npm packages, unpacked outside the
+      # repository so that a file missing from a package fails here. It starts
+      # once under each name.
+      - name: Run the npm packages
         shell: bash
         env:
           GREENGATEWAY_IMAGE: greengateway-dev-gateway
@@ -1347,12 +1348,16 @@ jobs:
           set -eu
           package_dir="$(mktemp -d)"
           (cd npm && npm pack --pack-destination "$package_dir")
-          tar -xzf "$package_dir"/ai-gg-*.tgz -C "$package_dir"
-          ai_gg=(node "$package_dir/package/bin/ai-gg.mjs")
+          (cd npm/greengateway && npm pack --pack-destination "$package_dir")
+          for name in ai-gg greengateway; do
+            mkdir -p "$package_dir/node_modules/$name"
+            tar -xzf "$package_dir/$name"-*.tgz --strip-components=1 -C "$package_dir/node_modules/$name"
+          done
+          ai_gg=(node "$package_dir/node_modules/ai-gg/bin/ai-gg.mjs")
           trap '"${ai_gg[@]}" remove || true' EXIT
           "${ai_gg[@]}" > /dev/null
           "${ai_gg[@]}" stop
-          "${ai_gg[@]}" > /dev/null
+          node "$package_dir/node_modules/greengateway/bin/greengateway.mjs" > /dev/null
           "${ai_gg[@]}" remove
           test -z "$(docker volume ls --quiet --filter name=greengateway-quickstart)"
 

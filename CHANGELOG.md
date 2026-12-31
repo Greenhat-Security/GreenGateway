@@ -9,8 +9,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
-- An npm package, `ai-gg`, that runs the quick start with `npx ai-gg`. It needs
-  Docker and Node.js, and no copy of the repository. Its source is in `npm/`.
+- An npm package, `ai-gg`, that runs the quick start with `npx ai-gg`, and
+  `greengateway`, its second name. They need Docker and Node.js, and no copy of
+  the repository. Their source is in `npm/`.
 
 ### Changed
 
