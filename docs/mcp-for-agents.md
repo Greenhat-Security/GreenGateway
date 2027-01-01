@@ -18,7 +18,7 @@ Everything here runs against the [quick start](../README.md#quick-start). If you
 - **A JWT** must name the MCP address, such as `https://gateway.example.com/mcp`, in its `aud` claim, as well as the audience the gateway asks for. Your identity provider adds it.
 - **A service token** from the gateway's **Tokens** page must have the scope `mcp:tools`, and the role your policy gives the agent. [How to make one](service-credentials.md).
 
-For the quick start, print a token for the `agent` role:
+For the quick start, print a token for the `agent` role. Run this in [a copy of the repository](../README.md#quick-start), also if you started it with `npx ai-gg`:
 
 ```sh
 TOKEN=$(docker compose -f docker-compose.quickstart.yml run --rm demo node scripts/dev-token.mjs --role agent)

@@ -54,7 +54,9 @@ The last lines are a sign-in token. Open **http://localhost:8080/admin**, paste 
 Remove everything with `npx ai-gg remove`.
 
 <details>
-<summary>Without Node.js, from a copy of the repository</summary>
+<summary>From a copy of the repository: without Node.js, or to follow the guides</summary>
+
+The guides use commands that start with `docker compose -f docker-compose.quickstart.yml`. Run them in the repository. They work on the same gateway and data as `npx ai-gg`.
 
 ```sh
 git clone https://github.com/Greenhat-Security/GreenGateway.git
