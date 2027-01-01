@@ -24,6 +24,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Documentation
 
+- The README's quick start is `npx ai-gg`. The Docker Compose command from a copy
+  of the repository is still there for machines without Node.js.
 - The README and guides present 2.0.0 as the current release. Notes that only
   concerned release candidates are gone from the guides; what changed since
   each candidate is in `docs/whats-new.md` and `docs/upgrade.md`.
