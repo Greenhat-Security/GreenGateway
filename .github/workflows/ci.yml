@@ -1355,7 +1355,12 @@ jobs:
           done
           ai_gg=(node "$package_dir/node_modules/ai-gg/bin/ai-gg.mjs")
           trap '"${ai_gg[@]}" remove || true' EXIT
+          "${ai_gg[@]}" --port 8090 > /dev/null
+          # Keeps the port it runs on, and the token opens the admin API there.
           "${ai_gg[@]}" > /dev/null
+          token="$("${ai_gg[@]}" token --role auditor)"
+          curl --fail --silent --show-error --output /dev/null \
+            --header "Authorization: Bearer ${token//$'\r'/}" http://localhost:8090/v1/admin/status
           "${ai_gg[@]}" stop
           node "$package_dir/node_modules/greengateway/bin/greengateway.mjs" > /dev/null
           "${ai_gg[@]}" remove

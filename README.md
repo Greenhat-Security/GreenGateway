@@ -36,6 +36,8 @@ You need [Docker](https://docs.docker.com/get-started/get-docker/) and Node.js 2
 npx ai-gg
 ```
 
+On Windows, use Command Prompt, or `npx.cmd ai-gg` in PowerShell.
+
 This starts the gateway in front of a sample orders API and calls it the way an AI agent would. The agent may read orders. It may not delete or refund them:
 
 ```text

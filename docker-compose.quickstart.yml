@@ -8,6 +8,8 @@
 #
 #   docker compose -f docker-compose.quickstart.yml down --volumes
 #
+# Set GREENGATEWAY_PORT before the command when port 8080 is taken.
+#
 # For evaluation on your own machine only: traffic is plain HTTP and the sign-in
 # key is generated here instead of by an identity provider.
 name: greengateway-quickstart
@@ -63,7 +65,7 @@ services:
       orders-api:
         condition: service_started
     environment:
-      GATEWAY_PUBLIC_URL: http://localhost:8080
+      GATEWAY_PUBLIC_URL: http://localhost:${GREENGATEWAY_PORT:-8080}
       # What sits behind the gateway: one API, and two MCP tools made from it.
       UPSTREAM_URL: http://orders-api:8080
       TOOLS_FILE: /config/tools.json
@@ -94,7 +96,7 @@ services:
       timeout: 3s
       retries: 30
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${GREENGATEWAY_PORT:-8080}:8080"
 
   # Started only by `run`: makes the sample calls and prints the token.
   demo:
@@ -104,6 +106,8 @@ services:
     command: node scripts/quickstart-demo.mjs
     environment:
       GATEWAY_URL: http://gateway:8080
+      # The address to open, which the tokens name too.
+      GATEWAY_PUBLIC_URL: http://localhost:${GREENGATEWAY_PORT:-8080}
     depends_on:
       gateway:
         condition: service_healthy

@@ -937,6 +937,7 @@ describe('AdminShell', () => {
     }));
     render(<MemoryRouter><AdminShell /></MemoryRouter>);
     fireEvent.click(await screen.findByText('Where do I get a token?'));
+    expect(screen.getByText('npx ai-gg')).toBeTruthy();
     expect(screen.getByText('node scripts/dev-token.mjs')).toBeTruthy();
     expect(await screen.findByText(/does not keep you signed in after a reload/)).toBeTruthy();
     expect(screen.queryByLabelText('Keep me signed in after a reload')).toBeNull();
