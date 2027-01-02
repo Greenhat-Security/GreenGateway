@@ -1,6 +1,6 @@
 {
   "name": "ai-gg",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Try GreenGateway, the open-source security gateway for APIs, MCP servers and AI agents, with one command.",
   "keywords": [
     "ai-agents",

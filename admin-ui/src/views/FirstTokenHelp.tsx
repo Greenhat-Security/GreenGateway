@@ -11,10 +11,16 @@ export function FirstTokenHelp({ sessions }: {
       <summary>Where do I get a token?</summary>
       <ul>
         {local ? (
-          <li>
-            <strong>Local development stack.</strong> In the repository folder, run{' '}
-            <code>node scripts/dev-token.mjs</code> and paste what it prints.
-          </li>
+          <>
+            <li>
+              <strong>Started with <code>npx ai-gg</code>?</strong> Run it again and paste the token
+              it prints.
+            </li>
+            <li>
+              <strong>Local development stack.</strong> In the repository folder, run{' '}
+              <code>node scripts/dev-token.mjs</code> and paste what it prints.
+            </li>
+          </>
         ) : null}
         <li>
           <strong>Your identity provider.</strong> Ask for an access token (a JWT) from the issuer

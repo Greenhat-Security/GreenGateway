@@ -4,7 +4,7 @@ A script for showing the gateway to people who decide, such as a security lead o
 
 ## Before the meeting
 
-Start the [quick start](../README.md#quick-start) once, so that the images are downloaded:
+Start the [quick start](../README.md#quick-start) once, so that the images are downloaded. This script uses the command for a copy of the repository:
 
 ```sh
 docker compose -f docker-compose.quickstart.yml run --rm demo

@@ -1,14 +1,18 @@
 // Runs before `npm pack` or `npm publish` of ai-gg and of greengateway, its
 // second name. Copies the quick start from the repository, so there is one copy
-// to maintain, and checks that every version is the same.
+// to maintain, and checks the versions.
 import { cpSync, readFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const { version } = JSON.parse(readFileSync(here('package.json'), 'utf8'));
 const compose = readFileSync(here('../docker-compose.quickstart.yml'), 'utf8');
-if (!compose.includes(`/greengateway:${version}}`)) {
-  throw new Error(`docker-compose.quickstart.yml does not run GreenGateway ${version}, the version in npm/package.json`);
+// The package can have fixes of its own, so only its last number may be ahead.
+const gateway = compose.match(/\/greengateway:([^}]+)}/)[1];
+const [major, minor, patch] = version.split('.');
+const [gatewayMajor, gatewayMinor, gatewayPatch] = gateway.split('.');
+if (major !== gatewayMajor || minor !== gatewayMinor || parseInt(patch, 10) < parseInt(gatewayPatch, 10)) {
+  throw new Error(`npm/package.json has version ${version}, but docker-compose.quickstart.yml runs GreenGateway ${gateway}`);
 }
 const alias = JSON.parse(readFileSync(here('greengateway/package.json'), 'utf8'));
 if (alias.version !== version || alias.dependencies['ai-gg'] !== version) {

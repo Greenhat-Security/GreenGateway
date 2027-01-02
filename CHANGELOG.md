@@ -11,7 +11,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - An npm package, `ai-gg`, that runs the quick start with `npx ai-gg`, and
   `greengateway`, its second name. They need Docker and Node.js, and no copy of
-  the repository. Their source is in `npm/`.
+  the repository. Their source is in `npm/`. Since 2.0.1 they can use another
+  port (`--port 8090`), print a token for another role (`token --role agent`) and
+  explain a port that is already in use.
+- The admin page's "Where do I get a token?" says what to do after `npx ai-gg`.
 
 ### Changed
 
@@ -24,6 +27,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Documentation
 
+- The README's quick start is `npx ai-gg`. The Docker Compose command from a copy
+  of the repository is still there for machines without Node.js.
 - The README and guides present 2.0.0 as the current release. Notes that only
   concerned release candidates are gone from the guides; what changed since
   each candidate is in `docs/whats-new.md` and `docs/upgrade.md`.

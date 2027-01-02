@@ -80,8 +80,10 @@ request after the release, and merge it with a merge commit.
    changelog update and land it on `main`.
    Set the image version in `docker-compose.quickstart.yml` too. The README's
    quick start cannot pull it until the release's image is published.
-   Set the same version in `npm/package.json` and, twice, in
-   `npm/greengateway/package.json`; packing fails when they differ.
+   Set the version in `npm/package.json` and, twice, in
+   `npm/greengateway/package.json`. It is the release's version, or the next free
+   one on npm when the packages had a fix of their own: the last number may be
+   ahead of the release's. Packing fails when the versions don't fit.
    Name the release in the pages that say which one is newest: `README.md`,
    `docs/README.md`, `docs/whats-new.md`, `docs/compliance.md`, `docs/upgrade.md`,
    `docs/deployment/postgres.md` and `docs/deployment/upgrade-cluster.md`. Notes on

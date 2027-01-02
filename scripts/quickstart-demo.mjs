@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const gateway = process.env.GATEWAY_URL ?? 'http://localhost:8080';
+const publicUrl = process.env.GATEWAY_PUBLIC_URL ?? 'http://localhost:8080';
 const devToken = fileURLToPath(new URL('./dev-token.mjs', import.meta.url));
 const token = (role) =>
   execFileSync(process.execPath, [devToken, '--role', role], { encoding: 'utf8' }).trim();
@@ -60,7 +61,7 @@ if (surprise) {
   process.exitCode = 1;
 }
 console.log(`
-Open http://localhost:8080/admin and paste this token. It is an admin for eight hours:
+Open ${publicUrl}/admin and paste this token. It is an admin for eight hours:
 
 ${token('admin')}
 `);

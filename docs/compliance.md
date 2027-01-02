@@ -26,7 +26,7 @@ The mapping is a starting point to agree with your auditor.
 
 ## Try a second approver
 
-Start the [quick start](../README.md#quick-start) with approval turned on. In PowerShell, set the variable with `$env:POLICY_APPROVAL_REQUIRED = "true"` first.
+Start the [quick start](../README.md#quick-start) with approval turned on, from a copy of the repository. In PowerShell, set the variable with `$env:POLICY_APPROVAL_REQUIRED = "true"` first.
 
 ```sh
 POLICY_APPROVAL_REQUIRED=true docker compose -f docker-compose.quickstart.yml run --rm demo
