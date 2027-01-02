@@ -111,21 +111,36 @@ request after the release, and merge it with a merge commit.
    release. Review the generated notes and align the final release description with
    `CHANGELOG.md`.
 
-7. After the image is published, publish the npm packages from the release
-   commit, signed in to npm as an owner of both:
+7. Publishing the GitHub release runs `.github/workflows/publish-npm.yml`. It
+   starts the quick start from the packed npm packages on the published image,
+   then publishes `ai-gg` and `greengateway`, its second name. A release candidate
+   gets the npm tag `next`, so `npx ai-gg` keeps running the stable release. Check
+   that the run passes.
 
-   ```sh
-   cd npm
-   npm publish
-   cd greengateway
-   npm publish
-   ```
+## Releasing the npm packages
 
-   `ai-gg` is the quick start behind `npx ai-gg`. `greengateway` is a second name
-   for it and depends on it, so it goes second. Add `--tag next` for a release
-   candidate, so that `npx ai-gg` keeps running the stable release. npm never
-   accepts the same version twice.
+`npx ai-gg` has its source in `npm/`. Each GitHub release whose tag starts with `v`
+publishes it, as step 7 says.
 
+To publish a fix to the packages without a gateway release, raise the last number
+of the version in `npm/package.json` and, twice, in
+`npm/greengateway/package.json`. Merge that, then run **Publish npm packages** from
+the Actions tab, on `main`. npm never accepts the same version twice: the run skips
+a version that is already on npm with the same contents, and fails when the
+contents differ.
+
+npm trusts this workflow, so no npm token is stored. An owner of both packages sets
+that up once, with npm 11.15 or newer. npm drops the setting when nothing is
+published within two days of it:
+
+```sh
+npm trust github ai-gg --repo Greenhat-Security/GreenGateway --file publish-npm.yml --env npm --allow-publish
+npm trust github greengateway --repo Greenhat-Security/GreenGateway --file publish-npm.yml --env npm --allow-publish
+```
+
+The publishing job uses the GitHub environment `npm`. Limit that environment to the
+branch `main` and to tags that match `v*` (**Settings**, **Environments**), so that
+a workflow changed on another branch cannot publish.
 
 ## Inspecting the final-image scan
 

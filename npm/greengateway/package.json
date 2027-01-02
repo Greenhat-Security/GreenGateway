@@ -1,6 +1,6 @@
 {
   "name": "greengateway",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Try GreenGateway, the open-source security gateway for APIs, MCP servers and AI agents, with one command. The same as ai-gg.",
   "keywords": [
     "ai-agents",
@@ -30,7 +30,7 @@
     "prepack": "node ../prepack.mjs"
   },
   "dependencies": {
-    "ai-gg": "2.0.1"
+    "ai-gg": "2.0.2"
   },
   "engines": {
     "node": ">=20"

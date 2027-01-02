@@ -13,7 +13,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   `greengateway`, its second name. They need Docker and Node.js, and no copy of
   the repository. Their source is in `npm/`. Since 2.0.1 they can use another
   port (`--port 8090`), print a token for another role (`token --role agent`) and
-  explain a port that is already in use.
+  explain a port that is already in use. Since 2.0.2 a stopped quick start comes
+  back on the port it had.
+- Publishing a GitHub release publishes the npm packages too, through npm's
+  trusted publishing, so no npm token is stored
+  (`.github/workflows/publish-npm.yml`).
 - The admin page's "Where do I get a token?" says what to do after `npx ai-gg`.
 
 ### Changed
