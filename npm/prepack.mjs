@@ -7,11 +7,13 @@ import { fileURLToPath } from 'node:url';
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const { version } = JSON.parse(readFileSync(here('package.json'), 'utf8'));
 const compose = readFileSync(here('../docker-compose.quickstart.yml'), 'utf8');
-// The package can have fixes of its own, so only its last number may be ahead.
+// The package can have fixes of its own, so its last number may be
+// ahead. A release candidate has the same version as the gateway's.
 const gateway = compose.match(/\/greengateway:([^}]+)}/)[1];
 const [major, minor, patch] = version.split('.');
 const [gatewayMajor, gatewayMinor, gatewayPatch] = gateway.split('.');
-if (major !== gatewayMajor || minor !== gatewayMinor || parseInt(patch, 10) < parseInt(gatewayPatch, 10)) {
+const candidate = version.includes('-') || gateway.includes('-');
+if ((candidate && version !== gateway) || major !== gatewayMajor || minor !== gatewayMinor || parseInt(patch, 10) < parseInt(gatewayPatch, 10)) {
   throw new Error(`npm/package.json has version ${version}, but docker-compose.quickstart.yml runs GreenGateway ${gateway}`);
 }
 const alias = JSON.parse(readFileSync(here('greengateway/package.json'), 'utf8'));

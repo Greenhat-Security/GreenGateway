@@ -1359,10 +1359,14 @@ jobs:
           # Keeps the port it runs on, and the token opens the admin API there.
           "${ai_gg[@]}" > /dev/null
           token="$("${ai_gg[@]}" token --role auditor)"
-          curl --fail --silent --show-error --output /dev/null \
-            --header "Authorization: Bearer ${token//$'\r'/}" http://localhost:8090/v1/admin/status
+          try_token() {
+            curl --fail --silent --show-error --output /dev/null \
+              --header "Authorization: Bearer ${token//$'\r'/}" http://localhost:8090/v1/admin/status
+          }
+          try_token
           "${ai_gg[@]}" stop
           node "$package_dir/node_modules/greengateway/bin/greengateway.mjs" > /dev/null
+          try_token
           "${ai_gg[@]}" remove
           test -z "$(docker volume ls --quiet --filter name=greengateway-quickstart)"
 

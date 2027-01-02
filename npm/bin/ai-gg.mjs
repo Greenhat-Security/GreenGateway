@@ -11,7 +11,7 @@ Runs GreenGateway in front of a sample API on this machine. Needs Docker.
 
   start    Start it, make a few sample calls and print a sign-in token (default).
            Run it again for a new token.
-           --port N  Use another port than 8080.
+           --port N  Use another port than 8080. It is kept until you remove it.
   token    Print a token and nothing else. Start it first.
            --role R  admin (default), auditor, approver or agent.
            --user U  Name the person, to sign in as someone else.
@@ -47,6 +47,15 @@ function runningPort() {
   return status === 0 ? stdout.trim().match(/:([1-9]\d*)$/)?.[1] : undefined;
 }
 
+/** The port the quick start was last started on, also while it is stopped, or undefined. */
+function lastPort() {
+  const quiet = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
+  const id = compose(['ps', '--all', '--quiet', 'gateway'], quiet).stdout?.trim();
+  if (!id) return undefined;
+  const format = '{{range index .HostConfig.PortBindings "8080/tcp"}}{{.HostPort}}{{end}}';
+  return spawnSync('docker', ['inspect', '--format', format, id], quiet).stdout?.trim() || undefined;
+}
+
 /** Whether nothing answers on the port and this machine lets us listen on it. */
 async function portIsFree(port) {
   const answered = await new Promise((resolve) => {
@@ -78,10 +87,9 @@ async function start(args) {
     asked = value;
   }
   requireDocker();
-  const current = runningPort();
-  const port = asked ?? current ?? '8080';
+  const port = asked ?? lastPort() ?? '8080';
   // Looked at before Compose starts anything, so that nothing is left half started.
-  if (port !== current && !(await portIsFree(Number(port)))) {
+  if (port !== runningPort() && !(await portIsFree(Number(port)))) {
     const other = port === '8090' ? '8091' : '8090';
     fail(`Port ${port} is not available: another program may be using it. Choose another one:\n\n  npx ai-gg --port ${other}`);
   }
